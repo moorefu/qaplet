@@ -114,6 +114,9 @@
     for (let i = listeners.length - 1; i >= 0; --i) {
       if (listeners[i] === listener || listeners[i].listener === listener) {
         const removed = listeners[i];
+        // Node unwraps its singleton representation, but array removal reports
+        // the requested callback (which may be the actual once wrapper).
+        const notification = listeners.length === 1 ? removed.listener || removed : listener;
         // Keep the final record in the detached array: remove-all may still be
         // traversing it while a notification removes this last registration.
         if (listeners.length === 1) delete data.events[event];
@@ -122,7 +125,7 @@
           if (listeners.length === 1) delete listeners.warned;
         }
         retire(holder);
-        if (data.events.removeListener) this.emit('removeListener', event, removed.listener || removed);
+        if (data.events.removeListener) this.emit('removeListener', event, notification);
         break;
       }
     }

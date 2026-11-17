@@ -50,7 +50,7 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
         report['cases'][-1]['controlled_engine_fixture']=mode in ('failed','gc')
     execute('05-controlled-warning-retirement',[*loader,output/'qaplet-warning-retirement.com',modules/'node-events-warning.mjs'],
         controlled=True,check=lambda out,err:out.startswith(b'controlled warning helper exit:') and out.endswith(b'pass\n') and err.count(b'MaxListenersExceededWarning')==1)
-    for case in ('order','removal','remove-all-reentry','remove-all-three','once','meta','error','max','intrinsics','construction','shape'):
+    for case in ('order','removal','remove-all-reentry','remove-all-three','once','once-notifications','meta','error','max','intrinsics','construction','shape'):
         execute('05-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-events-'+case+'.mjs')])
     execute('05-cli-warning',[*loader,cli,'run','--compat=node',modules/'node-events-warning.mjs'],
         check=lambda out,err:not out and err.count(b'MaxListenersExceededWarning')==1)

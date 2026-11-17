@@ -1,6 +1,13 @@
 {
   "cases": [
     {
+      "id": "05-once-notifications",
+      "api": "EventEmitter",
+      "option": "singleton and array once removal notification identity",
+      "fixture": "../modules/node-events-once-notifications.mjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
       "id": "05-remove-all-three",
       "api": "EventEmitter",
       "option": "pinned Node rejection and remaining listener after three-listener nested removal",
