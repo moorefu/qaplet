@@ -37,11 +37,12 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
   if(count<0 || (size_t)count>=sizeof(bytes))code=QAPLET_CONTROL_FAILURE;else used=count;
   for(unsigned stream=0;stream<3 && !code;++stream){
     qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;int physical=0,helper=0;
-    const char *backend=qaplet_io_standard_backend_locked(r,stream,&info,&physical,&helper);
+    const char *retained_backend=NULL;
+    const char *backend=qaplet_io_standard_backend_locked(r,stream,&info,&physical,&helper,&retained_backend);
     uint32_t choice=r->node_enabled ? r->node.stdio[stream] : QAPLET_NODE_STDIO_UNSET;
-    count=snprintf(bytes+used,sizeof(bytes)-used,"%s{\"stream\":%u,\"configured\":\"%s\",\"attached\":%s,\"kind\":%u,\"route_supported\":%s,\"backend\":\"%s\",\"physical_operation\":%s,\"helper_active\":%s,\"node_stream_api\":false}",
+    count=snprintf(bytes+used,sizeof(bytes)-used,"%s{\"stream\":%u,\"configured\":\"%s\",\"attached\":%s,\"kind\":%u,\"route_supported\":%s,\"backend\":\"%s\",\"retained_backend\":\"%s\",\"physical_operation\":%s,\"helper_retained\":%s,\"node_stream_api\":false}",
         stream ? "," : "",stream,choice==QAPLET_NODE_STDIO_ATTACH ? "attach" : choice==QAPLET_NODE_STDIO_IGNORE ? "ignore" : "unset",
-        backend ? "true" : "false",info.kind,info.supported ? "true" : "false",backend ? backend : "none",physical ? "true" : "false",helper ? "true" : "false");
+        backend ? "true" : "false",info.kind,info.supported ? "true" : "false",backend ? backend : "none",retained_backend ? retained_backend : "none",physical ? "true" : "false",helper ? "true" : "false");
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   if(!code){bytes[used++]=']';bytes[used++]='}';}

@@ -17,6 +17,8 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     for name, source, symbols in (
         ('qaplet-capabilities-host', 'host-m3-capabilities.c', ()),
         ('qaplet-capabilities-faults', 'm3-capability-faults.c', ('malloc', 'calloc', 'realloc')),
+        ('qaplet-query-retirement', 'm3-query-retirement.c', ()),
+        ('qaplet-query-exit', 'm3-query-retirement.c', ('pthread_create',)),
     ):
         here = work / name
         (here / 'tmp').mkdir(parents=True)
@@ -24,8 +26,10 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
                    BUILDLOG=str(output / (name + '.build-commands.log')))
         report.setdefault('capability_consumers', []).append({'source': identity(sdk / source),
             'archive': identity(sdk / 'lib/libqaplet.a'), 'include_directories': [str(sdk / 'include')],
-            'private_headers': False, 'controlled_allocator_fixture': bool(symbols), 'wrapped_symbols': list(symbols)})
+            'private_headers': False, 'controlled_allocator_fixture': 'malloc' in symbols,
+            'controlled_helper_exit_fixture': 'pthread_create' in symbols, 'wrapped_symbols': list(symbols)})
         run(report, directory, name + '-compile', [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-DSDK_STANDALONE',
+            *(['-DQUERY_EXIT_GATE'] if 'pthread_create' in symbols else []),
             '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', here / 'host.o'], args.compile_timeout, here, env)
         link_portable(args, report, directory, tree, helpers, name, [here / 'host.o', sdk / 'lib/libqaplet.a'],
             here / (name + '.com'), here, env, libraries=(*('-Wl,--wrap=' + s for s in symbols), '-lm', '-lpthread'))
@@ -35,7 +39,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
 
 
 def run_supplied(args, report, directory, output, loader, cli, modules):
-    def execute(name, argv, expected=0, check=None, controlled=False, cwd=None):
+    def execute(name, argv, expected=0, check=None, controlled=False, cwd=None, helper_exit=False):
         command, stdout, stderr = run(report, directory, name, argv, args.timeout, cwd=cwd, expected=None)
         passed = command['exit_code'] == expected and not command['timed_out']
         reason = ''
@@ -46,6 +50,7 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
                 passed, reason = False, str(error)
         report['cases'].append({'case_id': name, 'required': True, 'status': 'pass' if passed else 'fail',
             'controlled_allocator_fixture': controlled, 'expected': {'exit_code': expected},
+            'controlled_helper_exit_fixture': helper_exit,
             'actual': {'exit_code': command['exit_code'], 'stdout': stdout, 'stderr': stderr},
             'commands': [command], 'reason': reason, 'platform_scope': report['host']['os']})
         return stdout
@@ -54,6 +59,10 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
         check=lambda out, err: 'capabilities and truthful Node module discovery: pass' in out and not err)
     execute('04-controlled-allocation', [*loader, output / 'qaplet-capabilities-faults.com', modules / 'node-builtin-allocation.mjs'],
         controlled=True, check=lambda out, err: 'cleanup and fresh Runtime: pass' in out and not err)
+    execute('04-public-query-retirement', [*loader, output / 'qaplet-query-retirement.com'],
+        check=lambda out, err: 'public capability cancellation:' in out and 'pass' in out)
+    execute('04-controlled-query-exit', [*loader, output / 'qaplet-query-exit.com'], helper_exit=True,
+        check=lambda out, err: 'controlled capability helper exit:' in out and 'pass' in out)
     raw = (modules.parent / 'compat/matrix.json').read_bytes()
     expected = {**json.loads(raw), 'matrix_sha256': hashlib.sha256(raw).hexdigest()}
     execute('04-cli-static', [*loader, cli, 'capabilities', '--json'],

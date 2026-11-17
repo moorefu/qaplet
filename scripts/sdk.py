@@ -32,6 +32,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
     ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
     ("tests/native/sdk_m3_capabilities.c", "host-m3-capabilities.c", "m3-capabilities.o", "host-m3-capabilities-compile"),
     ("tests/native/sdk_m3_faults.c", "m3-faults.c", None, None),

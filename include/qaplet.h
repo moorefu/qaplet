@@ -386,6 +386,11 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,q
  * and describes registration, API shape, Oracle profile and evidence status.
  * Instance data references the same matrix identity and reports actual mode,
  * configured standard streams, current attachment/native route and cleanup.
+ * Instance stdio helper_retained remains true until physical join, including
+ * after logical completion/cancellation and CLOSED. retained_backend describes
+ * those outstanding operations independently of attached/backend ("none" when
+ * no live mapping); "multiple" means retained operations use different routes.
+ * physical_operation reports outstanding native I/O, independently of helpers.
  * Registration is not initialization/attachment success or Node Stream support.
  * Both queries are thread-safe through CLOSED (not HostNotify-reentrant), perform
  * no JS/OS probing/allocation and accept qaplet_result INIT size/ABI/zero tails.
