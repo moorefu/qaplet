@@ -200,6 +200,27 @@
     {
       "path": ".scratch/qaplet-m3/review-05.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-final.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/11-implementation-audit.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-review-fixes.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": "docs/development/node-oracle.md",
+      "audience": "standards",
+      "kind": "reference"
     }
   ]
 }
