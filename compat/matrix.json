@@ -524,6 +524,36 @@
       "id": "06-onabort-attribute",
       "source": "tests/fixtures/node-abort/onabort.mjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-removal",
+      "source": "tests/fixtures/modules/node-events-removal.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-once",
+      "source": "tests/fixtures/modules/node-events-once.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-meta",
+      "source": "tests/fixtures/modules/node-events-meta.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-error",
+      "source": "tests/fixtures/modules/node-events-error.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-max",
+      "source": "tests/fixtures/modules/node-events-max.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-warning",
+      "source": "tests/fixtures/modules/node-events-warning.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -1058,6 +1088,396 @@
         "05-order"
       ],
       "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-addListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.addListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-once",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.once",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-prependListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.prependListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-prependOnceListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.prependOnceListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-off",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.off",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-removeListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.removeListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-removeAllListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.removeAllListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event?: string | symbol) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-listeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.listeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol) => ((...args: any[]) => void)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-rawListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.rawListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol) => ((...args: any[]) => void)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-listenerCount",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.listenerCount",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener?: (...args: any[]) => void) => number",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-eventNames",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.eventNames",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => (string | symbol)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-setMaxListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.setMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(maximum: number) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-getMaxListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.getMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => number",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
       "evidence": []
     }
   ],
