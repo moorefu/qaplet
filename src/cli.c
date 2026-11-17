@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "qaplet.h"
+#include "version_generated.h"
 /* Product-private drive boundary; this is not an Embed SDK API. It uses run's
  * automatic liveness rules and returns before the first independent delivery
  * can replace the completed entry result that the CLI must copy. */
@@ -575,7 +576,7 @@ int main(int argc, char **argv) {
     return finish(write_output(1,text,strlen(text)) ? 1 : 0);
   }
   if (argc-position==1 && !strcmp(argv[position],"--version")) {
-    char text[64];snprintf(text,sizeof(text),"qaplet 0.1.0 (Embed SDK ABI %u)\n",QAPLET_ABI_VERSION);
+    char text[64];snprintf(text,sizeof(text),"qaplet %s (Embed SDK ABI %u)\n",QAPLET_RUNTIME_VERSION,QAPLET_ABI_VERSION);
     return finish(write_output(1,text,strlen(text)) ? 1 : 0);
   }
   int is_run=position<argc && !strcmp(argv[position],"run");
