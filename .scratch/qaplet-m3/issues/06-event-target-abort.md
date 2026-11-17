@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** claimed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q25、Q29、Q36
 **User stories:** US-068、US-100

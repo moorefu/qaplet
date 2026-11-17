@@ -1,0 +1,5 @@
+{
+  "cases": [
+    {"id":"06-event-target","api":"Event/EventTarget","option":"duplicate suppression, once, this/target identity and cancelable return","fixture":"../node-abort/event-target.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+  ]
+}
