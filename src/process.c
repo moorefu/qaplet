@@ -76,7 +76,7 @@ static void closed_fd(qaplet_runtime *r,int *fd) {
 static int private_fd(qaplet_runtime *r,int *fd) {
   if (*fd>=3) return 0;
   pthread_mutex_lock(&r->mutex);
-  int full=r->native_handles>=r->m2_limits.native_handles;
+  int full=!qaplet_native_handles_room_locked(r,1);
   pthread_mutex_unlock(&r->mutex);
   int copy=full ? -1 : fcntl(*fd,F_DUPFD_CLOEXEC,3),error=full ? EMFILE : copy<0 ? errno : 0;
   if (copy>=0) acquired(r);
@@ -563,7 +563,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   if (!IsWindows()) for (int i=0;i<3;++i) if (fcntl(i,F_GETFD)<0) { ++handles; break; }
   pthread_mutex_lock(&r->mutex);
   if (r->process_snapshot.processes>=r->m2_limits.processes || r->helper_threads>=r->m2_limits.helper_threads ||
-      handles>r->m2_limits.native_handles-r->native_handles || pipes+1>r->m2_limits.reactor_registrations-r->reactor_registrations || metadata>SIZE_MAX-bytes || scratch>SIZE_MAX-metadata-bytes || !fits_locked(r,metadata+bytes+scratch)) code=QAPLET_RESOURCE_LIMIT;
+      !qaplet_native_handles_room_locked(r,handles) || pipes+1>r->m2_limits.reactor_registrations-r->reactor_registrations || metadata>SIZE_MAX-bytes || scratch>SIZE_MAX-metadata-bytes || !fits_locked(r,metadata+bytes+scratch)) code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);
   if (code) goto rejected;
   if (!pool->slots) {

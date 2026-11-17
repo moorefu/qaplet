@@ -444,7 +444,7 @@ qaplet_code qaplet_io_pipe(qaplet_runtime *r,int writing,qaplet_io_endpoint *out
   qaplet_io_pool *p=r->io_pool;uint64_t index=0;io_endpoint *e=NULL;
   pthread_mutex_lock(&r->mutex);
   if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed)code=QAPLET_BAD_STATE;
-  else if(r->native_handles>r->m2_limits.native_handles-2 || r->reactor_registrations>=r->m2_limits.reactor_registrations)code=QAPLET_RESOURCE_LIMIT;
+  else if(!qaplet_native_handles_room_locked(r,2) || r->reactor_registrations>=r->m2_limits.reactor_registrations)code=QAPLET_RESOURCE_LIMIT;
   else for(;index<r->m2_limits.native_handles;++index)if(!p->endpoints[index].active && p->endpoints[index].generation!=UINT64_MAX){e=&p->endpoints[index];break;}
   if(!e && !code)code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return code;
@@ -478,7 +478,7 @@ qaplet_code qaplet_io_pipe(qaplet_runtime *r,int writing,qaplet_io_endpoint *out
     else {
       pthread_mutex_lock(&r->mutex);r->native_handles+=2;pthread_mutex_unlock(&r->mutex);
       for(int i=0;i<2 && !error;++i)if(fd[i]<3){
-        pthread_mutex_lock(&r->mutex);int full=r->native_handles>=r->m2_limits.native_handles;pthread_mutex_unlock(&r->mutex);
+        pthread_mutex_lock(&r->mutex);int full=!qaplet_native_handles_room_locked(r,1);pthread_mutex_unlock(&r->mutex);
         int next=full ? -1 : fcntl(fd[i],F_DUPFD_CLOEXEC,3);error=next<0 ? (full ? EMFILE : errno) : 0;
         pthread_mutex_lock(&r->mutex);if(next>=0)++r->native_handles;fd_closed_locked(r,&fd[i]);fd[i]=next;pthread_mutex_unlock(&r->mutex);
       }
@@ -593,7 +593,7 @@ static qaplet_code acquire_terminal(qaplet_runtime *r,const qaplet_io_endpoint *
   }
   if(!code && !root && terminal_conflict(identity.st_dev,identity.st_ino,identity.st_rdev,terminal_session))code=QAPLET_BUSY;
   unsigned control=IsWindows() && (!r->io_pool || !r->io_pool->terminal_joiner_active);
-  if(!code && (r->native_handles>r->m2_limits.native_handles-1-control || r->reactor_registrations>=r->m2_limits.reactor_registrations || (control && r->helper_threads>=r->m2_limits.helper_threads)))code=QAPLET_RESOURCE_LIMIT;
+  if(!code && (!qaplet_native_handles_room_locked(r,1+control) || r->reactor_registrations>=r->m2_limits.reactor_registrations || (control && r->helper_threads>=r->m2_limits.helper_threads)))code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
   code=storage(r,0);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;io_endpoint *e=NULL;uint64_t index=0;
@@ -714,13 +714,13 @@ qaplet_code qaplet_stdio_attach(qaplet_runtime *r,uint32_t stream,qaplet_io_endp
   memcpy((char *)info+8,(char *)&value+8,sizeof(value)-8);
   if(!value.supported)return qaplet_report(d,QAPLET_UNSUPPORTED);
   pthread_mutex_lock(&r->mutex);
-  int full=r->native_handles>=r->m2_limits.native_handles || r->reactor_registrations>=r->m2_limits.reactor_registrations;
+  int full=!qaplet_native_handles_room_locked(r,1) || r->reactor_registrations>=r->m2_limits.reactor_registrations;
   pthread_mutex_unlock(&r->mutex);if(full)return qaplet_report(d,QAPLET_RESOURCE_LIMIT);
   code=storage(r,0);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   qaplet_io_pool *p=r->io_pool;uint64_t index=0;io_endpoint *e=NULL;
   pthread_mutex_lock(&r->mutex);
   if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed)code=QAPLET_BAD_STATE;
-  else if(r->native_handles>=r->m2_limits.native_handles || r->reactor_registrations>=r->m2_limits.reactor_registrations)code=QAPLET_RESOURCE_LIMIT;
+  else if(!qaplet_native_handles_room_locked(r,1) || r->reactor_registrations>=r->m2_limits.reactor_registrations)code=QAPLET_RESOURCE_LIMIT;
   else for(;index<r->m2_limits.native_handles;++index)if(!p->endpoints[index].active && p->endpoints[index].generation!=UINT64_MAX){e=&p->endpoints[index];break;}
   if(!e && !code)code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
@@ -783,7 +783,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
   size_t additional=owned ? 0 : n;
   if(!code && (metadata>SIZE_MAX-additional || !fits(r,metadata+additional)))code=QAPLET_RESOURCE_LIMIT;
-  if(!code && (IsWindows() || e->regular) && (r->helper_threads>=r->m2_limits.helper_threads || (IsWindows() && r->native_handles>r->m2_limits.native_handles-(e->regular && !(e->terminal && !writing) ? 1 : 2))))code=QAPLET_RESOURCE_LIMIT;
+  if(!code && (IsWindows() || e->regular) && (r->helper_threads>=r->m2_limits.helper_threads || (IsWindows() && !qaplet_native_handles_room_locked(r,e->regular && !(e->terminal && !writing) ? 1 : 2))))code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
   code=storage(r,1);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   unsigned char *data=owned ? (unsigned char *)input : qaplet_native_alloc(r,n);if(!data){qaplet_process_shutdown(r);return qaplet_report(d,QAPLET_MEMORY_LIMIT);}

@@ -115,6 +115,12 @@ int qaplet_clock_locked(qaplet_runtime *runtime, uint64_t *output) {
   return 1;
 }
 
+int qaplet_native_handles_room_locked(const qaplet_runtime *r,uint64_t needed) {
+  uint64_t limit=r->m2_limits.native_handles;
+  if(r->native_handles>limit)return 0;
+  limit-=r->native_handles;
+  return r->native_uncertain_handles<=limit && needed<=limit-r->native_uncertain_handles;
+}
 static int socket_flags(int fd) {
   int flags = fcntl(fd, F_GETFL);
   return flags >= 0 && !fcntl(fd, F_SETFL, flags | O_NONBLOCK) && !fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -127,7 +133,7 @@ static void close_socket(qaplet_runtime *, int *);
 static int private_socket(qaplet_runtime *runtime, int fd) {
   if (fd >= 3) return fd;
   int error = 0, copy = -1;
-  if (runtime->native_handles >= runtime->m2_limits.native_handles) error = EMFILE;
+  if (!qaplet_native_handles_room_locked(runtime,1)) error = EMFILE;
   else {
     copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
     if (copy < 0) error = errno;
@@ -145,6 +151,7 @@ static int private_socket(qaplet_runtime *runtime, int fd) {
   return copy;
 }
 static int new_socket(qaplet_runtime *runtime) {
+  if(!qaplet_native_handles_room_locked(runtime,1)){errno=EMFILE;return -1;}
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd >= 0) {
     ++runtime->native_handles;
