@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q22、Q29
 **User stories:** US-063、US-064、US-065、US-066、US-067
@@ -32,3 +32,7 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18: Claimed by implement_05 from accepted integration 63cc7d82e2a51ab5ff95e9d11b642fbf609e3782 on codex/qaplet-m3-05. Applying implement-spec/TDD at confirmed Q5/Q47/Q53 public CLI, package-only C and fixed original Oracle seams. First slice introduces independent immutable Node resource capacities and shared listener/backing accounting; old ABI and low-heap behavior remain frozen.
+
+2026-11-18: Shared resource prefactor frozen at e7eed9d73e0dec85f313a768ed37a3aa0079ecc5. Exact Ubuntu SDK supply and outside-source sealed-package ordinary C consumer pass; native Windows normal-user context passes identical consumer APE bytes. Restricted Windows startup failures and fixture corrections remain separately recorded. Independent limits/factory/getters preserve old layouts, finite defaults, intersecting capacities and the old low-heap MEMORY_LIMIT path; typed listener/backing ledgers are shared with06/09. See [prefactor validation](../validation-05-resources.md). This is an early shared-code handoff only: ticket05 remains in_progress; no EventEmitter, Buffer or full-platform acceptance is claimed.
