@@ -1,0 +1,154 @@
+"""Public capability source generation/check command rejects declaration drift."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class CapabilitySourceContract(unittest.TestCase):
+    def copied_source(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
+        files = ['scripts/capabilities.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+                 'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
+                 *(case['source'] for case in matrix['cases'])]
+        for name in set(files):
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        return root, matrix
+
+    def generate_with_evidence(self, root, matrix, proof):
+        (root / 'compat/matrix.json').write_text(json.dumps(matrix), encoding='utf-8')
+        (root / 'proof.json').write_text(json.dumps(proof), encoding='utf-8')
+        return subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py')],
+                              capture_output=True, text=True, timeout=20)
+
+    def test_controlled_helper_exit_cannot_verify_ordinary_capability(self):
+        root, matrix = self.copied_source()
+        entry = matrix['entries'][1]
+        entry.update(status='verified', execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        for marker in ('controlled_helper_exit_fixture', 'controlled_system_boundary'):
+            with self.subTest(marker=marker):
+                proof = {'status': 'pass', 'scope': 'run', 'target': 'linux-x64',
+                         'cases': [{'case_id': '04-discovery', 'status': 'pass', marker: True}]}
+                result = self.generate_with_evidence(root, matrix, proof)
+                self.assertNotEqual(result.returncode, 0, 'Controlled case admitted as verified support: ' + marker)
+                self.assertIn('does not cover its platform/cases', result.stderr)
+
+    def test_report_and_case_probe_scopes_cannot_verify_support(self):
+        root, matrix = self.copied_source()
+        matrix['entries'][1].update(status='verified', execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        # These labels occur in the Oracle runner, OS probes and CLI fault reports.
+        for scope in ('controlled-runner-probe', 'Controlled product-source CLI/OS pthread retirement fault',
+                      'independent OS/libc probes'):
+            for level in ('report', 'case'):
+                with self.subTest(scope=scope, level=level):
+                    case = {'case_id': '04-discovery', 'status': 'match'}
+                    proof = {'status': 'pass', 'scope': 'public-cli-differential',
+                             'target': 'linux-x64', 'cases': [case]}
+                    (proof if level == 'report' else case)['scope'] = scope
+                    result = self.generate_with_evidence(root, matrix, proof)
+                    self.assertNotEqual(result.returncode, 0, 'Probe scope admitted as verified support')
+                    self.assertIn('non-probe' if level == 'report' else 'does not cover', result.stderr)
+
+    def test_all_emitted_controlled_markers_apply_at_report_and_case_scope(self):
+        root, matrix = self.copied_source()
+        matrix['entries'][1].update(status='verified', execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        # Boolean, text and recipe-object markers emitted by current producers.
+        markers = {
+            'controlled_allocator_fixture': True, 'controlled_helper_exit_fixture': True,
+            'controlled_system_boundary': True, 'controlled_system_fixture': True,
+            'controlled_probe': True, 'controlled_native_observer': True,
+            'controlled_application_refusal': 'Each read adapter refuses once before delegation',
+            'controlled_child_stdio': 'Child closes its pinned-libc startup trace OS duplicate',
+            'controlled_cli_output': {'wrapped_symbols': ['write']},
+            'controlled_cli_relay': {'wrapped_symbols': ['pthread_create']},
+            'work_controlled_system_fixture': {'wrapped_symbols': ['pthread_create']},
+            'js_process_controlled_system_fixture': {'wrapped_symbols': ['pthread_create']},
+            'io_controlled_system_fixture': {'wrapped_symbols': ['write']},
+            'process_controlled_system_fixture': {'wrapped_symbols': ['waitid']},
+            'stdio_controlled_system_fixture': {'wrapped_symbols': ['read']},
+            'aggregate_controlled_system_fixture': {'wrapped_symbols': ['malloc']},
+            'probe': 'm2-waker',
+        }
+        for marker, value in markers.items():
+            for level in ('report', 'case'):
+                with self.subTest(marker=marker, level=level):
+                    case = {'id': '04-discovery', 'status': 'pass'}
+                    proof = {'status': 'pass', 'scope': 'run', 'target': 'linux-x64', 'cases': [case]}
+                    (proof if level == 'report' else case)[marker] = value
+                    result = self.generate_with_evidence(root, matrix, proof)
+                    self.assertNotEqual(result.returncode, 0, 'Controlled marker admitted as verified support')
+                    self.assertIn('non-probe' if level == 'report' else 'does not cover', result.stderr)
+
+    def test_ordinary_mixed_report_evidence_remains_usable_without_promoting_rejection(self):
+        root, matrix = self.copied_source()
+        matrix['entries'][1].update(status='verified', execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        rejected = matrix['entries'][3]
+        rejected.update(execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        proof = {'status': 'pass', 'scope': 'public-cli-differential', 'target': 'linux-x64',
+                 'controlled_probe': False,
+                 'capability_consumers': [{'controlled_helper_exit_fixture': True}],
+                 'cases': [
+                     {'case_id': '04-discovery', 'status': 'pass', 'controlled_helper_exit_fixture': True},
+                     {'case_id': '04-discovery', 'status': 'match', 'controlled_allocator_fixture': False,
+                      'controlled_helper_exit_fixture': False, 'controlled_system_boundary': False,
+                      'controlled_system_fixture': False},
+                     {'case_id': '04-missing', 'status': 'pass'},
+                 ]}
+        result = self.generate_with_evidence(root, matrix, proof)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py'), '--check'],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Admission never upgrades an explicitly unsupported, absent export.
+        declaration = (root / 'types/node-module.d.ts').read_text(encoding='utf-8')
+        self.assertNotIn('default', declaration.split('declare module', 1)[1])
+
+    def test_absent_export_rejection_cannot_be_relabelled_verified_support(self):
+        root, matrix = self.copied_source()
+        entry = matrix['entries'][3]
+        entry.update(status='verified', execution='pass', platforms=['linux-x64'], evidence=['proof.json'])
+        proof = {'status': 'pass', 'scope': 'public-cli-differential', 'target': 'linux-x64',
+                 'cases': [{'case_id': '04-missing', 'status': 'pass'}]}
+        result = self.generate_with_evidence(root, matrix, proof)
+        self.assertNotEqual(result.returncode, 0, 'Missing export rejection admitted as verified support')
+        self.assertIn('Absent capability cannot be verified support', result.stderr)
+
+    def test_current_source_checks_and_invalid_claims_fail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
+            files = ['scripts/capabilities.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+                     'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
+                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/node-module.d.ts',
+                     *(case['source'] for case in matrix['cases'])]
+            for name in set(files):
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, target)
+
+            def check(expected):
+                result = subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py'), '--check'],
+                                        capture_output=True, timeout=20)
+                self.assertEqual(result.returncode == 0, expected, result.stderr.decode(errors='replace'))
+
+            check(True)
+            matrix['entries'][3]['callable'] = True
+            (root / 'compat/matrix.json').write_text(json.dumps(matrix), encoding='utf-8')
+            check(False)
+            shutil.copyfile(ROOT / 'compat/matrix.json', root / 'compat/matrix.json')
+            (root / 'types/node-module.d.ts').write_text('export function createRequire(): void;\n', encoding='utf-8')
+            check(False)
+
+
+if __name__ == '__main__':
+    unittest.main()

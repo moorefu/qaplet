@@ -38,6 +38,10 @@ def preflight(repo, receipt=None):
     for source in scripts:
         ast.parse(source.read_bytes(), filename=str(source))
     result = {"tracked_generated_files": 0, "python_files_parsed": len(scripts)}
+    if (repo / 'compat/matrix.json').is_file():
+        from capabilities import generate
+        generate(check=True, root=repo)
+        result['capability_source_consistency'] = 'pass'
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: MIT */
+#include "io_internal.h"
+#include "capabilities_generated.h"
+#include <stdio.h>
+#include <string.h>
+
+static qaplet_code output_check(qaplet_result *out) {
+  qaplet_code code=qaplet_check_structure(out,sizeof(*out));
+  if(!code && !out->buffer && out->capacity)code=QAPLET_INVALID_ARGUMENT;
+  return code;
+}
+static qaplet_code copy_json(qaplet_result *out,const char *bytes,size_t length,qaplet_diagnostic *d) {
+  void *buffer=out->buffer;size_t capacity=out->capacity;
+  qaplet_result value=QAPLET_RESULT_INIT;
+  value.type=QAPLET_VALUE_STRING;value.buffer=buffer;value.capacity=capacity;value.length=length;
+  memcpy((char *)out+8,(char *)&value+8,sizeof(value)-8);
+  qaplet_code code=capacity<length ? QAPLET_BUFFER_TOO_SMALL : QAPLET_OK;
+  if(!code && length)memcpy(buffer,bytes,length);
+  return qaplet_report(d,code);
+}
+qaplet_code qaplet_get_capabilities(qaplet_result *out,qaplet_diagnostic *d) {
+  qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  code=output_check(out);if(code)return qaplet_report(d,code);
+  return copy_json(out,qaplet_capabilities_json,sizeof(qaplet_capabilities_json)-1,d);
+}
+qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *out,qaplet_diagnostic *d) {
+  qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  code=output_check(out);if(code)return qaplet_report(d,code);
+  if(!r)return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  /* All data is copied under the acceptance mutex. No JS, OS probing, owner
+   * operation, allocation or new resource is performed, even through CLOSED. */
+  char bytes[4096];size_t used=0;
+  pthread_mutex_lock(&r->mutex);
+  int count=snprintf(bytes,sizeof(bytes),"{\"schema\":\"qaplet.instance-capabilities.v1\",\"matrix_sha256\":\"%s\",\"mode\":\"%s\",\"lifecycle\":%u,\"native_state\":%u,\"termination_reason\":%u,\"cleanup_reason\":%u,\"native_handles\":%llu,\"native_current_bytes\":%llu,\"stdio\":[",
+      QAPLET_MATRIX_SHA256,r->node_enabled ? "node" : "legacy",r->snapshot.lifecycle,r->native_state,r->snapshot.termination_reason,r->cleanup_reason,
+      (unsigned long long)r->native_handles,(unsigned long long)r->snapshot.native_current_bytes);
+  if(count<0 || (size_t)count>=sizeof(bytes))code=QAPLET_CONTROL_FAILURE;else used=count;
+  for(unsigned stream=0;stream<3 && !code;++stream){
+    qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;int physical=0,helper=0;
+    const char *retained_backend=NULL;
+    const char *backend=qaplet_io_standard_backend_locked(r,stream,&info,&physical,&helper,&retained_backend);
+    uint32_t choice=r->node_enabled ? r->node.stdio[stream] : QAPLET_NODE_STDIO_UNSET;
+    count=snprintf(bytes+used,sizeof(bytes)-used,"%s{\"stream\":%u,\"configured\":\"%s\",\"attached\":%s,\"kind\":%u,\"route_supported\":%s,\"backend\":\"%s\",\"retained_backend\":\"%s\",\"physical_operation\":%s,\"helper_retained\":%s,\"node_stream_api\":false}",
+        stream ? "," : "",stream,choice==QAPLET_NODE_STDIO_ATTACH ? "attach" : choice==QAPLET_NODE_STDIO_IGNORE ? "ignore" : "unset",
+        backend ? "true" : "false",info.kind,info.supported ? "true" : "false",backend ? backend : "none",retained_backend ? retained_backend : "none",physical ? "true" : "false",helper ? "true" : "false");
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
+  if(!code){bytes[used++]=']';bytes[used++]='}';}
+  pthread_mutex_unlock(&r->mutex);
+  return code ? qaplet_report(d,code) : copy_json(out,bytes,used,d);
+}
+
+/* Exact full identities; prefix-only modules never reserve a bare alias.
+ * The returned descriptor is immutable supply data, independent of an
+ * instance's module limits or successful lazy engine initialization. */
+const char *qaplet_node_builtin(const char *name,size_t length,int *registered) {
+  *registered=0;
+  for(size_t i=0;i<QAPLET_BUILTIN_COUNT;++i){
+    const qaplet_builtin_identity *b=&qaplet_builtin_identities[i];
+    const char *alias=b->bare ? b->id+5 : NULL;
+    if((strlen(b->id)==length && !memcmp(b->id,name,length)) ||
+       (alias && strlen(alias)==length && !memcmp(alias,name,length))){
+      *registered=b->registered;return b->id;
+    }
+  }
+  return NULL;
+}
+qaplet_code qaplet_node_register_builtins(qaplet_runtime *r) {
+  for(size_t i=0;i<QAPLET_BUILTIN_COUNT;++i)if(qaplet_builtin_identities[i].registered){
+    qaplet_code code=qaplet_modules_register_host(r,qaplet_builtin_identities[i].id);if(code)return code;
+  }
+  return QAPLET_OK;
+}
+static JSValue is_builtin(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)self;
+  if(!argc || !JS_IsString(argv[0]))return JS_FALSE;
+  size_t length;const char *name=JS_ToCStringLen(context,&length,argv[0]);if(!name)return JS_EXCEPTION;
+  int registered=0;qaplet_node_builtin(name,length,&registered);JS_FreeCString(context,name);
+  return JS_NewBool(context,registered);
+}
+static JSValue builtin_modules(JSContext *context) {
+  JSValue array=JS_NewArray(context);if(JS_IsException(array))return array;
+  uint32_t count=0;
+  for(size_t i=0;i<QAPLET_BUILTIN_COUNT;++i){
+    const qaplet_builtin_identity *b=&qaplet_builtin_identities[i];if(!b->registered)continue;
+    JSValue name=JS_NewString(context,b->bare ? b->id+5 : b->id);
+    if(JS_IsException(name) || JS_DefinePropertyValueUint32(context,array,count++,name,JS_PROP_ENUMERABLE)<0)goto failed;
+  }
+  if(JS_DefinePropertyValueStr(context,array,"length",JS_NewUint32(context,count),0)<0 || JS_PreventExtensions(context,array)<0)goto failed;
+  return array;
+failed:JS_FreeValue(context,array);return JS_EXCEPTION;
+}
+static int initialize_module(JSContext *context,JSModuleDef *module) {
+  for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i){
+    const qaplet_builtin_export *e=&qaplet_module_exports[i];
+    JSValue value=e->kind==QAPLET_BUILTIN_MODULES ? builtin_modules(context) : JS_NewCFunction(context,is_builtin,"isBuiltin",1);
+    if(JS_IsException(value) || JS_SetModuleExport(context,module,e->name,value)<0)return -1;
+  }
+  return 0;
+}
+JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(strcmp(name,"node:module"))return NULL;
+  JSModuleDef *module=JS_NewCModule(r->context,name,initialize_module);if(!module)return NULL;
+  for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i)
+    if(JS_AddModuleExport(r->context,module,qaplet_module_exports[i].name)<0)return NULL;
+  return module;
+}

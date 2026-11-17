@@ -24,10 +24,21 @@ once accepted, resolution/loading failures consume that startup too. All eval
 variants refuse Node mode after normal argument, owner, reentry and lifecycle
 checks. Multiple pump/run_once/run calls advance the same application. DONE,
 IDLE and root settlement remain separate from application final completion.
-This bootstrap remains partial: natural completion/hooks, Node builtins, package
+This bootstrap remains partial: natural completion/hooks, most Node builtins, package
 formats, Stream/TTY objects and their methods arrive in their own tickets. No
 placeholder Node methods are exported. Active execution pauses across Host gaps
 and native waits; legacy mode retains its absolute execution deadline.
+
+`qaplet capabilities --json` and `qaplet_get_capabilities` expose the same static
+capability matrix; `qaplet_get_instance_capabilities` separately copies current
+configuration, actual attached native routes and cleanup facts. Both C queries
+use caller-owned `qaplet_result` buffers, report the required length without a
+partial copy, and are thread-safe through CLOSED while the handle remains alive.
+The shipped `compat/matrix.json` and `types/node-module.d.ts` describe the partial
+Node surface: `module`/`node:module` share real named `builtinModules`/`isBuiltin`
+exports; the default Module constructor and future methods remain absent.
+Registration is independent of lazy initialization, stream attachment and Node
+Stream API support. Oracle target metadata is separate from Qaplet/QuickJS identity.
 
 Close does not run user JS. CLOSED and native quiescence remain separate; retain
 worker code/data and notification users until their actual barriers, withdraw

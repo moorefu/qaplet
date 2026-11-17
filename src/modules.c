@@ -190,6 +190,13 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
   char *path = NULL, *directory = NULL;
   qaplet_code code = QAPLET_MODULE_RESOLVE;
   if(runtime->node_enabled && strlen(name)>runtime->node.limits.path_bytes){module_throw(runtime,QAPLET_RESOURCE_LIMIT);return NULL;}
+  if(runtime->node_enabled && !root){
+    int registered=0;const char *canonical=qaplet_node_builtin(name,strlen(name),&registered);
+    if(canonical || !strncmp(name,"node:",5)){
+      if(registered){qaplet_module *entry=find_module(runtime,canonical);if(entry)return entry;}
+      module_throw(runtime,QAPLET_UNSUPPORTED);return NULL;
+    }
+  }
   /* Registered host and declared builtin names are not file URLs. */
   if (!root && (!strncmp(name, "host:", 5) || !strcmp(name, "qaplet:events") || !strcmp(name, "qaplet:runtime") ||
       (runtime->m2_enabled && (!strcmp(name, "qaplet:timers") || !strcmp(name, "qaplet:work") || !strcmp(name,"qaplet:process") || !strcmp(name,"qaplet:stdio"))))) {
@@ -307,8 +314,8 @@ static void save_failure(qaplet_runtime *runtime, qaplet_module *entry, JSValueC
 static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if (entry->code) { JS_Throw(runtime->context, JS_DupValue(runtime->context, entry->failure)); return -1; }
   if (!JS_IsUndefined(entry->compiled)) return 0;
-  if (!strncmp(entry->url, "host:", 5) || !strncmp(entry->url, "qaplet:", 7)) {
-    JSModuleDef *module = !strcmp(entry->url, "qaplet:events") ?
+  if (!strncmp(entry->url, "host:", 5) || !strncmp(entry->url, "qaplet:", 7) || (runtime->node_enabled && !strncmp(entry->url,"node:",5))) {
+    JSModuleDef *module = !strncmp(entry->url,"node:",5) ? qaplet_node_builtin_load(runtime,entry->url) : !strcmp(entry->url, "qaplet:events") ?
         qaplet_events_load(runtime) : !strcmp(entry->url, "qaplet:runtime") ?
         qaplet_runtime_load(runtime) : !strcmp(entry->url, "qaplet:timers") ?
         qaplet_timers_load(runtime) : !strcmp(entry->url, "qaplet:work") ?
@@ -457,7 +464,9 @@ qaplet_code qaplet_modules_init(qaplet_runtime *runtime, const qaplet_config *co
   if (!code && runtime->m2_enabled) code=qaplet_modules_register_host(runtime, "qaplet:timers");
   if (!code && runtime->m2_enabled) code=qaplet_modules_register_host(runtime,"qaplet:work");
   if (!code && runtime->m2_enabled) code=qaplet_modules_register_host(runtime,"qaplet:stdio");
-  return !code && runtime->m2_enabled ? qaplet_modules_register_host(runtime,"qaplet:process") : code;
+  if(!code && runtime->m2_enabled)code=qaplet_modules_register_host(runtime,"qaplet:process");
+  if(!code && runtime->node_enabled)code=qaplet_node_register_builtins(runtime);
+  return code;
 }
 
 static int initialize_runtime(JSContext *context, JSModuleDef *module) {

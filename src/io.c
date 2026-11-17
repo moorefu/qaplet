@@ -73,6 +73,10 @@ struct io_operation {
   qaplet_runtime *runtime;
   io_endpoint *endpoint;
   io_endpoint *native_endpoint;
+  /* Immutable stream/route identity survives logical detach, endpoint slot
+   * reuse and JS handoff. A retained helper need not have a pending request. */
+  int standard;
+  const char *standard_backend;
   uint64_t generation;
   unsigned char *data;
   size_t size, length, issued_size;
@@ -506,6 +510,31 @@ int qaplet_io_standard_locked(qaplet_runtime *r,uint32_t stream,qaplet_io_endpoi
     }
   }return 0;
 }
+static const char *endpoint_backend(io_endpoint *e) {
+  return e->terminal ? "terminal-lease" : e->fd>=0 ? "posix-fd" : "win-handle";
+}
+const char *qaplet_io_standard_backend_locked(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *info,int *physical,int *helper,const char **retained_backend) {
+  const char *backend=NULL;
+  if(r->io_pool)for(uint64_t i=0;i<r->m2_limits.native_handles;++i){io_endpoint *e=&r->io_pool->endpoints[i];
+    if(e->active && !e->detached && !e->ended && e->standard==(int)stream+1){
+      *info=e->standard_info;
+      backend=endpoint_backend(e);break;
+    }
+  }
+  /* helper is cleared only after a successful physical join. exited merely
+   * precedes notification/return/TLS destruction and cannot certify retirement.
+   * The immutable association also covers old operations after reattachment. */
+  qaplet_io_pool *p=r->io_pool;
+  if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];
+    if(!o->active || o->standard!=(int)stream+1)continue;
+    *physical|=o->physical;*helper|=o->helper;
+    if(o->physical || o->helper){
+      if(!*retained_backend)*retained_backend=o->standard_backend;
+      else if(strcmp(*retained_backend,o->standard_backend))*retained_backend="multiple";
+    }
+  }
+  return backend;
+}
 static qaplet_code standard_preflight(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *info,qaplet_io_endpoint *out,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!code && info)code=qaplet_check_structure(info,sizeof(*info));
@@ -758,7 +787,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   int reserved=0;
   if(!code){code=qaplet_operation_reserve_locked(r,n);reserved=!code;}
   if(!code){
-    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.generation=generation,.data=data,.size=n,.writing=writing,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
+    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
     if(IsWindows() || e->regular){
       if(IsWindows() && (!e->regular || (e->terminal && !writing))){
         o->overlapped.hEvent=CreateEvent(NULL,true,false,NULL);

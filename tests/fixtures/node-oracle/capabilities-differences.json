@@ -1,0 +1,5 @@
+{
+  "cases": [
+    {"id":"04-module-default-partial","api":"node:module default export","option":"fixed module-sync/no-addons profile","fixture":"../modules/node-builtin-default-missing.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"},"known_difference":"Qaplet provides only actual builtinModules/isBuiltin named exports. Default Module constructor is absent, so Qaplet has a natural link SyntaxError while Node Oracle succeeds. This mismatch is deliberate partial shape, never supported default."}
+  ]
+}
