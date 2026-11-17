@@ -87,6 +87,19 @@ def validate(matrix, root=ROOT):
         'default': ('function','EventEmitterConstructor'),
         'EventEmitter.prototype.on': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
         'EventEmitter.prototype.emit': ('function','(event: string | symbol, ...args: any[]) => boolean'),
+        'EventEmitter.prototype.addListener': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.once': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.prependListener': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.prependOnceListener': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.off': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.removeListener': ('function','(event: string | symbol, listener: (...args: any[]) => void) => this'),
+        'EventEmitter.prototype.removeAllListeners': ('function','(event?: string | symbol) => this'),
+        'EventEmitter.prototype.listeners': ('function','(event: string | symbol) => ((...args: any[]) => void)[]'),
+        'EventEmitter.prototype.rawListeners': ('function','(event: string | symbol) => ((...args: any[]) => void)[]'),
+        'EventEmitter.prototype.listenerCount': ('function','(event: string | symbol, listener?: (...args: any[]) => void) => number'),
+        'EventEmitter.prototype.eventNames': ('function','() => (string | symbol)[]'),
+        'EventEmitter.prototype.setMaxListeners': ('function','(maximum: number) => this'),
+        'EventEmitter.prototype.getMaxListeners': ('function','() => number'),
     }
     has_events=any(b['id']=='node:events' and b['registered'] for b in matrix['builtins'])
     actual = {('node:module',k):v for k,v in implemented.items()}
@@ -193,8 +206,8 @@ def outputs(matrix, raw):
                 if e['module']=='node:events' and e['declaration'] and e['path'].startswith('EventEmitter.prototype.'):
                     events.append('    '+e['path'].split('.')[-1]+': '+e['declaration']+';')
             events+=['  }','  export interface EventEmitterConstructor {',
-                     '    new (): EventEmitter;','    (this: object): void;',
-                     '    readonly EventEmitter: EventEmitterConstructor;',
+                     '    new (options?: {captureRejections?: false}): EventEmitter;','    (this: object, options?: {captureRejections?: false}): void;',
+                     '    EventEmitter: EventEmitterConstructor;','    defaultMaxListeners: number;',
                      '  }','  export const EventEmitter: EventEmitterConstructor;',
                      '  const defaultExport: EventEmitterConstructor;','  export default defaultExport;','}']
         result['types/node-events.d.ts']='\n'.join(events)+'\n'

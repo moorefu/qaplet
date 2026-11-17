@@ -48,6 +48,22 @@ static JSValue emit_warning(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
   if(code)return JS_ThrowInternalError(c,"warning admission failed");return JS_UNDEFINED;
 }
+static JSValue is_error(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;return JS_NewBool(c,argc && JS_IsError(c,argv[0]));
+}
+static JSValue node_error(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;int32_t kind=0;
+  if(argc!=3 || JS_ToInt32(c,&kind,argv[0]) || !JS_IsString(argv[2]))return JS_ThrowTypeError(c,"invalid error construction");
+  JSValue value;
+  if(kind){
+    const char *message=JS_ToCString(c,argv[2]);if(!message)return JS_EXCEPTION;
+    if(kind==1)JS_ThrowTypeError(c,"%s",message);else JS_ThrowRangeError(c,"%s",message);
+    JS_FreeCString(c,message);value=JS_GetException(c);
+  }else {value=JS_NewError(c);if(JS_IsException(value))return value;
+    if(JS_DefinePropertyValueStr(c,value,"message",JS_DupValue(c,argv[2]),JS_PROP_CONFIGURABLE|JS_PROP_WRITABLE)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}}
+  if(!JS_IsUndefined(argv[1]) && JS_DefinePropertyValueStr(c,value,"code",JS_DupValue(c,argv[1]),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  return value;
+}
 void qaplet_node_events_shutdown(qaplet_runtime *r){
   /* Freeing a state can finalize other weakly-held emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */
@@ -60,12 +76,13 @@ static int initialize_events(JSContext *c,JSModuleDef *module){
   JSValue args[]={JS_NewCFunction(c,make_holder,"",1),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,0),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,1),
-    JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3)};
+    JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3),
+    JS_NewCFunction(c,is_error,"",1),JS_NewCFunction(c,node_error,"",3)};
   JSValue constructor=JS_UNDEFINED;
-  for(unsigned i=0;i<5;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
-  constructor=JS_Call(c,factory,JS_UNDEFINED,5,args);
+  for(unsigned i=0;i<7;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
+  constructor=JS_Call(c,factory,JS_UNDEFINED,7,args);
 end:
-  JS_FreeValue(c,factory);for(unsigned i=0;i<5;++i)JS_FreeValue(c,args[i]);
+  JS_FreeValue(c,factory);for(unsigned i=0;i<7;++i)JS_FreeValue(c,args[i]);
   if(JS_IsException(constructor))return -1;
   if(JS_SetModuleExport(c,module,"EventEmitter",JS_DupValue(c,constructor))<0){JS_FreeValue(c,constructor);return -1;}
   return JS_SetModuleExport(c,module,"default",constructor);
