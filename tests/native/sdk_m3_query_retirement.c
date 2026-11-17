@@ -48,12 +48,13 @@ static int observe(qaplet_runtime *r,int attached,int retained){
   fprintf(stderr,"observed stream: %s}\n",stream);return ok;
 }
 int main(void){
-  int failed=0,saved=-1,closed=0;FILE *file=NULL;qaplet_runtime *r=NULL;
+  int failed=0,closed=0;qaplet_runtime *r=NULL;
   qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;config.stdio[0]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;config.stdio[1]=QAPLET_NODE_STDIO_ATTACH;
   qaplet_io_endpoint ep=QAPLET_IO_ENDPOINT_INIT;qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;
   qaplet_io_operation op=QAPLET_IO_OPERATION_INIT;qaplet_io_status status=QAPLET_IO_STATUS_INIT;
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
-  file=tmpfile();REQUIRE(file);saved=dup(1);REQUIRE(saved>=0 && dup2(fileno(file),1)==1);
+  /* The public OS fixture provides synchronous regular-file stdout. Do not
+   * infer a native Windows standard handle/mode from C tmpfile or dup2. */
 #ifdef QUERY_EXIT_GATE
   REQUIRE(!pthread_key_create(&exit_key,destructor));
 #endif
@@ -99,7 +100,6 @@ cleanup:
 #ifdef QUERY_EXIT_GATE
   pthread_key_delete(exit_key);
 #endif
-  if(saved>=0){if(dup2(saved,1)!=1 || close(saved))failed=1;}if(file && fclose(file))failed=1;
   if(!failed)puts(
 #ifdef QUERY_EXIT_GATE
     "controlled capability helper exit: completed IO and CLOSED retain backend/helper through real TLS exit; gate released; physical join retires resources: pass"

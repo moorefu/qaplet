@@ -57,13 +57,13 @@ static int budgets(const char *fixture){
   return 0;
 }
 static int attached(void){
-  FILE *file=tmpfile();CHECK(file);int saved=dup(1);CHECK(saved>=0 && dup2(fileno(file),1)==1);
+  /* The OS fixture supplies an actual synchronous regular-file stdout. C
+   * tmpfile/dup2 is not a promise about the native Windows standard route. */
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;
   qaplet_runtime *r=NULL;char *b=NULL;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !copied(r,1,&b));
   CHECK(strstr(b,"\"configured\":\"attach\",\"attached\":true,\"kind\":2") && strstr(b,"\"node_stream_api\":false"));free(b);
-  CHECK(!retire(r) && fputs("host survives",file)>=0 && !fflush(file));
-  CHECK(dup2(saved,1)==1 && !close(saved) && !fclose(file));return 0;
+  CHECK(!retire(r));puts("M3 actual inherited file attachment and Host output survive close: pass");return 0;
 }
 static qaplet_code during_drive(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;(void)argc;(void)argv;
@@ -122,10 +122,9 @@ int sdk_m3_capabilities(const char *fixture){
   CHECK(qaplet_create(&legacy,&r,NULL)==QAPLET_OK && !copied(r,1,&b));
   CHECK(strstr(b,"\"mode\":\"legacy\"") && strstr(b,"\"configured\":\"unset\""));free(b);
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_destroy(r,NULL)==QAPLET_OK);
-  CHECK(!attached());
   if(fixture)CHECK(!budgets(fixture) && !live_query(fixture));
   free(s);puts("M3 copied static/instance capabilities and truthful Node module discovery: pass");return 0;
 }
 #ifdef SDK_STANDALONE
-int main(int argc,char **argv){return sdk_m3_capabilities(argc>1 ? argv[1] : NULL);}
+int main(int argc,char **argv){return argc==2 && !strcmp(argv[1],"--attached") ? attached() : sdk_m3_capabilities(argc>1 ? argv[1] : NULL);}
 #endif

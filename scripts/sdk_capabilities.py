@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 import ape_helpers
 from build_ape import audit, identity, publish_ape, run
 from input_lock import consumption_purpose
 from sdk_link import link_portable
+from foundation import now
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
@@ -39,8 +41,25 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
 
 
 def run_supplied(args, report, directory, output, loader, cli, modules):
-    def execute(name, argv, expected=0, check=None, controlled=False, cwd=None, helper_exit=False):
-        command, stdout, stderr = run(report, directory, name, argv, args.timeout, cwd=cwd, expected=None)
+    def execute(name, argv, expected=0, check=None, controlled=False, cwd=None, helper_exit=False, pipes=False):
+        work=directory/name;work.mkdir();(work/'stdin.bin').write_bytes(b'')
+        started=now();timed_out=False
+        with (work/'stdin.bin').open('rb') as fi,(work/'stdout.log').open('wb') as fo,(work/'stderr.log').open('wb') as fe:
+            proc=subprocess.Popen(list(map(str,argv)),cwd=cwd or work,stdin=fi,
+                stdout=subprocess.PIPE if pipes else fo,stderr=subprocess.PIPE if pipes else fe)
+            try:
+                if pipes:output,errors=proc.communicate(timeout=args.timeout);fo.write(output);fe.write(errors)
+                else:proc.wait(timeout=args.timeout)
+            except subprocess.TimeoutExpired:
+                timed_out=True;proc.kill()
+                if pipes:output,errors=proc.communicate();fo.write(output);fe.write(errors)
+                else:proc.wait()
+        stdout=(work/'stdout.log').read_text(encoding='utf-8',errors='replace')
+        stderr=(work/'stderr.log').read_text(encoding='utf-8',errors='replace')
+        command={'argv':list(map(str,argv)),'cwd':str(cwd or work),'exit_code':proc.returncode,'timed_out':timed_out,
+            'started_at':started,'finished_at':now(),'timeout_seconds':args.timeout,
+            'stdout_log':str(work/'stdout.log'),'stderr_log':str(work/'stderr.log')}
+        report['commands'].append(command)
         passed = command['exit_code'] == expected and not command['timed_out']
         reason = ''
         if check:
@@ -51,12 +70,15 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
         report['cases'].append({'case_id': name, 'required': True, 'status': 'pass' if passed else 'fail',
             'controlled_allocator_fixture': controlled, 'expected': {'exit_code': expected},
             'controlled_helper_exit_fixture': helper_exit,
+            'stdio_profile':'actual synchronous output pipes' if pipes else 'actual inherited synchronous regular files',
             'actual': {'exit_code': command['exit_code'], 'stdout': stdout, 'stderr': stderr},
             'commands': [command], 'reason': reason, 'platform_scope': report['host']['os']})
         return stdout
 
     execute('04-package-c', [*loader, output / 'qaplet-capabilities-host.com', modules / 'node-builtin-discovery.mjs'],
         check=lambda out, err: 'capabilities and truthful Node module discovery: pass' in out and not err)
+    execute('04-real-file-attachment', [*loader, output / 'qaplet-capabilities-host.com', '--attached'],
+        check=lambda out, err: 'actual inherited file attachment and Host output survive close: pass' in out and not err)
     execute('04-controlled-allocation', [*loader, output / 'qaplet-capabilities-faults.com', modules / 'node-builtin-allocation.mjs'],
         controlled=True, check=lambda out, err: 'cleanup and fresh Runtime: pass' in out and not err)
     execute('04-public-query-retirement', [*loader, output / 'qaplet-query-retirement.com'],
@@ -67,6 +89,11 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
     expected = {**json.loads(raw), 'matrix_sha256': hashlib.sha256(raw).hexdigest()}
     execute('04-cli-static', [*loader, cli, 'capabilities', '--json'],
         check=lambda out, err: json.loads(out) == expected and not err)
+    execute('04-cli-version', [*loader,cli,'--version'],
+        check=lambda out, err: out=='qaplet '+expected['identity']['version']+' (Embed SDK ABI 1)\n' and not err)
+    if os.name=='nt':
+        execute('04-windows-sync-pipe-unsupported', [cli,'run','--compat=node',modules/'node-builtin-discovery.mjs'],
+            1,pipes=True,check=lambda out,err:not out and 'UNSUPPORTED' in err)
     # Relocated CLI consumes no source/matrix/npm/Node files at runtime.
     relocated = directory / '04-relocated'
     relocated.mkdir()
