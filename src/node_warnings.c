@@ -8,7 +8,7 @@ typedef struct warning_record {
   qaplet_io_operation operation;
   size_t bytes;
   int active;
-  char text[];
+  unsigned char *text;
 } warning_record;
 int qaplet_node_warnings_pending(qaplet_runtime *r){return r->node_warnings!=NULL;}
 qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const char *name,const char *message){
@@ -21,11 +21,16 @@ qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const cha
   size_t bytes=a+b+3;
   if(bytes>r->m2_limits.io_block_bytes || bytes>r->m2_limits.operation_data_bytes ||
      bytes>SIZE_MAX-sizeof(warning_record))return QAPLET_RESOURCE_LIMIT;
+  qaplet_code prepared=qaplet_io_prepare_owned_write(r,sizeof(warning_record)+bytes);
+  if(prepared)return prepared;
   /* Queue metadata and copied bytes are actual native-storage allocations.
    * They reserve no new hidden memory pool and do not enlarge the total cap. */
-  warning_record *w=qaplet_native_alloc(r,sizeof(*w)+bytes);
+  warning_record *w=qaplet_native_alloc(r,sizeof(*w));
   if(!w)return QAPLET_MEMORY_LIMIT;
+  unsigned char *text=qaplet_native_alloc(r,bytes);
+  if(!text){qaplet_native_free(r,w,sizeof(*w));return QAPLET_MEMORY_LIMIT;}
   memset(w,0,sizeof(*w));w->warning=JS_DupValue(r->context,warning);w->bytes=bytes;
+  w->text=text;
   w->operation=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;
   memcpy(w->text,name,a);memcpy(w->text+a,": ",2);memcpy(w->text+a+2,message,b);w->text[bytes-1]='\n';
   warning_record *tail=r->node_warnings_tail;if(tail)tail->next=w;else r->node_warnings=w;r->node_warnings_tail=w;
@@ -33,7 +38,7 @@ qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const cha
 }
 static void pop_warning(qaplet_runtime *r,warning_record *w){
   r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;
-  JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w,sizeof(*w)+w->bytes);
+  JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,w->bytes);qaplet_native_free(r,w,sizeof(*w));
 }
 qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
   if(!r->context || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;
@@ -51,9 +56,9 @@ qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
       qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;
       pthread_mutex_lock(&r->mutex);int attached=qaplet_io_standard_locked(r,2,&endpoint,NULL);pthread_mutex_unlock(&r->mutex);
       if(!attached)return QAPLET_BAD_STATE;
-      r->bridge_active=1;qaplet_code code=qaplet_io_write(r,&endpoint,w->text,w->bytes,&w->operation,NULL);r->bridge_active=0;
+      r->bridge_active=1;qaplet_code code=qaplet_io_write_owned(r,&endpoint,w->text,w->bytes,&w->operation);r->bridge_active=0;
       if(code==QAPLET_BUSY || code==QAPLET_RESOURCE_LIMIT)return QAPLET_OK;
-      if(code)return code;w->active=1;return QAPLET_OK;
+      if(code)return code;w->text=NULL;w->active=1;return QAPLET_OK;
     }
     w=r->node_warnings;
   }
