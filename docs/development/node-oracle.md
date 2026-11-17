@@ -73,13 +73,32 @@ into pass or suppress other cases.
 `not_run`, `run_failed`, and `mismatch` remain distinct case outcomes and all
 return nonzero for the suite. Missing either endpoint cannot produce a match.
 Each side preserves its outcome even when the other is missing. Subprocesses
-use an identically empty retained regular file for stdin and pipes for stdout
-and stderr, with that stdio profile and input identity recorded. This avoids
+use an identically empty retained regular file for stdin and default to pipes for
+stdout and stderr. A case may explicitly select `"stdio":"regular-files"`;
+both profiles capture outside the fixture cwd and record their actual profile.
+This avoids
 conflating Windows NUL or POSIX character-device behavior with file-entry
 semantics; device/Console/TTY mapping remains separate actual OS coverage.
 Subprocesses
 have a finite deadline and combined stdout/stderr limit (defaults 30 seconds and
-8 MiB). Supervisor timeout, output limit, spawn failure and retained output pipes
+8 MiB). For regular files, temporary disk growth is a polling kill threshold,
+with observed temporary sizes and overshoot recorded, rather than an OS disk
+quota. After scoped process cleanup, only a combined budget-sized prefix is
+copied in blocks of at most 64 KiB to the retained logs; discarded tails are
+neither read in full nor hashed. `capture.truncated` identifies incomplete logs.
+The limit does not change fixture-created file semantics.
+
+Windows starts a new suspended process, assigns and verifies its membership in
+an owned non-breakaway kill-on-close Job, then resumes it. Inability to establish
+that fence rejects the execution before fixture instructions run. POSIX keeps
+its session leader unreaped until signalling the owned process group, so the
+group ID cannot be recycled first; Linux additionally observes live group
+members. Escaped POSIX sessions and reaping adopted descendants are outside that
+group's cleanup claim. Both fences retire inherited writers even after a normal
+leader exit; retained descendants are a run failure. Final log paths are separate
+from writable temporary captures and remain stable after return.
+
+Supervisor timeout, output limit, spawn failure and retained output processes/pipes
 are explicit failures; forced termination never proves product stop/close or
 physical resource retirement. No new Runtime resource or budget is introduced
 by this test harness.

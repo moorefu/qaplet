@@ -240,7 +240,9 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
     }
     result=registered ? qaplet_node_builtin_value(r,builtin) : failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;
   }
-  if(name[0]!='.' && name[0]!='/'){result=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;}
+  int relative=name[0]=='.' && (!name[1] || name[1]=='/' || (IsWindows() && name[1]=='\\') ||
+    (name[1]=='.' && (!name[2] || name[2]=='/' || (IsWindows() && name[2]=='\\'))));
+  if(!relative && name[0]!='/'){result=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;}
   cjs_record *parent=JS_GetOpaque(data[0],r->cjs->module_class);
   const char *base=parent ? parent->path : r->initial_cwd;
   const char *slash=parent ? strrchr(base,'/') : NULL;size_t directory=slash ? (size_t)(slash-base) : strlen(base);
@@ -267,7 +269,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(check(r))return JS_EXCEPTION;
   char *canonical=alias ? strdup(alias) : realpath(request,NULL);
   if(!canonical){
-    if(alias){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
+    if(alias || errno==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
     return missing(r,parent);
   }
   size_t path_size=strlen(canonical)+1;
@@ -287,7 +289,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(r->snapshot.module_count>=r->snapshot.limits.module_count){free(canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_MODULE_LIMIT);}
   if(!native_room(r,sizeof(cjs_record)+path_size)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
   if(!source_handle(r)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
-  int fd=open(canonical,O_RDONLY|O_CLOEXEC);struct stat st;
+  int fd=open(canonical,O_RDONLY|O_CLOEXEC|O_NONBLOCK);struct stat st;
   if(fd<0){int error=errno;pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);JSValue result=os_failure(r,canonical,error);free(canonical);JS_FreeAtom(c,atom);return result;}
   int stat_error=fstat(fd,&st) ? errno : !S_ISREG(st.st_mode) || st.st_size<0 ? EISDIR : 0;
   if(stat_error){close_source(r,fd,NULL);JSValue result=os_failure(r,canonical,stat_error);free(canonical);JS_FreeAtom(c,atom);return result;}

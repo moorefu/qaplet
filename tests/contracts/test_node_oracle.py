@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +102,43 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(side["status"], "run_failed")
             self.assertEqual(side["command"]["supervisor_reason"], "output_limit")
             self.assertFalse(side["command"]["product_cleanup_claimed"])
+
+    def test_regular_capture_retains_only_budget_and_reports_overshoot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable, '-c',
+                "import os;os.write(1,b'x'*2000000);os.write(2,b'y'*2000000)"],
+                stdio='regular-files', extra=['--max-output-bytes', '1024'])
+            side = data['cases'][0]['product']; command = side['command']
+            self.assertEqual(side['status'], 'run_failed')
+            self.assertEqual(command['supervisor_reason'], 'output_limit')
+            self.assertTrue(command['capture']['truncated'])
+            self.assertGreater(command['capture']['observed_overshoot_bytes'], 0)
+            self.assertLessEqual(sum(Path(command[s+'_log']).stat().st_size for s in ('stdout','stderr')), 1024)
+
+    def test_inherited_writer_is_retired_before_logs_are_hashed(self):
+        for stdio in ('pipes', 'regular-files'):
+            with self.subTest(stdio=stdio), tempfile.TemporaryDirectory() as temp:
+                child = "import time,os;time.sleep(.4);os.write(1,b'late-child-output')"
+                argv = [sys.executable, '-c', 'import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                data = self.invoke_controlled(Path(temp), argv, timeout=.2, stdio=stdio)
+                self.assertIn('product',data['cases'][0],data)
+                command = data['cases'][0]['product']['command']
+                self.assertEqual(data['cases'][0]['product']['status'],'run_failed',data)
+                self.assertIn(command['supervisor_reason'],('retained_output_process','timeout'))
+                before = [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')]
+                time.sleep(.5)
+                self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
+                self.assertNotIn(b'late-child-output', before[0])
+
+    def test_regular_capture_budget_does_not_change_fixture_file_semantics(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable,'-c',
+                "from pathlib import Path;Path('effect.bin').write_bytes(b'x'*2000000);print('ok')"],
+                stdio='regular-files',extra=['--max-output-bytes','1024'])
+            command = data['cases'][0]['product']['command']
+            self.assertIsNone(command['supervisor_reason'],data)
+            self.assertEqual(command['exit_code'],0)
+            self.assertEqual((Path(command['cwd'])/'effect.bin').stat().st_size,2000000)
 
     def test_regular_file_profile_is_explicit_and_captures_outside_fixture_cwd(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -14,7 +14,7 @@ import ape_helpers
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
     for name, source, wrapped in (('qaplet-cjs-host', 'host-m3-cjs.c', ()),
-                                   ('qaplet-cjs-faults', 'm3-cjs-faults.c', ('calloc',)),
+                                   ('qaplet-cjs-faults', 'm3-cjs-faults.c', ('calloc','realpath')),
                                    ('qaplet-cjs-close-faults', 'm3-cjs-close-faults.c', ('fclose',))):
         here=work/name
         (here/'tmp').mkdir(parents=True)
@@ -44,6 +44,13 @@ def run_supplied(args, report, directory, output, loader, modules):
             'controlled_allocator_fixture':controlled,'commands':[command],'artifact':identity(artifact),
             'fixture':identity(modules/fixture),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},
             'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
+    case='11-realpath-first-cause';artifact=output/'qaplet-cjs-faults.com';fixture=modules/'cjs-allocation-fault.cjs'
+    command,stdout,stderr=run(report,directory,case,[*loader,artifact,fixture,'realpath'],args.timeout,expected=None)
+    passed=command['exit_code']==0 and not command['timed_out'] and stdout=='M3 CJS controlled realpath ENOMEM: caught first resolution preserves memory first cause: pass\n' and not stderr
+    report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail',
+        'controlled_named_failure':'realpath(cjs-cache-child.cjs): ENOMEM','commands':[command],
+        'artifact':identity(artifact),'fixture':identity(fixture),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},
+        'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
     # Actual regular-file standard input makes the shared stdio admission
     # observable on both hosts, independently of unsupported Windows pipes.
     case='11-close-uncertain-quota';artifact=output/'qaplet-cjs-close-faults.com';fixture=modules/'cjs-close-fault.cjs'
