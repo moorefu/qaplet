@@ -2,6 +2,9 @@
 #include "node_warnings.h"
 #include "io_internal.h"
 #include <string.h>
+double qaplet_node_warning_default_get(qaplet_runtime *r){return r->node_default_max_listeners;}
+void qaplet_node_warning_default_set(qaplet_runtime *r,double value){r->node_default_max_listeners=value;}
+
 typedef struct warning_record {
   struct warning_record *next;
   JSValue warning;

@@ -64,6 +64,7 @@ static JSValue throw_job(JSContext *context,int argc,JSValueConst *argv) { retur
 static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
   (void)self;qaplet_runtime *runtime=JS_GetContextOpaque(context);abort_state *state=runtime->node_abort_state;
   int action=-1;if(!argc || JS_ToInt32(context,&action,argv[0]))return JS_EXCEPTION;
+  if(action==14)return JS_NewFloat64(context,qaplet_node_warning_default_get(runtime));
   if(action==12)return JS_NewBool(context,argc>1 && JS_IsObject(argv[1]) && JS_GetOpaque(argv[1],target_class)!=NULL);
   if(action==4)return JS_NewBool(context,!state->stopped && !qaplet_execution_check(runtime));
   if(action==5){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)(now-state->origin_ns)/1000000) : JS_ThrowInternalError(context,"Monotonic clock failure");}

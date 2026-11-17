@@ -65,6 +65,39 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "06-default-one",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "ET captures the mutable EE default1 at construction",
+      "fixture": "../node-abort/default-one.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "06-default-zero-infinity",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "legal0/Infinity suppress warnings, AbortSignal remains0",
+      "fixture": "../node-abort/default-zero-infinity.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-default-capture",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "existing ET retains its captured default after EE default changes",
+      "fixture": "../node-abort/default-capture.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

@@ -1,4 +1,4 @@
-(function(make, get, reserve, retire, warning, isError, error) {
+(function(make, get, reserve, retire, warning, isError, error, defaultLimit) {
   'use strict';
   const holderKey = Symbol('EventEmitter state');
   const apply = Reflect.apply;
@@ -20,7 +20,6 @@
       throw error(1, 'ERR_INVALID_ARG_TYPE', 'The listener argument must be a function');
     }
   }
-  let defaultMax = 10;
   function maximum(value) {
     if (typeof value !== 'number') throw error(1,'ERR_INVALID_ARG_TYPE','The maximum must be a number');
     if (value < 0 || Number.isNaN(value)) throw error(2,'ERR_OUT_OF_RANGE','The maximum is out of range');
@@ -43,9 +42,9 @@
   }
   EventEmitter.EventEmitter = EventEmitter;
   define(EventEmitter,'defaultMaxListeners',{enumerable:true,configurable:true,
-    get() { return defaultMax; },set(value) { defaultMax = maximum(value); }});
+    get() { return defaultLimit(); },set(value) { defaultLimit(value); }});
   EventEmitter.prototype.setMaxListeners = function(value) { state(this)[1].maximum = maximum(value);return this; };
-  EventEmitter.prototype.getMaxListeners = function() { const value = state(this)[1].maximum;return value === undefined ? defaultMax : value; };
+  EventEmitter.prototype.getMaxListeners = function() { const value = state(this)[1].maximum;return value === undefined ? defaultLimit() : value; };
   function add(self, event, listener, prepend, once) {
     invalidListener(listener);
     event = key(event);
@@ -66,7 +65,7 @@
     try {
       const listeners = data.events[event] || [];
       let warned = false;
-      const max = data.maximum === undefined ? defaultMax : data.maximum;
+      const max = data.maximum === undefined ? defaultLimit() : data.maximum;
       if (max > 0 && listeners.length + 1 > max && !listeners.warned) {
         const notification = error(0, undefined, 'Possible EventEmitter memory leak detected');
         for (const [name, value] of [['name','MaxListenersExceededWarning'], ['emitter',self], ['type',event], ['count',listeners.length + 1]]) {

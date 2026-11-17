@@ -385,6 +385,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->wake_fd[0] = runtime->wake_fd[1] = -1;
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
+  runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
   if(resources)runtime->node_resource_limits=*resources;
   runtime->node_resources=(qaplet_node_resource_snapshot)QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;

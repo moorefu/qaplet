@@ -609,6 +609,26 @@
       "id": "05-warning-retirement",
       "source": "tests/native/sdk_node_warning_retirement.c",
       "seam": "separately controlled public C helper-exit probe"
+    },
+    {
+      "id": "06-default-one",
+      "source": "tests/fixtures/node-abort/default-one.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-zero-infinity",
+      "source": "tests/fixtures/node-abort/default-zero-infinity.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-capture",
+      "source": "tests/fixtures/node-abort/default-capture.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-hard-cap-isolation",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -983,7 +1003,7 @@
       "status": "partial",
       "execution": "not_run",
       "shape": "function",
-      "callable": true,
+      "callable": false,
       "declaration": "typeof AbortSignal",
       "cases": [
         "06-abort-controller",
@@ -991,7 +1011,7 @@
         "06-timeout-public-owner",
         "06-onabort-attribute"
       ],
-      "difference": "abort/timeout/any/throwIfAborted; weak composite/source references and observed-signal retention. Timeout uses existing generic native timers, without declaring Node timer globals or exports. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "difference": "abort/timeout/any/throwIfAborted; weak composite/source references and observed-signal retention. Timeout uses existing generic native timers, without declaring Node timer globals or exports. Platform evidence is separately input-bound; no unrun platform is verified here. The constructor is illegal; actual static factories create signals.",
       "evidence": []
     },
     {
@@ -1826,6 +1846,34 @@
         "05-warning"
       ],
       "difference": "Initially10; accepts0/Infinity and changes soft warnings only. Shared finite listener hard caps remain immutable.",
+      "evidence": []
+    },
+    {
+      "id": "global-listener-warning-default",
+      "module": "global",
+      "dimension": "option",
+      "path": "EE defaultMaxListeners / ET captured warning default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-default-one",
+        "06-default-zero-infinity",
+        "06-default-capture",
+        "06-default-hard-cap-isolation"
+      ],
+      "difference": "One owner-only per-Runtime behavior default drives the validated EE accessor; new EventTargets capture it while AbortSignal remains0. Legal0/Infinity never release hard listener capacity.",
       "evidence": []
     }
   ],

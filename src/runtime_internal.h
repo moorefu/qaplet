@@ -44,6 +44,7 @@ struct qaplet_runtime {
   uint64_t notify_inflight, notify_inflight_peak;
   int driver_active, m2_enabled;
   int node_enabled;
+  double node_default_max_listeners;
   void *node_abort_state;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;

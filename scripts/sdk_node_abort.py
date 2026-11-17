@@ -32,7 +32,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
 
 def run_supplied(args, report, directory, output, loader):
     artifact=output/'qaplet-node-abort.com'
-    for case,fixture,mode in [('06-event-target-public-budget','listener-budget.mjs',[]),('06-timeout-public-owner','timeout-host.mjs',['timeout']),('06-signal-public-budget','signal-budget.mjs',['signal']),('06-shared-ee-et-budget','mixed-listener-budget.mjs',['mixed']),('06-stop-no-listeners','stop-host.mjs',['stop']),('06-close-pending','close-host.mjs',['close']),('06-real-engine-memory-first-cause','failed-host.mjs',['failed'])]:
+    for case,fixture,mode in [('06-event-target-public-budget','listener-budget.mjs',[]),('06-timeout-public-owner','timeout-host.mjs',['timeout']),('06-signal-public-budget','signal-budget.mjs',['signal']),('06-shared-ee-et-budget','mixed-listener-budget.mjs',['mixed']),('06-stop-no-listeners','stop-host.mjs',['stop']),('06-close-pending','close-host.mjs',['close']),('06-real-engine-memory-first-cause','failed-host.mjs',['failed']),('06-default-hard-cap-isolation','default-isolation.mjs',['defaults'])]:
         command,stdout,stderr=run(report,directory,case,[*loader,artifact,output/'node-abort'/fixture,*mode],args.timeout,expected=None)
         passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
         report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail','commands':[command],

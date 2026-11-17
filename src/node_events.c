@@ -4,6 +4,7 @@
 #include "node_warnings.h"
 #include "node_events_source.h"
 #include <string.h>
+#include <math.h>
 typedef struct emitter {
   struct emitter *next,*previous;
   qaplet_runtime *runtime;
@@ -85,6 +86,20 @@ static JSValue node_error(JSContext *c,JSValueConst self,int argc,JSValueConst *
   if(!JS_IsUndefined(argv[1]) && JS_DefinePropertyValueStr(c,value,"code",JS_DupValue(c,argv[1]),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return value;
 }
+static JSValue default_limit(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(!argc)return JS_NewFloat64(c,qaplet_node_warning_default_get(r));
+  double value=0;int kind=0;
+  if(!JS_IsNumber(argv[0]))kind=1;
+  else if(JS_ToFloat64(c,&value,argv[0]))return JS_EXCEPTION;
+  else if(isnan(value) || value<0)kind=2;
+  if(kind){
+    JSValue args[]={JS_NewInt32(c,kind),JS_NewString(c,kind==1 ? "ERR_INVALID_ARG_TYPE" : "ERR_OUT_OF_RANGE"),JS_NewString(c,kind==1 ? "The maximum must be a number" : "The maximum is out of range")};
+    if(JS_IsException(args[1]) || JS_IsException(args[2])){JS_FreeValue(c,args[1]);JS_FreeValue(c,args[2]);return JS_EXCEPTION;}
+    JSValue error=node_error(c,JS_UNDEFINED,3,args);for(unsigned i=0;i<3;i++)JS_FreeValue(c,args[i]);return JS_IsException(error) ? error : JS_Throw(c,error);
+  }
+  qaplet_node_warning_default_set(r,value);return JS_UNDEFINED;
+}
 void qaplet_node_events_shutdown(qaplet_runtime *r){
   /* Freeing a state can finalize other emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */
@@ -98,12 +113,12 @@ static int initialize_events(JSContext *c,JSModuleDef *module){
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,0),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,1),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3),
-    make_error_test(c),JS_NewCFunction(c,node_error,"",3)};
+    make_error_test(c),JS_NewCFunction(c,node_error,"",3),JS_NewCFunction(c,default_limit,"",0)};
   JSValue constructor=JS_UNDEFINED;
-  for(unsigned i=0;i<7;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
-  constructor=JS_Call(c,factory,JS_UNDEFINED,7,args);
+  for(unsigned i=0;i<8;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
+  constructor=JS_Call(c,factory,JS_UNDEFINED,8,args);
 end:
-  JS_FreeValue(c,factory);for(unsigned i=0;i<7;++i)JS_FreeValue(c,args[i]);
+  JS_FreeValue(c,factory);for(unsigned i=0;i<8;++i)JS_FreeValue(c,args[i]);
   if(JS_IsException(constructor))return -1;
   if(JS_SetModuleExport(c,module,"EventEmitter",JS_DupValue(c,constructor))<0){JS_FreeValue(c,constructor);return -1;}
   return JS_SetModuleExport(c,module,"default",constructor);

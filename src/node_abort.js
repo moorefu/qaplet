@@ -68,7 +68,7 @@ function remove(data, record) {
   listenerChanged(data.owner ? deref(data.owner) : undefined);
 }
 class EventTarget {
-  constructor() {const value=native(0);prototype(value,new.target.prototype);native(11,value,{token:value,owner:new WeakReference(value),warned:false});return value;}
+  constructor() {const value=native(0);prototype(value,new.target.prototype);native(11,value,{token:value,owner:new WeakReference(value),warned:false,maximum:native(14)});return value;}
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
     type=text(type);const o=options(opt);
@@ -82,7 +82,7 @@ class EventTarget {
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
       let count=1;for(let index=0;index<records.length;index++)if(records[index].active && records[index].type===type)count++;
-      if(!(signalAccess(this)!==undefined) && !data.warned && count>10){emitWarning(0,this,type,count);data.warned=true;}
+      if(!(signalAccess(this)!==undefined) && !data.warned && data.maximum>0 && count>data.maximum){emitWarning(0,this,type,count);data.warned=true;}
       if(records.length)records[records.length-1].next=record;push(records,record);listenerChanged(this);
     } catch(error) { remove(data,record);throw error; }
   }
@@ -231,6 +231,7 @@ class AbortSignal extends EventTarget {
   static {signalAccess=value=>value!==null && (typeof value==='object' || typeof value==='function') && #data in value ? value.#data : undefined;}
   constructor(secret=undefined) {
     if(secret!==signalSecret)throw bad('ERR_ILLEGAL_CONSTRUCTOR','Illegal constructor');super();
+    target(this).maximum=0;
     this.#data={aborted:false,reason:undefined,attribute:null,attributeWeight:0,timeout:false,sources:null,following:false,links:null,timer:undefined};
   }
   get aborted(){signal(this);refreshSignal(this);return signal(this).aborted;}
