@@ -20,12 +20,27 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     link_portable(args,report,directory,tree,helpers,name,[work/'host.o',sdk/'lib/libqaplet.a'],work/(name+'.com'),work,env)
     publish_ape(work,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
     report['artifacts'].append(audit(args,report,directory,tree,name,output))
+    report['node_abort_engine_probe']={'source':identity(sdk/'host-node-abort-gc.c'),'controlled_engine_probe':True,
+        'scope':'engine GC before public engine jobs; no private Qaplet fields, allocation-count checks or ordinary OS claim'}
+    run(report,directory,'node-abort-gc-compile',[tree/'bin/cosmocc','-Os','-D_GNU_SOURCE','-c',sdk/'host-node-abort-gc.c','-o',work/'gc.o'],args.compile_timeout,work,env)
+    name='qaplet-node-abort-gc'
+    link_portable(args,report,directory,tree,helpers,name,[work/'host.o',work/'gc.o',sdk/'lib/libqaplet.a'],work/(name+'.com'),work,env,libraries=('-Wl,--wrap=JS_ExecutePendingJob','-lm','-lpthread'))
+    publish_ape(work,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
+    report['artifacts'].append(audit(args,report,directory,tree,name,output))
+
 
 
 def run_supplied(args, report, directory, output, loader):
     artifact=output/'qaplet-node-abort.com'
-    for case,fixture,mode in [('06-event-target-public-budget','listener-budget.mjs',[]),('06-timeout-public-owner','timeout-host.mjs',['timeout'])]:
+    for case,fixture,mode in [('06-event-target-public-budget','listener-budget.mjs',[]),('06-timeout-public-owner','timeout-host.mjs',['timeout']),('06-signal-public-budget','signal-budget.mjs',['signal']),('06-shared-ee-et-budget','mixed-listener-budget.mjs',['mixed']),('06-stop-no-listeners','stop-host.mjs',['stop']),('06-close-pending','close-host.mjs',['close']),('06-real-engine-memory-first-cause','failed-host.mjs',['failed'])]:
         command,stdout,stderr=run(report,directory,case,[*loader,artifact,output/'node-abort'/fixture,*mode],args.timeout,expected=None)
         passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
         report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail','commands':[command],
             'artifact':identity(artifact),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
+
+    artifact=output/'qaplet-node-abort-gc.com'
+    command,stdout,stderr=run(report,directory,'06-controlled-engine-retention',[*loader,artifact,output/'node-abort/retention-probe.mjs','retention'],args.timeout,expected=None)
+    passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
+    report['cases'].append({'case_id':'06-controlled-engine-retention','required':True,'status':'pass' if passed else 'fail','commands':[command],
+        'artifact':identity(artifact),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},'scope':'controlled-engine-gc',
+        'controlled_engine_probe':True,'platform_scope':report['host']['os'],'native_cleanup_complete':passed})

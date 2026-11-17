@@ -554,6 +554,36 @@
       "id": "05-warning",
       "source": "tests/fixtures/modules/node-events-warning.mjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-signal-public-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-shared-ee-et-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-stop-no-listeners",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-close-pending",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-real-engine-memory-first-cause",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-controlled-engine-retention",
+      "source": "tests/native/sdk_node_abort_gc.c",
+      "seam": "separate controlled public-engine GC probe; public liveness and SDK counters"
     }
   ],
   "entries": [
@@ -855,7 +885,7 @@
         "06-event-target",
         "06-event-target-contract"
       ],
-      "difference": "Event constructor/properties, initEvent, cancellation/propagation methods and static phase constants. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "difference": "Event constructor/properties, initEvent, cancellation/propagation methods and static phase constants. Platform evidence is separately input-bound; no unrun platform is verified here. timeStamp uses a per-instance monotonic epoch installed during Runtime creation rather than the Node host process origin.",
       "evidence": []
     },
     {
@@ -1478,6 +1508,62 @@
         "05-warning"
       ],
       "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "global-abort-resources",
+      "module": "global",
+      "dimension": "profile",
+      "path": "listeners/timers and terminal cleanup",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-event-target-public-budget",
+        "06-signal-public-budget",
+        "06-shared-ee-et-budget",
+        "06-timeout-public-owner",
+        "06-stop-no-listeners",
+        "06-close-pending",
+        "06-real-engine-memory-first-cause"
+      ],
+      "difference": "Shared EventEmitter/EventTarget listener accounting; generic native timer accounting remains charged during delivery; actual core allocation failure and ordinary operation refusal remain distinct. No cancellation rollback of external side effects is promised.",
+      "evidence": []
+    },
+    {
+      "id": "global-abort-retention-probe",
+      "module": "global",
+      "dimension": "profile",
+      "path": "GC ownership sensitivity",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "experimental",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-controlled-engine-retention"
+      ],
+      "difference": "Separately labelled controlled engine GC observes required strong signal retention and collectible callback/reason/event cycles. It supplements ordinary public behavior and does not verify native OS/platform support.",
       "evidence": []
     }
   ],

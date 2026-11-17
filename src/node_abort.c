@@ -8,8 +8,8 @@ typedef struct abort_state abort_state;
 typedef struct abort_target abort_target;
 typedef struct abort_ticket abort_ticket;
 typedef struct abort_timer abort_timer;
-struct abort_state { qaplet_runtime *runtime; abort_target *targets; abort_ticket *tickets; abort_timer *timers; int stopped; };
-struct abort_target { abort_state *state; abort_target *next; JSValue records,retained; uint64_t count; unsigned refs; };
+struct abort_state { qaplet_runtime *runtime; abort_target *targets; abort_ticket *tickets; abort_timer *timers; uint64_t origin_ns; int stopped; };
+struct abort_target { abort_state *state; abort_target *next; JSValue records,state_value,retained; uint64_t count,refs; };
 struct abort_ticket { abort_state *state; abort_target *target; abort_ticket *next; int charged; };
 struct abort_timer { abort_state *state; abort_timer *next; qaplet_timer token; JSValue function; unsigned refs; int active; };
 static JSClassID target_class,ticket_class,timer_class;
@@ -28,14 +28,14 @@ static void ticket_finalizer(JSRuntime *engine,JSValue value) {
   ticket_retire(ticket);target_release(engine,ticket->target);js_free_rt(engine,ticket);
 }
 static void target_mark(JSRuntime *engine,JSValueConst value,JS_MarkFunc *mark) {
-  abort_target *target=JS_GetOpaque(value,target_class);if(target)JS_MarkValue(engine,target->records,mark);
+  abort_target *target=JS_GetOpaque(value,target_class);if(target){JS_MarkValue(engine,target->records,mark);JS_MarkValue(engine,target->state_value,mark);}
 }
 static void target_finalizer(JSRuntime *engine,JSValue value) {
   abort_target *target=JS_GetOpaque(value,target_class);if(!target)return;
   abort_target **at=&target->state->targets;while(*at && *at!=target)at=&(*at)->next;
   if(*at)*at=target->next;
   for(abort_ticket *ticket=target->state->tickets,*next;ticket;ticket=next){next=ticket->next;if(ticket->target==target)ticket_retire(ticket);}
-  JS_FreeValueRT(engine,target->records);target->records=JS_UNDEFINED;target_release(engine,target);
+  JS_FreeValueRT(engine,target->records);target->records=JS_UNDEFINED;JS_FreeValueRT(engine,target->state_value);target->state_value=JS_UNDEFINED;target_release(engine,target);
 }
 static void timer_release(JSRuntime *engine,abort_timer *timer) {if(!--timer->refs)js_free_rt(engine,timer);}
 static void timer_unlink(abort_timer *timer) {
@@ -64,8 +64,9 @@ static JSValue throw_job(JSContext *context,int argc,JSValueConst *argv) { retur
 static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
   (void)self;qaplet_runtime *runtime=JS_GetContextOpaque(context);abort_state *state=runtime->node_abort_state;
   int action=-1;if(!argc || JS_ToInt32(context,&action,argv[0]))return JS_EXCEPTION;
+  if(action==12)return JS_NewBool(context,argc>1 && JS_IsObject(argv[1]) && JS_GetOpaque(argv[1],target_class)!=NULL);
   if(action==4)return JS_NewBool(context,!state->stopped && !qaplet_execution_check(runtime));
-  if(action==5){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)now/1000000) : JS_EXCEPTION;}
+  if(action==5){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)(now-state->origin_ns)/1000000) : JS_ThrowInternalError(context,"Monotonic clock failure");}
   if(action==6){if(argc<2 || state->stopped || qaplet_execution_check(runtime))return JS_UNDEFINED;return JS_EnqueueJob(context,throw_job,1,&argv[1])<0 ? JS_EXCEPTION : JS_UNDEFINED;}
   if(action==3){abort_ticket *ticket=argc>1 ? JS_GetOpaque2(context,argv[1],ticket_class) : NULL;if(!ticket)return JS_EXCEPTION;ticket_retire(ticket);return JS_UNDEFINED;}
   if(state->stopped || qaplet_execution_check(runtime))return JS_ThrowTypeError(context,"Application stopped");
@@ -81,7 +82,7 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
   if(action==0){
     JSValue value=JS_NewObjectClass(context,target_class);if(JS_IsException(value))return value;
     abort_target *target=js_mallocz(context,sizeof(*target));if(!target){JS_FreeValue(context,value);return JS_EXCEPTION;}
-    target->state=state;target->refs=1;target->retained=JS_UNDEFINED;target->records=JS_NewArray(context);
+    target->state=state;target->refs=1;target->state_value=target->retained=JS_UNDEFINED;target->records=JS_NewArray(context);
     if(JS_IsException(target->records)){js_free(context,target);JS_FreeValue(context,value);return JS_EXCEPTION;}
     target->next=state->targets;state->targets=target;JS_SetOpaque(value,target);return value;
   }
@@ -98,6 +99,7 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
     timer->function=JS_DupValue(context,argv[2]);timer->active=1;++timer->refs;timer->next=state->timers;state->timers=timer;return value;
   }
   abort_target *target=argc>1 ? JS_GetOpaque2(context,argv[1],target_class) : NULL;if(!target)return JS_EXCEPTION;
+  if(action==11){if(argc>2){JSValue old=target->state_value;target->state_value=JS_DupValue(context,argv[2]);JS_FreeValue(context,old);}return JS_DupValue(context,target->state_value);}
   if(action==9){
     /* This is an explicit native root for Node's observed timeout/composite
      * retention. It is intentionally not an edge of the target GC object. */
@@ -119,6 +121,9 @@ qaplet_code qaplet_node_abort_init(qaplet_runtime *runtime) {
   if(!runtime->node_enabled)return QAPLET_OK;
   abort_state *state=qaplet_native_alloc(runtime,sizeof(*state));if(!state)return QAPLET_MEMORY_LIMIT;
   state->runtime=runtime;runtime->node_abort_state=state;
+  /* Globals are installed during synchronous creation: instance monotonic epoch. */
+  pthread_mutex_lock(&runtime->mutex);int clock_ok=qaplet_clock_locked(runtime,&state->origin_ns);pthread_mutex_unlock(&runtime->mutex);
+  if(!clock_ok)return QAPLET_CONTROL_FAILURE;
   pthread_once(&classes_once,classes);
   JSClassDef target={"NodeEventTargetRecords",.finalizer=target_finalizer,.gc_mark=target_mark};
   JSClassDef ticket={"NodeListenerRegistration",.finalizer=ticket_finalizer};

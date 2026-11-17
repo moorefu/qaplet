@@ -1,12 +1,10 @@
 (function(native) {
 'use strict';
-const apply=Reflect.apply, define=Object.defineProperty, IntrinsicError=Error, IntrinsicTypeError=TypeError, IntrinsicRangeError=RangeError, integer=Number.isInteger, iterator=Symbol.iterator, asString=String;
+const apply=Reflect.apply, define=Object.defineProperty, prototype=Object.setPrototypeOf, IntrinsicError=Error, IntrinsicTypeError=TypeError, IntrinsicRangeError=RangeError, integer=Number.isInteger, iterator=Symbol.iterator, asString=String;
 const arrayIndexOf=Array.prototype.indexOf, arraySplice=Array.prototype.splice, arraySome=Array.prototype.some, arrayFind=Array.prototype.find, arrayPush=Array.prototype.push;
-const wmGet=WeakMap.prototype.get, wmSet=WeakMap.prototype.set, wmHas=WeakMap.prototype.has;
-const get=(map,key)=>apply(wmGet,map,[key]), set=(map,key,value)=>apply(wmSet,map,[key,value]), has=(map,key)=>apply(wmHas,map,[key]);
 const indexOf=(list,value)=>apply(arrayIndexOf,list,[value]), splice=(list,index)=>apply(arraySplice,list,[index,1]);
 const some=(list,callback)=>apply(arraySome,list,[callback]), find=(list,callback)=>apply(arrayFind,list,[callback]), push=(list,value)=>apply(arrayPush,list,[value]);
-const eventData = new WeakMap(), targetData = new WeakMap(), signalData = new WeakMap(), exceptionData = new WeakMap();
+let eventAccess,signalAccess,exceptionAccess;
 const WeakReference=WeakRef, weakDeref=WeakRef.prototype.deref, registryRegister=FinalizationRegistry.prototype.register, registryUnregister=FinalizationRegistry.prototype.unregister;
 const deref=ref=>apply(weakDeref,ref,[]);
 const internalBinding=Symbol(), compositeLink=Symbol();
@@ -15,38 +13,40 @@ const timeoutRegistry=new FinalizationRegistry(token=>{if(native(4))native(8,tok
 const bindingRegistry=new FinalizationRegistry(link=>{if(native(4))unlinkBinding(link);});
 const text = value => { if(typeof value === 'symbol')throw new IntrinsicTypeError('Cannot convert symbol to string');return asString(value); };
 const bad = (code, message) => { const error=new IntrinsicTypeError(message);define(error,'code',{value:code,writable:true,configurable:true,enumerable:true});return error; };
-const event = value => { const data = get(eventData,value); if (!data) throw bad('ERR_INVALID_THIS', 'Invalid Event'); return data; };
-const target = value => { const data = get(targetData,value); if (!data) throw bad('ERR_INVALID_THIS', 'Invalid EventTarget'); return data; };
+const eventState = value => { const data = eventAccess(value); if (!data) throw bad('ERR_INVALID_THIS', 'Invalid Event'); return data; };
+const target = value => { if(!native(12,value))throw bad('ERR_INVALID_THIS','Invalid EventTarget');return native(11,value); };
 class Event {
+  #data;
+  static {eventAccess=value=>value!==null && (typeof value==='object' || typeof value==='function') && #data in value ? value.#data : undefined;}
   constructor(type, options = {}) {
     if (!arguments.length) throw bad('ERR_MISSING_ARGS', 'Event type required');
     if (options !== null && (typeof options !== 'object' && typeof options !== 'function')) throw bad('ERR_INVALID_ARG_TYPE', 'Invalid event options');
-    set(eventData,this, {type: text(type), bubbles:!!options?.bubbles, cancelable:!!options?.cancelable, composed:!!options?.composed,
-      target:null, currentTarget:null, phase:0, canceled:false, stopped:false, immediate:false, dispatching:false, timestamp:native(5)});
+    this.#data={type: text(type), bubbles:!!options?.bubbles, cancelable:!!options?.cancelable, composed:!!options?.composed,
+      target:null, currentTarget:null, phase:0, canceled:false, stopped:false, immediate:false, dispatching:false, timestamp:native(5)};
   }
   initEvent(type, bubbles=false, cancelable=false) {
-    const d=event(this);if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
+    const d=eventState(this);if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
     if(d.dispatching)return;d.type=text(type);d.bubbles=!!bubbles;d.cancelable=!!cancelable;
   }
-  get type() { return event(this).type; }
-  get bubbles() { return event(this).bubbles; }
-  get cancelable() { return event(this).cancelable; }
-  get composed() { return event(this).composed; }
-  get defaultPrevented() { const d=event(this);return d.cancelable && d.canceled; }
-  get target() { return event(this).target; }
-  get srcElement() { return event(this).target; }
-  get currentTarget() { return event(this).currentTarget; }
-  get eventPhase() { return event(this).phase; }
-  get timeStamp() { return event(this).timestamp; }
-  get isTrusted() { return !!get(eventData,this)?.trusted; }
+  get type() { return eventState(this).type; }
+  get bubbles() { return eventState(this).bubbles; }
+  get cancelable() { return eventState(this).cancelable; }
+  get composed() { return eventState(this).composed; }
+  get defaultPrevented() { const d=eventState(this);return d.cancelable && d.canceled; }
+  get target() { return eventState(this).target; }
+  get srcElement() { return eventState(this).target; }
+  get currentTarget() { return eventState(this).currentTarget; }
+  get eventPhase() { return eventState(this).phase; }
+  get timeStamp() { return eventState(this).timestamp; }
+  get isTrusted() { return !!eventAccess(this)?.trusted; }
   get returnValue() { return !this.defaultPrevented; }
   set returnValue(value) { if (!value) this.preventDefault(); }
-  get cancelBubble() { return event(this).stopped; }
+  get cancelBubble() { return eventState(this).stopped; }
   set cancelBubble(value) { if (value) this.stopPropagation(); }
-  preventDefault() { const d=event(this); if(d.cancelable && !d.passive) d.canceled=true; }
-  stopPropagation() { event(this).stopped=true; }
-  stopImmediatePropagation() { const d=event(this); d.immediate=d.stopped=true; }
-  composedPath() { const d=event(this); return d.dispatching ? [d.target] : []; }
+  preventDefault() { const d=eventState(this); if(d.cancelable && !d.passive) d.canceled=true; }
+  stopPropagation() { eventState(this).stopped=true; }
+  stopImmediatePropagation() { const d=eventState(this); d.immediate=d.stopped=true; }
+  composedPath() { const d=eventState(this); return d.dispatching ? [d.target] : []; }
 }
 for (const [key,value] of Object.entries({NONE:0,CAPTURING_PHASE:1,AT_TARGET:2,BUBBLING_PHASE:3})) {
   define(Event,key,{value,enumerable:true});
@@ -68,11 +68,11 @@ function remove(data, record) {
   listenerChanged(data.owner ? deref(data.owner) : undefined);
 }
 class EventTarget {
-  constructor() { set(targetData,this,{token:native(0),owner:new WeakReference(this),warned:false}); }
+  constructor() {const value=native(0);prototype(value,new.target.prototype);native(11,value,{token:value,owner:new WeakReference(value),warned:false});return value;}
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
     type=text(type);const o=options(opt);
-    if(o.signal!==undefined && !has(signalData,o.signal))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');
+    if(o.signal!==undefined && !(signalAccess(o.signal)!==undefined))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');
     if(o.signal?.aborted)return;
     if(callback===null || callback===undefined){emitWarning(2);return;}
     if(typeof callback!=='function' && typeof callback!=='object')throw bad('ERR_INVALID_ARG_TYPE','Invalid listener');
@@ -82,7 +82,7 @@ class EventTarget {
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
       let count=1;for(let index=0;index<records.length;index++)if(records[index].active && records[index].type===type)count++;
-      if(!has(signalData,this) && !data.warned && count>10){emitWarning(0,this,type,count);data.warned=true;}
+      if(!(signalAccess(this)!==undefined) && !data.warned && count>10){emitWarning(0,this,type,count);data.warned=true;}
       if(records.length)records[records.length-1].next=record;push(records,record);listenerChanged(this);
     } catch(error) { remove(data,record);throw error; }
   }
@@ -93,7 +93,7 @@ class EventTarget {
     if(record)remove(data,record);
   }
   dispatchEvent(value) {
-    const data=target(this), d=get(eventData,value);
+    const data=target(this), d=eventAccess(value);
     if(!d)throw bad('ERR_INVALID_ARG_TYPE','Invalid event');
     if(d.dispatching) { const error=new IntrinsicError('Event already dispatching');define(error,'code',{value:'ERR_EVENT_RECURSION',writable:true,configurable:true,enumerable:true});throw error; }
     if(d.immediate || !native(4))return !(d.cancelable && d.canceled);
@@ -140,13 +140,15 @@ function unlinkBinding(link) {
   if(source && link.active)remove(target(source),link);
   else if(link.active){link.active=false;native(3,link.ticket);link.ticket=null;}
 }
-function signal(value) { const data=get(signalData,value);if(!data)throw bad('ERR_INVALID_THIS','Invalid AbortSignal');return data; }
+function signal(value) { const data=signalAccess(value);if(!data)throw bad('ERR_INVALID_THIS','Invalid AbortSignal');return data; }
 const exceptionCodes=Object.assign(Object.create(null),{IndexSizeError:1,DOMStringSizeError:2,HierarchyRequestError:3,WrongDocumentError:4,InvalidCharacterError:5,NoDataAllowedError:6,NoModificationAllowedError:7,NotFoundError:8,NotSupportedError:9,InUseAttributeError:10,InvalidStateError:11,SyntaxError:12,InvalidModificationError:13,NamespaceError:14,InvalidAccessError:15,ValidationError:16,TypeMismatchError:17,SecurityError:18,NetworkError:19,AbortError:20,URLMismatchError:21,QuotaExceededError:22,TimeoutError:23,InvalidNodeTypeError:24,DataCloneError:25});
 class DOMException extends IntrinsicError {
-  constructor(message='',name='Error') {message=text(message);super(message);delete this.message;set(exceptionData,this,{message,name:text(name)});}
-  get name(){const d=get(exceptionData,this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return d.name;}
-  get message(){const d=get(exceptionData,this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return d.message;}
-  get code(){const d=get(exceptionData,this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return exceptionCodes[d.name]||0;}
+  #data;
+  static {exceptionAccess=value=>value!==null && (typeof value==='object' || typeof value==='function') && #data in value ? value.#data : undefined;}
+  constructor(message='',name='Error') {message=text(message);super(message);delete this.message;this.#data={message,name:text(name)};}
+  get name(){const d=exceptionAccess(this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return d.name;}
+  get message(){const d=exceptionAccess(this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return d.message;}
+  get code(){const d=exceptionAccess(this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return exceptionCodes[d.name]||0;}
 }
 
 function retainSignal(value, retain) {native(9,target(value).token,retain ? value : undefined);}
@@ -182,7 +184,7 @@ function refreshSignal(value) {
   }
 }
 function listenerChanged(value) {
-  const data=get(signalData,value);if(!data)return;
+  const data=signalAccess(value);if(!data)return;
   const records=native(1,target(value).token);let active=0,attribute=false;
   for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || r.type!=='abort')continue;if(r.callback===data.attribute)attribute=true;else active++;}
   const observed=active+(attribute ? data.attributeWeight : 0)>0;
@@ -198,7 +200,7 @@ function runAbort(value) {
   }
   if(data.links)clearCompositeLinks(data.links);
   retainSignal(value,false);
-  const event=new Event('abort');get(eventData,event).trusted=true;
+  const event=new Event('abort');eventState(event).trusted=true;
   apply(EventTarget.prototype.dispatchEvent,value,[event]);
   if(data.sources)for(let index=0;index<data.sources.length;index++){const source=deref(data.sources[index]);if(source)retainSignal(source,false);}
 }
@@ -225,9 +227,11 @@ function timeoutCallback(reference) {
 }
 const signalSecret=Symbol();
 class AbortSignal extends EventTarget {
+  #data;
+  static {signalAccess=value=>value!==null && (typeof value==='object' || typeof value==='function') && #data in value ? value.#data : undefined;}
   constructor(secret=undefined) {
     if(secret!==signalSecret)throw bad('ERR_ILLEGAL_CONSTRUCTOR','Illegal constructor');super();
-    set(signalData,this,{aborted:false,reason:undefined,attribute:null,attributeWeight:0,timeout:false,sources:null,following:false,links:null,timer:undefined});
+    this.#data={aborted:false,reason:undefined,attribute:null,attributeWeight:0,timeout:false,sources:null,following:false,links:null,timer:undefined};
   }
   get aborted(){signal(this);refreshSignal(this);return signal(this).aborted;}
   get reason(){signal(this);refreshSignal(this);return signal(this).reason;}
@@ -258,7 +262,7 @@ class AbortSignal extends EventTarget {
   }
   static any(signals) {
     if(signals==null || typeof signals[iterator]!=='function')throw bad('ERR_INVALID_ARG_TYPE','Invalid signal sequence');
-    const inputs=[];for(const value of signals){if(!has(signalData,value))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');push(inputs,value);}
+    const inputs=[];for(const value of signals){if(!(signalAccess(value)!==undefined))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');push(inputs,value);}
     const value=new AbortSignal(signalSecret), data=signal(value);data.sources=[];
     for(let index=0;index<inputs.length;index++) {
       const input=inputs[index];refreshSignal(input);const inputData=signal(input);

@@ -1,9 +1,9 @@
 import {check} from 'host:abort';
 // The package-only C Host holds one genuine referenced generic native timer.
 const source=new AbortController(), timed=AbortSignal.timeout(2), combined=AbortSignal.any([source.signal,timed]);
-let calls=0, reason;
+const started=new Event('start').timeStamp;let calls=0, reason;
 const completed=new Promise(resolve=>combined.addEventListener('abort',function(event){
-  if(this!==combined || event.target!==combined || !event.isTrusted)throw new Error('trusted owner event identity');
+  if(this!==combined || event.target!==combined || !event.isTrusted || event.timeStamp<started)throw new Error('trusted owner event identity');
   calls++;reason=combined.reason;check(0,2);
   let refused;try{AbortSignal.timeout(1)}catch(error){refused=error}
   if(!(refused instanceof RangeError)||refused.code!=='ERR_QAPLET_LIMIT')throw new Error('in-flight timer retired early');

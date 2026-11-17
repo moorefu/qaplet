@@ -32,6 +32,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_abort_gc.c", "host-node-abort-gc.c", None, None),
     ("tests/native/sdk_node_abort.c", "host-node-abort.c", None, None),
     ("tests/native/sdk_node_resources.c", "host-node-resources.c", None, None),
     ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),

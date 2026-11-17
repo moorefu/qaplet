@@ -5,7 +5,7 @@
 #include <string.h>
 #include <pthread.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"Node Abort public C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {pthread_t owner;unsigned calls,holds;int timeout;qaplet_timer held;} observation;
+typedef struct {pthread_t owner;unsigned calls,holds,stops,unexpected;unsigned release_at;qaplet_timer held;} observation;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque) {
   (void)call;observation *o=opaque;qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
   if(!pthread_equal(o->owner,pthread_self()) || (argc!=1 && argc!=2) || argv[0].type!=QAPLET_VALUE_DOUBLE ||
@@ -15,8 +15,14 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
   }
   if(argc==2){qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;if(argv[1].type!=QAPLET_VALUE_DOUBLE || qaplet_get_timer_snapshot(r,&timers,NULL)!=QAPLET_OK || timers.current!=(uint64_t)argv[1].number || timers.referenced!=1)return QAPLET_HOST_ERROR;}
   ++o->calls;
-  if(o->timeout && o->calls==4){if(qaplet_timer_cancel(r,&o->held,NULL)!=QAPLET_OK)return QAPLET_HOST_ERROR;++o->holds;}
+  if(o->release_at && o->calls==o->release_at){if(qaplet_timer_cancel(r,&o->held,NULL)!=QAPLET_OK)return QAPLET_HOST_ERROR;++o->holds;}
   return QAPLET_OK;
+}
+static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  (void)call;(void)argc;(void)argv;observation *o=opaque;if(!pthread_equal(o->owner,pthread_self()))return QAPLET_HOST_ERROR;++o->stops;return qaplet_request_stop(r,NULL);
+}
+static qaplet_code unexpected(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  (void)r;(void)call;(void)argc;(void)argv;++((observation *)opaque)->unexpected;return QAPLET_HOST_ERROR;
 }
 static void hold(qaplet_runtime *r,const qaplet_timer *timer,void *opaque){(void)r;(void)timer;observation *o=opaque;if(pthread_equal(o->owner,pthread_self()))++o->holds;}
 static int finish(qaplet_runtime *r) {
@@ -29,21 +35,39 @@ static int finish(qaplet_runtime *r) {
   CHECK(qaplet_quiesce(r,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_OK);return 0;
 }
 int main(int argc,char **argv) {
-  CHECK(argc==2 || (argc==3 && !strcmp(argv[2],"timeout")));int timeout=argc==3;
+  CHECK(argc==2 || argc==3);const char *mode=argc==3 ? argv[2] : "budget";
+  int timeout=!strcmp(mode,"timeout"),signal=!strcmp(mode,"signal"),mixed=!strcmp(mode,"mixed"),closing=!strcmp(mode,"close"),stopping=!strcmp(mode,"stop"),failed=!strcmp(mode,"failed"),retention=!strcmp(mode,"retention");
+  CHECK(timeout || signal || mixed || closing || stopping || failed || retention || !strcmp(mode,"budget"));
   qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   if(timeout)config.native.limits.timers=2;
-  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.listeners_per_object=2;limits.listeners=3;
+  if(retention)config.native.limits.timers=8;
+  if(failed)config.base.limits.engine_heap_bytes=4194304;
+  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.listeners_per_object=retention ? 8 : 2;limits.listeners=retention ? 16 : 3;
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&config,&limits,&r,NULL,NULL)==QAPLET_OK);
-  observation observed={.owner=pthread_self(),.timeout=timeout,.held=QAPLET_TIMER_INIT};qaplet_host_export function=QAPLET_HOST_EXPORT_INIT;
-  function.name="check";function.name_length=5;function.kind=QAPLET_HOST_FUNCTION;function.function=observe;function.userdata=&observed;
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:abort";module.name_length=10;module.exports=&function;module.export_count=1;
+  observation observed={.owner=pthread_self(),.release_at=timeout ? 4 : retention ? 1 : 0,.held=QAPLET_TIMER_INIT};
+  qaplet_host_export functions[3]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  const char *names[]={"check","stop","unexpected"};qaplet_host_function callbacks[]={observe,stop,unexpected};
+  for(unsigned i=0;i<3;i++){functions[i].name=names[i];functions[i].name_length=strlen(names[i]);functions[i].kind=QAPLET_HOST_FUNCTION;functions[i].function=callbacks[i];functions[i].userdata=&observed;}
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:abort";module.name_length=10;module.exports=functions;module.export_count=3;
   CHECK(qaplet_register_host_module(r,&module,NULL)==QAPLET_OK);
-  if(timeout)CHECK(qaplet_timer_create(r,60000,hold,&observed,&observed.held,NULL)==QAPLET_OK);
+  if(timeout || retention)CHECK(qaplet_timer_create(r,60000,hold,&observed,&observed.held,NULL)==QAPLET_OK);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;char message[1024];diagnostic.message=message;diagnostic.capacity=sizeof(message);
+  qaplet_code expected=failed ? QAPLET_MEMORY_LIMIT : stopping ? QAPLET_EXECUTION_STOPPED : QAPLET_OK;
   qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&progress,&diagnostic);
-  if(code)fprintf(stderr,"Node Abort entry code=%u %s\n",code,message);
-  CHECK(code==QAPLET_OK);
-  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&drive,NULL)==QAPLET_OK && observed.calls==(timeout ? 4u : 7u) && observed.holds==(timeout ? 1u : 0u));
-  qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && resources.listeners_peak==3 && !resources.listeners_current);
+  if(code!=expected)fprintf(stderr,"Node Abort entry code=%u expected=%u %s\n",code,expected,message);
+  CHECK(code==expected);
+  if(stopping || failed){
+    qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;
+    CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_FAILED && core.termination_reason==expected);
+    CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && !resources.listeners_current && qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK && !timers.current);
+    CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.termination_reason==expected);
+  }else if(closing){CHECK(progress.phase==QAPLET_PHASE_PENDING);}
+  else{qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run(r,&drive,&diagnostic);if(code)fprintf(stderr,"Node Abort drive code=%u %s\n",code,message);CHECK(code==QAPLET_OK);}
+  unsigned calls=timeout ? 4 : signal ? 11 : mixed ? 5 : closing || stopping || failed || retention ? 1 : 7;
+  CHECK(observed.calls==calls && observed.holds==((timeout || retention) ? 1u : 0u) && observed.stops==(stopping ? 1u : 0u) && !observed.unexpected);
+  qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK);
+  if(!closing)CHECK(!resources.listeners_current);
+  if(signal)CHECK(resources.listeners_peak>=2 && resources.listeners_peak<=3);
+  else if(!closing && !stopping && !failed && !retention)CHECK(resources.listeners_peak==3);
   CHECK(!finish(r));puts("Node Abort public resources: per-object/shared limits, intrinsic errors, owner delivery and retired cleanup: pass");return 0;
 }
