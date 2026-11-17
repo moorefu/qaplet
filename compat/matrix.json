@@ -519,6 +519,11 @@
       "id": "06-event-target-warning",
       "source": "tests/fixtures/node-abort/warning.mjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-onabort-attribute",
+      "source": "tests/fixtures/node-abort/onabort.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -898,7 +903,8 @@
       "cases": [
         "06-abort-controller",
         "06-timeout-any",
-        "06-timeout-public-owner"
+        "06-timeout-public-owner",
+        "06-onabort-attribute"
       ],
       "difference": "abort/timeout/any/throwIfAborted; weak composite/source references and observed-signal retention. Timeout uses existing generic native timers, without declaring Node timer globals or exports. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []

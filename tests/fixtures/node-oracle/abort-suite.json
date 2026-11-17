@@ -54,6 +54,17 @@
         "stdout": "empty",
         "stderr": "present"
       }
+    },
+    {
+      "id": "06-onabort-attribute",
+      "api": "AbortSignal.onabort",
+      "option": "raw getter, stable attribute registration position, replacement and clear",
+      "fixture": "../node-abort/onabort.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

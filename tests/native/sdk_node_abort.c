@@ -41,7 +41,8 @@ int main(int argc,char **argv) {
   if(timeout)CHECK(qaplet_timer_create(r,60000,hold,&observed,&observed.held,NULL)==QAPLET_OK);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;char message[1024];diagnostic.message=message;diagnostic.capacity=sizeof(message);
   qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&progress,&diagnostic);
-  if(code)fprintf(stderr,"Node Abort entry code=%u %s\n",code,message);CHECK(code==QAPLET_OK);
+  if(code)fprintf(stderr,"Node Abort entry code=%u %s\n",code,message);
+  CHECK(code==QAPLET_OK);
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&drive,NULL)==QAPLET_OK && observed.calls==(timeout ? 4u : 7u) && observed.holds==(timeout ? 1u : 0u));
   qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && resources.listeners_peak==3 && !resources.listeners_current);
   CHECK(!finish(r));puts("Node Abort public resources: per-object/shared limits, intrinsic errors, owner delivery and retired cleanup: pass");return 0;

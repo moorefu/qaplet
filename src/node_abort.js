@@ -183,7 +183,9 @@ function refreshSignal(value) {
 }
 function listenerChanged(value) {
   const data=get(signalData,value);if(!data)return;
-  const observed=some(native(1,target(value).token),r=>r.active && r.type==='abort');
+  const records=native(1,target(value).token);let active=0,attribute=false;
+  for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || r.type!=='abort')continue;if(r.callback===data.attribute)attribute=true;else active++;}
+  const observed=active+(attribute ? data.attributeWeight : 0)>0;
   if(observed && data.sources && !data.aborted){refreshSignal(value);if(!data.aborted)followComposite(value,data);}
   retainSignal(value,!!observed && !data.aborted && (data.timeout || !!data.sources?.length));
 }
@@ -225,16 +227,25 @@ const signalSecret=Symbol();
 class AbortSignal extends EventTarget {
   constructor(secret=undefined) {
     if(secret!==signalSecret)throw bad('ERR_ILLEGAL_CONSTRUCTOR','Illegal constructor');super();
-    set(signalData,this,{aborted:false,reason:undefined,onabort:null,attribute:null,timeout:false,sources:null,following:false,links:null,timer:undefined});
+    set(signalData,this,{aborted:false,reason:undefined,attribute:null,attributeWeight:0,timeout:false,sources:null,following:false,links:null,timer:undefined});
   }
   get aborted(){signal(this);refreshSignal(this);return signal(this).aborted;}
   get reason(){signal(this);refreshSignal(this);return signal(this).reason;}
   throwIfAborted(){signal(this);refreshSignal(this);const data=signal(this);if(data.aborted)throw data.reason;}
-  get onabort(){return signal(this).onabort;}
+  get onabort(){return signal(this).attribute?.handler ?? null;}
   set onabort(value) {
-    const data=signal(this), callback=typeof value==='function' ? value : null;
-    if(!data.attribute && callback){const attribute=event=>{if(data.onabort)apply(data.onabort,this,[event]);};this.addEventListener('abort',attribute);data.attribute=attribute;}
-    data.onabort=callback;
+    const data=signal(this);
+    if(!data.attribute) {
+      const attribute=function(event){if(typeof attribute.handler==='function')return apply(attribute.handler,this,[event]);};
+      define(attribute,'handler',{value,writable:true,configurable:true});
+      this.addEventListener('abort',attribute);data.attribute=attribute;data.attributeWeight=1;
+      listenerChanged(this);
+    } else {
+      const before=data.attribute.handler, weight=data.attributeWeight;
+      data.attributeWeight+=(typeof value==='function' ? 1 : 0)-(typeof before==='function' ? 1 : 0);
+      define(data.attribute,'handler',{value,writable:true,configurable:true});
+      try{listenerChanged(this);}catch(error){data.attributeWeight=weight;define(data.attribute,'handler',{value:before,writable:true,configurable:true});listenerChanged(this);throw error;}
+    }
   }
   static abort(reason=new DOMException('This operation was aborted','AbortError')) { const value=new AbortSignal(signalSecret), data=signal(value);data.aborted=true;data.reason=reason;return value; }
   static timeout(delay) {
