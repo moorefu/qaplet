@@ -5,7 +5,7 @@
 **Blocked by:** [01 固定 Node Oracle 差分闭环](01-node-oracle-differential.md)、[03 显式 Node 模式与最小文件应用](03-node-mode-file-entry.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed；本票真实 partial 内建与查询、预算/错误/退役及匹配源码定向验收完成；后续 API 与平台门禁保持各票范围。
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q15、Q44、Q45、Q46
 **User stories:** US-039、US-131、US-132、US-134
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 建立内建注册身份和能力矩阵的可验证单一来源，qaplet capabilities --json、SDK 静态/实例查询与声明类型同源生成或一致性校验。
-- [ ] 提供 module.builtinModules/isBuiltin 的已注册集合及 bare/node:/仅前缀名称规则，partial 身份不表示初始化必成功或所有 API 可用。
-- [ ] 已知未提供 Node 模块明确拒绝，不由同名 npm 包替代；未实现导出/方法保持缺失，保留 missing export SyntaxError、缺方法 TypeError 等自然形状。
-- [ ] 支持状态细化到模块/导出/方法/选项/profile/platform，附 Node 目标/flags、case、差异和证据；未验不标 verified，unsupported 负测不晋级支持。
-- [ ] 通过 CLI、包外 C 和固定 Oracle 检查身份/导出行为，分别查询供应能力与实例 stdio/backend 动态能力，不假冒 Node/V8/addon 身份。
-- [ ] 为后续票提供真实注册与声明扩展方式，不以万能 Proxy/假函数填齐未来 API；相应错误保留预定通道。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 建立内建注册身份和能力矩阵的可验证单一来源，qaplet capabilities --json、SDK 静态/实例查询与声明类型同源生成或一致性校验。
+- [x] 提供 module.builtinModules/isBuiltin 的已注册集合及 bare/node:/仅前缀名称规则，partial 身份不表示初始化必成功或所有 API 可用。
+- [x] 已知未提供 Node 模块明确拒绝，不由同名 npm 包替代；未实现导出/方法保持缺失，保留 missing export SyntaxError、缺方法 TypeError 等自然形状。
+- [x] 支持状态细化到模块/导出/方法/选项/profile/platform，附 Node 目标/flags、case、差异和证据；未验不标 verified，unsupported 负测不晋级支持。
+- [x] 通过 CLI、包外 C 和固定 Oracle 检查身份/导出行为，分别查询供应能力与实例 stdio/backend 动态能力，不假冒 Node/V8/addon 身份。
+- [x] 为后续票提供真实注册与声明扩展方式，不以万能 Proxy/假函数填齐未来 API；相应错误保留预定通道。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -34,3 +34,5 @@
 2026-11-18: Claimed by implement_04 on codex/qaplet-m3-04 at integration a37220b (accepted 0e0bc66 and 9326cbe ancestors). Applying implement-spec/tdd at the confirmed public CLI/package-only C/fixed raw Oracle seams Q5/Q47/Q53. Initial provider is named-only node:module; no unsupported Module constructor/default facade is invented. Static registration and actual instance attachment remain separate copied queries.
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18: Product frozen at cf117635f4593286adcb07fb2e2bc95c28d89283 after independent helper-retirement and evidence-admission fixes. Final Ubuntu sealed SDK supply, outside-source package-only C/CLI 19 cases, native Windows identical-byte 20 cases, fixed original Linux/Windows Oracle common 2 matches each, real POSIX static-route 3 cases and six generator CLI contracts pass. Default Module remains an exact expected mismatch on both Oracle hosts; synchronous Windows Node output pipes remain explicitly unsupported. Current matrix is not globally promoted to verified. Source/recipe/SDK/CLI hashes, all raw/evidence/cleanup pointers, retained failed fixture attempts and later not_run scope: [04 validation](../validation-04.md). Triage label preserved; no parent M3/platform completion claimed.
