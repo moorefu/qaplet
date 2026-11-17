@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#include "node_abort.h"
 #include "node_resources.h"
 #include <stddef.h>
 #include <limits.h>
@@ -441,6 +442,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code) code = qaplet_process_init(runtime);
   if (!code) code = qaplet_timers_init(runtime);
   if (!code && node) code = qaplet_node_init(runtime);
+  if (!code && node) code = qaplet_node_abort_init(runtime);
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
   if (code) {
@@ -580,6 +582,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_values_dispose(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
+    qaplet_node_abort_dispose(runtime);
     /* Function descriptors/code/userdata remain reachable through engine close. */
     qaplet_host_dispose(runtime);
     runtime->context = NULL;

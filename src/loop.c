@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#include "node_abort.h"
 #include "io_internal.h"
 #include <limits.h>
 #include <stddef.h>
@@ -231,6 +232,7 @@ void qaplet_wake_locked(qaplet_runtime *runtime) {
 void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->m2_enabled) return;
   qaplet_work_shutdown(runtime);
+  qaplet_node_abort_shutdown(runtime);
   qaplet_timers_dispose(runtime);
   pthread_mutex_lock(&runtime->mutex);
   qaplet_notification notification = {0};

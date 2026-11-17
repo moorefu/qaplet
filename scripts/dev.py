@@ -42,6 +42,10 @@ def preflight(repo, receipt=None):
         from capabilities import generate
         generate(check=True, root=repo)
         result['capability_source_consistency'] = 'pass'
+    if (repo / 'src/node_abort.js').is_file():
+        from embed_node_abort import generate as generate_abort
+        generate_abort(check=True, root=repo)
+        result['node_abort_source_consistency'] = 'pass'
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

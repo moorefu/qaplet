@@ -31,6 +31,7 @@ static void target_finalizer(JSRuntime *engine,JSValue value) {
   abort_target *target=JS_GetOpaque(value,target_class);if(!target)return;
   abort_target **at=&target->state->targets;while(*at && *at!=target)at=&(*at)->next;
   if(*at)*at=target->next;
+  for(abort_ticket *ticket=target->state->tickets,*next;ticket;ticket=next){next=ticket->next;if(ticket->target==target)ticket_retire(ticket);}
   JS_FreeValueRT(engine,target->records);target->records=JS_UNDEFINED;target_release(engine,target);
 }
 static JSValue throw_job(JSContext *context,int argc,JSValueConst *argv) { return JS_Throw(context,JS_DupValue(context,argc ? argv[0] : JS_UNDEFINED)); }
