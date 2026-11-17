@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "node_abort.h"
 #include "node_resources.h"
+#include "node_warnings.h"
 #include <string.h>
 
 typedef struct abort_state abort_state;
@@ -65,9 +66,18 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
   int action=-1;if(!argc || JS_ToInt32(context,&action,argv[0]))return JS_EXCEPTION;
   if(action==4)return JS_NewBool(context,!state->stopped && !qaplet_execution_check(runtime));
   if(action==5){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)now/1000000) : JS_EXCEPTION;}
-  if(action==6){if(argc<2)return JS_UNDEFINED;return JS_EnqueueJob(context,throw_job,1,&argv[1])<0 ? JS_EXCEPTION : JS_UNDEFINED;}
+  if(action==6){if(argc<2 || state->stopped || qaplet_execution_check(runtime))return JS_UNDEFINED;return JS_EnqueueJob(context,throw_job,1,&argv[1])<0 ? JS_EXCEPTION : JS_UNDEFINED;}
   if(action==3){abort_ticket *ticket=argc>1 ? JS_GetOpaque2(context,argv[1],ticket_class) : NULL;if(!ticket)return JS_EXCEPTION;ticket_retire(ticket);return JS_UNDEFINED;}
   if(state->stopped || qaplet_execution_check(runtime))return JS_ThrowTypeError(context,"Application stopped");
+  if(action==10){
+    int kind=0;if(argc<3 || JS_ToInt32(context,&kind,argv[2]))return JS_EXCEPTION;
+    const char *name=kind==0 ? "MaxListenersExceededWarning" : kind==1 ? "TimeoutOverflowWarning" : "AddEventListenerArgumentTypeWarning";
+    const char *message=kind==0 ? "Possible EventTarget memory leak detected." : kind==1 ? "Timeout duration does not fit a signed 32-bit integer; it was set to 1." : "A null or undefined event listener has no effect.";
+    qaplet_code code=qaplet_node_warning(runtime,argv[1],name,message);
+    if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(context);
+    if(code){if(JS_HasException(context))return JS_EXCEPTION;return code==QAPLET_MEMORY_LIMIT ? JS_ThrowOutOfMemory(context) : JS_ThrowInternalError(context,"Warning delivery failed");}
+    return JS_UNDEFINED;
+  }
   if(action==0){
     JSValue value=JS_NewObjectClass(context,target_class);if(JS_IsException(value))return value;
     abort_target *target=js_mallocz(context,sizeof(*target));if(!target){JS_FreeValue(context,value);return JS_EXCEPTION;}
