@@ -43,6 +43,19 @@ def schema_check(value, schema, where='$'):
             schema_check(item, schema.get('items', {}), where + '[' + str(i) + ']')
 
 
+def controlled_or_probe(record):
+    """Classify the current producers' report/case markers at their own scope.
+
+    Do not scan nested consumer inventories: an ordinary case in a mixed report
+    is still usable when only a sibling case uses a controlled recipe. This is
+    an admission guard, not the strict evidence reader or source authentication.
+    """
+    scope = record.get('scope', '').lower()
+    return (any(marker in scope for marker in ('controlled', 'probe')) or
+            any(value and (key == 'probe' or key.startswith('controlled_') or '_controlled_' in key)
+                for key, value in record.items()))
+
+
 def validate(matrix, root=ROOT):
     schema_check(matrix, read(root / 'compat/matrix.schema.json'))
     lock = read(root / 'toolchains/node-oracle.lock.json')
@@ -86,16 +99,19 @@ def validate(matrix, root=ROOT):
         if entry['status'] == 'verified' and (entry['execution'] != 'pass' or not entry['evidence']):
             raise ValueError('Verified capability lacks actual applicable evidence')
         if entry['status'] == 'verified':
+            # Passing missing-export/rejection checks prove absence, not support.
+            if entry['shape'] == 'absent':
+                raise ValueError('Absent capability cannot be verified support')
             if 'all' in entry['platforms']:
                 raise ValueError('Verified claims must name actually executed platforms')
             covered = set()
             for evidence in entry['evidence']:
                 proof = read(root / evidence)
-                if proof.get('status') != 'pass' or 'controlled' in proof.get('scope', ''):
+                if proof.get('status') != 'pass' or controlled_or_probe(proof):
                     raise ValueError('Verified capability requires actual non-probe passing evidence')
                 platform = proof.get('target')
                 cases_in_proof = {c.get('case_id', c.get('id')) for c in proof.get('cases', ())
-                                  if c.get('status') in ('pass', 'match') and not c.get('controlled_allocator_fixture')}
+                                  if c.get('status') in ('pass', 'match') and not controlled_or_probe(c)}
                 if platform not in entry['platforms'] or not set(entry['cases']) <= cases_in_proof:
                     raise ValueError('Capability evidence does not cover its platform/cases')
                 covered.add(platform)
