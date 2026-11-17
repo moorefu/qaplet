@@ -90,12 +90,26 @@ static JSValue builtin_modules(JSContext *context) {
   return array;
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
-static int initialize_module(JSContext *context,JSModuleDef *module) {
+JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
+  JSContext *context=r->context;
+  if(strcmp(name,"node:module"))return JS_EXCEPTION;
+  if(!JS_IsUndefined(r->node_module_value))return JS_DupValue(context,r->node_module_value);
+  JSValue object=JS_NewObject(context);if(JS_IsException(object))return object;
   for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i){
     const qaplet_builtin_export *e=&qaplet_module_exports[i];
     JSValue value=e->kind==QAPLET_BUILTIN_MODULES ? builtin_modules(context) : JS_NewCFunction(context,is_builtin,"isBuiltin",1);
-    if(JS_IsException(value) || JS_SetModuleExport(context,module,e->name,value)<0)return -1;
+    if(JS_IsException(value) || JS_SetPropertyStr(context,object,e->name,value)<0){JS_FreeValue(context,object);return JS_EXCEPTION;}
   }
+  r->node_module_value=JS_DupValue(context,object);return object;
+}
+static int initialize_module(JSContext *context,JSModuleDef *module) {
+  qaplet_runtime *r=JS_GetContextOpaque(context);JSValue object=qaplet_node_builtin_value(r,"node:module");
+  if(JS_IsException(object))return -1;
+  for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i){
+    JSValue value=JS_GetPropertyStr(context,object,qaplet_module_exports[i].name);
+    if(JS_IsException(value) || JS_SetModuleExport(context,module,qaplet_module_exports[i].name,value)<0){JS_FreeValue(context,object);return -1;}
+  }
+  JS_FreeValue(context,object);
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
