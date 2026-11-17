@@ -2,7 +2,7 @@
 
 **Published:** 2026-11-08。依据用户确认的48张提案及[正式规格](spec.md)生成；这是分工/追踪，不是实现或测试成绩。
 **Scope:** Q1–Q53、US-001–140、B01–24、AC-M3-01–12、GX-01–12及B22全部45行默认值均有责任票。共享合同需相关票共同完成，表中编号不是单票替代全部父需求的声明。
-**Execution state:** not_started。所有票ready-for-agent，尚无新增case通过。
+**Execution state:** in_progress。2026-11-18从01/02/03开始实施；本覆盖表仍仅记录分工，实际case与完成状态见[实施记录](implementation.md)及各票证据，不据本表签发通过。
 
 ## 决策覆盖
 
