@@ -1,5 +1,26 @@
 {
   "cases": [
-    {"id":"06-event-target","api":"Event/EventTarget","option":"duplicate suppression, once, this/target identity and cancelable return","fixture":"../node-abort/event-target.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+    {
+      "id": "06-event-target",
+      "api": "Event/EventTarget",
+      "option": "duplicate suppression, once, this/target identity and cancelable return",
+      "fixture": "../node-abort/event-target.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-abort-controller",
+      "api": "AbortController/AbortSignal",
+      "option": "reason identity, trusted once delivery, default DOMException and signal-option cleanup",
+      "fixture": "../node-abort/controller.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
   ]
 }
