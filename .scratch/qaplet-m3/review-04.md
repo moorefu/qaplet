@@ -15,3 +15,11 @@
 独立修复 agent 已从 `eff0ff3` 的新 worktree 领取此项，主实施者保持 I/O/查询实现不变。修复须保持实际 attachment 与尚未退役操作/辅助线程的区别，必要时明确使用 retained 字段含义；增加确定性负测，保留 userdata 和容量直到真实退出/join，查询本身不执行 JS、OS 探测或收集动作。修复将合回 04 后重新固定最终产品输入与供应，当前 04 未宣称完成。
 
 原始两轴报告与 packet 保存在主工作区 `out/qaplet-m3/reviews/04-d5c41ef/`；原始失败、供应和后续验证各按真实源码保留，不将早期成绩改称最终通过。
+
+## 固定最终产品的复审
+
+物理退役查询修复合入 `d4d5fe0`：查询分别报告当前 attachment/backend 与尚未真实退出/join 的 helper、retained backend；公开取消场景及单独标记的 TLS 退出受控场景均保留到实际屏障。该头 Spec 复审无发现，Standards 发现一个 P2：生成器只排除受控 allocator，尚可能接纳其他受控 helper/system probe 的报告。
+
+第二个独立修复扩大 report/case 层的受控证据排除，并禁止 absent shape 因拒绝测试通过而晋级 verified；普通同报告 case 和显式 false 标志仍按实际范围处理。最终产品固定为 `cf117635f4593286adcb07fb2e2bc95c28d89283`。新的两轴 packet 均先验证再派发；Spec 为零 actionable findings，Standards 为零 documented breaches，另有一个可选重复代码建议（两个包外消费者的文件路由 runner）。此建议不阻塞本票，后续修改仍须保留真实 route 与 timeout 元数据。
+
+最终报告分别保存在 `out/qaplet-m3/reviews/04-cf11763/standards-report.md` 与 `spec-report.md`；中间头报告保存在 `04-d4d5fe0/`。静态复审不签发实际执行成绩，产品供应与各宿主消费另见本票验收记录。根集成者补跑的旧 engine/loop 合同在同一产品字节上各只有 `qaplet.help` 精确文本失败，正在独立修复消费者帮助合同并保留原始失败，完成前不将这两次回归写为通过。
