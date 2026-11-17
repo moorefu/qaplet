@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** in_progress；声明内实现及最终匹配源码定向验收完成，等待独立审查/合入；不晋级父规格或后续组合、平台门禁。
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q22、Q29
 **User stories:** US-063、US-064、US-065、US-066、US-067
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 实现 EventEmitter 的 on/addListener/once/off/removeListener/removeAllListeners/emit、prependListener/prependOnceListener、listeners/rawListeners/listenerCount/eventNames、set/getMaxListeners。
-- [ ] 同 fixture 差分同步注册顺序、this、重复监听、派发中增删、once 递归和 wrapper 查询，以及 newListener/removeListener 通知。
-- [ ] 无人监听 error 同步抛错，监听后的正常/抛错路径符合 Oracle；清理后不重复回调。
-- [ ] 每对象256、实例4096监听硬限首次接入即执行；Node warning 与 setMaxListeners 独立，合法0/Infinity不解除硬限，预检拒绝不 core FAILED。
-- [ ] 内建默认/命名身份、缺失 API 形状和类型/矩阵准确；captureRejections、EventEmitterAsyncResource、events.on异步迭代不偷加支持。
-- [ ] 正常关闭/stop/FAILED 后监听引用安全释放，不执行用户清理回调；实际分配拒绝仍保留核心首因。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 实现 EventEmitter 的 on/addListener/once/off/removeListener/removeAllListeners/emit、prependListener/prependOnceListener、listeners/rawListeners/listenerCount/eventNames、set/getMaxListeners。
+- [x] 同 fixture 差分同步注册顺序、this、重复监听、派发中增删、once 递归和 wrapper 查询，以及 newListener/removeListener 通知。
+- [x] 无人监听 error 同步抛错，监听后的正常/抛错路径符合 Oracle；清理后不重复回调。
+- [x] 每对象256、实例4096监听硬限首次接入即执行；Node warning 与 setMaxListeners 独立，合法0/Infinity不解除硬限，预检拒绝不 core FAILED。
+- [x] 内建默认/命名身份、缺失 API 形状和类型/矩阵准确；captureRejections、EventEmitterAsyncResource、events.on异步迭代不偷加支持。
+- [x] 正常关闭/stop/FAILED 后监听引用安全释放，不执行用户清理回调；实际分配拒绝仍保留核心首因。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -36,3 +36,5 @@
 2026-11-18: Claimed by implement_05 from accepted integration 63cc7d82e2a51ab5ff95e9d11b642fbf609e3782 on codex/qaplet-m3-05. Applying implement-spec/TDD at confirmed Q5/Q47/Q53 public CLI, package-only C and fixed original Oracle seams. First slice introduces independent immutable Node resource capacities and shared listener/backing accounting; old ABI and low-heap behavior remain frozen.
 
 2026-11-18: Shared resource prefactor frozen at e7eed9d73e0dec85f313a768ed37a3aa0079ecc5. Exact Ubuntu SDK supply and outside-source sealed-package ordinary C consumer pass; native Windows normal-user context passes identical consumer APE bytes. Restricted Windows startup failures and fixture corrections remain separately recorded. Independent limits/factory/getters preserve old layouts, finite defaults, intersecting capacities and the old low-heap MEMORY_LIMIT path; typed listener/backing ledgers are shared with06/09. See [prefactor validation](../validation-05-resources.md). This is an early shared-code handoff only: ticket05 remains in_progress; no EventEmitter, Buffer or full-platform acceptance is claimed.
+
+2026-11-18: Full declared EventEmitter implementation frozen at 6d885a8013cf81dc5ce21fac631e968a70cf8d64. Ubuntu immutable SDK and outside-source public C/CLI21 cases pass; native Windows identical bytes22 cases pass, including the confirmed auxiliary-handle admission correction. Fixed original Node common9 matches on each host; missing async-resource/captureRejections true remain two exact unsupported mismatches on each. Engine45/loop68/TTY37 replays pass on the final SDK. Native owner-state cycle retirement, shared managed warnings with whole-payload IO transfer, ordinary quota recovery and separately controlled helper-exit/engine probes are recorded in [05 validation](../validation-05.md). Earlier016 passing checks and its supplemental Native3 red remain separate originals, never promoted. Readiness is for fresh independent acceptance; root will separately serialize06 mutable-default/mixed-ledger evidence and11 CJS constructor-value integration without public ABI growth. No push/CI/PR or full-platform claim.
