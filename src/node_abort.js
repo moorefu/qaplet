@@ -61,7 +61,7 @@ function remove(data, record) {
 }
 class EventTarget {
   constructor() { set(targetData,this,{token:native(0)}); }
-  addEventListener(type, callback, opt) {
+  addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
     type=text(type);const o=options(opt);
     if(callback===null || callback===undefined)return;
@@ -76,7 +76,7 @@ class EventTarget {
       if(records.length)records[records.length-1].next=record;push(records,record);
     } catch(error) { if(record.signal)record.signal.removeEventListener('abort',record.abort);native(3,record.ticket);throw error; }
   }
-  removeEventListener(type, callback, opt) {
+  removeEventListener(type, callback, opt=undefined) {
     const data=target(this); if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
     type=text(type);const capture=options(opt).capture;
     const record=find(native(1,data.token),r=>r.active && r.type===type && r.callback===callback && r.capture===capture);

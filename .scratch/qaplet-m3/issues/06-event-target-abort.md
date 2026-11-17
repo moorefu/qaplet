@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：领取06，独立分支 `codex/qaplet-m3-06`／worktree `.cache/worktrees/qaplet-m3-06` 从已接收集成 `63cc7d82e2a51ab5ff95e9d11b642fbf609e3782` 建立并核验祖先。沿用已确认Q5／Q47／Q53接缝；首个 EventTarget 原始fixture以固定Node原件及锁定flags运行成功，同字节输入在04供应APE上失败（code7：EventTarget缺失），原件、摘要与真实退出码见主工作区 `out/qaplet-m3/06-red-fixed-profile/`。原版Node额外 `--expose-gc` 的弱引用观察仅为受控引擎probe，不作为普通差分／平台验收。产品实现与预算／生命周期验收进行中，本条不表示完成。
