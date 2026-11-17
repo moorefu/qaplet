@@ -32,6 +32,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_m3_cjs_faults.c", "m3-cjs-faults.c", None, None),
     ("tests/native/sdk_m3_cjs.c", "host-m3-cjs.c", "m3-cjs.o", "host-m3-cjs-compile"),
     ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
     ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
@@ -100,7 +101,7 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
-RECIPE += ("src/cjs.c", "src/cjs.h")
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts")
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
@@ -997,6 +998,7 @@ def build(args, report, directory):
         shutil.copyfile(ROOT / "compat" / name, distribution / "compat" / name)
     (distribution / "types").mkdir()
     shutil.copyfile(ROOT / "types/node-module.d.ts", distribution / "types/node-module.d.ts")
+    shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")

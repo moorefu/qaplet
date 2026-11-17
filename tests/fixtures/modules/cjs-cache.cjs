@@ -17,8 +17,11 @@ check(require('module').shadow && require('node:module') === original, 'bare ove
 require.cache.fs = {exports:'shadow unsupported builtin', loaded:true};
 check(require('fs') === 'shadow unsupported builtin', 'known bare shadow');
 let missing;
+const injectedMissing=__filename.replace(/[^\\/]+$/, 'cjs-missing.cjs');
+require.cache[injectedMissing]={exports:'must not resolve',loaded:true};
 try { require('./cjs-missing.cjs'); } catch(e) { missing=e; }
 check(missing.code === 'MODULE_NOT_FOUND' && missing instanceof Error && missing.requireStack[0] === __filename, 'missing fields');
+delete require.cache[injectedMissing];
 for (const value of [undefined, 1, {}, null]) { let e;try {require(value);}catch(x){e=x;}check(e instanceof TypeError && e.code==='ERR_INVALID_ARG_TYPE','request type'); }
 let empty;try{require('');}catch(e){empty=e;}check(empty instanceof TypeError && empty.code==='ERR_INVALID_ARG_VALUE','empty request');
 let extension;try{require('./cjs-cache-child');}catch(e){extension=e;}check(extension.code==='MODULE_NOT_FOUND','no cjs extension inference');

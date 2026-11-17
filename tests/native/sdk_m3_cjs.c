@@ -24,10 +24,13 @@ static qaplet_code host(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet
   qaplet_value v=QAPLET_VALUE_INIT;v.type=QAPLET_VALUE_UINT64;
   if(length==6 && !memcmp(word,"repair",6)){
     if(write_file(s->directory,"repair.cjs","module.exports=42;\n"))return QAPLET_HOST_ERROR;
+    if(write_file(s->directory,"syntax.cjs","module.exports=44;\n"))return QAPLET_HOST_ERROR;
     ++s->calls;
   }else if(length==6 && !memcmp(word,"create",6)){
     if(write_file(s->directory,"missing.cjs","module.exports=43;\n"))return QAPLET_HOST_ERROR;
     ++s->calls;
+  }else if(length==6 && !memcmp(word,"unlink",6)){
+    char path[8192];snprintf(path,sizeof(path),"%s/repair.cjs",s->directory);if(unlink(path))return QAPLET_HOST_ERROR;++s->calls;
   }else if(length==4 && !memcmp(word,"stop",4)){s->stopped=1;return qaplet_request_stop(r,NULL);}
   else {
     qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;if(qaplet_get_snapshot(r,&snapshot,NULL))return QAPLET_HOST_ERROR;
@@ -46,14 +49,18 @@ static qaplet_code execute(qaplet_runtime *r,const char *path){
   return code;
 }
 static int files(fixture_state *s){
-  const char source[]="import('host:cjs').then(({act})=>{let a,b;try{require('./repair.cjs')}catch(e){a=e}"
-    "if(a!=='broken')throw Error('first failure');act('repair');if(require('./repair.cjs')!==42)throw Error('repaired source');"
+  const char source[]="import('host:cjs').then(({act})=>{let a,b,syntax;try{require('./repair.cjs')}catch(e){a=e}"
+    "try{require('./syntax.cjs')}catch(e){syntax=e}if(!(syntax instanceof SyntaxError))throw Error('syntax failure');"
+    "if(a!=='broken')throw Error('first failure');act('repair');if(require('./repair.cjs')!==42||require('./syntax.cjs')!==44)throw Error('repaired source');"
     "try{require('./missing.cjs')}catch(e){b=e}if(b.code!=='MODULE_NOT_FOUND')throw Error('initial missing');"
-    "act('create');if(require('./missing.cjs')!==43)throw Error('missing retry');});\n";
-  CHECK(!write_file(s->directory,"entry.cjs",source) && !write_file(s->directory,"repair.cjs","throw 'broken';\n"));
+    "act('create');if(require('./missing.cjs')!==43)throw Error('missing retry');"
+    "const cached=module.children.find(m=>m.filename.endsWith('repair.cjs'));act('unlink');if(require('./repair.cjs')!==42)throw Error('cached unlink');"
+    "delete require.cache[cached.filename];let open;try{require('./repair.cjs')}catch(e){open=e}"
+    "if(open.code!=='ENOENT'||open.syscall!=='open'||open.path!==cached.filename||typeof open.errno!=='number')throw Error('deleted source open fields');act('repair');});\n";
+  CHECK(!write_file(s->directory,"entry.cjs",source) && !write_file(s->directory,"repair.cjs","throw 'broken';\n") && !write_file(s->directory,"syntax.cjs","module.exports=;\n"));
   char path[8192];snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);
   qaplet_m3_config c=config();qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !registration(r,s));
-  CHECK(execute(r,path)==QAPLET_OK && s->calls==2);
+  CHECK(execute(r,path)==QAPLET_OK && s->calls==4);
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_run_entry(r,path,strlen(path),&p,NULL)==QAPLET_BAD_STATE && qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason);
   CHECK(!finish(r));return 0;
@@ -91,14 +98,50 @@ static int termination(fixture_state *s){
   c=config();c.base.limits.execution_timeout_ms=20;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_DEADLINE_EXCEEDED);
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));return 0;
 }
+static int native_budget(fixture_state *s){
+  const char source[]="import('host:cjs').then(({act})=>{let e;for(let i=0;i<4096;i++){try{const value=require('./held.cjs');delete require.cache[value.filename]}catch(x){e=x;break}}"
+    "if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('finite native metadata');"
+    "module.children.length=0;if(require('./small.cjs')!==42)throw Error('native precheck recovery');});\n";
+  CHECK(!write_file(s->directory,"entry.cjs",source));char path[8192];snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);
+  qaplet_m3_config c=config();c.base.limits.native_storage_bytes=131072;c.base.limits.event_queue_slots=1;c.base.limits.event_payload_bytes=1;c.base.limits.module_count=8192;
+  c.native.limits.operation_data_bytes=4096;c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;
+  c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;c.native.limits.keepalive_tokens=1;c.native.limits.timers=1;
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !registration(r,s));
+  CHECK(execute(r,path)==QAPLET_OK);qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && snapshot.native_peak_bytes<=131072 && !finish(r));
+  CHECK(!write_file(s->directory,"entry.cjs","try{const a=[];for(;;)a.push(new Array(4096).fill('retained'));}catch(e){}delete require.cache[__filename];try{require('./small.cjs')}catch(e){}\n"));
+  c=config();c.base.limits.engine_heap_bytes=1048576;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_MEMORY_LIMIT);
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_MEMORY_LIMIT && !finish(r));return 0;
+}
+typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;int entered,released,exited;} native_gate;
+static qaplet_code worker(qaplet_work_context *c,const void *input,size_t length,qaplet_work_output *out,void *opaque){
+  (void)c;(void)input;(void)length;(void)out;native_gate *g=opaque;pthread_mutex_lock(&g->mutex);g->entered=1;pthread_cond_broadcast(&g->condition);
+  while(!g->released)pthread_cond_wait(&g->condition,&g->mutex);g->exited=1;pthread_mutex_unlock(&g->mutex);return QAPLET_OK;
+}
+static int retirement(const char *fixture){
+  qaplet_m3_config c=config();qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
+  native_gate g={PTHREAD_MUTEX_INITIALIZER,PTHREAD_COND_INITIALIZER,0,0,0};
+  qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=worker;h.userdata=&g;h.input_bytes=h.output_bytes=1;
+  qaplet_work_task task=QAPLET_WORK_TASK_INIT;CHECK(qaplet_register_work_handler(r,&h,NULL)==QAPLET_OK && qaplet_work_submit(r,"held",4,NULL,0,&task,NULL)==QAPLET_OK);
+  pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);
+  CHECK(execute(r,fixture)==QAPLET_OK && qaplet_close(r,NULL)==QAPLET_OK);
+  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && !snapshot.module_count && !snapshot.source_cache_bytes && !snapshot.engine_current_bytes);
+  CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
+  pthread_mutex_lock(&g.mutex);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);
+  CHECK(qaplet_quiesce(r,2000,&d,NULL)==QAPLET_OK && d.reason==QAPLET_DRIVE_QUIESCENT && g.exited && qaplet_destroy(r,NULL)==QAPLET_OK);
+  CHECK(!pthread_cond_destroy(&g.condition) && !pthread_mutex_destroy(&g.mutex));return 0;
+}
 int sdk_m3_cjs(const char *fixture){
   qaplet_m3_config c=config();qaplet_runtime *r=NULL;qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && !finish(r));
   uint64_t registered=snapshot.module_count;
-  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r));
+  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r) && !retirement(fixture));
+  c.base.limits.engine_heap_bytes=1048576;
+  for(unsigned i=0;i<1024;++i)CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r));
   fixture_state state={0};int fd=sdk_temporary_file(state.directory,sizeof(state.directory),"qaplet-cjs");CHECK(fd>=0 && !close(fd) && !unlink(state.directory) && !mkdir(state.directory,0700));
-  CHECK(!files(&state) && !retention(&state,registered) && !limits(&state) && !termination(&state));
-  const char *names[]={"entry.cjs","repair.cjs","missing.cjs","held.cjs","large.cjs","small.cjs"};
+  CHECK(!files(&state) && !retention(&state,registered) && !limits(&state) && !termination(&state) && !native_budget(&state));
+  const char *names[]={"entry.cjs","repair.cjs","syntax.cjs","missing.cjs","held.cjs","large.cjs","small.cjs"};
   for(size_t i=0;i<sizeof(names)/sizeof(*names);++i){char path[8192];snprintf(path,sizeof(path),"%s/%s",state.directory,names[i]);CHECK(!unlink(path));}
   CHECK(!rmdir(state.directory));
   puts("M3 CJS: wrapper, real repair/retry, cache ownership, finite limits, stop/deadline and close: pass");return 0;

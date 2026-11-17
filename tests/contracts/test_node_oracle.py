@@ -15,6 +15,37 @@ CLI = ROOT / "scripts/node_oracle.py"
 
 
 class NodeOracleContracts(unittest.TestCase):
+    def companion_probe(self, root, inputs):
+        (root / 'entry.cjs').write_bytes(b'original entry\r\n')
+        (root / 'child.cjs').write_bytes(b'original companion\x00\xff\r\n')
+        suite = root / 'suite.json'
+        suite.write_text(json.dumps({'cases':[{'id':'companions','api':'runner input seam','option':'unchanged originals',
+            'fixture':str(root / 'entry.cjs'),'inputs':inputs,'contract':{'exit_code':0,'stdout':'raw','stderr':'empty'}}]}))
+        report=root/'report.json'
+        argv=[sys.executable,'-c',"from pathlib import Path;print(Path('child.cjs').read_bytes().hex())"]
+        run=subprocess.run([sys.executable,str(CLI),'run','--suite',str(suite),'--cache',str(root/'cache'),
+            '--target','linux-x64','--report',str(report),'--controlled-probe','--product-command',json.dumps(argv)],capture_output=True)
+        return run,json.loads(report.read_text())
+
+    def test_companions_are_original_bytes_with_independent_identities(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run,data=self.companion_probe(Path(temp),['child.cjs'])
+            product=data['cases'][0]['product']
+            self.assertEqual(product['command']['exit_code'],0,data)
+            self.assertEqual(Path(product['command']['stdout_log']).read_bytes().splitlines(),[b'6f726967696e616c20636f6d70616e696f6e00ff0d0a'])
+            item=product['inputs']['child.cjs']
+            self.assertEqual(item['source']['sha256'],item['before']['sha256'])
+            self.assertEqual(item['before']['sha256'],item['after']['sha256'])
+            self.assertEqual(data['status'],'not_run')
+
+    def test_companions_reject_traversal_absolute_logs_duplicates_and_entry(self):
+        for inputs in (['../child.cjs'],['/child.cjs'],['stdout.log'],['entry.cjs'],['child.cjs','child.cjs'],['x\\child.cjs'],[3]):
+            with self.subTest(inputs=inputs),tempfile.TemporaryDirectory() as temp:
+                run,data=self.companion_probe(Path(temp),inputs)
+                self.assertNotEqual(run.returncode,0)
+                self.assertEqual(data['status'],'failed')
+                self.assertIn('Companion input',data['error'])
+
     def invoke_controlled(self, root, argv, timeout=30, extra=()):
         fixture = root / "assert.mjs"
         fixture.write_text("if (6 * 7 !== 42) throw Error('arithmetic');\n", encoding="utf-8")

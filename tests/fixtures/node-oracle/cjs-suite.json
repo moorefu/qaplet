@@ -3,6 +3,7 @@
     {"id":"11-wrapper","api":"CJS file entry","option":"wrapper and root metadata","fixture":"../modules/cjs-entry.cjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
     {"id":"11-cycle","api":"CJS require","option":"partial exports and replacement","fixture":"../modules/cjs-cycle.cjs","inputs":["cjs-cycle-b.cjs"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
     {"id":"11-cache","api":"require.cache","option":"read insert replace delete builtin shadow node bypass errors","fixture":"../modules/cjs-cache.cjs","inputs":["cjs-cache-child.cjs"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
-    {"id":"11-retry","api":"CJS ordinary failures","option":"failed current item removed; dependency and side effects retained","fixture":"../modules/cjs-retry.cjs","inputs":["cjs-retry-child.cjs","cjs-cache-child.cjs"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+    {"id":"11-retry","api":"CJS ordinary failures","option":"failed current item removed; dependency and side effects retained","fixture":"../modules/cjs-retry.cjs","inputs":["cjs-retry-child.cjs","cjs-cache-child.cjs"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
+    {"id":"11-builtin-esm","api":"CJS builtin cache","option":"already-bound ESM identities survive bare override","fixture":"../modules/cjs-builtin-esm.cjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
   ]
 }

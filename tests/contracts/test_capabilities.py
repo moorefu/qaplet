@@ -129,7 +129,7 @@ class CapabilitySourceContract(unittest.TestCase):
             matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
             files = ['scripts/capabilities.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
-                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/node-module.d.ts',
+                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/node-module.d.ts', 'types/cjs.d.ts',
                      *(case['source'] for case in matrix['cases'])]
             for name in set(files):
                 target = root / name

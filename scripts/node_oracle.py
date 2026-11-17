@@ -249,8 +249,10 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     # Companions are explicit original bytes relative to the entry's source
     # directory. Outputs in `files` remain observations, never input copying.
     for relative in case.get("inputs", []):
+        if not isinstance(relative, str):
+            raise ValueError("Companion input must be a relative filename")
         parts = Path(relative)
-        if (not isinstance(relative, str) or not relative or parts.is_absolute() or
+        if (not relative or parts.is_absolute() or
                 ".." in parts.parts or "\\" in relative or ":" in relative or parts.as_posix() != relative or
                 relative in destinations):
             raise ValueError("Companion input must be a unique contained relative file")
@@ -288,6 +290,11 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
 def compare(case, left, right):
     contract = case["contract"]
     differences = []
+    for relative in case.get("inputs", []):
+        inputs = [side["inputs"][relative] for side in (left, right)]
+        hashes = {item[stage]["sha256"] for item in inputs for stage in ("source", "before")}
+        if len(hashes) != 1:
+            differences.append("input:" + relative)
     for side, observed in (("oracle", left), ("product", right)):
         if observed["command"]["exit_code"] != contract["exit_code"]:
             differences.append(side + ":exit_code")

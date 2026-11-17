@@ -479,6 +479,41 @@
       "id": "04-budget",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "11-wrapper",
+      "source": "tests/fixtures/modules/cjs-entry.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-cycle",
+      "source": "tests/fixtures/modules/cjs-cycle.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-cache",
+      "source": "tests/fixtures/modules/cjs-cache.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-retry",
+      "source": "tests/fixtures/modules/cjs-retry.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-resources",
+      "source": "tests/native/sdk_m3_cjs.c",
+      "seam": "package-only public C"
+    },
+    {
+      "id": "11-core-first-cause",
+      "source": "tests/native/sdk_m3_cjs_faults.c",
+      "seam": "controlled native allocation; public C observations"
+    },
+    {
+      "id": "11-builtin-esm",
+      "source": "tests/fixtures/modules/cjs-builtin-esm.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
     }
   ],
   "entries": [
@@ -755,6 +790,89 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-explicit-files",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "explicit .cjs entry / exact relative .cjs require",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-wrapper",
+        "11-cycle",
+        "11-cache",
+        "11-retry"
+      ],
+      "difference": "Explicit .cjs files only in this increment. No extension inference, directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS node:module exposes the two actual provider members on a plain object; Oracle Module is a constructor.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-cache",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "require.cache / wrapper metadata",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-wrapper",
+        "11-cycle",
+        "11-cache",
+        "11-retry",
+        "11-builtin-esm"
+      ],
+      "difference": "Mutable ordinary file entries, partial cycle exports, bare builtin shadow and node: bypass. Positive exact-file aliases preserve chosen identity after unlink independently of execution cache; initially missing files are not cached. This is not a package resolver. Node ESM remains separate and frozen.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-resources",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "CJS source/module/native/heap/active execution ownership",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-resources",
+        "11-core-first-cause"
+      ],
+      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases.",
       "evidence": []
     }
   ],
