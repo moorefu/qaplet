@@ -21,6 +21,17 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "06-timeout-any",
+      "api": "AbortSignal.timeout/any",
+      "option": "actual async timeout winner, exact reason, transitively marked state and owner event ordering",
+      "fixture": "../node-abort/timeout-any.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

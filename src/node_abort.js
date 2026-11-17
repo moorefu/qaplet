@@ -1,6 +1,6 @@
 (function(native) {
 'use strict';
-const apply=Reflect.apply, define=Object.defineProperty, IntrinsicError=Error, IntrinsicTypeError=TypeError, asString=String;
+const apply=Reflect.apply, define=Object.defineProperty, IntrinsicError=Error, IntrinsicTypeError=TypeError, IntrinsicRangeError=RangeError, integer=Number.isInteger, iterator=Symbol.iterator, asString=String;
 const arrayIndexOf=Array.prototype.indexOf, arraySplice=Array.prototype.splice, arraySome=Array.prototype.some, arrayFind=Array.prototype.find, arrayPush=Array.prototype.push;
 const wmGet=WeakMap.prototype.get, wmSet=WeakMap.prototype.set, wmHas=WeakMap.prototype.has;
 const get=(map,key)=>apply(wmGet,map,[key]), set=(map,key,value)=>apply(wmSet,map,[key,value]), has=(map,key)=>apply(wmHas,map,[key]);
@@ -9,7 +9,9 @@ const some=(list,callback)=>apply(arraySome,list,[callback]), find=(list,callbac
 const eventData = new WeakMap(), targetData = new WeakMap(), signalData = new WeakMap(), exceptionData = new WeakMap();
 const WeakReference=WeakRef, weakDeref=WeakRef.prototype.deref, registryRegister=FinalizationRegistry.prototype.register, registryUnregister=FinalizationRegistry.prototype.unregister;
 const deref=ref=>apply(weakDeref,ref,[]);
-const internalBinding=Symbol();
+const internalBinding=Symbol(), compositeLink=Symbol();
+const compositeRegistry=new FinalizationRegistry(links=>{if(native(4))clearCompositeLinks(links);});
+const timeoutRegistry=new FinalizationRegistry(token=>{if(native(4))native(8,token);});
 const bindingRegistry=new FinalizationRegistry(link=>{if(native(4))unlinkBinding(link);});
 const text = value => { if(typeof value === 'symbol')throw new IntrinsicTypeError('Cannot convert symbol to string');return asString(value); };
 const bad = (code, message) => { const error=new IntrinsicTypeError(message);define(error,'code',{value:code,writable:true,configurable:true,enumerable:true});return error; };
@@ -64,9 +66,10 @@ function remove(data, record) {
   native(3,record.ticket); record.ticket=null;
   if(record.binding) { unlinkBinding(record.binding);record.binding=null; }
   record.signal=null;
+  listenerChanged(data.owner ? deref(data.owner) : undefined);
 }
 class EventTarget {
-  constructor() { set(targetData,this,{token:native(0)}); }
+  constructor() { set(targetData,this,{token:native(0),owner:new WeakReference(this)}); }
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
     type=text(type);const o=options(opt);
@@ -79,8 +82,8 @@ class EventTarget {
     const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,active:true,ticket:native(2,data.token),signal:null,binding:null,next:null};
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
-      if(records.length)records[records.length-1].next=record;push(records,record);
-    } catch(error) { if(record.binding)unlinkBinding(record.binding);native(3,record.ticket);throw error; }
+      if(records.length)records[records.length-1].next=record;push(records,record);listenerChanged(this);
+    } catch(error) { remove(data,record);throw error; }
   }
   removeEventListener(type, callback, opt=undefined) {
     const data=target(this); if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
@@ -135,26 +138,88 @@ class DOMException extends IntrinsicError {
   get message(){const d=get(exceptionData,this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return d.message;}
   get code(){const d=get(exceptionData,this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return exceptionCodes[d.name]||0;}
 }
-function abortSignal(value, reason) {
-  const data=signal(value);if(data.aborted || !native(4))return;
-  data.aborted=true;data.reason=reason;
+
+function retainSignal(value, retain) {native(9,target(value).token,retain ? value : undefined);}
+function clearCompositeLinks(links) {
+  apply(registryUnregister,compositeRegistry,[links]);
+  for(let index=0;index<links.length;index++) {
+    const link=links[index], source=deref(link.source);
+    if(source && link.active)remove(target(source),link);
+    else if(link.active){link.active=false;native(3,link.ticket);link.ticket=null;}
+  }
+  links.length=0;
+}
+function followComposite(value, data) {
+  if(data.following || data.aborted || !data.sources?.length)return;
+  const links=[];
+  try {
+    for(let index=0;index<data.sources.length;index++) {
+      const source=deref(data.sources[index]);if(!source)continue;
+      refreshSignal(source);if(signal(source).aborted){abortSignal(value,signal(source).reason);break;}
+      const sourceTarget=target(source), link={type:compositeLink,active:true,next:null,ticket:native(2,sourceTarget.token),source:new WeakReference(source),dependent:new WeakReference(value)};
+      append(sourceTarget,link);push(links,link);
+    }
+    if(links.length)apply(registryRegister,compositeRegistry,[value,links,links]);
+    data.links=links;data.following=true;
+  } catch(error){clearCompositeLinks(links);throw error;}
+}
+function refreshSignal(value) {
+  const data=signal(value);if(data.aborted || !data.sources)return;
+  for(let index=0;index<data.sources.length;index++) {
+    const source=deref(data.sources[index]);if(!source)continue;
+    refreshSignal(source);const sourceData=signal(source);
+    if(sourceData.aborted){abortSignal(value,sourceData.reason);return;}
+  }
+}
+function listenerChanged(value) {
+  const data=get(signalData,value);if(!data)return;
+  const observed=some(native(1,target(value).token),r=>r.active && r.type==='abort');
+  if(observed && data.sources && !data.aborted){refreshSignal(value);if(!data.aborted)followComposite(value,data);}
+  retainSignal(value,!!observed && !data.aborted && (data.timeout || !!data.sources?.length));
+}
+function runAbort(value) {
+  const data=signal(value);
   for(;;) {
     const link=find(native(1,target(value).token),r=>r.active && r.type===internalBinding);if(!link)break;
     const owner=deref(link.owner), registration=deref(link.registration);
     if(owner && registration)remove(target(owner),registration);else unlinkBinding(link);
   }
+  if(data.links)clearCompositeLinks(data.links);
+  retainSignal(value,false);
   const event=new Event('abort');get(eventData,event).trusted=true;
   apply(EventTarget.prototype.dispatchEvent,value,[event]);
+  if(data.sources)for(let index=0;index<data.sources.length;index++){const source=deref(data.sources[index]);if(source)retainSignal(source,false);}
+}
+function abortSignal(value, reason) {
+  const data=signal(value);if(data.aborted || !native(4))return;
+  data.aborted=true;data.reason=reason;
+  const pending=[value];
+  for(let index=0;index<pending.length;index++) {
+    const records=native(1,target(pending[index]).token);
+    for(let entry=0;entry<records.length;entry++) {
+      const link=records[entry];if(!link.active || link.type!==compositeLink)continue;
+      const dependent=deref(link.dependent);if(!dependent)continue;
+      const dependentData=signal(dependent);if(dependentData.aborted)continue;
+      dependentData.aborted=true;dependentData.reason=reason;push(pending,dependent);
+    }
+  }
+  for(let index=0;index<pending.length;index++)runAbort(pending[index]);
+}
+function timeoutCallback(reference) {
+  return ()=>{const value=deref(reference);if(!value)return;
+    apply(registryUnregister,timeoutRegistry,[value]);signal(value).timer=undefined;
+    abortSignal(value,new DOMException('The operation was aborted due to timeout','TimeoutError'));
+  };
 }
 const signalSecret=Symbol();
 class AbortSignal extends EventTarget {
   constructor(secret=undefined) {
     if(secret!==signalSecret)throw bad('ERR_ILLEGAL_CONSTRUCTOR','Illegal constructor');super();
-    set(signalData,this,{aborted:false,reason:undefined,onabort:null,attribute:null});
+    set(signalData,this,{aborted:false,reason:undefined,onabort:null,attribute:null,timeout:false,sources:null,following:false,links:null,timer:undefined});
   }
-  get aborted(){return signal(this).aborted;}
-  get reason(){return signal(this).reason;}
-  throwIfAborted(){const data=signal(this);if(data.aborted)throw data.reason;}
+  get aborted(){signal(this);refreshSignal(this);return signal(this).aborted;}
+  get reason(){signal(this);refreshSignal(this);return signal(this).reason;}
+  throwIfAborted(){signal(this);refreshSignal(this);const data=signal(this);if(data.aborted)throw data.reason;}
   get onabort(){return signal(this).onabort;}
   set onabort(value) {
     const data=signal(this), callback=typeof value==='function' ? value : null;
@@ -162,6 +227,31 @@ class AbortSignal extends EventTarget {
     data.onabort=callback;
   }
   static abort(reason=new DOMException('This operation was aborted','AbortError')) { const value=new AbortSignal(signalSecret), data=signal(value);data.aborted=true;data.reason=reason;return value; }
+  static timeout(delay) {
+    if(typeof delay!=='number')throw bad('ERR_INVALID_ARG_TYPE','Invalid timeout delay');
+    if(!integer(delay) || delay<0 || delay>4294967295){const error=new IntrinsicRangeError('Invalid timeout delay');define(error,'code',{value:'ERR_OUT_OF_RANGE',enumerable:true,writable:true,configurable:true});throw error;}
+    const value=new AbortSignal(signalSecret), data=signal(value);data.timeout=true;
+    const timer=native(7,delay<1 || delay>2147483647 ? 1 : delay,timeoutCallback(new WeakReference(value)));data.timer=timer;
+    try{apply(registryRegister,timeoutRegistry,[value,timer,value]);}catch(error){native(8,timer);throw error;}
+    return value;
+  }
+  static any(signals) {
+    if(signals==null || typeof signals[iterator]!=='function')throw bad('ERR_INVALID_ARG_TYPE','Invalid signal sequence');
+    const inputs=[];for(const value of signals){if(!has(signalData,value))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');push(inputs,value);}
+    const value=new AbortSignal(signalSecret), data=signal(value);data.sources=[];
+    for(let index=0;index<inputs.length;index++) {
+      const input=inputs[index];refreshSignal(input);const inputData=signal(input);
+      if(inputData.timeout){data.timeout=true;retainSignal(input,true);}
+      if(inputData.aborted){abortSignal(value,inputData.reason);return value;}
+      const sources=inputData.sources || [new WeakReference(input)];
+      for(let entry=0;entry<sources.length;entry++) {
+        const source=deref(sources[entry]);if(!source)continue;
+        if(!some(data.sources,reference=>deref(reference)===source))push(data.sources,new WeakReference(source));
+      }
+    }
+    return value;
+  }
+
 }
 class AbortController {
   #signal;

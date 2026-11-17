@@ -6,12 +6,14 @@
 typedef struct abort_state abort_state;
 typedef struct abort_target abort_target;
 typedef struct abort_ticket abort_ticket;
-struct abort_state { qaplet_runtime *runtime; abort_target *targets; abort_ticket *tickets; int stopped; };
-struct abort_target { abort_state *state; abort_target *next; JSValue records; uint64_t count; unsigned refs; };
+typedef struct abort_timer abort_timer;
+struct abort_state { qaplet_runtime *runtime; abort_target *targets; abort_ticket *tickets; abort_timer *timers; int stopped; };
+struct abort_target { abort_state *state; abort_target *next; JSValue records,retained; uint64_t count; unsigned refs; };
 struct abort_ticket { abort_state *state; abort_target *target; abort_ticket *next; int charged; };
-static JSClassID target_class,ticket_class;
+struct abort_timer { abort_state *state; abort_timer *next; qaplet_timer token; JSValue function; unsigned refs; int active; };
+static JSClassID target_class,ticket_class,timer_class;
 static pthread_once_t classes_once=PTHREAD_ONCE_INIT;
-static void classes(void) { JS_NewClassID(&target_class);JS_NewClassID(&ticket_class); }
+static void classes(void) { JS_NewClassID(&target_class);JS_NewClassID(&ticket_class);JS_NewClassID(&timer_class); }
 static void target_release(JSRuntime *engine,abort_target *target) { if(!--target->refs)js_free_rt(engine,target); }
 static void ticket_retire(abort_ticket *ticket) {
   if(!ticket->charged)return;
@@ -34,6 +36,29 @@ static void target_finalizer(JSRuntime *engine,JSValue value) {
   for(abort_ticket *ticket=target->state->tickets,*next;ticket;ticket=next){next=ticket->next;if(ticket->target==target)ticket_retire(ticket);}
   JS_FreeValueRT(engine,target->records);target->records=JS_UNDEFINED;target_release(engine,target);
 }
+static void timer_release(JSRuntime *engine,abort_timer *timer) {if(!--timer->refs)js_free_rt(engine,timer);}
+static void timer_unlink(abort_timer *timer) {
+  if(!timer->active)return;
+  abort_timer **at=&timer->state->timers;while(*at && *at!=timer)at=&(*at)->next;if(*at)*at=timer->next;
+  timer->active=0;JSValue function=timer->function;timer->function=JS_UNDEFINED;
+  JS_FreeValue(timer->state->runtime->context,function);timer_release(timer->state->runtime->engine,timer);
+}
+static void timer_cancel(abort_timer *timer) {
+  if(!timer->active)return;qaplet_runtime *r=timer->state->runtime;
+  int prior=r->timer_callback_active;r->timer_callback_active=1;qaplet_timer_cancel(r,&timer->token,NULL);r->timer_callback_active=prior;
+  timer_unlink(timer);
+}
+static void timer_finalizer(JSRuntime *engine,JSValue value) {abort_timer *timer=JS_GetOpaque(value,timer_class);if(timer)timer_release(engine,timer);}
+static void timer_deliver(qaplet_runtime *r,const qaplet_timer *token,void *opaque) {
+  (void)token;abort_timer *timer=opaque;++timer->refs;
+  JSValue function=JS_DupValue(r->context,timer->function);timer_unlink(timer);
+  if(!timer->state->stopped && !qaplet_execution_check(r)) {
+    JSValue result=JS_Call(r->context,function,JS_UNDEFINED,0,NULL);
+    if(JS_IsException(result)){JSValue error=JS_GetException(r->context);if(!qaplet_execution_check(r)){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}JS_FreeValue(r->context,error);}
+    JS_FreeValue(r->context,result);
+  }
+  JS_FreeValue(r->context,function);timer_release(r->engine,timer);
+}
 static JSValue throw_job(JSContext *context,int argc,JSValueConst *argv) { return JS_Throw(context,JS_DupValue(context,argc ? argv[0] : JS_UNDEFINED)); }
 static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
   (void)self;qaplet_runtime *runtime=JS_GetContextOpaque(context);abort_state *state=runtime->node_abort_state;
@@ -46,11 +71,28 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
   if(action==0){
     JSValue value=JS_NewObjectClass(context,target_class);if(JS_IsException(value))return value;
     abort_target *target=js_mallocz(context,sizeof(*target));if(!target){JS_FreeValue(context,value);return JS_EXCEPTION;}
-    target->state=state;target->refs=1;target->records=JS_NewArray(context);
+    target->state=state;target->refs=1;target->retained=JS_UNDEFINED;target->records=JS_NewArray(context);
     if(JS_IsException(target->records)){js_free(context,target);JS_FreeValue(context,value);return JS_EXCEPTION;}
     target->next=state->targets;state->targets=target;JS_SetOpaque(value,target);return value;
   }
+  if(action==8){abort_timer *timer=argc>1 ? JS_GetOpaque2(context,argv[1],timer_class) : NULL;if(!timer)return JS_EXCEPTION;timer_cancel(timer);return JS_UNDEFINED;}
+  if(action==7){
+    uint32_t delay=0;if(argc<3 || JS_ToUint32(context,&delay,argv[1]) || !JS_IsFunction(context,argv[2]))return JS_ThrowTypeError(context,"Invalid abort timer");
+    JSValue value=JS_NewObjectClass(context,timer_class);if(JS_IsException(value))return value;
+    abort_timer *timer=js_mallocz(context,sizeof(*timer));if(!timer){JS_FreeValue(context,value);return JS_EXCEPTION;}
+    timer->state=state;timer->refs=1;timer->function=JS_UNDEFINED;JS_SetOpaque(value,timer);
+    int prior=runtime->timer_callback_active;runtime->timer_callback_active=1;
+    qaplet_code code=qaplet_timer_create(runtime,delay,timer_deliver,timer,&timer->token,NULL);int created=!code;
+    if(!code)code=qaplet_timer_ref(runtime,&timer->token,0,NULL);runtime->timer_callback_active=prior;
+    if(code){if(created){runtime->timer_callback_active=1;qaplet_timer_cancel(runtime,&timer->token,NULL);runtime->timer_callback_active=prior;}JS_FreeValue(context,value);return code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(context) : JS_ThrowInternalError(context,"Abort timer creation failed");}
+    timer->function=JS_DupValue(context,argv[2]);timer->active=1;++timer->refs;timer->next=state->timers;state->timers=timer;return value;
+  }
   abort_target *target=argc>1 ? JS_GetOpaque2(context,argv[1],target_class) : NULL;if(!target)return JS_EXCEPTION;
+  if(action==9){
+    /* This is an explicit native root for Node's observed timeout/composite
+     * retention. It is intentionally not an edge of the target GC object. */
+    JSValue old=target->retained;target->retained=argc>2 ? JS_DupValue(context,argv[2]) : JS_UNDEFINED;JS_FreeValue(context,old);return JS_UNDEFINED;
+  }
   if(action==1)return JS_DupValue(context,target->records);
   if(action==2){
     qaplet_code code=qaplet_node_listener_reserve(runtime,target->count);if(code)return qaplet_node_limit_error(context);
@@ -70,7 +112,8 @@ qaplet_code qaplet_node_abort_init(qaplet_runtime *runtime) {
   pthread_once(&classes_once,classes);
   JSClassDef target={"NodeEventTargetRecords",.finalizer=target_finalizer,.gc_mark=target_mark};
   JSClassDef ticket={"NodeListenerRegistration",.finalizer=ticket_finalizer};
-  if(JS_NewClass(runtime->engine,target_class,&target)<0 || JS_NewClass(runtime->engine,ticket_class,&ticket)<0)return QAPLET_MEMORY_LIMIT;
+  JSClassDef timer={"NodeAbortTimer",.finalizer=timer_finalizer};
+  if(JS_NewClass(runtime->engine,target_class,&target)<0 || JS_NewClass(runtime->engine,ticket_class,&ticket)<0 || JS_NewClass(runtime->engine,timer_class,&timer)<0)return QAPLET_MEMORY_LIMIT;
   static const char source[]=
 #include "node_abort_source.h"
   ;
@@ -85,7 +128,10 @@ qaplet_code qaplet_node_abort_init(qaplet_runtime *runtime) {
 void qaplet_node_abort_shutdown(qaplet_runtime *runtime) {
   abort_state *state=runtime->node_abort_state;if(!state || state->stopped)return;
   state->stopped=1;
+  while(state->timers)timer_cancel(state->timers);
   while(state->tickets)ticket_retire(state->tickets);
+  for(;;){abort_target *target=state->targets;while(target && JS_IsUndefined(target->retained))target=target->next;
+    if(!target)break;JSValue retained=target->retained;target->retained=JS_UNDEFINED;JS_FreeValue(runtime->context,retained);}
   /* Dropping one array can collect another target. Restart from the live list,
    * rather than retaining a raw next pointer across engine finalization. */
   for(;;){abort_target *target=state->targets;while(target && JS_IsUndefined(target->records))target=target->next;
