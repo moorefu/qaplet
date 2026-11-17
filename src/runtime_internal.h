@@ -99,6 +99,9 @@ struct qaplet_runtime {
   qaplet_module *modules, *active_module;
   qaplet_module_alias *module_aliases;
   qaplet_cjs_state *cjs;
+  /* POD query mirrors: never dereference the owner-only CJS state in queries. */
+  uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
+  uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
   JSValue node_module_value;
   JSValue module_exception;
   qaplet_code module_exception_code;

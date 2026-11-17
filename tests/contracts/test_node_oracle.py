@@ -20,12 +20,12 @@ class NodeOracleContracts(unittest.TestCase):
         (root / 'child.cjs').write_bytes(b'original companion\x00\xff\r\n')
         suite = root / 'suite.json'
         suite.write_text(json.dumps({'cases':[{'id':'companions','api':'runner input seam','option':'unchanged originals',
-            'fixture':str(root / 'entry.cjs'),'inputs':inputs,'contract':{'exit_code':0,'stdout':'raw','stderr':'empty'}}]}))
+            'fixture':str(root / 'entry.cjs'),'inputs':inputs,'contract':{'exit_code':0,'stdout':'raw','stderr':'empty'}}]}),encoding='utf-8')
         report=root/'report.json'
         argv=[sys.executable,'-c',"from pathlib import Path;print(Path('child.cjs').read_bytes().hex())"]
         run=subprocess.run([sys.executable,str(CLI),'run','--suite',str(suite),'--cache',str(root/'cache'),
             '--target','linux-x64','--report',str(report),'--controlled-probe','--product-command',json.dumps(argv)],capture_output=True)
-        return run,json.loads(report.read_text())
+        return run,json.loads(report.read_text(encoding='utf-8'))
 
     def test_companions_are_original_bytes_with_independent_identities(self):
         with tempfile.TemporaryDirectory() as temp:

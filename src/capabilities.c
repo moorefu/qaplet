@@ -45,7 +45,13 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
         backend ? "true" : "false",info.kind,info.supported ? "true" : "false",backend ? backend : "none",retained_backend ? retained_backend : "none",physical ? "true" : "false",helper ? "true" : "false");
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
-  if(!code){bytes[used++]=']';bytes[used++]='}';}
+  if(!code){
+    count=snprintf(bytes+used,sizeof(bytes)-used,"] ,\"cjs_exact_file_resolver\":{\"entries_limit\":%llu,\"bytes_limit\":%llu,\"current_entries\":%llu,\"peak_entries\":%llu,\"current_bytes\":%llu,\"peak_bytes\":%llu}}",
+      (unsigned long long)r->node_resource_limits.resolver_entries,(unsigned long long)r->node_resource_limits.resolver_bytes,
+      (unsigned long long)r->cjs_resolver_entries,(unsigned long long)r->cjs_resolver_entries_peak,
+      (unsigned long long)r->cjs_resolver_bytes,(unsigned long long)r->cjs_resolver_bytes_peak);
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
   pthread_mutex_unlock(&r->mutex);
   return code ? qaplet_report(d,code) : copy_json(out,bytes,used,d);
 }

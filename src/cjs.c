@@ -29,6 +29,13 @@ struct qaplet_cjs_state {
 static JSClassID module_class;
 static pthread_once_t module_class_once=PTHREAD_ONCE_INIT;
 static void initialize_class(void) { JS_NewClassID(&module_class); }
+static void alias_snapshot(qaplet_runtime *r) {
+  pthread_mutex_lock(&r->mutex);
+  r->cjs_resolver_entries=r->cjs->alias_count;r->cjs_resolver_bytes=r->cjs->alias_bytes;
+  if(r->cjs_resolver_entries>r->cjs_resolver_entries_peak)r->cjs_resolver_entries_peak=r->cjs_resolver_entries;
+  if(r->cjs_resolver_bytes>r->cjs_resolver_bytes_peak)r->cjs_resolver_bytes_peak=r->cjs_resolver_bytes;
+  pthread_mutex_unlock(&r->mutex);
+}
 
 int qaplet_cjs_path(const char *path,size_t length) {
   return length>=4 && !memcmp(path+length-4,".cjs",4);
@@ -97,6 +104,7 @@ void qaplet_cjs_release(qaplet_runtime *r) {
   JS_FreeValue(r->context,r->cjs->cache);r->cjs->cache=JS_UNDEFINED;
   while(r->cjs->aliases){cjs_alias *alias=r->cjs->aliases;r->cjs->aliases=alias->next;qaplet_native_free(r,alias,alias->size);}
   r->cjs->last_alias=NULL;r->cjs->alias_count=r->cjs->alias_bytes=0;
+  alias_snapshot(r);
 }
 void qaplet_cjs_dispose(qaplet_runtime *r) {
   qaplet_native_free(r,r->cjs,sizeof(*r->cjs));r->cjs=NULL;
@@ -120,7 +128,10 @@ static int alias_held(qaplet_runtime *r,cjs_alias *alias) {
   for(cjs_record *record=r->cjs->records;record;record=record->next)if(!strcmp(record->path,alias->canonical))return 1;
   JSValue key=filename(r->context,alias->canonical);JSAtom atom=JS_ValueToAtom(r->context,key);JS_FreeValue(r->context,key);
   if(atom==JS_ATOM_NULL)return -1;
-  int held=JS_HasProperty(r->context,r->cjs->cache,atom);JS_FreeAtom(r->context,atom);return held;
+  JSPropertyDescriptor descriptor;
+  int held=JS_GetOwnProperty(r->context,&descriptor,r->cjs->cache,atom);JS_FreeAtom(r->context,atom);
+  if(held>0){JS_FreeValue(r->context,descriptor.value);JS_FreeValue(r->context,descriptor.getter);JS_FreeValue(r->context,descriptor.setter);}
+  return held;
 }
 /* Evict only a recomputable alias whose chosen module/cache object has retired.
  * Failed resolutions never enter this cache. Later package resolution extends
@@ -139,13 +150,14 @@ static int remember(qaplet_runtime *r,const char *request,const char *canonical)
     if(previous)previous->next=a->next;else r->cjs->aliases=a->next;
     if(r->cjs->last_alias==a)r->cjs->last_alias=previous;
     --r->cjs->alias_count;r->cjs->alias_bytes-=a->size;qaplet_native_free(r,a,a->size);
+    alias_snapshot(r);
   }
   if(!native_room(r,bytes))return -1;
   cjs_alias *a=qaplet_native_alloc(r,bytes);if(!a){failure(r,QAPLET_MEMORY_LIMIT,NULL,0);return -1;}
   a->size=bytes;a->request=(char *)(a+1);a->canonical=a->request+request_size;
   memcpy(a->request,request,request_size);memcpy(a->canonical,canonical,canonical_size);
   if(r->cjs->last_alias)r->cjs->last_alias->next=a;else r->cjs->aliases=a;r->cjs->last_alias=a;
-  ++r->cjs->alias_count;r->cjs->alias_bytes+=bytes;return 0;
+  ++r->cjs->alias_count;r->cjs->alias_bytes+=bytes;alias_snapshot(r);return 0;
 }
 static JSValue missing(qaplet_runtime *r,JSValueConst parent) {
   JSContext *c=r->context;JSValue e=JS_NewError(c),stack=JS_NewArray(c),p=JS_DupValue(c,parent);
