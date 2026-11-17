@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_abort.h"
+#include "node_warnings.h"
 #include "io_internal.h"
 #include <limits.h>
 #include <stddef.h>
@@ -518,7 +519,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     if (runtime->snapshot.termination_reason || runtime->snapshot.queue_depth) {
       pthread_mutex_unlock(&runtime->mutex); continue;
     }
-    if (!runtime->keepalive_tokens && !qaplet_work_referenced_locked(runtime) && !qaplet_process_referenced_locked(runtime) && !qaplet_timers_ref_locked(runtime) && !qaplet_io_referenced_locked(runtime)) {
+    if (!runtime->keepalive_tokens && !qaplet_work_referenced_locked(runtime) && !qaplet_process_referenced_locked(runtime) && !qaplet_timers_ref_locked(runtime) && !qaplet_io_referenced_locked(runtime) && !qaplet_node_warnings_pending(runtime)) {
       reason = progress.phase == QAPLET_PHASE_PENDING ? QAPLET_DRIVE_UNSETTLED_ENTRY : QAPLET_DRIVE_IDLE;
       pthread_mutex_unlock(&runtime->mutex); break;
     }

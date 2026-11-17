@@ -113,6 +113,8 @@ struct qaplet_runtime {
   size_t event_stride, event_storage_size, event_head;
   int event_handler_ready, event_accepting;
   unsigned ready_cursor, completion_cursor;
+  void *node_emitters;
+  void *node_warnings, *node_warnings_tail;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

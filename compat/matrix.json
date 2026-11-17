@@ -192,8 +192,8 @@
     {
       "id": "node:events",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "events"
     },
     {
       "id": "node:fs",
@@ -504,6 +504,21 @@
       "id": "06-timeout-public-owner",
       "source": "tests/native/sdk_node_abort.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "05-order",
+      "source": "tests/fixtures/modules/node-events-order.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-contract",
+      "source": "tests/fixtures/node-abort/event-contract.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-warning",
+      "source": "tests/fixtures/node-abort/warning.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -802,7 +817,8 @@
       "callable": true,
       "declaration": "typeof Event",
       "cases": [
-        "06-event-target"
+        "06-event-target",
+        "06-event-target-contract"
       ],
       "difference": "Event constructor/properties, initEvent, cancellation/propagation methods and static phase constants. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []
@@ -828,7 +844,9 @@
       "declaration": "typeof EventTarget",
       "cases": [
         "06-event-target",
-        "06-event-target-public-budget"
+        "06-event-target-public-budget",
+        "06-event-target-contract",
+        "06-event-target-warning"
       ],
       "difference": "Synchronous ordered listeners, duplicate/capture identity, once/passive/signal options and dispatch mutation. Finite shared listener capacities. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []
@@ -909,6 +927,131 @@
         "06-timeout-public-owner"
       ],
       "difference": "Constructor/name/message/code for abort reasons. Legacy DOMException constants are absent. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-",
+      "module": "node:events",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "EventEmitter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-default",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-on",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.on",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-emit",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.emit",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, ...args: any[]) => boolean",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
       "evidence": []
     }
   ],

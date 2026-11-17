@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: MIT */
+#include "node_warnings.h"
+#include "io_internal.h"
+#include <string.h>
+typedef struct warning_record {
+  struct warning_record *next;
+  JSValue warning;
+  qaplet_io_operation operation;
+  size_t bytes;
+  int active;
+  char text[];
+} warning_record;
+int qaplet_node_warnings_pending(qaplet_runtime *r){return r->node_warnings!=NULL;}
+qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const char *name,const char *message){
+  if(!r->node_enabled || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_BAD_STATE;
+  /* IGNORE is an explicit route, including for warnings. No Host stderr access. */
+  if(r->node.stdio[2]==QAPLET_NODE_STDIO_IGNORE)return QAPLET_OK;
+  size_t a=strlen(name),b=strlen(message);
+  uint64_t cap=r->node_resource_limits.text_bytes;
+  if(a>cap || b>cap-a || cap-a-b<3 || a>SIZE_MAX-b-3)return QAPLET_RESOURCE_LIMIT;
+  size_t bytes=a+b+3;
+  if(bytes>r->m2_limits.io_block_bytes || bytes>r->m2_limits.operation_data_bytes ||
+     bytes>SIZE_MAX-sizeof(warning_record))return QAPLET_RESOURCE_LIMIT;
+  /* Queue metadata and copied bytes are actual native-storage allocations.
+   * They reserve no new hidden memory pool and do not enlarge the total cap. */
+  warning_record *w=qaplet_native_alloc(r,sizeof(*w)+bytes);
+  if(!w)return QAPLET_MEMORY_LIMIT;
+  memset(w,0,sizeof(*w));w->warning=JS_DupValue(r->context,warning);w->bytes=bytes;
+  w->operation=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;
+  memcpy(w->text,name,a);memcpy(w->text+a,": ",2);memcpy(w->text+a+2,message,b);w->text[bytes-1]='\n';
+  warning_record *tail=r->node_warnings_tail;if(tail)tail->next=w;else r->node_warnings=w;r->node_warnings_tail=w;
+  return QAPLET_OK;
+}
+static void pop_warning(qaplet_runtime *r,warning_record *w){
+  r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;
+  JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w,sizeof(*w)+w->bytes);
+}
+qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
+  if(!r->context || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;
+  warning_record *w=r->node_warnings;
+  while(w){
+    if(w->active){
+      qaplet_io_status status=QAPLET_IO_STATUS_INIT;
+      qaplet_code code=qaplet_get_io_status(r,&w->operation,&status,NULL);
+      if(code)return code;
+      if(status.state==QAPLET_IO_PENDING)return QAPLET_OK;
+      r->bridge_active=1;code=qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;
+      if(code)return code;
+      qaplet_code result=status.code;pop_warning(r,w);if(result)return result;
+    }else{
+      qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;
+      pthread_mutex_lock(&r->mutex);int attached=qaplet_io_standard_locked(r,2,&endpoint,NULL);pthread_mutex_unlock(&r->mutex);
+      if(!attached)return QAPLET_BAD_STATE;
+      r->bridge_active=1;qaplet_code code=qaplet_io_write(r,&endpoint,w->text,w->bytes,&w->operation,NULL);r->bridge_active=0;
+      if(code==QAPLET_BUSY || code==QAPLET_RESOURCE_LIMIT)return QAPLET_OK;
+      if(code)return code;w->active=1;return QAPLET_OK;
+    }
+    w=r->node_warnings;
+  }
+  return QAPLET_OK;
+}
+void qaplet_node_warnings_shutdown(qaplet_runtime *r){
+  warning_record *w=r->node_warnings;
+  while(w){
+    if(w->active){r->bridge_active=1;qaplet_io_cancel(r,&w->operation,NULL);qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;}
+    pop_warning(r,w);w=r->node_warnings;
+  }
+}

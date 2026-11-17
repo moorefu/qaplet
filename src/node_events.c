@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: MIT */
+#include "node_events.h"
+#include "node_resources.h"
+#include "node_warnings.h"
+#include "node_events_source.h"
+#include <string.h>
+typedef struct emitter {
+  struct emitter *next,*previous;
+  qaplet_runtime *runtime;
+  JSValue state;
+  uint64_t count;
+} emitter;
+static pthread_once_t once=PTHREAD_ONCE_INIT;
+static JSClassID holder_class;
+static void allocate_class(void){JS_NewClassID(&holder_class);}
+static void retire_all(emitter *e){while(e->count){--e->count;qaplet_node_listener_retire(e->runtime);}}
+static void holder_finalizer(JSRuntime *rt,JSValue value){
+  emitter *e=JS_GetOpaque(value,holder_class);if(!e)return;
+  if(e->previous)e->previous->next=e->next;else e->runtime->node_emitters=e->next;
+  if(e->next)e->next->previous=e->previous;
+  retire_all(e);JS_FreeValueRT(rt,e->state);js_free_rt(rt,e);
+}
+static void holder_mark(JSRuntime *rt,JSValueConst value,JS_MarkFunc *mark){
+  emitter *e=JS_GetOpaque(value,holder_class);if(e)JS_MarkValue(rt,e->state,mark);
+}
+static JSValue make_holder(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(argc!=1 || !JS_IsObject(argv[0]))return JS_ThrowTypeError(c,"invalid emitter state");
+  JSValue value=JS_NewObjectClass(c,holder_class);if(JS_IsException(value))return value;
+  emitter *e=js_mallocz(c,sizeof(*e));if(!e){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  e->runtime=r;e->state=JS_DupValue(c,argv[0]);e->next=r->node_emitters;
+  if(e->next)e->next->previous=e;r->node_emitters=e;JS_SetOpaque(value,e);return value;
+}
+static JSValue holder_action(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int action){
+  (void)self;emitter *e=argc ? JS_GetOpaque(argv[0],holder_class) : NULL;
+  if(!e || JS_IsUndefined(e->state))return JS_ThrowTypeError(c,"inactive emitter");
+  if(!action)return JS_DupValue(c,e->state);
+  if(action==1){if(qaplet_node_listener_reserve(e->runtime,e->count))return qaplet_node_limit_error(c);++e->count;}
+  else {if(!e->count)return JS_ThrowInternalError(c,"listener ownership");--e->count;qaplet_node_listener_retire(e->runtime);}
+  return JS_UNDEFINED;
+}
+static JSValue emit_warning(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;if(argc!=3 || !JS_IsString(argv[1]) || !JS_IsString(argv[2]))return JS_ThrowTypeError(c,"invalid warning");
+  const char *name=JS_ToCString(c,argv[1]);if(!name)return JS_EXCEPTION;
+  const char *message=JS_ToCString(c,argv[2]);if(!message){JS_FreeCString(c,name);return JS_EXCEPTION;}
+  qaplet_code code=qaplet_node_warning(JS_GetContextOpaque(c),argv[0],name,message);
+  JS_FreeCString(c,name);JS_FreeCString(c,message);
+  if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
+  if(code)return JS_ThrowInternalError(c,"warning admission failed");return JS_UNDEFINED;
+}
+void qaplet_node_events_shutdown(qaplet_runtime *r){
+  /* Freeing a state can finalize other weakly-held emitters. Find a live state
+   * again after each release rather than traversing potentially retired links. */
+  for(;;){emitter *e=r->node_emitters;while(e && JS_IsUndefined(e->state))e=e->next;if(!e)break;
+    JSValue state=e->state;e->state=JS_UNDEFINED;retire_all(e);JS_FreeValue(r->context,state);}
+}
+static int initialize_events(JSContext *c,JSModuleDef *module){
+  JSValue factory=JS_Eval(c,node_events_source,sizeof(node_events_source)-1,"node:events",JS_EVAL_TYPE_GLOBAL);
+  if(JS_IsException(factory))return -1;
+  JSValue args[]={JS_NewCFunction(c,make_holder,"",1),
+    JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,0),
+    JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,1),
+    JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3)};
+  JSValue constructor=JS_UNDEFINED;
+  for(unsigned i=0;i<5;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
+  constructor=JS_Call(c,factory,JS_UNDEFINED,5,args);
+end:
+  JS_FreeValue(c,factory);for(unsigned i=0;i<5;++i)JS_FreeValue(c,args[i]);
+  if(JS_IsException(constructor))return -1;
+  if(JS_SetModuleExport(c,module,"EventEmitter",JS_DupValue(c,constructor))<0){JS_FreeValue(c,constructor);return -1;}
+  return JS_SetModuleExport(c,module,"default",constructor);
+}
+JSModuleDef *qaplet_node_events_load(qaplet_runtime *r){
+  pthread_once(&once,allocate_class);
+  if(!JS_IsRegisteredClass(r->engine,holder_class)){
+    JSClassDef definition={"EventEmitterState",.finalizer=holder_finalizer,.gc_mark=holder_mark};
+    if(JS_NewClass(r->engine,holder_class,&definition)<0)return NULL;
+  }
+  JSModuleDef *module=JS_NewCModule(r->context,"node:events",initialize_events);
+  if(!module || JS_AddModuleExport(r->context,module,"default")<0 || JS_AddModuleExport(r->context,module,"EventEmitter")<0)return NULL;
+  return module;
+}
