@@ -13,16 +13,21 @@ class CjsReviewContracts(unittest.TestCase):
     def execute(self, root, entry, label):
         argv = [*json.loads(os.environ.get('QAPLET_CJS_LOADER', '[]')),
             os.environ['QAPLET_CJS_CLI'], 'run', '--compat=node', str(entry)]
+        capture=root/('capture-'+label);capture.mkdir()
+        (capture/'stdin.bin').write_bytes(b'')
         try:
-            result = subprocess.run(argv, cwd=root, capture_output=True, timeout=2)
+            with (capture/'stdin.bin').open('rb') as inp,(capture/'stdout.log').open('wb') as out,(capture/'stderr.log').open('wb') as err:
+                result = subprocess.run(argv, cwd=root, stdin=inp,stdout=out,stderr=err,timeout=2)
             record = {'argv':argv, 'exit_code':result.returncode, 'timed_out':False,
-                'stdout':result.stdout.decode('utf-8',errors='replace'),
-                'stderr':result.stderr.decode('utf-8',errors='replace')}
+                'stdio':'actual regular files','stdout':(capture/'stdout.log').read_text(encoding='utf-8',errors='replace'),
+                'stderr':(capture/'stderr.log').read_text(encoding='utf-8',errors='replace')}
         except subprocess.TimeoutExpired:
             record = {'argv':argv,'timed_out':True,'exit_code':None}
         evidence = os.environ.get('QAPLET_CJS_REVIEW_EVIDENCE')
         if evidence:
             directory = Path(evidence); directory.mkdir(parents=True,exist_ok=True)
+            for stream in ('stdout','stderr'):
+                (directory/(label+'.'+stream+'.log')).write_bytes((capture/(stream+'.log')).read_bytes())
             (directory/(label+'.json')).write_text(json.dumps(record,indent=2),encoding='utf-8')
         return record
 
