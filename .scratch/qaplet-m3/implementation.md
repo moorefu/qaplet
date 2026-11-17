@@ -40,6 +40,6 @@
 
 ## 05 共享基础提交已合入，本票继续
 
-独立 Node 容量/创建/查询及共享监听/backing 账本的固定产品为 `e7eed9d`，已合入 `df20403`；152 个配方文件与供应原字节相同。Ubuntu 封存 SDK、包外纯 C、Windows 同字节消费、engine 45 项和 loop 68 项通过，独立两轴均零发现，见[接缝审查与交接](review-05-resources.md)和[实际验收](validation-05-resources.md)。受限 Windows 启动失败保留原范围，没有用环境重试伪装产品修复。
+独立 Node 容量/创建/查询及共享监听/backing 账本的固定产品为 `e7eed9d`，已合入 `df20403`；152 个配方文件与供应原字节相同。Ubuntu 封存 SDK、包外纯 C、Windows 同字节消费、engine 45 项和 loop 68 项通过，独立两轴均零发现，见[接缝审查与交接](review-05-resources.md)和[实际验收](validation-05-resources.md)。执行上下文的成对对照和原始失败保留各自范围；原件摘要入口为 `out/qaplet-m3/05-resources-receipts.json`。
 
 该提交只交付真实公共配置/复制查询和私有共同账本，05 仍 in_progress；非零监听行为及警告、06 的 Abort 组合、09 的实际 backing、11 的 CJS 全票验收均未因此完成。已共享的独立 POD 布局冻结，后续 resolver current/peak 使用实例 JSON 的既有缓冲查询接缝，保留 ABI。06/11 已在隔离分支使用精确 e7 输入，05 继续 EventEmitter 纵向实现。
