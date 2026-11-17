@@ -533,6 +533,13 @@ static qaplet_code output_result(const qaplet_result *result) {
 static void report_error(const char *message) {write_output(2,message,strlen(message));}
 
 int main(int argc, char **argv) {
+  /* Remember actual inherited routes before private relay descriptors can use
+   * a vacant standard number. Node ATTACH must not borrow those private fds. */
+  int inherited_stdio_valid=1;
+  for(int stream=0;stream<3;++stream){
+    if(IsWindows()){int64_t handle=GetStdHandle(-10-stream);if(!handle || handle==-1)inherited_stdio_valid=0;}
+    else {struct stat status;if(fstat(stream,&status))inherited_stdio_valid=0;}
+  }
   if(!install_interrupts(NULL)){report_error("qaplet: interrupt setup failed\n");return finish(1);}
   qaplet_config config = QAPLET_CONFIG_INIT;
   int position=1, seen_timeout=0, seen_dispatches=0;
@@ -589,21 +596,23 @@ int main(int argc, char **argv) {
   qaplet_m2_config m2 = QAPLET_M2_CONFIG_INIT;
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   cli_stdio host={0};
-  char message[1024]; diagnostic.message=message; diagnostic.capacity=sizeof(message);
+  char message[1024]={0}; diagnostic.message=message; diagnostic.capacity=sizeof(message);
   qaplet_code code=QAPLET_OK;
   if(node_mode){
+    if(!inherited_stdio_valid)code=QAPLET_IO_ERROR;
     qaplet_m3_config node=QAPLET_M3_CONFIG_INIT;
     node.base=config;
     node.stdio[0]=node.stdio[1]=node.stdio[2]=QAPLET_NODE_STDIO_ATTACH;
     extern char **environ;size_t count=0;while(environ[count])++count;
     qaplet_string *env=count ? calloc(count,sizeof(*env)) : NULL;
-    if(count && !env)code=QAPLET_MEMORY_LIMIT;
+    if(!code && count && !env)code=QAPLET_MEMORY_LIMIT;
     for(size_t i=0;i<count && !code;++i)env[i]=(qaplet_string){environ[i],strlen(environ[i])};
     node.env=env;node.env_count=count;
     char *executable=realpath(argv[0],NULL);
     if(executable)node.host_executable=(qaplet_string){executable,strlen(executable)};
     if(!code)code=prepare_node_stdio(&host);
     if(!code)code=qaplet_create_m3(&node,&runtime,&diagnostic);
+    if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
     free(executable);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
   }else code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
