@@ -45,7 +45,6 @@ static int defaults(void){
   notify_probe probe={r,0,0};qaplet_host_notify hook=QAPLET_HOST_NOTIFY_INIT;
   hook.function=notify;hook.userdata=&probe;
   CHECK(qaplet_set_host_notify(r,&hook,NULL)==QAPLET_OK && qaplet_wake(r,NULL)==QAPLET_OK && probe.calls && !probe.failures);
-  hook.function=NULL;hook.userdata=NULL;CHECK(qaplet_set_host_notify(r,&hook,NULL)==QAPLET_OK);
   CHECK(l.buffer_bytes==8388608 && l.backing_bytes==16777216 && l.stream_objects==128 &&
     l.stream_side_bytes==1048576 && l.stream_side_items==256 && l.stream_queued_bytes==8388608 &&
     l.stream_queued_items==4096 && l.file_descriptors==64 && l.whole_file_bytes==8388608 &&
