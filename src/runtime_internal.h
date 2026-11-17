@@ -124,6 +124,9 @@ qaplet_code qaplet_check_structure(const void *, size_t);
  * Physical use and pending owner handoff both precede retirement. */
 qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *, size_t);
 void qaplet_operation_retire_locked(qaplet_runtime *, size_t);
+/* Acceptance mutex held after publication; factory setup is unpublished.
+ * A failed close cannot return possibly still-owned native-handle capacity. */
+int qaplet_native_handles_room_locked(const qaplet_runtime *,uint64_t needed);
 qaplet_code qaplet_check_diagnostic(qaplet_diagnostic *);
 qaplet_code qaplet_report(qaplet_diagnostic *, qaplet_code);
 qaplet_code qaplet_owner(qaplet_runtime *);
