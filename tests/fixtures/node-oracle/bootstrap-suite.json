@@ -1,0 +1,6 @@
+{
+  "cases": [
+    {"id": "esm-assertions", "api": "ESM file entry", "option": "pure JavaScript assertions", "fixture": "assertions.mjs", "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}},
+    {"id": "uncaught-type-error", "api": "ESM file entry", "option": "uncaught TypeError exit/diagnostic presence", "fixture": "throw.mjs", "contract": {"exit_code": 1, "stdout": "empty", "stderr": "present"}}
+  ]
+}

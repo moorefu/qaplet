@@ -5,7 +5,7 @@
 **Blocked by:** None (can start immediately)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q5、Q47、Q53
 **User stories:** US-135、US-136
@@ -31,3 +31,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：01 implementer 已领取；基于 integration 679061c，在 codex/qaplet-m3-01 独立 worktree 实施固定 Oracle 获取/核验与公开 CLI 同 fixture 差分。

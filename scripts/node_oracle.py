@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Explicit, test-only acquisition and same-byte fixture differential runner."""
+import argparse
+import copy
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.request
+import uuid
+import zipfile
+
+from foundation import command, host_facts
+from workflow_support import guard_evidence_outputs, identity, now, write_json
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "toolchains/node-oracle.lock.json"
+
+
+def load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def obtain(url, path, fetch):
+    if path.is_file():
+        return
+    if not fetch:
+        raise ValueError("not_run: missing original " + str(path))
+    temporary = path.with_name(path.name + ".download-" + uuid.uuid4().hex)
+    try:
+        deadline = time.monotonic() + 300
+        with urllib.request.urlopen(url, timeout=30) as source, temporary.open("xb") as output:
+            while True:
+                block = source.read(65536)
+                if not block:
+                    break
+                output.write(block)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("download total deadline exceeded")
+        os.link(temporary, path)  # Exclusive publication; never overwrite a retained original.
+        temporary.unlink()
+    except (OSError, ValueError) as error:
+        raise ValueError("download failed; partial retained at " + str(temporary) + ": " + str(error)) from error
+
+
+def checked(path, expected):
+    actual = identity(path)
+    if actual["sha256"] != expected:
+        raise ValueError("digest mismatch: " + str(path))
+    return actual
+
+
+def acquire(args, report):
+    lock = load(LOCK)
+    args.cache.mkdir(parents=True, exist_ok=True)
+    report.update(lock=identity(LOCK), version=lock["version"], targets={},
+                  signature={"obtained": False, "verification": "not_run"})
+    # Verify existing originals before any other missing input is considered.
+    for target in args.target:
+        entry = lock["targets"][target]
+        path = args.cache / entry["archive"]
+        if path.is_file():
+            checked(path, entry["sha256"])
+    sums = args.cache / "SHASUMS256.txt"
+    obtain(lock["checksums_source"], sums, args.fetch)
+    report["checksums"] = dict(identity(sums), source=lock["checksums_source"])
+    records = {}
+    for line in sums.read_text(encoding="ascii").splitlines():
+        digest, name = line.split()
+        if name in records:
+            raise ValueError("Duplicate official checksum: " + name)
+        records[name] = digest
+    for target in args.target:
+        entry = lock["targets"][target]
+        if records.get(entry["archive"]) != entry["sha256"]:
+            raise ValueError("Official checksum differs from pinned digest")
+        path = args.cache / entry["archive"]
+        url = lock["source"] + entry["archive"]
+        obtain(url, path, args.fetch)
+        report["targets"][target] = dict(checked(path, entry["sha256"]), source=url, status="verified")
+    sig = args.cache / "SHASUMS256.txt.sig"
+    try:
+        obtain(lock["source"] + sig.name, sig, args.fetch)
+    except (OSError, ValueError) as error:
+        report["signature"]["error"] = str(error)
+    if sig.is_file():
+        report["signature"].update(obtained=True, original=identity(sig), source=lock["source"] + sig.name)
+    if args.keyring:
+        if not sig.is_file():
+            raise ValueError("Signature verification requires original signature")
+        report["signature"]["keyring"] = identity(args.keyring)
+        cmd = ["gpgv", "--status-fd=1", "--keyring", str(args.keyring.resolve()), str(sig), str(sums)]
+        raw = args.report.parent / (args.report.stem + "-raw")
+        raw.mkdir()
+        record, stdout, _ = command(cmd, raw, "signature", 30)
+        report["signature"]["command"] = record
+        valid = [line.split()[-1] for line in stdout.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+        trusted = bool(valid) and all(fingerprint in lock["signature_primary_fingerprints"] for fingerprint in valid)
+        report["signature"].update(verification="verified" if record["exit_code"] == 0 and trusted else "failed",
+                                    signing_fingerprints=valid)
+        if report["signature"]["verification"] != "verified":
+            raise ValueError("Signature verification failed")
+    report["status"] = "pass"
+
+
+def oracle_binary(cache, target, lock):
+    """Extract only the selected executable; compare its bytes on every use."""
+    entry = lock["targets"][target]
+    archive = cache / entry["archive"]
+    original = checked(archive, entry["sha256"])
+    prefix = entry["archive"].removesuffix(".tar.xz").removesuffix(".zip")
+    member = prefix + "/" + entry["binary"]
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as package:
+            data = package.read(member)
+    else:
+        with tarfile.open(archive, "r:xz") as package:
+            data = package.extractfile(member).read()
+    destination = cache / "executables" / target / Path(entry["binary"]).name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(data).hexdigest()
+    if destination.exists():
+        checked(destination, digest)
+    else:
+        destination.write_bytes(data)
+        destination.chmod(0o755)
+    return destination.resolve(), original, identity(destination)
+
+
+def json_field(value, pointer):
+    if not pointer.startswith("/"):
+        raise ValueError("Field selectors must be explicit JSON pointers")
+    parent = value
+    parts = pointer[1:].split("/")
+    for part in parts[:-1]:
+        parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+    key = int(parts[-1]) if isinstance(parent, list) else parts[-1]
+    return parent, key
+
+
+def normalize(value, rules, observation):
+    result = copy.deepcopy(value)
+    for rule in rules:
+        parent, key = json_field(result, rule["field"])
+        original = parent[key]
+        if rule["kind"] == "cwd-root":
+            root = observation["command"]["cwd"]
+            if not isinstance(original, str) or not (original == root or original.startswith(root + os.sep)):
+                raise ValueError("Path does not belong to declared side root: " + rule["field"])
+            parent[key] = "<CWD>" + original[len(root):]
+        elif rule["kind"] == "pid":
+            if original != observation["pid"]:
+                raise ValueError("PID normalization did not match actual child")
+            parent[key] = "<PID>"
+        else:
+            raise ValueError("Unknown field normalization")
+    return result
+
+
+def supervised(argv, directory, timeout, environment, max_output_bytes):
+    started = now()
+    record = {"argv": argv, "cwd": str(directory), "started_at": started, "exit_code": None,
+              "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
+              "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
+    paths = {stream: directory / (stream + ".log") for stream in ("stdout", "stderr")}
+    for stream, path in paths.items():
+        path.touch()
+        record[stream + "_log"] = str(path)
+    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    limit = threading.Event()
+    mutex = threading.Lock()
+    size = 0
+    def collect(source, destination):
+        nonlocal size
+        with source, destination.open("wb") as output:
+            for block in iter(lambda: source.read(4096), b""):
+                with mutex:
+                    remaining = max(0, max_output_bytes - size)
+                    output.write(block[:remaining])
+                    size += min(len(block), remaining)
+                    if len(block) > remaining:
+                        limit.set()
+    def kill(proc):
+        if os.name == "nt":
+            subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=5)
+            if proc.poll() is None:
+                proc.kill()
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    try:
+        with subprocess.Popen(argv, cwd=directory, env=environment, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
+            record["pid"] = proc.pid
+            readers = [threading.Thread(target=collect, args=(getattr(proc, name), path), daemon=True)
+                       for name, path in paths.items()]
+            for reader in readers:
+                reader.start()
+            deadline = time.monotonic() + timeout
+            while proc.poll() is None and not limit.wait(.01):
+                if time.monotonic() >= deadline:
+                    record.update(timed_out=True, supervisor_reason="timeout")
+                    break
+            if limit.is_set():
+                record["supervisor_reason"] = "output_limit"
+            if record["supervisor_reason"]:
+                kill(proc)
+            record["exit_code"] = proc.wait(timeout=5)
+            for reader in readers:
+                reader.join(timeout=1)
+            if any(reader.is_alive() for reader in readers):
+                record["supervisor_reason"] = "retained_output_pipe"
+                kill(proc)
+                for reader in readers:
+                    reader.join(timeout=1)
+            if limit.is_set():
+                record["supervisor_reason"] = "output_limit"
+    except (OSError, subprocess.SubprocessError) as error:
+        record["supervisor_reason"] = "spawn_or_supervisor_failure"
+        record["error"] = str(error)
+    record["finished_at"] = now()
+    record["logs"] = {name: identity(path) for name, path in paths.items()}
+    return record
+
+
+def observe(argv, fixture, case, directory, timeout, environment, max_output_bytes):
+    directory.mkdir()
+    local = directory / fixture.name
+    if fixture.name in ("stdout.log", "stderr.log"):
+        raise ValueError("Fixture basename collides with a raw stream log")
+    local.write_bytes(fixture.read_bytes())
+    before = identity(local)
+    # The raw fixture is copied without a wrapper or source transformation.
+    argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
+    record = supervised(argv, directory, timeout, environment, max_output_bytes)
+    result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
+              "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}}
+    if record["supervisor_reason"] or record["exit_code"] is None:
+        result["status"] = "run_failed"
+    for relative in case.get("files", []):
+        path = (directory / relative).resolve()
+        if not path.is_relative_to(directory) or path == local:
+            raise ValueError("Side-effect path must stay within case root and differ from fixture")
+        result["files"][relative] = identity(path) if path.is_file() else {"exists": False}
+    return result
+
+
+def compare(case, left, right):
+    contract = case["contract"]
+    differences = []
+    for side, observed in (("oracle", left), ("product", right)):
+        if observed["command"]["exit_code"] != contract["exit_code"]:
+            differences.append(side + ":exit_code")
+    values = []
+    for observed in (left, right):
+        value = {}
+        for stream in ("stdout", "stderr"):
+            raw = Path(observed["command"][stream + "_log"]).read_bytes()
+            mode = contract[stream]
+            if mode == "raw":
+                value[stream] = raw
+            elif mode == "empty":
+                value[stream] = raw
+                if raw:
+                    differences.append(stream + ":expected_empty")
+            elif mode == "json":
+                value[stream] = normalize(json.loads(raw), case.get("normalizations", []), observed)
+            elif mode == "present":
+                value[stream] = bool(raw)
+                if not raw:
+                    differences.append(stream + ":expected_present")
+            else:
+                raise ValueError("Unknown stream comparison mode: " + str(mode))
+        values.append(value)
+    for stream in ("stdout", "stderr"):
+        if contract[stream] != "json":
+            if values[0][stream] != values[1][stream]:
+                differences.append(stream)
+            continue
+        for rule in case.get("ranges", []):
+            for value in values:
+                parent, key = json_field(value[stream], rule["field"])
+                number = parent[key]
+                if not isinstance(number, (float, int)) or isinstance(number, bool) or not rule["min"] <= number <= rule["max"]:
+                    differences.append(stream + rule["field"] + ":range")
+                parent[key] = "<IN-RANGE>"
+        for rule in case.get("allowed", []):
+            for value in values:
+                parent, key = json_field(value[stream], rule["field"])
+                if parent[key] not in rule["values"]:
+                    differences.append(stream + rule["field"] + ":allowed")
+                parent[key] = "<ALLOWED>"
+        for rule in case.get("event_orders", []):
+            for value in values:
+                parent, key = json_field(value[stream], rule["field"])
+                events = parent[key]
+                if not isinstance(events, list) or len(events) != len(set(events)):
+                    differences.append(stream + rule["field"] + ":events")
+                    continue
+                if set(events) != set(rule["events"]):
+                    differences.append(stream + rule["field"] + ":event-set")
+                for before, after in rule["before"]:
+                    if before not in events or after not in events or events.index(before) >= events.index(after):
+                        differences.append(stream + rule["field"] + ":order")
+                parent[key] = "<VALID-PARTIAL-ORDER>"
+        if values[0][stream] != values[1][stream]:
+            differences.append(stream + ":fields")
+    for path in case.get("files", []):
+        a, b = left["files"][path], right["files"][path]
+        if a.get("sha256") != b.get("sha256") or a.get("size_bytes") != b.get("size_bytes") or a.get("exists") != b.get("exists"):
+            differences.append("file:" + path)
+    return sorted(set(differences))
+
+
+def differential(args, report):
+    lock = load(LOCK)
+    suite = load(args.suite)
+    cases = suite["cases"]
+    if not cases or len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("A nonempty suite with unique case IDs is required")
+    if any(not case["id"].replace("-", "").replace("_", "").isalnum() for case in cases):
+        raise ValueError("Case IDs must be simple names")
+    report.update(lock=identity(LOCK), suite=identity(args.suite), cases=[], host=host_facts(),
+                  profile=lock["profile"], flags=lock["flags"], target=args.target,
+                  scope="controlled-runner-probe" if args.controlled_probe else "public-cli-differential",
+                  product_pagesize_claim="none; Oracle host facts do not establish product 64K coverage")
+    environment = dict(os.environ)
+    removed = [key for key in ("NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_ICU_DATA") if key in environment]
+    for key in removed:
+        del environment[key]
+    report["removed_oracle_environment_keys"] = removed
+    report["product_inputs"] = identity(args.product_inputs) if args.product_inputs else None
+    report["acquisition"] = {"signature_verification": "not_run"}
+    if args.acquisition_report:
+        receipt = load(args.acquisition_report)
+        if receipt["status"] != "pass" or receipt["lock"]["sha256"] != identity(LOCK)["sha256"]:
+            raise ValueError("Acquisition receipt is not a verified receipt for this lock")
+        report["acquisition"] = {"report": identity(args.acquisition_report), "signature": receipt["signature"]}
+    raw = args.report.parent / (args.report.stem + "-raw")
+    raw.mkdir()
+    oracle, oracle_error = None, None
+    expected_os = {"linux": "Linux", "darwin": "Darwin", "win": "Windows"}[args.target.split("-")[0]]
+    arch = {"x64": "x86_64", "arm64": "aarch64"}[args.target.split("-")[1]]
+    try:
+        if platform.system() != expected_os or report["host"]["execution_arch"] != arch:
+            raise ValueError("not_run: requested Oracle target does not match execution host")
+        oracle, archive, executable = oracle_binary(args.cache, args.target, lock)
+        report["oracle"] = {"archive": archive, "executable": executable}
+        package = raw / "node_modules/qaplet-oracle-profile"
+        package.mkdir(parents=True)
+        (package / "package.json").write_text(json.dumps({"name": "qaplet-oracle-profile", "exports": {
+            "node-addons": "./addons.cjs", "module-sync": "./sync.mjs", "default": "./fallback.cjs"}}), encoding="utf-8")
+        (package / "addons.cjs").write_text("module.exports = 'node-addons';\n", encoding="utf-8")
+        (package / "sync.mjs").write_text("export default 'module-sync';\n", encoding="utf-8")
+        (package / "fallback.cjs").write_text("module.exports = 'fallback';\n", encoding="utf-8")
+        report["oracle"]["profile_inputs"] = [identity(path) for path in sorted(package.iterdir())]
+        probe, stdout, _ = command([str(oracle), *lock["flags"], "-p", "JSON.stringify({version:process.version,moduleSync:process.features.require_module,condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})"], raw, "oracle-profile", 30, env=environment, cwd=raw)
+        report["oracle"]["probe"] = probe
+        actual = json.loads(stdout)
+        if probe["exit_code"] != 0 or actual != {"version": lock["version"], "moduleSync": True, "condition": "module-sync", "platform": args.target.split("-")[0] if not args.target.startswith("win-") else "win32", "arch": args.target.split("-")[1]}:
+            raise ValueError("Oracle runtime identity/profile probe failed")
+        report["oracle"]["runtime"] = actual
+    except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
+        oracle, oracle_error = None, str(error)
+        report["oracle"] = {"status": "not_run", "error": oracle_error}
+    product_command = args.product_command
+    if product_command and not args.product_inputs and not args.controlled_probe:
+        raise ValueError("Product execution requires independent --product-inputs provenance")
+    if product_command:
+        report["product_command"] = product_command
+        # Bind local executable/launcher bytes; product provenance remains independent.
+        report["product_launcher"] = identity(Path(product_command[0])) if Path(product_command[0]).is_file() else {"path": product_command[0], "exists": False}
+    for case in cases:
+        fixture = Path(case["fixture"])
+        fixture = (args.suite.parent / fixture).resolve() if not fixture.is_absolute() else fixture.resolve()
+        entry = {key: case[key] for key in ("id", "api", "option")}
+        entry.update(platform=args.target, profile=lock["profile"], fixture=identity(fixture),
+                     contract=case["contract"], normalizations=case.get("normalizations", []),
+                     ranges=case.get("ranges", []), allowed=case.get("allowed", []),
+                     event_orders=case.get("event_orders", []))
+        report["cases"].append(entry)
+        directory = raw / case["id"]
+        directory.mkdir()
+        entry["oracle"] = observe([str(oracle), *lock["flags"], "{fixture}"], fixture, case, directory / "oracle", args.timeout, environment, args.max_output_bytes) if oracle else {"status": "not_run", "error": oracle_error}
+        entry["product"] = observe(product_command, fixture, case, directory / "product", args.timeout, environment, args.max_output_bytes) if product_command else {"status": "not_run", "error": "No product command supplied"}
+        statuses = [entry[side]["status"] for side in ("oracle", "product")]
+        if "not_run" in statuses:
+            entry["status"] = "not_run"
+        elif "run_failed" in statuses:
+            entry["status"] = "run_failed"
+        else:
+            try:
+                entry["differences"] = compare(case, entry["oracle"], entry["product"])
+                entry["status"] = "mismatch" if entry["differences"] else "match"
+            except (ValueError, KeyError, TypeError) as error:
+                entry.update(status="mismatch", differences=["observation:" + str(error)])
+        entry["known_difference"] = case.get("known_difference") if entry["status"] == "mismatch" else None
+    statuses = {entry["status"] for entry in report["cases"]}
+    report["status"] = next((state for state in ("run_failed", "mismatch", "not_run") if state in statuses), "pass")
+
+
+def parser():
+    result = argparse.ArgumentParser(description=__doc__)
+    commands = result.add_subparsers(dest="action", required=True)
+    acquisition = commands.add_parser("acquire", help="Offline verify by default; --fetch explicitly downloads originals")
+    acquisition.add_argument("--target", action="append", choices=list(load(LOCK)["targets"]), required=True)
+    acquisition.add_argument("--cache", type=Path, required=True)
+    acquisition.add_argument("--report", type=Path, required=True)
+    acquisition.add_argument("--fetch", action="store_true")
+    acquisition.add_argument("--keyring", type=Path, help="Explicit locally trusted Node release keyring; no implicit keyserver")
+    run = commands.add_parser("run", help="Execute unchanged fixtures on pinned Oracle and explicit product command")
+    run.add_argument("--suite", type=Path, required=True)
+    run.add_argument("--cache", type=Path, required=True)
+    run.add_argument("--target", choices=list(load(LOCK)["targets"]), required=True)
+    run.add_argument("--report", type=Path, required=True)
+    run.add_argument("--product-command", type=json.loads, help='JSON argv array containing {fixture}; no shell')
+    run.add_argument("--product-inputs", type=Path, help="Independent source/recipe/SDK/APE provenance document")
+    run.add_argument("--acquisition-report", type=Path, help="Explicit archive/signature receipt for this lock")
+    run.add_argument("--timeout", type=float, default=30)
+    run.add_argument("--max-output-bytes", type=int, default=8 * 1024 * 1024, help="Combined raw stdout/stderr budget per execution")
+    run.add_argument("--controlled-probe", action="store_true", help="Separate runner-boundary probe, never product support evidence")
+    return result
+
+
+def main():
+    args = parser().parse_args()
+    args.report = args.report.resolve()
+    args.cache = args.cache.resolve()
+    protected = [LOCK, args.cache / "SHASUMS256.txt", args.cache / "SHASUMS256.txt.sig"]
+    protected.extend(args.cache / entry["archive"] for entry in load(LOCK)["targets"].values())
+    protected.extend(getattr(args, name, None) for name in ("suite", "keyring", "product_inputs", "acquisition_report"))
+    guard_evidence_outputs([args.report], [], roots=[args.cache], files=protected)
+    if args.action == "run" and (not math.isfinite(args.timeout) or args.timeout <= 0 or args.max_output_bytes <= 0):
+        raise SystemExit("Execution and output budgets must be positive")
+    if args.report.exists():
+        raise SystemExit("Refusing to overwrite original report")
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    report = {"schema": "qaplet.node-oracle.v1", "action": args.action, "started_at": now(), "status": "failed"}
+    try:
+        if args.action == "acquire":
+            acquire(args, report)
+        else:
+            differential(args, report)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        report["error"] = str(error)
+    report["finished_at"] = now()
+    write_json(args.report, report)
+    print(report["status"] + ": " + str(args.report))
+    return 0 if report["status"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

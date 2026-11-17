@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MIT
+"""Public Oracle tooling contracts; controlled inputs never claim product support."""
+import json
+from contextlib import nullcontext
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = ROOT / "scripts/node_oracle.py"
+
+
+class NodeOracleContracts(unittest.TestCase):
+    def invoke_controlled(self, root, argv, timeout=30, extra=()):
+        fixture = root / "assert.mjs"
+        fixture.write_text("if (6 * 7 !== 42) throw Error('arithmetic');\n", encoding="utf-8")
+        suite = root / "suite.json"
+        suite.write_text(json.dumps({"cases": [{"id": "assert", "api": "ESM", "option": "file-entry",
+            "fixture": str(fixture), "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
+        report = root / "report.json"
+        subprocess.run([sys.executable, str(CLI), "run", "--suite", str(suite),
+            "--cache", str(root / "cache"), "--target", "linux-x64", "--report", str(report),
+            "--controlled-probe", "--product-command", json.dumps(argv), "--timeout", str(timeout), *extra], capture_output=True)
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    def test_acquisition_refuses_corrupt_original_without_replacing_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            cache.mkdir()
+            archive = cache / "node-v24.21.0-linux-x64.tar.xz"
+            archive.write_bytes(b"corrupt original")
+            report = root / "receipt.json"
+            run = subprocess.run([sys.executable, str(CLI), "acquire", "--target", "linux-x64",
+                                  "--cache", str(cache), "--report", str(report)], capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            receipt = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["status"], "failed")
+            self.assertIn("digest", receipt["error"])
+            self.assertEqual(archive.read_bytes(), b"corrupt original")
+
+    def test_missing_either_execution_never_reports_a_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / "assert.mjs"
+            fixture.write_text("if (6 * 7 !== 42) throw Error('arithmetic');\n", encoding="utf-8")
+            suite = root / "suite.json"
+            suite.write_text(json.dumps({"cases": [{"id": "assert", "api": "ESM",
+                "option": "file-entry", "fixture": str(fixture),
+                "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
+            report = root / "report.json"
+            run = subprocess.run([sys.executable, str(CLI), "run", "--suite", str(suite),
+                "--cache", str(root / "cache"), "--target", "linux-x64", "--report", str(report)], capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["status"], "not_run")
+            self.assertEqual(data["cases"][0]["status"], "not_run")
+            self.assertEqual(data["cases"][0]["oracle"]["status"], "not_run")
+            self.assertEqual(data["cases"][0]["product"]["status"], "not_run")
+
+    def test_output_budget_failure_preserves_supervisor_reason(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable, "-c", "print('x' * 2000000)"],
+                extra=["--max-output-bytes", "1024"])
+            side = data["cases"][0]["product"]
+            self.assertEqual(side["status"], "run_failed")
+            self.assertEqual(side["command"]["supervisor_reason"], "output_limit")
+            self.assertFalse(side["command"]["product_cleanup_claimed"])
+
+    def test_timeout_does_not_claim_product_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable, "-c", "import time; time.sleep(5)"], timeout=.05)
+            side = data["cases"][0]["product"]
+            self.assertEqual(side["status"], "run_failed")
+            self.assertEqual(side["command"]["supervisor_reason"], "timeout")
+            self.assertFalse(side["command"]["product_cleanup_claimed"])
+
+    def test_report_cannot_overwrite_pinned_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp)
+            original = cache / "SHASUMS256.txt"
+            original.write_bytes(b"retained original")
+            run = subprocess.run([sys.executable, str(CLI), "acquire", "--target", "linux-x64",
+                "--cache", str(cache), "--report", str(original)], capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(original.read_bytes(), b"retained original")
+
+    def test_failed_spawn_is_preserved_separately_from_missing_oracle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            data = self.invoke_controlled(root, [str(root / "absent-executable"), "{fixture}"])
+            self.assertEqual(data["cases"][0]["product"]["status"], "run_failed")
+            self.assertEqual(data["cases"][0]["oracle"]["status"], "not_run")
+
+    @unittest.skipUnless(os.environ.get("QAPLET_NODE_ORACLE_CACHE"), "explicit acquired Oracle cache required; no implicit fetch")
+    def test_real_oracle_comparisons_reject_each_specific_difference(self):
+        cache = Path(os.environ["QAPLET_NODE_ORACLE_CACHE"])
+        target = "win-x64" if os.name == "nt" else "linux-x64"
+        node = cache / "executables" / target / ("node.exe" if os.name == "nt" else "node")
+        fixture = ROOT / "tests/fixtures/node-oracle/observations.mjs"
+        for variant, expected in (("normal", "pass"), ("race", "pass"), ("result", "mismatch"),
+                                  ("missing-error-field", "mismatch"), ("order", "mismatch"),
+                                  ("range", "mismatch"), ("file", "mismatch")):
+            evidence = os.environ.get("QAPLET_NODE_ORACLE_EVIDENCE_ROOT")
+            directory = Path(evidence) / variant if evidence else None
+            if directory:
+                directory.mkdir(parents=True, exist_ok=False)
+            context = nullcontext(str(directory)) if directory else tempfile.TemporaryDirectory()
+            with self.subTest(variant=variant), context as temp:
+                root = Path(temp)
+                suite = root / "suite.json"
+                suite.write_text(json.dumps({"cases": [{"id": "observations", "api": "runner boundary probe",
+                    "option": variant, "fixture": str(fixture), "files": ["effect.bin"],
+                    "contract": {"exit_code": 0, "stdout": "json", "stderr": "empty"},
+                    "normalizations": [{"field": "/cwd", "kind": "cwd-root"}, {"field": "/pid", "kind": "pid"}],
+                    "ranges": [{"field": "/elapsed", "min": 0, "max": 10}],
+                    "allowed": [{"field": "/race", "values": ["left", "right"]}],
+                    "event_orders": [{"field": "/events", "events": ["start", "independent", "finish"],
+                                      "before": [["start", "finish"]]}]}]}), encoding="utf-8")
+                report = root / "report.json"
+                command = [str(node), "--require-module", "--no-addons", "--unhandled-rejections=throw", "{fixture}", variant]
+                run = subprocess.run([sys.executable, str(CLI), "run", "--suite", str(suite), "--cache", str(cache),
+                    "--target", target, "--report", str(report), "--controlled-probe", "--product-command", json.dumps(command)], capture_output=True)
+                data = json.loads(report.read_text(encoding="utf-8"))
+                self.assertEqual(data["status"], expected, data)
+                self.assertEqual(run.returncode, 0 if expected == "pass" else 1)
+                self.assertEqual(data["scope"], "controlled-runner-probe")
+                self.assertEqual(data["cases"][0]["oracle"]["fixture"]["sha256"],
+                                 data["cases"][0]["product"]["fixture"]["sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()
