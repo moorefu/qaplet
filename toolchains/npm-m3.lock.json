@@ -1,0 +1,1062 @@
+{
+  "schema_version": 1,
+  "profile": "qaplet-m3-original-npm",
+  "selection": "Explicit Q28/B23 versions within original published ranges; not npm default resolution.",
+  "roots": [
+    "commander",
+    "@clack/prompts"
+  ],
+  "limits": {
+    "archive_bytes": 2097152,
+    "expanded_bytes": 8388608,
+    "members": 1024,
+    "metadata_bytes": 1048576
+  },
+  "packages": {
+    "commander": {
+      "version": "15.0.0",
+      "archive": {
+        "file": "commander-15.0.0.tgz",
+        "url": "https://registry.npmjs.org/commander/-/commander-15.0.0.tgz",
+        "size_bytes": 52736,
+        "sha256": "632c1e039b31e98fa79c4fae5b10a5ffbbf9df0f21c9ffb3d74e95734b30696f",
+        "integrity": "sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg==",
+        "sha1": "96f3961f12adac1799ef3fbd8bc61d40572d1b11"
+      },
+      "registry": {
+        "file": "commander-15.0.0.json",
+        "url": "https://registry.npmjs.org/commander/15.0.0",
+        "size_bytes": 2314,
+        "sha256": "d0a2a6705019e1b22b18bec98745ed8c0f746021bc1e1f26c1e7647fa634ffa2"
+      },
+      "manifest": {
+        "name": "commander",
+        "version": "15.0.0",
+        "description": "the complete solution for node.js command-line programs",
+        "keywords": [
+          "commander",
+          "command",
+          "option",
+          "parser",
+          "cli",
+          "argument",
+          "args",
+          "argv"
+        ],
+        "author": "TJ Holowaychuk <tj@vision-media.ca>",
+        "license": "MIT",
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/tj/commander.js.git"
+        },
+        "scripts": {
+          "check": "npm run check:type && npm run check:lint && npm run check:format",
+          "check:format": "prettier --check .",
+          "check:lint": "eslint .",
+          "check:type": "npm run check:type:js && npm run check:type:ts",
+          "check:type:ts": "tsd && tsc -p tsconfig.ts.json",
+          "check:type:js": "tsc -p tsconfig.js.json",
+          "fix": "npm run fix:lint && npm run fix:format",
+          "fix:format": "prettier --write .",
+          "fix:lint": "eslint --fix .",
+          "test": "node --test && npm run check:type:ts",
+          "test-all": "node --test && npm run check"
+        },
+        "files": [
+          "index.js",
+          "lib/*.js",
+          "typings/index.d.ts",
+          "package-support.json"
+        ],
+        "type": "module",
+        "main": "./index.js",
+        "exports": {
+          ".": {
+            "types": "./typings/index.d.ts",
+            "default": "./index.js"
+          }
+        },
+        "devDependencies": {
+          "@eslint/js": "^10.0.1",
+          "@types/node": "^22.7.4",
+          "eslint": "^10.0.2",
+          "eslint-config-prettier": "^10.0.1",
+          "globals": "^17.3.0",
+          "prettier": "^3.2.5",
+          "tsd": "^0.33.0",
+          "typescript": "^6.0.2",
+          "typescript-eslint": "^8.12.2"
+        },
+        "types": "typings/index.d.ts",
+        "engines": {
+          "node": ">=22.12.0"
+        },
+        "support": true
+      },
+      "manifest_sha256": "6ea3e19871a9a05fa0c8b89595b6df05d23d266936b9785607128fd420864337",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE",
+        "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b"
+      },
+      "dependencies": {},
+      "files": {
+        "LICENSE": {
+          "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b",
+          "size_bytes": 1098
+        },
+        "Readme.md": {
+          "sha256": "e219aeefbaea202ffb39b94a50812a4a2e69e91b67db3a5e39f3e0eeae2d7686",
+          "size_bytes": 43258
+        },
+        "index.js": {
+          "sha256": "3b1110c896b70704627d415e6658953a5a6f099e0b141311c73dfb06e55bdbcc",
+          "size_bytes": 711
+        },
+        "lib/argument.js": {
+          "sha256": "a86c43174d904198b92ece266e97b6b711e640f3b89ac45291b682a753e145e4",
+          "size_bytes": 3134
+        },
+        "lib/command.js": {
+          "sha256": "751c19479dac3e3f415fbbd709df90d25c595034f699dba7bef6eeab4dc1304b",
+          "size_bytes": 87647
+        },
+        "lib/error.js": {
+          "sha256": "98ac5e1b63894792fa7740e5fb2b79ef8c016d94fc41e55bb6ff85fff3346e72",
+          "size_bytes": 1089
+        },
+        "lib/help.js": {
+          "sha256": "c1a58d89555b8c0cef5c3da9b173c998ce1faf43fe2cdcb331c0fd2c3a455c38",
+          "size_bytes": 20812
+        },
+        "lib/option.js": {
+          "sha256": "29fc1d0311f16f33fd0df2d8589c93b0a7e37fb89afd852672ba3b7083fa1515",
+          "size_bytes": 10237
+        },
+        "lib/suggestSimilar.js": {
+          "sha256": "eaa0c4bd9f4d51259c9107e65173f7de37a5413cbd5de39a5795d83d3c7deb3f",
+          "size_bytes": 2735
+        },
+        "package-support.json": {
+          "sha256": "fdce1022e389b2774b706b3f4851c7938a52d099ee39153fc1d965ab7b5b7f81",
+          "size_bytes": 337
+        },
+        "package.json": {
+          "sha256": "6ea3e19871a9a05fa0c8b89595b6df05d23d266936b9785607128fd420864337",
+          "size_bytes": 1634
+        },
+        "typings/index.d.ts": {
+          "sha256": "a6005262ef9ae5d7325a381df594d6b35babfb6df4a89c4febd06e6101d05bc1",
+          "size_bytes": 34676
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "lib/argument.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "./error.js"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "lib/command.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "node:events"
+              },
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "node:child_process"
+              },
+              {
+                "line": 3,
+                "kind": "static",
+                "specifier": "node:path"
+              },
+              {
+                "line": 4,
+                "kind": "static",
+                "specifier": "node:fs"
+              },
+              {
+                "line": 5,
+                "kind": "static",
+                "specifier": "node:process"
+              },
+              {
+                "line": 6,
+                "kind": "static",
+                "specifier": "node:util"
+              },
+              {
+                "line": 8,
+                "kind": "static",
+                "specifier": "./argument.js"
+              },
+              {
+                "line": 9,
+                "kind": "static",
+                "specifier": "./error.js"
+              },
+              {
+                "line": 10,
+                "kind": "static",
+                "specifier": "./help.js"
+              },
+              {
+                "line": 11,
+                "kind": "static",
+                "specifier": "./option.js"
+              },
+              {
+                "line": 12,
+                "kind": "static",
+                "specifier": "./suggestSimilar.js"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "lib/error.js",
+            "static": [],
+            "dynamic": []
+          },
+          {
+            "file": "lib/help.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "./argument.js"
+              },
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "node:util"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "index.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "./lib/argument.js"
+              },
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "./lib/command.js"
+              },
+              {
+                "line": 3,
+                "kind": "static",
+                "specifier": "./lib/error.js"
+              },
+              {
+                "line": 4,
+                "kind": "static",
+                "specifier": "./lib/help.js"
+              },
+              {
+                "line": 5,
+                "kind": "static",
+                "specifier": "./lib/option.js"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "lib/option.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "./error.js"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "lib/suggestSimilar.js",
+            "static": [],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "@clack/prompts": {
+      "version": "1.8.1",
+      "archive": {
+        "file": "clack-prompts-1.8.1.tgz",
+        "url": "https://registry.npmjs.org/@clack/prompts/-/prompts-1.8.1.tgz",
+        "size_bytes": 23197,
+        "sha256": "a4e1e70bf4bd35e82a76a3fc1dd7ab0081d0a885dd80b81101310fe31c3e2d0b",
+        "integrity": "sha512-dlT1m5e/0yUL0kRNcQn7yGLVThkgbB0Ga/1AmfDDC/8ik6AIiSf2QLQO2zPYvefsHP0aFgxO93cVLCCfDp7kzQ==",
+        "sha1": "39a134cae495843904b57cc1e8300ead81ae7830"
+      },
+      "registry": {
+        "file": "clack-prompts-1.8.1.json",
+        "url": "https://registry.npmjs.org/@clack%2fprompts/1.8.1",
+        "size_bytes": 3028,
+        "sha256": "daf2a7b2a80b2ac2fe4057763809448e8c27d1064549224dab5b2833ed9483a0"
+      },
+      "manifest": {
+        "name": "@clack/prompts",
+        "version": "1.8.1",
+        "type": "module",
+        "main": "./dist/index.mjs",
+        "module": "./dist/index.mjs",
+        "exports": {
+          ".": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs"
+          },
+          "./package.json": "./package.json"
+        },
+        "types": "./dist/index.d.mts",
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/bombshell-dev/clack.git",
+          "directory": "packages/prompts"
+        },
+        "bugs": {
+          "url": "https://github.com/bombshell-dev/clack/issues"
+        },
+        "homepage": "https://github.com/bombshell-dev/clack/tree/main/packages/prompts#readme",
+        "files": [
+          "dist"
+        ],
+        "author": {
+          "name": "Nate Moore",
+          "email": "nate@natemoo.re",
+          "url": "https://twitter.com/n_moore"
+        },
+        "license": "MIT",
+        "keywords": [
+          "ask",
+          "clack",
+          "cli",
+          "command-line",
+          "command",
+          "input",
+          "interact",
+          "interface",
+          "menu",
+          "prompt",
+          "prompts",
+          "stdin",
+          "ui"
+        ],
+        "engines": {
+          "node": ">= 20.12.0"
+        },
+        "dependencies": {
+          "fast-string-width": "^3.0.2",
+          "fast-wrap-ansi": "^0.2.0",
+          "sisteransi": "^1.0.5",
+          "@clack/core": "1.5.1"
+        },
+        "devDependencies": {
+          "is-unicode-supported": "^1.3.0",
+          "memfs": "^4.17.2",
+          "vitest": "^3.2.4",
+          "vitest-ansi-serializer": "^0.1.2"
+        },
+        "scripts": {
+          "build": "unbuild",
+          "test": "vitest run"
+        }
+      },
+      "manifest_sha256": "66ba5b8f6a2808384e2807d46b909aa27d8bc17d6e0fb354e72e3680a6a8b3be",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE",
+        "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42"
+      },
+      "dependencies": {
+        "fast-string-width": "3.0.2",
+        "fast-wrap-ansi": "0.2.0",
+        "sisteransi": "1.0.5",
+        "@clack/core": "1.5.1"
+      },
+      "files": {
+        "LICENSE": {
+          "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42",
+          "size_bytes": 1123
+        },
+        "README.md": {
+          "sha256": "b7e91131cf29a58120b99f6671b35083c45ae36b9fd373d1b08f641130659335",
+          "size_bytes": 10098
+        },
+        "dist/index.d.mts": {
+          "sha256": "c5d7fefbd6e4d634c239ff0f60e2dbac2fe4f6e6da66e208268884dff74a4729",
+          "size_bytes": 30163
+        },
+        "dist/index.mjs": {
+          "sha256": "1b024b83b4b4c1d5540fb129e7169c7471bb82bc85e9160e84072ceda85cbef9",
+          "size_bytes": 50896
+        },
+        "package.json": {
+          "sha256": "66ba5b8f6a2808384e2807d46b909aa27d8bc17d6e0fb354e72e3680a6a8b3be",
+          "size_bytes": 1403
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "dist/index.mjs",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "@clack/core"
+              },
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "@clack/core"
+              },
+              {
+                "line": 3,
+                "kind": "static",
+                "specifier": "node:util"
+              },
+              {
+                "line": 4,
+                "kind": "static",
+                "specifier": "node:process"
+              },
+              {
+                "line": 5,
+                "kind": "static",
+                "specifier": "fast-wrap-ansi"
+              },
+              {
+                "line": 6,
+                "kind": "static",
+                "specifier": "fast-string-width"
+              },
+              {
+                "line": 7,
+                "kind": "static",
+                "specifier": "node:fs"
+              },
+              {
+                "line": 8,
+                "kind": "static",
+                "specifier": "node:path"
+              },
+              {
+                "line": 9,
+                "kind": "static",
+                "specifier": "sisteransi"
+              }
+            ],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "@clack/core": {
+      "version": "1.5.1",
+      "archive": {
+        "file": "clack-core-1.5.1.tgz",
+        "url": "https://registry.npmjs.org/@clack/core/-/core-1.5.1.tgz",
+        "size_bytes": 15034,
+        "sha256": "256c7ba43e14da5e3bc5e79870f7e95bcbd4eb7831f263fd11f5666b44d020dd",
+        "integrity": "sha512-iHTrHA8MtVuLl2TfZySmcKv1qO2PoyC9Z7pfSDozEuV5vtY3/wcOPKJXlqJ5Oq2Cx5DDGQGAMVx6HZfRRoVEbQ==",
+        "sha1": "2a071e7f47c2875814da8069ebb8100ac042d7aa"
+      },
+      "registry": {
+        "file": "clack-core-1.5.1.json",
+        "url": "https://registry.npmjs.org/@clack%2fcore/1.5.1",
+        "size_bytes": 2847,
+        "sha256": "f72d8b702d10c63e2e0c6c690b594a1ad5843900409ea2a085c19ba5e846b5cb"
+      },
+      "manifest": {
+        "name": "@clack/core",
+        "version": "1.5.1",
+        "type": "module",
+        "main": "./dist/index.mjs",
+        "module": "./dist/index.mjs",
+        "exports": {
+          ".": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs"
+          },
+          "./package.json": "./package.json"
+        },
+        "types": "./dist/index.d.mts",
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/bombshell-dev/clack.git",
+          "directory": "packages/core"
+        },
+        "bugs": {
+          "url": "https://github.com/bombshell-dev/clack/issues"
+        },
+        "homepage": "https://github.com/bombshell-dev/clack/tree/main/packages/core#readme",
+        "files": [
+          "dist"
+        ],
+        "keywords": [
+          "ask",
+          "clack",
+          "cli",
+          "command-line",
+          "command",
+          "input",
+          "interact",
+          "interface",
+          "menu",
+          "prompt",
+          "prompts",
+          "stdin",
+          "ui"
+        ],
+        "author": {
+          "name": "Nate Moore",
+          "email": "nate@natemoo.re",
+          "url": "https://twitter.com/n_moore"
+        },
+        "license": "MIT",
+        "engines": {
+          "node": ">= 20.12.0"
+        },
+        "dependencies": {
+          "fast-wrap-ansi": "^0.2.0",
+          "sisteransi": "^1.0.5"
+        },
+        "devDependencies": {
+          "arktype": "^2.2.0",
+          "vitest": "^3.2.4"
+        },
+        "scripts": {
+          "build": "unbuild",
+          "test": "vitest run"
+        }
+      },
+      "manifest_sha256": "8b41a04e391119e80ff735330969e4ffd13b9e840218d0d0833cebd6cdbdefa3",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE",
+        "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42"
+      },
+      "dependencies": {
+        "fast-wrap-ansi": "0.2.0",
+        "sisteransi": "1.0.5"
+      },
+      "files": {
+        "LICENSE": {
+          "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42",
+          "size_bytes": 1123
+        },
+        "README.md": {
+          "sha256": "1c170b3ee983ad2c70f118d6a2238c32ceb76ec1d25ec5ce3fe26c1248701786",
+          "size_bytes": 509
+        },
+        "dist/index.d.mts": {
+          "sha256": "87dd1f0fd69a42e71ab4b20efd6512dd70d196493e848da1bad08bc5cc2ca388",
+          "size_bytes": 17588
+        },
+        "dist/index.mjs": {
+          "sha256": "05030ff8fcc6e6f117c6020f6d6580a51719bf8701913976601ceeab8fc55071",
+          "size_bytes": 35160
+        },
+        "package.json": {
+          "sha256": "8b41a04e391119e80ff735330969e4ffd13b9e840218d0d0833cebd6cdbdefa3",
+          "size_bytes": 1254
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "dist/index.mjs",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "node:util"
+              },
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "node:process"
+              },
+              {
+                "line": 3,
+                "kind": "static",
+                "specifier": "node:readline"
+              },
+              {
+                "line": 4,
+                "kind": "static",
+                "specifier": "node:readline"
+              },
+              {
+                "line": 5,
+                "kind": "static",
+                "specifier": "fast-wrap-ansi"
+              },
+              {
+                "line": 6,
+                "kind": "static",
+                "specifier": "sisteransi"
+              },
+              {
+                "line": 7,
+                "kind": "static",
+                "specifier": "node:tty"
+              }
+            ],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "sisteransi": {
+      "version": "1.0.5",
+      "archive": {
+        "file": "sisteransi-1.0.5.tgz",
+        "url": "https://registry.npmjs.org/sisteransi/-/sisteransi-1.0.5.tgz",
+        "size_bytes": 2600,
+        "sha256": "9e4d29b24315611de5a1767ca1b09716f40bb04534836295fe36d80c643974b3",
+        "integrity": "sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==",
+        "sha1": "134d681297756437cc05ca01370d3a7a571075ed"
+      },
+      "registry": {
+        "file": "sisteransi-1.0.5.json",
+        "url": "https://registry.npmjs.org/sisteransi/1.0.5",
+        "size_bytes": 2409,
+        "sha256": "69601e3e10a257923a3e00a331e1b65e034a4c3132c02e0476a598501bdc9739"
+      },
+      "manifest": {
+        "name": "sisteransi",
+        "version": "1.0.5",
+        "description": "ANSI escape codes for some terminal swag",
+        "main": "src/index.js",
+        "license": "MIT",
+        "author": {
+          "name": "Terkel Gjervig",
+          "email": "terkel@terkel.com",
+          "url": "https://terkel.com"
+        },
+        "scripts": {
+          "test": "tape test/*.js | tap-spec"
+        },
+        "repository": {
+          "type": "git",
+          "url": "https://github.com/terkelg/sisteransi"
+        },
+        "files": [
+          "src"
+        ],
+        "types": "./src/sisteransi.d.ts",
+        "keywords": [
+          "ansi",
+          "escape codes",
+          "escape",
+          "terminal",
+          "style"
+        ],
+        "devDependencies": {
+          "tap-spec": "^5.0.0",
+          "tape": "^4.13.2"
+        }
+      },
+      "manifest_sha256": "4a17bc5c93db1b8f01d84708031339f3a22f39e60e1a92e089cde82f0bb48633",
+      "license": {
+        "spdx": "MIT",
+        "file": "license",
+        "sha256": "ade66f698fd417addc4d948a85ef33e8abb302daff6453feda18b191d250e54d"
+      },
+      "dependencies": {},
+      "files": {
+        "license": {
+          "sha256": "ade66f698fd417addc4d948a85ef33e8abb302daff6453feda18b191d250e54d",
+          "size_bytes": 1079
+        },
+        "package.json": {
+          "sha256": "4a17bc5c93db1b8f01d84708031339f3a22f39e60e1a92e089cde82f0bb48633",
+          "size_bytes": 659
+        },
+        "readme.md": {
+          "sha256": "3f4e9124698b113202fa43705e2c019cc7b9258de49094b045ecb1194910719e",
+          "size_bytes": 2587
+        },
+        "src/index.js": {
+          "sha256": "279f11bfe5f11e91eb935786d2251bcc55d4d61339177f3c5fe1fec18a4ca51f",
+          "size_bytes": 1361
+        },
+        "src/sisteransi.d.ts": {
+          "sha256": "b16cf6d7d309a6db2184b9eb97d6c9686bbc92cf8d335bc73c88ba5a8237429d",
+          "size_bytes": 1105
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "src/index.js",
+            "static": [],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "fast-wrap-ansi": {
+      "version": "0.2.0",
+      "archive": {
+        "file": "fast-wrap-ansi-0.2.0.tgz",
+        "url": "https://registry.npmjs.org/fast-wrap-ansi/-/fast-wrap-ansi-0.2.0.tgz",
+        "size_bytes": 5276,
+        "sha256": "fb53e1b6199dc0113785c91354181412812ac898be274426366e0c36b78fb278",
+        "integrity": "sha512-rLV8JHxTyhVmFYhBJuMujcrHqOT2cnO5Zxj37qROj23CP39GXubJRBUFF0z8KFK77Uc0SukZUf7JZhsVEQ6n8w==",
+        "sha1": "c0ae3f3982d061c3d657ec927196fbb47e22fe64"
+      },
+      "registry": {
+        "file": "fast-wrap-ansi-0.2.0.json",
+        "url": "https://registry.npmjs.org/fast-wrap-ansi/0.2.0",
+        "size_bytes": 2322,
+        "sha256": "8676eb7fc66ee0fe948af518da973a85d2b23b83071ade9fe9745cbb0ed753ed"
+      },
+      "manifest": {
+        "name": "fast-wrap-ansi",
+        "version": "0.2.0",
+        "files": [
+          "lib"
+        ],
+        "description": "A tiny and fast text wrap library which takes ANSI escapes into account.",
+        "keywords": [
+          "wrap",
+          "ansi",
+          "term",
+          "colors"
+        ],
+        "homepage": "https://github.com/43081j/fast-wrap-ansi#readme",
+        "bugs": {
+          "url": "https://github.com/43081j/fast-wrap-ansi/issues"
+        },
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/43081j/fast-wrap-ansi.git"
+        },
+        "license": "MIT",
+        "author": "James Garbutt (https://github.com/43081j)",
+        "type": "module",
+        "main": "lib/main.js",
+        "scripts": {
+          "format": "prettier --write src test",
+          "lint": "npm run lint:js && npm run lint:format && npm run lint:types",
+          "lint:js": "eslint src test",
+          "lint:format": "prettier --check src test",
+          "lint:types": "npx tsc --noEmit -p tsconfig.test.json",
+          "build": "tsc",
+          "test": "vitest run"
+        },
+        "devDependencies": {
+          "@eslint/js": "^9.32.0",
+          "@types/node": "^24.2.0",
+          "eslint": "^9.32.0",
+          "fast-wrap-ansi-prod": "npm:fast-wrap-ansi@*",
+          "picocolors": "^1.1.1",
+          "prettier": "^3.6.2",
+          "tinybench": "^5.0.1",
+          "typescript": "^5.8.3",
+          "typescript-eslint": "^8.38.0",
+          "vitest": "^3.2.4",
+          "wrap-ansi": "^9.0.2"
+        },
+        "dependencies": {
+          "fast-string-width": "^3.0.2"
+        }
+      },
+      "manifest_sha256": "9ceb8756123476ddf40a7f3a4d45a12b3f399ec0b0084ef23a37ca4fca99ecb7",
+      "license": {
+        "spdx": "MIT",
+        "file": "LICENSE",
+        "sha256": "9235f5ebfd80d41920fae7a0317caa3914f2a9249837bc486d7706f73080e375"
+      },
+      "dependencies": {
+        "fast-string-width": "3.0.2"
+      },
+      "files": {
+        "LICENSE": {
+          "sha256": "9235f5ebfd80d41920fae7a0317caa3914f2a9249837bc486d7706f73080e375",
+          "size_bytes": 1151
+        },
+        "README.md": {
+          "sha256": "9640e741075331af785c50532ac8f2856d1f2dc009b56c553f7bbe73515ad302",
+          "size_bytes": 381
+        },
+        "lib/main.d.ts": {
+          "sha256": "ef10b1ba93c67f43ab63adb4033f79a2702e9bfaee8dc981f263876e10df2a45",
+          "size_bytes": 187
+        },
+        "lib/main.js": {
+          "sha256": "c124f3753187ed29ff5851bd3814a302c7b8ea98caa268ad3c98a5bf591097ef",
+          "size_bytes": 7666
+        },
+        "lib/main.js.map": {
+          "sha256": "7c4444b5d28fd0438a0098fb0e21fa21c39ee5a4a0baf937866bae010e7ffb1c",
+          "size_bytes": 8231
+        },
+        "package.json": {
+          "sha256": "9ceb8756123476ddf40a7f3a4d45a12b3f399ec0b0084ef23a37ca4fca99ecb7",
+          "size_bytes": 1356
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "lib/main.js",
+            "static": [
+              {
+                "line": 1,
+                "kind": "static",
+                "specifier": "fast-string-width"
+              }
+            ],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "fast-string-width": {
+      "version": "3.0.2",
+      "archive": {
+        "file": "fast-string-width-3.0.2.tgz",
+        "url": "https://registry.npmjs.org/fast-string-width/-/fast-string-width-3.0.2.tgz",
+        "size_bytes": 1805,
+        "sha256": "72daf113df209b0e55a227ff5f62683ca99da07b59c5da36a2da62920cb3752a",
+        "integrity": "sha512-gX8LrtNEI5hq8DVUfRQMbr5lpaS4nMIWV+7XEbXk2b8kiQIizgnlr12B4dA3ZEx3308ze0O4Q1R+cHts8kyUJg==",
+        "sha1": "16dbabb491ce5585b5ecb675b65c165d71688eeb"
+      },
+      "registry": {
+        "file": "fast-string-width-3.0.2.json",
+        "url": "https://registry.npmjs.org/fast-string-width/3.0.2",
+        "size_bytes": 1817,
+        "sha256": "59aa6fc907fb593d9b79e1fbe7bc05e5c06f1d94d90ca50925a4287c741dcf99"
+      },
+      "manifest": {
+        "name": "fast-string-width",
+        "repository": "github:fabiospampinato/fast-string-width",
+        "description": "A fast function for calculating the visual width of a string once printed to the terminal.",
+        "license": "MIT",
+        "version": "3.0.2",
+        "type": "module",
+        "main": "dist/index.js",
+        "exports": "./dist/index.js",
+        "types": "./dist/index.d.ts",
+        "scripts": {
+          "clean": "tsex clean",
+          "compile": "tsex compile",
+          "compile:watch": "tsex compile --watch",
+          "test": "tsex test",
+          "test:watch": "tsex test --watch",
+          "prepublishOnly": "tsex prepare"
+        },
+        "keywords": [
+          "fast",
+          "string",
+          "width",
+          "cli",
+          "terminal"
+        ],
+        "dependencies": {
+          "fast-string-truncated-width": "^3.0.2"
+        },
+        "devDependencies": {
+          "fava": "^0.3.4",
+          "tsex": "^4.0.2",
+          "typescript": "^5.7.3"
+        }
+      },
+      "manifest_sha256": "2c49e010864a982bf0084dc4c7c267672f38462446e9911a64d0383e16e02712",
+      "license": {
+        "spdx": "MIT",
+        "file": "license",
+        "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0"
+      },
+      "dependencies": {
+        "fast-string-truncated-width": "3.0.2"
+      },
+      "files": {
+        "dist/index.d.ts": {
+          "sha256": "cab492f3f728526efe351794948a23ccbf4f1d2572a1eea95f4f9cebde42d345",
+          "size_bytes": 210
+        },
+        "dist/index.js": {
+          "sha256": "3f5556b4288f58e506ccf41b13a437d746c7945cdc88f0485e94ecd129c054b4",
+          "size_bytes": 367
+        },
+        "license": {
+          "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0",
+          "size_bytes": 1091
+        },
+        "package.json": {
+          "sha256": "2c49e010864a982bf0084dc4c7c267672f38462446e9911a64d0383e16e02712",
+          "size_bytes": 836
+        },
+        "readme.md": {
+          "sha256": "cb774a871c7b7f07531909b28a56191650cdc7c3043a50371e2eb300f57122fb",
+          "size_bytes": 1011
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "dist/index.js",
+            "static": [
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "fast-string-truncated-width"
+              }
+            ],
+            "dynamic": []
+          }
+        ]
+      }
+    },
+    "fast-string-truncated-width": {
+      "version": "3.0.2",
+      "archive": {
+        "file": "fast-string-truncated-width-3.0.2.tgz",
+        "url": "https://registry.npmjs.org/fast-string-truncated-width/-/fast-string-truncated-width-3.0.2.tgz",
+        "size_bytes": 4253,
+        "sha256": "b2c5d5236b8ad83481ae13726f9d78934cbc75e18836f9929bf105c4422db769",
+        "integrity": "sha512-zvCUvwL+gbq0DcV7IG9YzKIemRUuebAjt/aLjl33jmrbpA1kiy36txXLNEaXGJiljxQPZnwQqDqNuLZJuac7LA==",
+        "sha1": "ab9a4c1f300143087fba38756c332e34deb2df28"
+      },
+      "registry": {
+        "file": "fast-string-truncated-width-3.0.2.json",
+        "url": "https://registry.npmjs.org/fast-string-truncated-width/3.0.2",
+        "size_bytes": 1978,
+        "sha256": "cdcb5e72dfbc0bc31243745143160804b2cce9d3cf3edbc568367e3f086ab77e"
+      },
+      "manifest": {
+        "name": "fast-string-truncated-width",
+        "repository": "github:fabiospampinato/fast-string-truncated-width",
+        "description": "A fast function for calculating where a string should be truncated, given an optional width limit and an ellipsis string.",
+        "license": "MIT",
+        "version": "3.0.2",
+        "type": "module",
+        "main": "dist/index.js",
+        "exports": "./dist/index.js",
+        "types": "./dist/index.d.ts",
+        "scripts": {
+          "benchmark": "tsex benchmark",
+          "benchmark:watch": "tsex benchmark --watch",
+          "clean": "tsex clean",
+          "compile": "tsex compile",
+          "compile:watch": "tsex compile --watch",
+          "test": "tsex test",
+          "test:watch": "tsex test --watch",
+          "prepublishOnly": "tsex prepare"
+        },
+        "keywords": [
+          "fast",
+          "string",
+          "truncated",
+          "width",
+          "cli",
+          "terminal"
+        ],
+        "devDependencies": {
+          "benchloop": "^2.1.1",
+          "fava": "^0.3.4",
+          "tsex": "^4.0.2",
+          "typescript": "^5.7.3"
+        }
+      },
+      "manifest_sha256": "6df13b247d53857d4040789eb8d39f1014a765fab4fdf287f2a2c774b6250b06",
+      "license": {
+        "spdx": "MIT",
+        "file": "license",
+        "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0"
+      },
+      "dependencies": {},
+      "files": {
+        "dist/index.d.ts": {
+          "sha256": "fdfc96d5bac6c14e6ac4fdcdd89f6a4d5e02cab2306999e80ab2fb147b0ab84e",
+          "size_bytes": 306
+        },
+        "dist/index.js": {
+          "sha256": "7ecdd090a7611a2f5a39faf084389a9fe67490c5f062d46ed5e315c4de0bbacb",
+          "size_bytes": 4982
+        },
+        "dist/types.d.ts": {
+          "sha256": "6d3c8c054c221c49c4dbd5a4690425e35993684c2b075c92c753a86875daeddc",
+          "size_bytes": 413
+        },
+        "dist/types.js": {
+          "sha256": "d99f969d7455894d5b3ee7632c54f4ffb79d666c0dd8dc49dfa6e7815f74196c",
+          "size_bytes": 22
+        },
+        "dist/utils.d.ts": {
+          "sha256": "0fe30ca548655ac74bd0de23914064a12ed7fdb0c8ec8749a427982387f6a2f2",
+          "size_bytes": 159
+        },
+        "dist/utils.js": {
+          "sha256": "6572e032066f29eae9bfc76dff89a877013944d82a38911375d09e0cbed4a2bf",
+          "size_bytes": 821
+        },
+        "license": {
+          "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0",
+          "size_bytes": 1091
+        },
+        "package.json": {
+          "sha256": "6df13b247d53857d4040789eb8d39f1014a765fab4fdf287f2a2c774b6250b06",
+          "size_bytes": 946
+        },
+        "readme.md": {
+          "sha256": "213b7c87c3609a0af4980d7c3d88877520af3bdf4849f166bf730cab8f7e9453",
+          "size_bytes": 2875
+        }
+      },
+      "source_audit": {
+        "method": "Manual review of all original runtime JS files; static import/export references listed; no executable import(), require(), eval or Function-based dependency loading. Commander help.js has three non-executable JSDoc import() type references. Immutable file hashes bind this audit; this is not a general JavaScript parser.",
+        "files": [
+          {
+            "file": "dist/index.js",
+            "static": [
+              {
+                "line": 2,
+                "kind": "static",
+                "specifier": "./utils.js"
+              }
+            ],
+            "dynamic": []
+          },
+          {
+            "file": "dist/types.js",
+            "static": [],
+            "dynamic": []
+          },
+          {
+            "file": "dist/utils.js",
+            "static": [],
+            "dynamic": []
+          }
+        ]
+      }
+    }
+  }
+}
