@@ -37,11 +37,11 @@ int main(int argc,char **argv){
   CHECK(qaplet_process_spawn(r,&options,&process,&status,NULL)==QAPLET_RESOURCE_LIMIT);
   CHECK(qaplet_close(r,NULL)==QAPLET_IO_ERROR && qaplet_close(r,NULL)==QAPLET_IO_ERROR);
   CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_CLOSED && !core.module_count && !core.source_cache_bytes && !core.engine_current_bytes);
-  qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
+  qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_IO_ERROR && d.code==QAPLET_IO_ERROR && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
   for(unsigned i=0;i<retained;++i)CHECK(!__real_fclose(held[i]));
   /* The harness knows the artificial FILEs retired; the SDK cannot infer that
    * external fact. Its Runtime and unknown-ownership record remain retained. */
-  CHECK(qaplet_get_m2_snapshot(r,&s,NULL)==QAPLET_OK && s.native_uncertain_handles==failures && qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
+  CHECK(qaplet_get_m2_snapshot(r,&s,NULL)==QAPLET_OK && s.native_uncertain_handles==failures && qaplet_quiesce(r,0,&d,NULL)==QAPLET_IO_ERROR && d.code==QAPLET_IO_ERROR && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
   qaplet_runtime *fresh=NULL;CHECK(qaplet_create_m3(&c,&fresh,NULL)==QAPLET_OK && qaplet_close(fresh,NULL)==QAPLET_OK && qaplet_destroy(fresh,NULL)==QAPLET_OK);
   puts("M3 CJS controlled close: uncertain source/stdio/process quota charged; CLOSED ownership retained and destroy BUSY: pass");return 0;
 }
