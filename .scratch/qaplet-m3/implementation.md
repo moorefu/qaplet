@@ -43,3 +43,7 @@
 独立 Node 容量/创建/查询及共享监听/backing 账本的固定产品为 `e7eed9d`，已合入 `df20403`；152 个配方文件与供应原字节相同。Ubuntu 封存 SDK、包外纯 C、Windows 同字节消费、engine 45 项和 loop 68 项通过，独立两轴均零发现，见[接缝审查与交接](review-05-resources.md)和[实际验收](validation-05-resources.md)。执行上下文的成对对照和原始失败保留各自范围；原件摘要入口为 `out/qaplet-m3/05-resources-receipts.json`。
 
 该提交只交付真实公共配置/复制查询和私有共同账本，05 仍 in_progress；非零监听行为及警告、06 的 Abort 组合、09 的实际 backing、11 的 CJS 全票验收均未因此完成。已共享的独立 POD 布局冻结，后续 resolver current/peak 使用实例 JSON 的既有缓冲查询接缝，保留 ABI。06/11 已在隔离分支使用精确 e7 输入，05 继续 EventEmitter 纵向实现。
+
+11 的候选 `3b49aac` 已完成组件交接，初次独立两轴审查仍发现 FIFO 打开、Oracle regular-file 输出监督、ENOMEM 首因和请求分类问题，见[聚合记录](review-11.md)。根集成暂不接收本票，由新的独立修复实施者收口；已有组件执行成绩保持原源码范围。05 同期确认低 Windows native-handle 容量下警告可能无法启动必要 helper，正在自己的新固定供应中修正，016 原件继续保留。
+
+05 的句柄额度修复固定为 `6d885a8`，Ubuntu/Windows 同字节消费及原版 Oracle 对照已完成，完整本地检查也通过；首次独立两轴审查又复现队列 aggregate operation-data 额度和 remove-all 通知重入问题，见[05 审查聚合](review-05.md)。本票仍待新实施者修复和复审，07 未因此解锁。06 已交接自己的普通双平台 CLI/C 与受控 GC 原件，尚待根审查及共享警告修复整合。09 从当前已验共享容量接缝开始实施，保留自身 backing 所有权责任。

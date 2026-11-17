@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q15、Q21、Q29、Q36
 **User stories:** US-057、US-058、US-060、US-061、US-062
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：从已验 04 和共享 Node 容量接缝领取，由新鲜上下文实施者在独立分支/工作树推进；初始 backing 生命周期探索仅作设计输入，不算产品成绩。沿用 Q5／Q47／Q53，保留全部预算、错误首因和真实别名退役责任。

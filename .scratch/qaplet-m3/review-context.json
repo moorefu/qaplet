@@ -188,6 +188,18 @@
     {
       "path": ".scratch/qaplet-m3/review-05-resources.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-11.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-05.md",
+      "audience": "aggregate"
     }
   ]
 }
