@@ -25,6 +25,7 @@ int main(int argc,char **argv){
   CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&p,NULL);
   for(unsigned i=0;i<100 && !code && p.phase==QAPLET_PHASE_PENDING;++i)code=qaplet_pump(r,&p,NULL);
+  if(code!=QAPLET_MEMORY_LIMIT || reject_engine)fprintf(stderr,"controlled allocation actual code=%d armed=%d phase=%d\n",code,reject_engine,p.phase);
   CHECK(code==QAPLET_MEMORY_LIMIT && !reject_engine);
   qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK && s.lifecycle==QAPLET_FAILED && s.termination_reason==QAPLET_MEMORY_LIMIT);
   CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK && s.termination_reason==QAPLET_MEMORY_LIMIT);

@@ -41,8 +41,10 @@ static int budgets(const char *fixture){
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && qaplet_run_entry(r,fixture,strlen(fixture),&p,NULL)==QAPLET_OK);
   qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_OK && !retire(r));
   c.base.limits.module_count=0;c.base.limits.native_storage_bytes=1;
+  c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=c.native.limits.io_block_bytes=1;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_MEMORY_LIMIT && !r);
   c.base.limits.native_storage_bytes=0;c.base.limits.engine_heap_bytes=1048576;
+  c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=c.native.limits.io_block_bytes=0;
   qaplet_code code=qaplet_create_m3(&c,&r,NULL);
   CHECK(code==QAPLET_OK);
   char *path=malloc(strlen(fixture)+64);CHECK(path);strcpy(path,fixture);
