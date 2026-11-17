@@ -1308,8 +1308,6 @@ def main():
     if args.operation != "build":
         try:
             guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume") else [])],
-        elif args.operation == "node-events-consume":
-            from sdk_node_events import compile_consumers, run_supplied
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
