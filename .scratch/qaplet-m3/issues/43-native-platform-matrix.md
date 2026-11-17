@@ -1,0 +1,34 @@
+# 43: 五原生合同与生命周期验收
+
+**What to build:** 五原生各跑适用合同、1000 生命周期与100 混合场景，平台缺失保持可见。
+
+**Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q49、Q50
+**User stories:** US-138、US-139
+**Contract coverage:** B24
+**Acceptance coverage:** AC-M3-01、AC-M3-02、AC-M3-03、AC-M3-04、AC-M3-05、AC-M3-06、AC-M3-07、AC-M3-08、AC-M3-09、AC-M3-10、AC-M3-11、AC-M3-12、GX-10
+
+## Acceptance criteria
+
+- [ ] Linux x64、Windows x64、macOS x64、macOS ARM64、Linux ARM64逐一消费固定供应输入，对全部声明AC/GX的适用公开合同实际运行。
+- [ ] 各目标至少1000次Node应用创建/关闭/销毁及100次混合资源场景，固定warmup基线并记录真实次数/结果与资源退役。
+- [ ] TTY/Console、Unicode、路径/权限、信号按真实backend适用矩阵验证，NodeOracle优先同OS/arch；unsupported负测不提升为支持。
+- [ ] 每个已声明方法/选项/生命周期有实际case和精确差异，缺必需目标/case或fail/skip/not_run/timeout不能签发正式通过。
+- [ ] OS/kernel/CPU/arch/页大小、运行方式、source/recipe/SDK/APE/消费者/Oracle/npm/raw日志独立绑定；旧成绩和local_complete不填充新平台。
+- [ ] 实际64K与额外Linux/Windows10000+1h由45/46独立取得，本文不替代它们；问题修复改变输入时重跑受影响平台。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票按父规格对应正式门槛验收；缺必需目标/原件不得标完成。记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

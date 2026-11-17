@@ -1,0 +1,34 @@
+# 26: 逻辑 fd 与同步文件读写
+
+**What to build:** open/read/write/close 和整文件同步读写可用，短计数/游标/所有权、stale fd、文件数及数据限额正确。
+
+**Blocked by:** [08 Path 与 WHATWG URL](08-path-whatwg-url.md)、[09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q24、Q29、Q31
+**User stories:** US-085、US-088、US-089、US-091、US-092、US-094、US-095
+**Contract coverage:** B14、B20、B22
+**Acceptance coverage:** AC-M3-06、GX-03、GX-05
+
+## Acceptance criteria
+
+- [ ] 仅当前实例打开/明确映射的逻辑fd可用，跨实例/已关闭fd不命中新资源，不承诺数值等于宿主OS fd；复用有generation/生命周期隔离。
+- [ ] open/read/write/close同步及readFileSync/writeFileSync/appendFileSync形成真实文件读写，位置、游标、Buffer/编码、短计数和部分错误按Oracle。
+- [ ] 传入已有fd的高层API不代关，关闭/释放所有权明确；Sync阻塞owner并被活跃计量观察，不承诺硬抢占。
+- [ ] 管理fd64包含高层临时打开并属于native句柄256；整文件8MiB、路径32KiB与native/engine实际总量共同约束。
+- [ ] 非法路径/flags/mode/编码、缺失/权限/OS错误按来源保留字段/同步通道，预检拒绝不core FAILED；中途写入不虚假回滚。
+- [ ] 初始化/打开中失败、关闭、stop/FAILED及句柄复用之后资源责任可验，不暴露宿主未授权fd或提前释放物理使用中的数据。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票验收对应纵向行为的公开正负闭环及适用定向检查；全范围平台/耐久门禁由43–48汇总，未实跑平台保持not_run/partial，不外推支持。记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

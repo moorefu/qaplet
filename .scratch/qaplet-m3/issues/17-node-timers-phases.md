@@ -1,0 +1,34 @@
+# 17: Node timers 与阶段偏序
+
+**What to build:** timeout/interval/immediate、句柄 ref/unref/refresh、Promise timers 和 Abort 工作，竞争按因果偏序验证。
+
+**Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q25、Q38
+**User stories:** US-045、US-099、US-100
+**Contract coverage:** B07、B15、B22
+**Acceptance coverage:** AC-M3-08、GX-05
+
+## Acceptance criteria
+
+- [ ] 全局/node:timers提供timeout/interval/immediate及clear，参数转换按Oracle；各句柄适用的ref/unref/hasRef及timer refresh实际可用。
+- [ ] Promise setTimeout/setImmediate与Abort、ref选项的声明子集工作；Promise interval迭代保持未支持。
+- [ ] 同批immediate FIFO、其中新增immediate下一轮及I/O内immediate-before-timeout成立；顶层竞争以允许集合/因果验证。
+- [ ] quota暂停续接原阶段/检查点，不能制造公平轮转或重置累计执行量；与nextTick/Promise和混合外部回调组合验收。
+- [ ] timer+immediate1024限额包含活跃/未安全回收记录，受native总量与句柄/操作总额约束；unref不取消、不提前归还容量。
+- [ ] 取消/到期/stop/close竞争至多一次结算，不为清理执行用户JS；实际分配/控制故障保留核心首因。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票验收对应纵向行为的公开正负闭环及适用定向检查；全范围平台/耐久门禁由43–48汇总，未实跑平台保持not_run/partial，不外推支持。记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

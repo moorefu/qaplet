@@ -1,0 +1,88 @@
+# 正式 M3：任务与直接依赖
+
+**Published:** 2026-11-08。用户确认48张拆分，已按依赖顺序发布一票一文件。
+**Execution state:** not_started。48张均为ready-for-agent，尚未领取、实现或取得新增验收。
+**Parent:** [正式M3规格](spec.md)；保留原文/状态，不因拆票修改或关闭父规格。
+**Coverage:** [Q1–Q53、140条故事、24节合同、12组验收、12项横切门槛和完整预算](coverage.md)。
+
+## 任务与直接阻塞
+
+表中仅列直接前置，均为已确认提案；不存在循环、冗余传递边或仅因共用文件而添加的依赖。每张票自己的What to build和验收条件是实施入口，本表只是索引。
+
+| 编号 | 任务 | Blocked by | Status |
+| --- | --- | --- | --- |
+| 01 | [固定 Node Oracle 差分闭环](issues/01-node-oracle-differential.md) | 无 | ready-for-agent |
+| 02 | [真实 npm 原包与离线依赖闭包](issues/02-npm-offline-input-closure.md) | 无 | ready-for-agent |
+| 03 | [显式 Node 模式与最小文件应用](issues/03-node-mode-file-entry.md) | 无 | ready-for-agent |
+| 04 | [内建发现、能力查询与真实 API 形状](issues/04-builtin-capability-discovery.md) | [01](issues/01-node-oracle-differential.md)、[03](issues/03-node-mode-file-entry.md) | ready-for-agent |
+| 05 | [EventEmitter 事件闭环](issues/05-event-emitter.md) | [04](issues/04-builtin-capability-discovery.md) | ready-for-agent |
+| 06 | [EventTarget 与 Abort 组合取消](issues/06-event-target-abort.md) | [04](issues/04-builtin-capability-discovery.md) | ready-for-agent |
+| 07 | [实例 process 视图与 OS 身份](issues/07-process-instance-view.md) | [05](issues/05-event-emitter.md) | ready-for-agent |
+| 08 | [Path 与 WHATWG URL](issues/08-path-whatwg-url.md) | [07](issues/07-process-instance-view.md) | ready-for-agent |
+| 09 | [Buffer 构造、文本与共享 backing](issues/09-buffer-text-backing.md) | [04](issues/04-builtin-capability-discovery.md) | ready-for-agent |
+| 10 | [Buffer 数值读写](issues/10-buffer-numeric.md) | [09](issues/09-buffer-text-backing.md) | ready-for-agent |
+| 11 | [CJS 文件加载、循环与可变缓存](issues/11-cjs-cache-cycles.md) | [04](issues/04-builtin-capability-discovery.md) | ready-for-agent |
+| 12 | [Node 文件判型与完整 ESM URL 身份](issues/12-node-format-esm-identity.md) | [08](issues/08-path-whatwg-url.md)、[11](issues/11-cjs-cache-cycles.md) | ready-for-agent |
+| 13 | [包解析、条件与配置缓存](issues/13-package-resolver-cache.md) | [12](issues/12-node-format-esm-identity.md) | ready-for-agent |
+| 14 | [ESM/CJS 双向互操作](issues/14-esm-cjs-interop.md) | [12](issues/12-node-format-esm-identity.md) | ready-for-agent |
+| 15 | [JSON 模块与缓存桥接](issues/15-json-module-cache.md) | [12](issues/12-node-format-esm-identity.md) | ready-for-agent |
+| 16 | [nextTick 与可续接 Node 检查点](issues/16-nexttick-checkpoints.md) | [12](issues/12-node-format-esm-identity.md) | ready-for-agent |
+| 17 | [Node timers 与阶段偏序](issues/17-node-timers-phases.md) | [06](issues/06-event-target-abort.md)、[16](issues/16-nexttick-checkpoints.md) | ready-for-agent |
+| 18 | [活跃账本、总期限与 performance](issues/18-active-budget-performance.md) | [16](issues/16-nexttick-checkpoints.md) | ready-for-agent |
+| 19 | [process.exit 强终止传播](issues/19-strong-process-exit.md) | [12](issues/12-node-format-esm-identity.md) | ready-for-agent |
+| 20 | [自然完成、退出钩子与应用结果](issues/20-natural-finish-app-result.md) | [17](issues/17-node-timers-phases.md)、[19](issues/19-strong-process-exit.md) | ready-for-agent |
+| 21 | [普通异常与拒绝事件](issues/21-exception-rejection-events.md) | [20](issues/20-natural-finish-app-result.md) | ready-for-agent |
+| 22 | [Writable 背压与有限队列](issues/22-writable-backpressure.md) | [06](issues/06-event-target-abort.md)、[09](issues/09-buffer-text-backing.md)、[16](issues/16-nexttick-checkpoints.md) | ready-for-agent |
+| 23 | [Readable 消费、解码与迭代](issues/23-readable-decoding-iterator.md) | [06](issues/06-event-target-abort.md)、[09](issues/09-buffer-text-backing.md)、[16](issues/16-nexttick-checkpoints.md) | ready-for-agent |
+| 24 | [Duplex、Transform 与管道连接](issues/24-duplex-transform-pipe.md) | [22](issues/22-writable-backpressure.md)、[23](issues/23-readable-decoding-iterator.md) | ready-for-agent |
+| 25 | [pipeline 与 finished 终结责任](issues/25-pipeline-finished.md) | [24](issues/24-duplex-transform-pipe.md) | ready-for-agent |
+| 26 | [逻辑 fd 与同步文件读写](issues/26-logical-fd-sync-files.md) | [08](issues/08-path-whatwg-url.md)、[09](issues/09-buffer-text-backing.md) | ready-for-agent |
+| 27 | [异步文件与 FileHandle](issues/27-async-files-filehandle.md) | [06](issues/06-event-target-abort.md)、[16](issues/16-nexttick-checkpoints.md)、[26](issues/26-logical-fd-sync-files.md) | ready-for-agent |
+| 28 | [目录、元数据与文件变更](issues/28-directory-metadata-mutation.md) | [06](issues/06-event-target-abort.md)、[16](issues/16-nexttick-checkpoints.md)、[26](issues/26-logical-fd-sync-files.md) | ready-for-agent |
+| 29 | [文件 Stream 与 fd 所有权](issues/29-file-stream-ownership.md) | [22](issues/22-writable-backpressure.md)、[23](issues/23-readable-decoding-iterator.md)、[27](issues/27-async-files-filehandle.md) | ready-for-agent |
+| 30 | [Node 标准流与真实重定向](issues/30-stdio-redirection.md) | [20](issues/20-natural-finish-app-result.md)、[22](issues/22-writable-backpressure.md)、[23](issues/23-readable-decoding-iterator.md) | ready-for-agent |
+| 31 | [util 与 console 实用闭环](issues/31-util-console.md) | [30](issues/30-stdio-redirection.md) | ready-for-agent |
+| 32 | [TTY 类型、raw、resize 与 Unicode](issues/32-tty-unicode-restoration.md) | [30](issues/30-stdio-redirection.md) | ready-for-agent |
+| 33 | [readline 非 TTY 行与 question](issues/33-readline-nontty-question.md) | [30](issues/30-stdio-redirection.md) | ready-for-agent |
+| 34 | [readline 交互编辑与 keypress](issues/34-readline-editing-keypress.md) | [32](issues/32-tty-unicode-restoration.md)、[33](issues/33-readline-nontty-question.md) | ready-for-agent |
+| 35 | [保留信号身份的 CLI/SDK 路由](issues/35-signal-routing.md) | [32](issues/32-tty-unicode-restoration.md) | ready-for-agent |
+| 36 | [Node spawn 与托管直接子进程](issues/36-spawn-managed-child.md) | [30](issues/30-stdio-redirection.md) | ready-for-agent |
+| 37 | [execFile 超时、取消与输出上限](issues/37-execfile-cancel-maxbuffer.md) | [36](issues/36-spawn-managed-child.md) | ready-for-agent |
+| 38 | [混合资源终止与两阶段关闭](issues/38-mixed-termination-close.md) | [18](issues/18-active-budget-performance.md)、[21](issues/21-exception-rejection-events.md)、[25](issues/25-pipeline-finished.md)、[29](issues/29-file-stream-ownership.md)、[35](issues/35-signal-routing.md)、[37](issues/37-execfile-cancel-maxbuffer.md) | ready-for-agent |
+| 39 | [完整预算、错误与能力一致性](issues/39-budgets-errors-capability-consistency.md) | [10](issues/10-buffer-numeric.md)、[13](issues/13-package-resolver-cache.md)、[14](issues/14-esm-cjs-interop.md)、[15](issues/15-json-module-cache.md)、[28](issues/28-directory-metadata-mutation.md)、[31](issues/31-util-console.md)、[34](issues/34-readline-editing-keypress.md)、[38](issues/38-mixed-termination-close.md) | ready-for-agent |
+| 40 | [真实 Commander 文件 CLI](issues/40-commander-file-cli.md) | [02](issues/02-npm-offline-input-closure.md)、[13](issues/13-package-resolver-cache.md)、[14](issues/14-esm-cjs-interop.md)、[27](issues/27-async-files-filehandle.md)、[28](issues/28-directory-metadata-mutation.md)、[31](issues/31-util-console.md)、[36](issues/36-spawn-managed-child.md) | ready-for-agent |
+| 41 | [真实 Clack 配置向导](issues/41-clack-config-wizard.md) | [02](issues/02-npm-offline-input-closure.md)、[13](issues/13-package-resolver-cache.md)、[14](issues/14-esm-cjs-interop.md)、[18](issues/18-active-budget-performance.md)、[27](issues/27-async-files-filehandle.md)、[28](issues/28-directory-metadata-mutation.md)、[31](issues/31-util-console.md)、[34](issues/34-readline-editing-keypress.md)、[35](issues/35-signal-routing.md) | ready-for-agent |
+| 42 | [可搬迁 CLI/SDK 与包外 C 应用](issues/42-relocatable-sdk-c-host.md) | [39](issues/39-budgets-errors-capability-consistency.md)、[40](issues/40-commander-file-cli.md)、[41](issues/41-clack-config-wizard.md) | ready-for-agent |
+| 43 | [五原生合同与生命周期验收](issues/43-native-platform-matrix.md) | [42](issues/42-relocatable-sdk-c-host.md) | ready-for-agent |
+| 44 | [新输入的 M0/M1/M2 回归连续性](issues/44-new-input-regression-continuity.md) | [42](issues/42-relocatable-sdk-c-host.md) | ready-for-agent |
+| 45 | [实际 ARM64 64K 验收](issues/45-arm64-64k-validation.md) | [42](issues/42-relocatable-sdk-c-host.md) | ready-for-agent |
+| 46 | [Linux/Windows 混合长测](issues/46-linux-windows-soak.md) | [42](issues/42-relocatable-sdk-c-host.md) | ready-for-agent |
+| 47 | [严格证据读取与全范围判定](issues/47-strict-evidence-reader.md) | [43](issues/43-native-platform-matrix.md)、[44](issues/44-new-input-regression-continuity.md)、[45](issues/45-arm64-64k-validation.md)、[46](issues/46-linux-windows-soak.md) | ready-for-agent |
+| 48 | [正式两轴审查与最终集成验收](issues/48-final-independent-review.md) | [47](issues/47-strict-evidence-reader.md) | ready-for-agent |
+
+## 当前 frontier
+
+可从[01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)开始，最小未阻塞编号为01；本次仅发布，未领取任何一票。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。
+
+40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
+
+## 每票的完成方式
+
+- 从[父规格](spec.md)、本票coverage字段和[覆盖表](coverage.md)读取完整合同。必要prefactor先在相关纵向票内保持旧模式检查为绿，不预设全仓大改。
+- 本票是可独立演示/复验的纵向交付，包含公开接口、实际行为和正负验收；使用新鲜上下文时无需重新问Q5／Q47／Q53的测试边界。
+- 首次接入即执行B22适用有限预算、B20错误/首因、B21能力/类型，以及stop/close/物理退役安全。38/39负责混合与一致性核验，不承接被延后的基本安全。
+- 功能票记录自己的适用定向检查、已验平台和缺失项；43–48负责正式全范围门禁。local_complete、formal_complete、release_ready分别报告，未实跑不verified，不用旧原件填当前成绩。
+- 预算、背压、逻辑取消/结果交付、owner handoff、物理退出及native quiescence分别核对；至少保留一个执行者尚未退出的负向例，不能为测试提前释放。
+- 使用公开CLI、包外纯C和固定Node同fixture差分；真实OS/TTY/信号/重定向与受控故障/引擎probe各自留证，不断言私有字段、分配次数或全文消息。
+- Ubuntu构建/供应CLI、SDK和示例，其他宿主消费供应字节；复用[开发入口](../../docs/development.md)及仓库根缓存。票据发布不触发CI、不推送、不改变环境或输入锁。
+- 更新本票领取/执行/验收状态与Comments；不因子票局部成功关闭父规格。当前没有任何实现或平台通过的新增声明。
+
+## 范围与领域依据
+
+使用[领域术语](../../GLOSSARY.md)，遵守[ADR0005](../../docs/adr/0005-m1-runtime-lifetime-boundary.md)、[0006](../../docs/adr/0006-m1-frozen-module-identity.md)、[0007](../../docs/adr/0007-m1-cooperative-resource-failure.md)及Node模式[0008](../../docs/adr/0008-node-mode-and-host-process-boundary.md)、[0009](../../docs/adr/0009-node-module-cache-boundaries.md)、[0010](../../docs/adr/0010-node-application-and-active-execution.md)、[0011](../../docs/adr/0011-node-exit-and-managed-resources.md)、[0012](../../docs/adr/0012-node-capability-source-and-api-shape.md)。正式审查前按[独立材料规则](../../docs/agents/review.md)生成并验证两轴packet。
+
+## Comments
+
+2026-11-07：用户调用to-tickets后确认48张提案；发布至43时因C盘空间不足中断。
+
+2026-11-08：用户释放空间后恢复，补齐44–48及索引/覆盖表；保持批准的标题/直接依赖/交付范围。48票均ready-for-agent，父规格与设计原字节保持，未开始实施。

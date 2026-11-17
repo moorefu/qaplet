@@ -1,0 +1,34 @@
+# 44: 新输入的 M0/M1/M2 回归连续性
+
+**What to build:** 按当前引擎/recipe/产品身份重取适用旧阶段回归，保留历史范围与既有正式欠项。
+
+**Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q1、Q51、Q52
+**User stories:** US-140
+**Contract coverage:** T03、T06
+**Acceptance coverage:** GX-12
+
+## Acceptance criteria
+
+- [ ] 锁定42交接的当前产品/引擎/recipe/SDK及原上游/补丁身份，明确M3变更触及的M0/M1/M2回归范围。
+- [ ] 必要QuickJS补丁和输入版本显式存在，不静默升级上游或删既有反例；取得适用新字节的加载/ABI/模块/stop/预算/异步清理回归。
+- [ ] 旧模式重复求值、冻结ESM、含等待期限、旧结构/数值/owner/重入及M2可靠完成/物理保留按原合同保持。
+- [ ] 旧阶段已有成绩只保留原source/recipe/平台范围，不能改写为当前成绩；适用平台未实跑保留not_run并阻断相应正式签发。
+- [ ] M2既有正式欠项独立列明，本票是新输入回归连续性，不借M3记录宣称整个M2已完成。
+- [ ] 受控故障、引擎probe、SDK/CLI消费者及真实系统证据分别绑定；修复后更新当前材料并复验，不覆盖失败原件。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票按父规格对应正式门槛验收；缺必需目标/原件不得标完成。记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-08：恢复因磁盘空间中断的已确认48票发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

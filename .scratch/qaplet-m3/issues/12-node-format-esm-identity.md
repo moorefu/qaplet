@@ -1,0 +1,34 @@
+# 12: Node 文件判型与完整 ESM URL 身份
+
+**What to build:** 打通 mjs/cjs/package type/无标记 js 判型、动态 import/TLA、主模块元数据和完整 URL 身份。
+
+**Blocked by:** [08 Path 与 WHATWG URL](08-path-whatwg-url.md)、[11 CJS 文件加载、循环与可变缓存](11-cjs-cache-cycles.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q7、Q10、Q34、Q35
+**User stories:** US-015、US-016、US-017、US-021
+**Contract coverage:** B08、B09、B22
+**Acceptance coverage:** AC-M3-01、AC-M3-02、GX-05
+
+## Acceptance criteria
+
+- [ ] .mjs/.cjs、最近package type、无标记.js默认语法判定均按固定Oracle；运行时异常绝不触发另一格式重跑副作用。
+- [ ] ESM相对/绝对文件exact、动态import/TLA、主模块与依赖元数据、Node文件源码解码均有正负case；不把路径UTF-8限制误作源码内容规则。
+- [ ] 规范化realpath完整file URL身份保留query/fragment差异，各自执行且占模块额度；旧模式URL与冻结身份策略不变。
+- [ ] package scope元数据的单256KiB、缓存256作用域/2MiB，与单源码4MiB、源码缓存32MiB、模块256及native16MiB同时检查。
+- [ ] 成功/缺失package配置、无效配置及已建ESMjob失败分类有实际Oracleprobe；后续CJS删除不清固定配置，不能用缓存淘汰改变身份。
+- [ ] 格式/加载/链接/求值错误、失效URL及symlink行为有真实平台证据；本票不隐式加入自定义loader、conditions或preserve-symlinks。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票验收对应纵向行为的公开正负闭环及适用定向检查；全范围平台/耐久门禁由43–48汇总，未实跑平台保持not_run/partial，不外推支持。 记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

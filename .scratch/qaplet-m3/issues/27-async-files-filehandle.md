@@ -1,0 +1,34 @@
+# 27: 异步文件与 FileHandle
+
+**What to build:** callback/Promise 文件读写与 FileHandle 操作可用，in-flight close、Abort/部分副作用与 worker-owner 责任可验。
+
+**Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)、[26 逻辑 fd 与同步文件读写](26-logical-fd-sync-files.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q24、Q31、Q44
+**User stories:** US-085、US-087、US-089、US-090、US-094、US-096
+**Contract coverage:** B14、B20、B22
+**Acceptance coverage:** AC-M3-06、GX-03、GX-04
+
+## Acceptance criteria
+
+- [ ] 提供open/read/write/close的callback以及Promise open返回FileHandle；FileHandle.fd/read/write/close/stat与高层readFile/writeFile/appendFile的callback/Promise声明重载可用。
+- [ ] 真实短读写、position/当前cursor、Buffer/编码和实际返回计数按Oracle；已有fd/handle传入高层API不代关。
+- [ ] FileHandle.close等待在途责任，逻辑关闭与物理退出分开；迟到完成、重复close、跨Runtime/失效token不访问已关Context或复用资源。
+- [ ] 异步FS共享work/I/O128、worker2/辅助最多4与既有总预算，worker不运行JS，输入接受时复制/保存当前env/cwd/path视图。
+- [ ] fd64、整文件8MiB、路径32KiB、操作8MiB/native16MiB与JS backing额度共同执行；逻辑取消或保留结果不提前免账。
+- [ ] Abort/取消/完成竞争只结算一次，不承诺回滚OS副作用；callback/Promise错误通道、字段与普通失败后复用可验。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票验收对应纵向行为的公开正负闭环及适用定向检查；全范围平台/耐久门禁由43–48汇总，未实跑平台保持not_run/partial，不外推支持。记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

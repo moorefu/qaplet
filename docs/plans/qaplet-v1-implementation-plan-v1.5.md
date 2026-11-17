@@ -1151,9 +1151,11 @@ Release 默认在预热、已验证依赖的离线环境中构建；SBOM（SPDX/
 
 ### M3 — Node 核心 API / ESM-CJS / Package Resolver / TTY
 
-`node:*` 能力矩阵、CJS/ESM 互操作、package exports/imports、Buffer/Stream/Events/FS/Path/Process/readline/TTY，使用指定 Node Oracle 版本差分。选择 Clack/Terminal-Kit 等纯 JS 项目做交互和错误路径实测。
+**规格状态（2026-11-07）**：[M3 已确认设计 Q1–Q53](../../.scratch/qaplet-m3/design.md)已完成整体共同理解确认；[正式 M3 实施规格](../../.scratch/qaplet-m3/spec.md)已发布为 ready-for-agent、not_started，覆盖正式接口、一次应用启动、模块/资源生命周期、完整默认预算、140 条用户故事和十二组验收。测试接缝沿用 Q5／Q47／Q53 的公开 CLI、包外纯 C Host、固定 Node Oracle 差分和真实 OS/终端，尚未开始实现或取得新增成绩。取舍见 [ADR 0008](../adr/0008-node-mode-and-host-process-boundary.md)、[0009](../adr/0009-node-module-cache-boundaries.md)、[0010](../adr/0010-node-application-and-active-execution.md)、[0011](../adr/0011-node-exit-and-managed-resources.md)、[0012](../adr/0012-node-capability-source-and-api-shape.md)；旧 M1/M2 合同与正式验收欠项保持原范围。
 
-**门槛**：至少 8–12 个精选 CLI 核心行为在支持平台通过；未实现 API 显式 `unsupported`；Windows 终端恢复、Unicode、UNC、stdin redirect、`process.nextTick`/Promise 顺序可复验。
+显式固定 Node 模式提供声明的 `node:*` 子集、CJS/ESM/JSON、package exports/imports、Buffer/Stream/Events/FS/Path/process/readline/TTY；旧模式保持原合同。采用固定 Node v24.21.0 Oracle、Commander 15.0.0 和 Clack 六节点原发布图验证文件 CLI 与基础交互；Terminal-Kit/pi-tui 属于后续兼容增量。应用结果、Runtime 核心首因与原生清理分开，process.exit 不终止嵌入宿主。
+
+**门槛**：十二组不是十二个示例，全部声明方法/选项和生命周期须有实际正负 case；包含强退出纯 JS 续行、活跃账本、Windows 终端恢复/Unicode/UNC、重定向及 nextTick/Promise 偏序。五原生目标与实际 ARM64 64K 各至少 1,000 次 Node 生命周期＋100 混合场景；Linux/Windows Full 各额外 10,000 混合生命周期＋1 小时单应用长测。未实现 API/能力按矩阵明确声明且保留自然缺失形状，缺必需证据不签发正式通过；严格原件和独立两轴审查后才可结案，M3 不等于 release-ready。
 
 ### M4 — TCP / TLS / HTTP / Fetch / SSE / WebSocket
 

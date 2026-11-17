@@ -1,0 +1,34 @@
+# 09: Buffer 构造、文本与共享 backing
+
+**What to build:** 构造/静态/文本/复制视图方法、全部编码、TextEncoder/Decoder 可用；清零与 backing 限额正确。
+
+**Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
+
+**Status:** ready-for-agent
+**Execution state:** not_started
+**Parent:** [正式 M3 规格](../spec.md)
+**Decision coverage:** Q15、Q21、Q29、Q36
+**User stories:** US-057、US-058、US-060、US-061、US-062
+**Contract coverage:** B11、B19、B22
+**Acceptance coverage:** AC-M3-03、AC-M3-07、GX-05
+
+## Acceptance criteria
+
+- [ ] 实现 Buffer alloc/from/allocUnsafe/byteLength/isBuffer/isEncoding/concat，以及 toString/write/fill/copy/equals/compare/subarray/slice。
+- [ ] UTF-8、UTF-16LE/UCS-2、ASCII、latin1/binary、hex、base64/base64url及别名的合法/非法/截断输入和返回字节按Oracle验收。
+- [ ] from 的共享/复制及 slice/subarray 别名修改/生命周期可观察；allocUnsafe也清零并登记明确差异。
+- [ ] 单Buffer8MiB、受管理backing16MiB包含于64MiB引擎堆；共享实际backing一次计量，存活别名不能提前免账。
+- [ ] 提供全局/内建一致 Buffer 身份及 TextEncoder、UTF-8/UTF-16LE TextDecoder，覆盖分块/非法字符的声明行为。
+- [ ] 低公开额度预检仅拒绝当前操作，真实分配拒绝不可恢复；正常/stop/close后的实际引用释放与能力/类型更新可验。
+- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+
+## Verification and handoff
+
+本票验收对应纵向行为的公开正负闭环及适用定向检查；全范围平台/耐久门禁由43–48汇总，未实跑平台保持not_run/partial，不外推支持。 记录实际source/recipe/SDK/APE/消费者/Oracle/npm输入、命令和raw日志及清理事实；没有取得/运行的证据不填成功。构建/SDK供应在Ubuntu，其他宿主消费供应字节；复用既有本地入口与仓库根缓存，不隐含新增CI/推送授权。
+
+完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
+
+## Comments
+
+2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
