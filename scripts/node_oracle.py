@@ -244,13 +244,37 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     local = directory / fixture.name
     if fixture.name in ("stdout.log", "stderr.log", "stdin.bin"):
         raise ValueError("Fixture basename collides with a raw stream log")
+    inputs = {}
+    destinations = {fixture.name, "stdout.log", "stderr.log", "stdin.bin"}
+    # Companions are explicit original bytes relative to the entry's source
+    # directory. Outputs in `files` remain observations, never input copying.
+    for relative in case.get("inputs", []):
+        parts = Path(relative)
+        if (not isinstance(relative, str) or not relative or parts.is_absolute() or
+                ".." in parts.parts or "\\" in relative or ":" in relative or parts.as_posix() != relative or
+                relative in destinations):
+            raise ValueError("Companion input must be a unique contained relative file")
+        original = (fixture.parent / relative).resolve()
+        target = (directory / relative).resolve()
+        if not original.is_relative_to(fixture.parent) or not target.is_relative_to(directory):
+            raise ValueError("Companion input escapes its fixture or case root")
+        if not original.is_file():
+            raise ValueError("Missing companion input: " + relative)
+        destinations.add(relative)
+        inputs[relative] = {"source": identity(original)}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(original.read_bytes())
+        inputs[relative]["before"] = identity(target)
     local.write_bytes(fixture.read_bytes())
     before = identity(local)
     # The raw fixture is copied without a wrapper or source transformation.
     argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
     record = supervised(argv, directory, timeout, environment, max_output_bytes)
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
-              "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}}
+              "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}
+    for relative, item in inputs.items():
+        path = directory / relative
+        item["after"] = identity(path) if path.is_file() else {"exists": False}
     if record["supervisor_reason"] or record["exit_code"] is None:
         result["status"] = "run_failed"
     for relative in case.get("files", []):

@@ -43,6 +43,12 @@ static int native_room(qaplet_runtime *r,size_t amount) {
   pthread_mutex_lock(&r->mutex);
   int ok=amount<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
   pthread_mutex_unlock(&r->mutex);
+  if(!ok){
+    JS_RunGC(r->engine);
+    pthread_mutex_lock(&r->mutex);
+    ok=amount<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+    pthread_mutex_unlock(&r->mutex);
+  }
   if(!ok)limit(r,QAPLET_RESOURCE_LIMIT);
   return ok;
 }
@@ -184,12 +190,14 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     JS_FreeValue(c,cached);free(canonical);JS_FreeAtom(c,atom);return result;
   }
   JS_FreeValue(c,cached);
+  if(r->snapshot.module_count>=r->snapshot.limits.module_count)JS_RunGC(r->engine);
   if(r->snapshot.module_count>=r->snapshot.limits.module_count){free(canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_MODULE_LIMIT);}
   if(!native_room(r,sizeof(cjs_record)+path_size)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
   int fd=open(canonical,O_RDONLY|O_CLOEXEC);struct stat st;
   if(fd<0){JSValue result=os_failure(r,canonical,errno);free(canonical);JS_FreeAtom(c,atom);return result;}
   if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<0){int error=errno ? errno : EISDIR;close(fd);JSValue result=os_failure(r,canonical,error);free(canonical);JS_FreeAtom(c,atom);return result;}
   uint64_t length=st.st_size;
+  if(length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes)JS_RunGC(r->engine);
   if(length>r->snapshot.limits.source_bytes || length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes){close(fd);free(canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_SOURCE_TOO_LARGE);}
   cjs_record *record=qaplet_native_alloc(r,sizeof(*record));
   char *path=record ? qaplet_native_alloc(r,path_size) : NULL;

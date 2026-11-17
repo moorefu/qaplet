@@ -32,6 +32,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_m3_cjs.c", "host-m3-cjs.c", "m3-cjs.o", "host-m3-cjs-compile"),
     ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
     ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
     ("tests/native/sdk_m3_capabilities.c", "host-m3-capabilities.c", "m3-capabilities.o", "host-m3-capabilities-compile"),
@@ -249,6 +250,7 @@ HOST_CASES = (
     ("m2-runtime", ["--m2-runtime"], "M2 runtime: explicit empty instance; idle drive; CLOSED/native quiescent; destroy: pass\n"),
     ("m3-runtime", ["--m3-runtime", "{modules}/node-minimal.mjs"], "M3 explicit mode, one start, same-application drive, eval rejection and close: pass\n"),
     ("m3-capabilities", ["--m3-capabilities", "{modules}/node-builtin-discovery.mjs"], "M3 copied static/instance capabilities and truthful Node module discovery: pass\n"),
+    ("m3-cjs", ["--m3-cjs", "{modules}/cjs-entry.cjs"], "M3 CJS: wrapper, real repair/retry, cache ownership, finite limits, stop/deadline and close: pass\n"),
     ("close-states", ["--close-states"], "close states: normal/error/PENDING/STOP_REQUESTED/STOPPED/FAILED; reentry; raw cleanup; retained handle: pass\n"),
     ("close-concurrent", ["--close-concurrent"], "close concurrent: producer overlap observed; post/snapshot/stop stable; CLOSED calls drained before destroy: pass\n"),
     ("close-competition", ["--close-competition"], "close competition: actual allocation refusal and worker stop in both recorded orders; first cause survives close: pass\n"),

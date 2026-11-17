@@ -471,6 +471,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
     qaplet_runtime_snapshot_dispose(runtime);
     qaplet_node_dispose(runtime);
     discard_unpublished_engine(runtime);
+    qaplet_cjs_dispose(runtime);
     if (runtime->m2_enabled) pthread_cond_destroy(&runtime->native_condition);
     pthread_mutex_destroy(&runtime->mutex);
     free(runtime);
@@ -569,6 +570,9 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_process_close(runtime);
     qaplet_events_dispose(runtime);
     qaplet_execution_dispose(runtime);
+    qaplet_cjs_release(runtime);
+    JS_FreeValue(runtime->context,runtime->node_module_value);
+    runtime->node_module_value=JS_UNDEFINED;
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     JS_FreeContext(runtime->context);
