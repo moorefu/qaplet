@@ -95,7 +95,8 @@ its session leader unreaped until signalling the owned process group, so the
 group ID cannot be recycled first; Linux additionally observes live group
 members. Escaped POSIX sessions and reaping adopted descendants are outside that
 group's cleanup claim. Both fences retire inherited writers even after a normal
-leader exit; retained descendants are a run failure. Final log paths are separate
+leader exit, waiting for that tree within the same deadline; descendants still
+running at that deadline are a run failure. Final log paths are separate
 from writable temporary captures and remain stable after return.
 
 Supervisor timeout, output limit, spawn failure and retained output processes/pipes

@@ -272,13 +272,18 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
             for reader in readers:
                 reader.start()
             deadline = time.monotonic() + timeout
-            while not done() and not limit.wait(.01):
+            while not limit.is_set():
+                if done():
+                    remaining_processes = proc.live_descendants() if os.name=='nt' else posix_group_live(proc.pid)
+                    if not remaining_processes:
+                        break
                 if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
                     limit.set()
                     break
                 if time.monotonic() >= deadline:
                     record.update(timed_out=True, supervisor_reason="timeout")
                     break
+                limit.wait(.01)
             if limit.is_set():
                 record["supervisor_reason"] = "output_limit"
             if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:

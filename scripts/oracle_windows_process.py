@@ -32,6 +32,7 @@ class OwnedProcess:
             'WaitForSingleObject': (W.DWORD, [W.HANDLE, W.DWORD]),
             'GetExitCodeProcess': (W.BOOL, [W.HANDLE, ctypes.POINTER(W.DWORD)]),
             'OpenProcess': (W.HANDLE,[W.DWORD,W.BOOL,W.DWORD]),
+            'QueryFullProcessImageNameW': (W.BOOL,[W.HANDLE,W.DWORD,W.LPWSTR,ctypes.POINTER(W.DWORD)]),
             'TerminateJobObject': (W.BOOL, [W.HANDLE, W.UINT]),
             'TerminateProcess': (W.BOOL, [W.HANDLE, W.UINT]),
             'CloseHandle': (W.BOOL, [W.HANDLE]),
@@ -133,6 +134,7 @@ class OwnedProcess:
         self.facts['job_process_ids_before_cleanup'] = list(pids)
         self.facts['leader_pid'] = self.pid
         live = 0
+        self.facts['live_job_members_before_cleanup'] = []
         for pid in pids:
             if pid == self.pid:
                 continue
@@ -148,6 +150,10 @@ class OwnedProcess:
                     waited = self.k.WaitForSingleObject(handle,0)
                     self.require(waited in (0,258))
                     live += waited == 258
+                    if waited == 258:
+                        name = ctypes.create_unicode_buffer(32768); length = W.DWORD(len(name))
+                        queried = self.k.QueryFullProcessImageNameW(handle,0,name,ctypes.byref(length))
+                        self.facts['live_job_members_before_cleanup'].append({'pid':pid,'image':name.value if queried else None})
             finally:
                 self.require(self.k.CloseHandle(handle))
         return live

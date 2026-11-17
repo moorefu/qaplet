@@ -140,6 +140,16 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(command['exit_code'],0)
             self.assertEqual((Path(command['cwd'])/'effect.bin').stat().st_size,2000000)
 
+    def test_writer_finishing_within_deadline_is_captured_before_success(self):
+        for stdio in ('pipes','regular-files'):
+            with self.subTest(stdio=stdio),tempfile.TemporaryDirectory() as temp:
+                child="import time,os;time.sleep(.05);os.write(1,b'completed-child-output')"
+                argv=[sys.executable,'-c','import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                data=self.invoke_controlled(Path(temp),argv,timeout=2,stdio=stdio)
+                command=data['cases'][0]['product']['command']
+                self.assertIsNone(command['supervisor_reason'],data)
+                self.assertEqual(Path(command['stdout_log']).read_bytes(),b'completed-child-output')
+
     def test_regular_file_profile_is_explicit_and_captures_outside_fixture_cwd(self):
         with tempfile.TemporaryDirectory() as temp:
             data=self.invoke_controlled(Path(temp),[sys.executable,'-c',"import json;from pathlib import Path;print(json.dumps(sorted(p.name for p in Path('.').iterdir())))"],stdio='regular-files')
