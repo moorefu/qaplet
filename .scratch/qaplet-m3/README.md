@@ -62,7 +62,7 @@
 
 ## 当前 frontier
 
-初始frontier为[01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)，2026-11-18已开始隔离实施；最小未阻塞编号为01。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。
+初始frontier [01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)已于2026-11-18完成本票范围交付及初始审查修复，合入`9326cbe`。当前最小未阻塞票为[04](issues/04-builtin-capability-discovery.md)。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。正式平台/耐久/证据欠项保持[实施记录](implementation.md)的明确范围。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 

@@ -16,7 +16,7 @@
 - [正式 M2 实施规格](../.scratch/qaplet-m2/spec.md)：实施中；Q1–Q53 的接口、安全和正式验收合同保持不变。
 - [正式 M2 任务与依赖](../.scratch/qaplet-m2/README.md)：01–10 resolved，11–23 本地完成并独立合入、跨平台欠项保留；24/25/26真实前置满足，已并行领取；27等待正式全范围。开发与正式验收轴见[本地执行方式](../.scratch/qaplet-m2/local-development.md)。
 - [正式 M3 实施规格](../.scratch/qaplet-m3/spec.md)：覆盖 Q1–Q53、140 条用户故事、正式接口/生命周期/完整预算、十二组验收与横切门槛，沿用 Q5／Q47／Q53 测试边界；父规格保留发布合同，当前进展见[实施记录](../.scratch/qaplet-m3/implementation.md)。
-- [正式 M3 任务与依赖](../.scratch/qaplet-m3/README.md)：2026-11-08 发布48张已确认任务，2026-11-18从初始frontier 01/02/03开始实施；完整需求与默认预算见[覆盖表](../.scratch/qaplet-m3/coverage.md)，未完成正式M3验收。
+- [正式 M3 任务与依赖](../.scratch/qaplet-m3/README.md)：48张已确认任务；2026-11-18已交付01/02/03并合入独立审查修复，下一frontier为04。完整需求与默认预算见[覆盖表](../.scratch/qaplet-m3/coverage.md)，未完成正式M3验收。
 - [正式 M3 已确认设计](../.scratch/qaplet-m3/design.md)：2026-11-07 完成 Q1–Q53 及整体共同理解确认，作为已发布规格的设计依据。
 
 当前构建通过[统一 v3 入口](development/input-lock.md)消费已验目标 QuickJS，旧分锁仅作为摘要绑定的组件清单。正式 M1 已实现 Runtime、静态 SDK、最小 CLI 和纯 C 应用；[SDK 开发入口](development/sdk.md)及[严格证据入口](development/evidence.md#正式-m1-严格入口)记录用法。当前产品源码 `43193d6e9163aaccece5e3c30d96bcbabd3cd260` 的成功 Full `41542426189` 对应五原生宿主、64K 与当前 M0 Full，评估器源码身份独立报告。旧[对齐 04](../.scratch/qaplet-v15-alignment/cross-host-revalidation.md)/[05](../.scratch/qaplet-v15-alignment/tiered-ci-validation.md)成绩保留原范围；后续产品配方变化须重新验收。06 原 ZIP 镜像发布门禁仍暂缓，`release_ready=false`。[选型样例](plans/qaplet-toolchain-lock-selected.json)仍不作为构建输入。

@@ -11,3 +11,17 @@
 - 独立审查使用 [context 分类](review-context.json)，在实现合入后固定 base/head，分别生成并验证 Standards/Spec packet 后派发。
 
 当前没有签发正式 M3 完成或 release-ready；旧 M1/M2 原件和正式欠项保留各自范围。
+
+## 01–03 已交付
+
+2026-11-18，前三票及独立审查修复已合入 `9326cbe`，固定产品源码为 `0e0bc66`。规划基线与父规格原字节保持不变；后续 frontier 为 04。
+
+| 任务 | 结果与原件入口 |
+| --- | --- |
+| 01 | 五个目标的原版 Oracle archive 摘要及固定签名验证；公开 CLI 同 fixture 正负差分、缺跑/运行失败/不匹配分开。见[验收记录](validation-01.md)；原件保存于 `out/qaplet-m3/01-node-oracle-retained/`。 |
+| 02 | 七个原 npm 包、完整显式依赖图、SRI/SHA/许可证/源码审计与安全离线展开；Windows/隔离 Ubuntu 各七项合同测试通过。见[验收记录](npm-input-validation.md)。 |
+| 03 | 独立 M3 创建/快照、一次文件应用、Node eval 拒绝、显式 stdio、旧 ABI、预算及资源责任。初始供应见[记录](validation-03.md)，最终应用结束清理与接受边界见[审查修复验收](initial-review-fixes.md)。 |
+
+最终固定输入 SDK 的 engine 44 项、loop 67 项（有重叠）、包外 C/OS 六项、Windows 九项、同 fixture Oracle 两项及闭合 stdin 负测通过。完整本地检查运行 507 项、239 项因专用平台/输入未提供而跳过；不以这些 skip 声称平台通过。两轴初审分别报告一个可选重复代码判断和一个应用结束清理问题，修复后的新 head 独立复审均无新增发现。
+
+后续仍须实现 04–48 的实际能力与正式门槛；Node API、自然结束钩子、CJS/Resolver、更多平台、实际 64K、循环长测及严格 reader 尚未由前三票签发完成。
