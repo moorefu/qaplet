@@ -33,6 +33,20 @@ qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const cha
   w->text=text;
   w->operation=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;
   memcpy(w->text,name,a);memcpy(w->text+a,": ",2);memcpy(w->text+a+2,message,b);w->text[bytes-1]='\n';
+  if(!r->node_warnings){
+    qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;
+    pthread_mutex_lock(&r->mutex);int attached=qaplet_io_standard_locked(r,2,&endpoint,NULL);pthread_mutex_unlock(&r->mutex);
+    /* The first write must pass the same real helper/handle/shared-operation
+     * admission as public IO. A helper can reserve here, but physical IO waits
+     * for the owner pump, after the listener registration returns. BUSY alone
+     * may queue behind an already accepted write on this very endpoint. */
+    qaplet_code code=QAPLET_BAD_STATE;
+    if(attached){r->bridge_active=1;code=qaplet_io_write_owned(r,&endpoint,w->text,w->bytes,&w->operation);r->bridge_active=0;}
+    if(code && code!=QAPLET_BUSY){
+      JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,w->bytes);qaplet_native_free(r,w,sizeof(*w));return code;
+    }
+    if(!code){w->text=NULL;w->active=1;}
+  }
   warning_record *tail=r->node_warnings_tail;if(tail)tail->next=w;else r->node_warnings=w;r->node_warnings_tail=w;
   return QAPLET_OK;
 }

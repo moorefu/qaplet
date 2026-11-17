@@ -2,7 +2,9 @@
 #ifndef QAPLET_NODE_WARNINGS_H
 #define QAPLET_NODE_WARNINGS_H
 #include "runtime_internal.h"
-/* Owner only; no user JS, property access, synchronous OS write or callbacks.
+/* Owner only; no user JS, property access or synchronous physical OS write.
+ * Ordinary HostNotify hints may dispatch during IO admission; SDK reentry
+ * from those hooks remains BUSY as for every existing IO operation.
  * Borrowed intrinsic warning is retained after successful queue admission.
  * Call before accepting the listener when a deterministic precheck may reject.
  * The caller supplies safe text, never a user-coercible error description. */

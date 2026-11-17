@@ -26,6 +26,9 @@ static int run_case(const char *mode,const char *file){
   qaplet_node_resource_limits l=QAPLET_NODE_RESOURCE_LIMITS_INIT;
   if(!strcmp(mode,"--limits")){l.listeners_per_object=2;l.listeners=3;}
   int warning_native=!strcmp(mode,"--warning-native");
+  int warning_handles=!strcmp(mode,"--warning-handles"),warning_operation=!strcmp(mode,"--warning-operation"),warning_busy=!strcmp(mode,"--warning-busy");
+  if(warning_handles){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.native_handles=3;}
+  if(warning_operation || warning_busy){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.operations=1;if(warning_operation)c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;}
   if(warning_native){
     c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.base.limits.native_storage_bytes=32768;
     c.base.limits.event_queue_slots=1;c.base.limits.event_payload_bytes=1;
@@ -40,6 +43,12 @@ static int run_case(const char *mode,const char *file){
   qaplet_runtime *r=NULL;qaplet_code creation=qaplet_create_m3_with_resources(&c,&l,&r,NULL,NULL);
   if(creation)fprintf(stderr,"public factory code %d\n",creation);
   CHECK(creation==QAPLET_OK);
+  qaplet_io_operation held=QAPLET_IO_OPERATION_INIT;
+  if(warning_operation || warning_busy){
+    qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;
+    CHECK(qaplet_stdio_get(r,warning_operation ? 1 : 2,&endpoint,&info,NULL)==QAPLET_OK);
+    CHECK(qaplet_io_write(r,&endpoint,warning_operation ? "X" : "W",1,&held,NULL)==QAPLET_OK);
+  }
   observation o={0};qaplet_host_export exports[3]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
   const char *names[]={"check","stop","mark"};qaplet_host_function functions[]={observe,stop,mark};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
@@ -60,6 +69,11 @@ static int run_case(const char *mode,const char *file){
   }else{
     CHECK(core.lifecycle==QAPLET_OPEN && !core.termination_reason);
     qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+    if(warning_busy){
+      qaplet_io_status status=QAPLET_IO_STATUS_INIT;unsigned i;
+      for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK && qaplet_get_io_status(r,&held,&status,NULL)==QAPLET_OK);if(status.state!=QAPLET_IO_PENDING)break;}
+      CHECK(i<4096 && qaplet_io_release(r,&held,NULL)==QAPLET_OK);
+    }
     if(warning_native){
       unsigned i;for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_UNSETTLED_ENTRY)break;}CHECK(i<4096);
       CHECK(qaplet_post_event(r,0,0,NULL,0,NULL)==QAPLET_OK);
@@ -68,7 +82,7 @@ static int run_case(const char *mode,const char *file){
     CHECK(qaplet_run(r,&d,NULL)==QAPLET_OK);
   }
   CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && resources.listeners_peak>=2);
-  CHECK(failed || stopped ? !resources.listeners_current : resources.listeners_current>=2);
+  CHECK(failed || stopped ? !resources.listeners_current : resources.listeners_current>=(warning_handles || warning_operation ? 1 : 2));
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && !o.marks);
   CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && !core.engine_current_bytes);
   CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && !resources.listeners_current);
