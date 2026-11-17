@@ -1,7 +1,7 @@
 # 正式 M3：任务与直接依赖
 
 **Published:** 2026-11-08。用户确认48张拆分，已按依赖顺序发布一票一文件。
-**Execution state:** not_started。48张均为ready-for-agent，尚未领取、实现或取得新增验收。
+**Execution state:** in_progress。2026-11-18 用户要求先提交规划后从01/02/03推进；规划基线为`679061c`，各票实际执行/验收状态及[实施记录](implementation.md)继续更新，不表示正式M3完成。
 **Parent:** [正式M3规格](spec.md)；保留原文/状态，不因拆票修改或关闭父规格。
 **Coverage:** [Q1–Q53、140条故事、24节合同、12组验收、12项横切门槛和完整预算](coverage.md)。
 
@@ -62,7 +62,7 @@
 
 ## 当前 frontier
 
-可从[01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)开始，最小未阻塞编号为01；本次仅发布，未领取任何一票。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。
+初始frontier为[01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)，2026-11-18已开始隔离实施；最小未阻塞编号为01。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 

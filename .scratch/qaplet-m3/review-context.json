@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "contexts": [
+    {"path": "AGENTS.md", "audience": "common", "kind": "reference"},
+    {"path": "GLOSSARY.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0005-m1-runtime-lifetime-boundary.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0006-m1-frozen-module-identity.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0007-m1-cooperative-resource-failure.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0008-node-mode-and-host-process-boundary.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0009-node-module-cache-boundaries.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0010-node-application-and-active-execution.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0011-node-exit-and-managed-resources.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/adr/0012-node-capability-source-and-api-shape.md", "audience": "common", "kind": "reference"},
+    {"path": "docs/development.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/development/environment.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/development/sdk.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/agents/issue-tracker.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/agents/triage-labels.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/agents/domain.md", "audience": "standards", "kind": "reference"},
+    {"path": "docs/agents/review.md", "audience": "standards", "kind": "reference"},
+    {"path": ".gitattributes", "audience": "standards", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/spec.md", "audience": "spec", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/coverage.md", "audience": "spec", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/issues/01-node-oracle-differential.md", "audience": "spec", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/issues/02-npm-offline-input-closure.md", "audience": "spec", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/issues/03-node-mode-file-entry.md", "audience": "spec", "kind": "reference"},
+    {"path": ".scratch/qaplet-m3/implementation.md", "audience": "aggregate"}
+  ]
+}
