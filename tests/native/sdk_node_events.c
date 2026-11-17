@@ -36,6 +36,7 @@ static int run_case(const char *mode,const char *file){
   }
   int failed=!strcmp(mode,"--failed"),stopped=!strcmp(mode,"--stop");
   if(failed)c.base.limits.engine_heap_bytes=2097152;
+  if(!strcmp(mode,"--gc"))c.base.limits.engine_heap_bytes=8388608;
   qaplet_runtime *r=NULL;qaplet_code creation=qaplet_create_m3_with_resources(&c,&l,&r,NULL,NULL);
   if(creation)fprintf(stderr,"public factory code %d\n",creation);
   CHECK(creation==QAPLET_OK);
@@ -46,7 +47,7 @@ static int run_case(const char *mode,const char *file){
   CHECK(qaplet_register_host_module(r,&module,NULL)==QAPLET_OK);
   qaplet_progress p=QAPLET_PROGRESS_INIT;
   qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);
-  while(!code && p.phase==QAPLET_PHASE_PENDING)code=qaplet_pump(r,&p,NULL);
+  while(!code && p.phase==QAPLET_PHASE_PENDING && !warning_native)code=qaplet_pump(r,&p,NULL);
   if(code && !failed && !stopped)fprintf(stderr,"public entry code %d\n",code);
   CHECK(code==(failed ? QAPLET_MEMORY_LIMIT : stopped ? QAPLET_EXECUTION_STOPPED : QAPLET_OK));
   CHECK(o.checks && !o.marks);
@@ -59,7 +60,11 @@ static int run_case(const char *mode,const char *file){
   }else{
     CHECK(core.lifecycle==QAPLET_OPEN && !core.termination_reason);
     qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
-    if(warning_native){unsigned i;for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_IDLE)break;}CHECK(i<4096);}
+    if(warning_native){
+      unsigned i;for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_UNSETTLED_ENTRY)break;}CHECK(i<4096);
+      CHECK(qaplet_post_event(r,0,0,NULL,0,NULL)==QAPLET_OK);
+      for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_IDLE)break;}CHECK(i<4096 && o.checks==2);
+    }
     CHECK(qaplet_run(r,&d,NULL)==QAPLET_OK);
   }
   CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && resources.listeners_peak>=2);

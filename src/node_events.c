@@ -25,14 +25,20 @@ static void holder_mark(JSRuntime *rt,JSValueConst value,JS_MarkFunc *mark){
 }
 static JSValue make_holder(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
-  if(argc!=1 || !JS_IsObject(argv[0]))return JS_ThrowTypeError(c,"invalid emitter state");
-  JSValue value=JS_NewObjectClass(c,holder_class);if(JS_IsException(value))return value;
+  if((argc!=1 && argc!=2) || !JS_IsObject(argv[0]))return JS_ThrowTypeError(c,"invalid emitter state");
+  JSValue value;
+  if(argc==2){
+    JSValue prototype=JS_GetPrototype(c,argv[1]);if(JS_IsException(prototype))return prototype;
+    value=JS_NewObjectProtoClass(c,prototype,holder_class);JS_FreeValue(c,prototype);
+  }else value=JS_NewObjectClass(c,holder_class);
+  if(JS_IsException(value))return value;
   emitter *e=js_mallocz(c,sizeof(*e));if(!e){JS_FreeValue(c,value);return JS_EXCEPTION;}
   e->runtime=r;e->state=JS_DupValue(c,argv[0]);e->next=r->node_emitters;
   if(e->next)e->next->previous=e;r->node_emitters=e;JS_SetOpaque(value,e);return value;
 }
 static JSValue holder_action(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int action){
   (void)self;emitter *e=argc ? JS_GetOpaque(argv[0],holder_class) : NULL;
+  if(!e && !action)return JS_UNDEFINED;
   if(!e || JS_IsUndefined(e->state))return JS_ThrowTypeError(c,"inactive emitter");
   if(!action)return JS_DupValue(c,e->state);
   if(action==1){if(qaplet_node_listener_reserve(e->runtime,e->count))return qaplet_node_limit_error(c);++e->count;}
@@ -48,8 +54,23 @@ static JSValue emit_warning(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
   if(code)return JS_ThrowInternalError(c,"warning admission failed");return JS_UNDEFINED;
 }
-static JSValue is_error(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
-  (void)self;return JS_NewBool(c,argc && JS_IsError(c,argv[0]));
+static JSValue error_probe(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)c;(void)self;(void)argc;(void)argv;return JS_UNDEFINED;
+}
+static JSValue is_error(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data){
+  (void)self;(void)magic;int result=argc ? JS_IsInstanceOf(c,argv[0],data[0]) : 0;
+  return result<0 ? JS_EXCEPTION : JS_NewBool(c,result);
+}
+static JSValue make_error_test(JSContext *c){
+  /* Node's error event uses instanceof Error, including objects inheriting
+   * Error.prototype. Keep the intrinsic prototype independent of replacements
+   * of the global Error constructor, without consulting user properties. */
+  JSValue exemplar=JS_NewError(c);if(JS_IsException(exemplar))return exemplar;
+  JSValue prototype=JS_GetPrototype(c,exemplar);JS_FreeValue(c,exemplar);if(JS_IsException(prototype))return prototype;
+  JSValue probe=JS_NewCFunction(c,error_probe,"",0);
+  if(JS_IsException(probe)){JS_FreeValue(c,prototype);return probe;}
+  if(JS_DefinePropertyValueStr(c,probe,"prototype",prototype,0)<0){JS_FreeValue(c,probe);return JS_EXCEPTION;}
+  JSValue result=JS_NewCFunctionData(c,is_error,1,0,1,&probe);JS_FreeValue(c,probe);return result;
 }
 static JSValue node_error(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;int32_t kind=0;
@@ -65,7 +86,7 @@ static JSValue node_error(JSContext *c,JSValueConst self,int argc,JSValueConst *
   return value;
 }
 void qaplet_node_events_shutdown(qaplet_runtime *r){
-  /* Freeing a state can finalize other weakly-held emitters. Find a live state
+  /* Freeing a state can finalize other emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */
   for(;;){emitter *e=r->node_emitters;while(e && JS_IsUndefined(e->state))e=e->next;if(!e)break;
     JSValue state=e->state;e->state=JS_UNDEFINED;retire_all(e);JS_FreeValue(r->context,state);}
@@ -77,7 +98,7 @@ static int initialize_events(JSContext *c,JSModuleDef *module){
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,0),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,1),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3),
-    JS_NewCFunction(c,is_error,"",1),JS_NewCFunction(c,node_error,"",3)};
+    make_error_test(c),JS_NewCFunction(c,node_error,"",3)};
   JSValue constructor=JS_UNDEFINED;
   for(unsigned i=0;i<7;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
   constructor=JS_Call(c,factory,JS_UNDEFINED,7,args);
