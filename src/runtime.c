@@ -159,7 +159,167 @@ qaplet_code qaplet_create(const qaplet_config *config, qaplet_runtime **output,
   return qaplet_create_internal(config, NULL, output, diagnostic, NULL);
 }
 
+static qaplet_m3_limits node_limits(const qaplet_m3_limits *input) {
+  qaplet_m3_limits l=*input;
+  if(!l.env_pairs)l.env_pairs=1024;
+  if(!l.env_bytes)l.env_bytes=1048576;
+  if(!l.argv_items)l.argv_items=256;
+  if(!l.argv_bytes)l.argv_bytes=1048576;
+  if(!l.path_bytes)l.path_bytes=32768;
+  return l;
+}
+static qaplet_code node_text(qaplet_string s,uint64_t limit) {
+  if((!s.data && s.length) || s.length==SIZE_MAX)return QAPLET_INVALID_ARGUMENT;
+  if(s.length>limit)return QAPLET_RESOURCE_LIMIT;
+  if(s.length && memchr(s.data,0,s.length))return QAPLET_INVALID_ARGUMENT;
+  return qaplet_utf8_valid(s.data,s.length) ? QAPLET_OK : QAPLET_INVALID_UTF8;
+}
+static qaplet_code create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail) {
+  if(out)*out=NULL;
+  qaplet_code code=qaplet_check_diagnostic(d);
+  if(code)return code;
+  code=qaplet_check_structure(c,sizeof(*c));
+  if(!code)code=qaplet_check_structure(&c->limits,sizeof(c->limits));
+  if(!code)code=qaplet_check_structure(&c->base,sizeof(c->base));
+  if(!code)code=qaplet_check_structure(&c->base.limits,sizeof(c->base.limits));
+  if(!code)code=qaplet_check_structure(&c->native,sizeof(c->native));
+  if(!code)code=qaplet_check_structure(&c->native.limits,sizeof(c->native.limits));
+  if(code)return qaplet_report(d,code);
+  if(!out || c->flags || c->reserved[0] || c->reserved[1] || c->reserved[2] || c->reserved[3] ||
+     c->mode!=QAPLET_MODE_NODE || (!c->env && c->env_count) || (!c->base.argv && c->base.argc))
+    return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  for(unsigned i=0;i<3;++i)if(c->stdio[i]!=QAPLET_NODE_STDIO_ATTACH && c->stdio[i]!=QAPLET_NODE_STDIO_IGNORE)
+    return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  qaplet_m3_limits l=node_limits(&c->limits);
+  if(l.env_pairs>INT_MAX || l.argv_items>INT_MAX || l.env_bytes>PTRDIFF_MAX ||
+     l.argv_bytes>PTRDIFF_MAX || l.path_bytes>PTRDIFF_MAX ||
+     l.env_pairs>SIZE_MAX/sizeof(qaplet_string) || l.argv_items>SIZE_MAX/sizeof(qaplet_string))
+    return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  if(c->env_count>l.env_pairs || c->base.argc>l.argv_items)return qaplet_report(d,QAPLET_RESOURCE_LIMIT);
+  uint64_t total=0;
+  for(size_t i=0;i<c->env_count;++i){
+    qaplet_string s=c->env[i];code=node_text(s,l.env_bytes);
+    if(!code && (!s.length || s.data[0]=='=' || !memchr(s.data,'=',s.length)))code=QAPLET_INVALID_ARGUMENT;
+    if(!code && (total>=l.env_bytes || s.length>l.env_bytes-total-1))code=QAPLET_RESOURCE_LIMIT;
+    if(code)return qaplet_report(d,code);
+    total+=s.length+1;
+  }
+  total=0;
+  for(size_t i=0;i<c->base.argc;++i){
+    qaplet_string s=c->base.argv[i];code=node_text(s,l.argv_bytes);
+    if(!code && (total>=l.argv_bytes || s.length>l.argv_bytes-total-1))code=QAPLET_RESOURCE_LIMIT;
+    if(code)return qaplet_report(d,code);
+    total+=s.length+1;
+  }
+  code=node_text((qaplet_string){c->base.cwd,c->base.cwd_length},l.path_bytes);
+  if(!code)code=node_text(c->host_executable,l.path_bytes);
+  if(!code)code=node_text(c->launcher,l.path_bytes);
+  if(code)return qaplet_report(d,code);
+  return qaplet_create_internal_m3(&c->base,&c->native,c,out,d,detail);
+}
+qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,out,d,NULL);}
+qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
+  if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  code=qaplet_check_structure(detail,sizeof(*detail));if(code)return qaplet_report(d,code);
+  qaplet_m2_diagnostic value=QAPLET_M2_DIAGNOSTIC_INIT;value.native_state=QAPLET_NATIVE_QUIESCENT;
+  code=create_m3(c,out,d,&value);value.primary_reason=code;
+  value.creation_rollback=!code ? QAPLET_ROLLBACK_NONE : out && *out ? QAPLET_ROLLBACK_INCOMPLETE : QAPLET_ROLLBACK_COMPLETE;
+  if(!code)value.native_state=QAPLET_NATIVE_RUNNING;
+  memcpy((char *)detail+8,(char *)&value+8,sizeof(value)-8);return code;
+}
+static qaplet_code node_copy(qaplet_runtime *r,qaplet_string input,qaplet_string *output) {
+  char *copy=qaplet_native_alloc(r,input.length+1);
+  if(!copy)return QAPLET_MEMORY_LIMIT;
+  if(input.length)memcpy(copy,input.data,input.length);
+  *output=(qaplet_string){copy,input.length};return QAPLET_OK;
+}
+qaplet_code qaplet_node_init(qaplet_runtime *r) {
+  const qaplet_m3_config *c=r->node_factory;
+  r->node=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;
+  r->node.mode=QAPLET_MODE_NODE;r->node.partial=1;r->node.limits=node_limits(&c->limits);
+  r->node.argc=c->base.argc;r->node.env_count=c->env_count;
+  memcpy(r->node.stdio,c->stdio,sizeof(c->stdio));
+  if(strlen(r->initial_cwd)>r->node.limits.path_bytes)return QAPLET_RESOURCE_LIMIT;
+  qaplet_code code=node_copy(r,c->host_executable,&r->node_host);
+  if(!code)code=node_copy(r,c->launcher,&r->node_launcher);
+  if(!code && c->env_count){
+    r->node_env=qaplet_native_alloc(r,c->env_count*sizeof(*r->node_env));
+    if(!r->node_env)code=QAPLET_MEMORY_LIMIT;
+    for(size_t i=0;i<c->env_count && !code;++i)code=node_copy(r,c->env[i],&r->node_env[i]);
+  }
+  /* Borrow only safe routes. No IO/helpers are started by mapping a route.
+   * Terminals use the existing exclusive lease and preserve original modes. */
+  qaplet_io_endpoint terminals[3];unsigned count=0;
+  for(uint32_t stream=0;stream<3 && !code;++stream)if(c->stdio[stream]==QAPLET_NODE_STDIO_ATTACH){
+    qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;
+    qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;
+    code=qaplet_stdio_inspect(r,stream,&info,NULL);
+    if(!code && (info.kind==QAPLET_STDIO_TTY || info.kind==QAPLET_STDIO_CONSOLE)){
+      qaplet_tty_options options=QAPLET_TTY_OPTIONS_INIT;
+      qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
+      code=QAPLET_UNSUPPORTED;
+      for(unsigned i=0;i<count && code==QAPLET_UNSUPPORTED;++i)
+        code=qaplet_tty_join(r,&terminals[i],stream,&options,&endpoint,&status,NULL);
+      if(code==QAPLET_UNSUPPORTED){code=qaplet_tty_acquire(r,stream,&options,&endpoint,&status,NULL);if(!code)terminals[count++]=endpoint;}
+      if(code && status.error){r->primary_error=status.error;r->node_primary_error_domain=status.error_domain;}
+    }else if(!code){
+      code=qaplet_stdio_attach(r,stream,&endpoint,&info,NULL);
+      if(code && info.error){r->primary_error=info.error;r->node_primary_error_domain=info.error_domain;}
+    }
+  }
+  return code;
+}
+void qaplet_node_dispose(qaplet_runtime *r) {
+  if(r->node_env){
+    for(size_t i=0;i<r->node.env_count;++i)qaplet_native_free(r,(void *)r->node_env[i].data,r->node_env[i].length+1);
+    qaplet_native_free(r,r->node_env,r->node.env_count*sizeof(*r->node_env));r->node_env=NULL;
+  }
+  qaplet_native_free(r,(void *)r->node_host.data,r->node_host.length+1);r->node_host=(qaplet_string){0};
+  qaplet_native_free(r,(void *)r->node_launcher.data,r->node_launcher.length+1);r->node_launcher=(qaplet_string){0};
+}
+qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *r,qaplet_m3_snapshot *out,qaplet_diagnostic *d) {
+  qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  code=qaplet_check_structure(out,sizeof(*out));if(!code && !r)code=QAPLET_INVALID_ARGUMENT;
+  if(code)return qaplet_report(d,code);
+  pthread_mutex_lock(&r->mutex);
+  if(!r->node_enabled)code=QAPLET_UNSUPPORTED;
+  else{
+    qaplet_m3_snapshot s=r->node;
+    s.lifecycle=r->snapshot.lifecycle;s.phase=r->snapshot.phase;s.termination_reason=r->snapshot.termination_reason;
+    s.cleanup_reason=r->cleanup_reason;s.native_state=r->native_state;
+    s.base_limits=r->snapshot.limits;s.native_limits=r->m2_limits;
+    s.native_current_bytes=r->snapshot.native_current_bytes;s.native_handles=r->native_handles;
+    memcpy((char *)out+8,(char *)&s+8,sizeof(s)-8);
+  }
+  pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
+}
+qaplet_code qaplet_get_m3_string(qaplet_runtime *r,qaplet_m3_string_kind kind,size_t index,qaplet_result *out,qaplet_diagnostic *d) {
+  qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  code=qaplet_check_structure(out,sizeof(*out));
+  if(!code && (!out->buffer && out->capacity))code=QAPLET_INVALID_ARGUMENT;
+  if(!code)code=qaplet_owner(r);
+  if(!code && !r->node_enabled)code=QAPLET_UNSUPPORTED;
+  if(code)return qaplet_report(d,code);
+  qaplet_string s={0};
+  if(kind==QAPLET_M3_ARGV && index<r->initial_argc)s=r->initial_argv[index];
+  else if(kind==QAPLET_M3_ENV && index<r->node.env_count)s=r->node_env[index];
+  else if(!index && kind==QAPLET_M3_CWD)s=(qaplet_string){r->initial_cwd,strlen(r->initial_cwd)};
+  else if(!index && kind==QAPLET_M3_HOST_EXECUTABLE)s=r->node_host;
+  else if(!index && kind==QAPLET_M3_LAUNCHER)s=r->node_launcher;
+  else return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  out->type=QAPLET_VALUE_STRING;out->length=s.length;out->code=QAPLET_OK;
+  if(out->capacity<s.length)return qaplet_report(d,QAPLET_BUFFER_TOO_SMALL);
+  if(s.length)memcpy(out->buffer,s.data,s.length);
+  return qaplet_report(d,QAPLET_OK);
+}
+
 qaplet_code qaplet_create_internal(const qaplet_config *config, const qaplet_m2_config *m2,
+                                  qaplet_runtime **output, qaplet_diagnostic *diagnostic,
+                                  qaplet_m2_diagnostic *detail) {
+  return qaplet_create_internal_m3(config,m2,NULL,output,diagnostic,detail);
+}
+qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_m2_config *m2,
+                                  const qaplet_m3_config *node,
                                   qaplet_runtime **output, qaplet_diagnostic *diagnostic,
                                   qaplet_m2_diagnostic *detail) {
   if (output) *output = NULL;
@@ -210,6 +370,9 @@ qaplet_code qaplet_create_internal(const qaplet_config *config, const qaplet_m2_
   runtime->owner = pthread_self();
   runtime->wake_fd[0] = runtime->wake_fd[1] = -1;
   runtime->m2_enabled = m2 != NULL;
+  runtime->node_enabled = node != NULL;
+  runtime->node_factory = node;
+  if(node){runtime->node=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;runtime->node.mode=QAPLET_MODE_NODE;runtime->node.partial=1;runtime->node.limits=node_limits(&node->limits);}
   runtime->m2_limits = m2_limits;
   runtime->native_state = QAPLET_NATIVE_RUNNING;
   int mutex_error = pthread_mutex_init(&runtime->mutex, NULL);
@@ -264,8 +427,24 @@ qaplet_code qaplet_create_internal(const qaplet_config *config, const qaplet_m2_
   if (!code) code = qaplet_loop_init(runtime);
   if (!code) code = qaplet_process_init(runtime);
   if (!code) code = qaplet_timers_init(runtime);
+  if (!code && node) code = qaplet_node_init(runtime);
+  runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
   if (code) {
+    if(node){
+      /* Failed restoration cannot permit freeing physically retained state. */
+      qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+      if(code==QAPLET_CONTROL_FAILURE && !runtime->primary_error)runtime->primary_error=runtime->control_error;
+      qaplet_close(runtime,NULL);
+      qaplet_quiesce(runtime,0,&drive,NULL);
+      if(detail){
+        qaplet_get_m2_diagnostic(runtime,detail,NULL);
+        if(runtime->primary_error){detail->primary_error=runtime->primary_error;detail->primary_error_domain=runtime->node_primary_error_domain ? runtime->node_primary_error_domain : QAPLET_ERROR_DOMAIN_ERRNO;}
+      }
+      if(drive.reason==QAPLET_DRIVE_QUIESCENT)qaplet_destroy(runtime,NULL);
+      else *output=runtime;
+      return qaplet_report(diagnostic,code);
+    }
     int primary_error = code == QAPLET_CONTROL_FAILURE ? runtime->control_error : 0;
     qaplet_loop_shutdown(runtime);
     qaplet_process_close(runtime);
@@ -284,6 +463,7 @@ qaplet_code qaplet_create_internal(const qaplet_config *config, const qaplet_m2_
     qaplet_modules_dispose(runtime);
     qaplet_execution_dispose(runtime);
     qaplet_runtime_snapshot_dispose(runtime);
+    qaplet_node_dispose(runtime);
     discard_unpublished_engine(runtime);
     if (runtime->m2_enabled) pthread_cond_destroy(&runtime->native_condition);
     pthread_mutex_destroy(&runtime->mutex);
@@ -316,10 +496,11 @@ qaplet_code qaplet_eval_filename(qaplet_runtime *runtime, const char *source, si
   if (!code && !source && length) code = QAPLET_INVALID_ARGUMENT;
   if (!code) code = qaplet_owner(runtime);
   if (!code && qaplet_get_lifecycle(runtime) != QAPLET_OPEN) code = QAPLET_BAD_STATE;
-  if (!code && runtime->snapshot.phase == QAPLET_PHASE_PENDING) code = QAPLET_BUSY;
+  if (!code && !runtime->node_enabled && runtime->snapshot.phase == QAPLET_PHASE_PENDING) code = QAPLET_BUSY;
   if (!code) code = qaplet_check_execution_options(runtime, options);
   if (!code && length > runtime->snapshot.limits.source_bytes) code = QAPLET_SOURCE_TOO_LARGE;
   if (!code && !qaplet_utf8_valid(source, length)) code = QAPLET_INVALID_UTF8;
+  if (!code && runtime->node_enabled) code = QAPLET_UNSUPPORTED;
   qaplet_execution_budget budget;
   if (!code && !prepared) {
     code = qaplet_execution_prepare(runtime, options, &budget);
@@ -392,6 +573,11 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     runtime->engine = NULL;
     runtime->has_result = 0;
     pthread_mutex_lock(&runtime->mutex);
+    if(runtime->node_enabled && runtime->node.application==QAPLET_APP_RUNNING){
+      runtime->node.application=QAPLET_APP_FINISHED;
+      runtime->node.application_reason=runtime->snapshot.termination_reason==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
+        runtime->snapshot.termination_reason ? QAPLET_APP_REASON_CORE_FAILURE : QAPLET_APP_REASON_CLOSED;
+    }
     runtime->snapshot.lifecycle = QAPLET_CLOSED;
     runtime->snapshot.phase = QAPLET_PHASE_IDLE;
     runtime->native_state = runtime->native_retained || runtime->notify_inflight || runtime->native_handles || runtime->native_uncertain_handles ? QAPLET_NATIVE_CLEANING : QAPLET_NATIVE_QUIESCENT;
@@ -415,6 +601,7 @@ qaplet_code qaplet_destroy(qaplet_runtime *runtime, qaplet_diagnostic *diagnosti
   if (!code) {
     qaplet_driver_set(runtime, 1);
     qaplet_runtime_snapshot_dispose(runtime);
+    qaplet_node_dispose(runtime);
     if (runtime->m2_enabled) pthread_cond_destroy(&runtime->native_condition);
     pthread_mutex_destroy(&runtime->mutex);
     free(runtime);

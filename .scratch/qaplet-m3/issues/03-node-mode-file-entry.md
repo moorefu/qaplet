@@ -5,7 +5,7 @@
 **Blocked by:** None (can start immediately)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q1、Q3、Q6、Q26、Q42、Q43
 **User stories:** US-001、US-002、US-003、US-004、US-005、US-006、US-007、US-008、US-009、US-010、US-011、US-012、US-013、US-014
@@ -33,3 +33,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18: Claimed by implement_03 in codex/qaplet-m3-03, based on integration planning 679061c. Applying implement-spec and tdd; confirmed public CLI/package-only C/Oracle seams Q5/Q47/Q53. First vertical slice is explicit factory, minimal ESM, one start, eval refusal, separate state and safe close.

@@ -32,6 +32,8 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_m3_faults.c", "m3-faults.c", None, None),
+    ("tests/native/sdk_m3_runtime.c", "host-m3-runtime.c", "m3-runtime.o", "host-m3-runtime-compile"),
     ("tests/native/sdk_temp.h", "sdk_temp.h", None, None),
     ("tests/native/sdk_cli_signal_arm.c", "cli-signal-arm.c", None, None),
     ("tests/native/sdk_cli_signal.c", "cli-signal.c", None, None),
@@ -239,6 +241,7 @@ HOST_CASES = (
     ("m2-creation", ["--m2-creation"], "M2 creation: 256 public heap/native budgets; allocation versus metadata precheck; null failures and complete rollback; fresh cleanup: pass\n"),
     ("m2-diagnostics", ["--m2-diagnostics"], "M2 diagnostics: independent versioned POD; factory rollback; sizes/tails; bounded caller buffers; CLOSED cross-thread query: pass\n"),
     ("m2-runtime", ["--m2-runtime"], "M2 runtime: explicit empty instance; idle drive; CLOSED/native quiescent; destroy: pass\n"),
+    ("m3-runtime", ["--m3-runtime", "{modules}/node-minimal.mjs"], "M3 explicit mode, one start, same-application drive, eval rejection and close: pass\n"),
     ("close-states", ["--close-states"], "close states: normal/error/PENDING/STOP_REQUESTED/STOPPED/FAILED; reentry; raw cleanup; retained handle: pass\n"),
     ("close-concurrent", ["--close-concurrent"], "close concurrent: producer overlap observed; post/snapshot/stop stable; CLOSED calls drained before destroy: pass\n"),
     ("close-competition", ["--close-competition"], "close competition: actual allocation refusal and worker stop in both recorded orders; first cause survives close: pass\n"),
@@ -291,6 +294,9 @@ HOST_CASES = (
 
 
 CLI_CASES = (
+    ("node-file", ["run", "--compat=node", "{modules}/node-minimal.mjs"], 0, "", ""),
+    ("node-eval-refused", ["eval", "--compat=node", "--source", "42"], 2, "", "qaplet: INVALID_ARGUMENT"),
+    ("node-mode-invalid", ["run", "--compat=unknown", "{modules}/node-minimal.mjs"], 2, "", "qaplet: INVALID_ARGUMENT"),
     ("eval-background-error", ["eval", "--source", "import('qaplet:timers').then(t=>{t.setImmediate(()=>{Promise.resolve().then(()=>{});throw Error('background')});return 'ENTRY'})"], 1, "", "qaplet: code=7 "),
     ("eval-background-budget", ["--max-dispatches", "600", "eval", "--source", "import('qaplet:timers').then(t=>{t.setImmediate(()=>{function again(){Promise.resolve().then(again)}again()});return 'ENTRY'})"], 1, "", "qaplet: code=18 DISPATCH_LIMIT"),
     ("eval-unref-done", ["eval", "--source", "import('qaplet:timers').then(t=>{t.setTimeout(()=>{throw Error('unref ran')},60000).unref();return 42})"], 0, "42\n", ""),
@@ -302,7 +308,7 @@ CLI_CASES = (
     ("eval-timer-result", ["eval", "--source", "import('qaplet:timers').then(({setTimeout})=>{setTimeout(()=>{},0);return 42})"], 0, "42\n", ""),
     ("eval-timer-unref", ["eval", "--source", "import('qaplet:timers').then(({setTimeout})=>new Promise(resolve=>setTimeout(()=>resolve(42),0).unref()))"], 1, "", "qaplet: UNSETTLED_ENTRY"),
     ("run-timer-tla", ["run", "{modules}/timer-tla.mjs"], 0, "", ""),
-    ("help", ["--help"], 0, "Usage: qaplet [--timeout-ms N] [--max-dispatches N] run <file> [-- args...]\n       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n       qaplet --help | --version\nrun uses ESM; argv contains only args after --. eval uses Script.\neval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\nZero budgets use finite SDK defaults. Exit: 0 success, 1 execution, 2 arguments.\n", ""),
+    ("help", ["--help"], 0, "Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n       qaplet --help | --version\nrun uses ESM; argv contains only args after --. eval uses Script.\neval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\nZero budgets use finite SDK defaults. Exit: 0 success, 1 execution, 2 arguments.\n", ""),
     ("version", ["--version"], 0, "qaplet 0.1.0 (Embed SDK ABI 1)\n", ""),
     ("eval-number", ["eval", "--source", "6 * 7"], 0, "42\n", ""),
     ("eval-undefined", ["eval", "--source", "undefined"], 0, "undefined\n", ""),

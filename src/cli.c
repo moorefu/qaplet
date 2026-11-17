@@ -17,6 +17,7 @@ qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_d
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <sys/stat.h>
 #include "libc/dce.h"
 #include "pipe_write.h"
 #include "libc/nt/console.h"
@@ -279,6 +280,24 @@ typedef struct {
   qaplet_io_endpoint pipes[3];
 } cli_stdio;
 
+static qaplet_code prepare_node_stdio(cli_stdio *host) {
+  if(IsWindows())return QAPLET_OK;
+  for(int stream=0;stream<3;++stream){
+    struct stat status;
+    if(fstat(stream,&status))return QAPLET_IO_ERROR;
+    if(S_ISFIFO(status.st_mode)){
+      int flags=fcntl(stream,F_GETFL);
+      if(flags<0)return QAPLET_IO_ERROR;
+      if(!(flags&O_NONBLOCK)){
+        host->flags[stream]=flags;
+        if(fcntl(stream,F_SETFL,flags|O_NONBLOCK))return QAPLET_IO_ERROR;
+        host->changed[stream]=1;
+      }
+    }
+  }
+  return QAPLET_OK;
+}
+
 /* The CLI is the Host of these inherited routes. It authorizes temporary
  * O_NONBLOCK on POSIX pipes, including the shared open file description; no
  * other participant may change flags or perform concurrent IO during this
@@ -528,7 +547,7 @@ int main(int argc, char **argv) {
     position+=2;
   }
   if (argc-position==1 && !strcmp(argv[position],"--help")) {
-    const char *text="Usage: qaplet [--timeout-ms N] [--max-dispatches N] run <file> [-- args...]\n"
+    const char *text="Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n"
           "       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n"
           "       qaplet --help | --version\n"
           "run uses ESM; argv contains only args after --. eval uses Script.\n"
@@ -541,6 +560,11 @@ int main(int argc, char **argv) {
     return finish(write_output(1,text,strlen(text)) ? 1 : 0);
   }
   int is_run=position<argc && !strcmp(argv[position],"run");
+  int node_mode=0;
+  if(is_run && position+1<argc && !strncmp(argv[position+1],"--compat=",9)){
+    if(strcmp(argv[position+1],"--compat=node"))return invalid_arguments();
+    node_mode=1;++position;
+  }
   const char *input=NULL;
   qaplet_string *arguments=NULL;
   if (is_run) {
@@ -566,13 +590,29 @@ int main(int argc, char **argv) {
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   cli_stdio host={0};
   char message[1024]; diagnostic.message=message; diagnostic.capacity=sizeof(message);
-  qaplet_code code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
+  qaplet_code code=QAPLET_OK;
+  if(node_mode){
+    qaplet_m3_config node=QAPLET_M3_CONFIG_INIT;
+    node.base=config;
+    node.stdio[0]=node.stdio[1]=node.stdio[2]=QAPLET_NODE_STDIO_ATTACH;
+    extern char **environ;size_t count=0;while(environ[count])++count;
+    qaplet_string *env=count ? calloc(count,sizeof(*env)) : NULL;
+    if(count && !env)code=QAPLET_MEMORY_LIMIT;
+    for(size_t i=0;i<count && !code;++i)env[i]=(qaplet_string){environ[i],strlen(environ[i])};
+    node.env=env;node.env_count=count;
+    char *executable=realpath(argv[0],NULL);
+    if(executable)node.host_executable=(qaplet_string){executable,strlen(executable)};
+    if(!code)code=prepare_node_stdio(&host);
+    if(!code)code=qaplet_create_m3(&node,&runtime,&diagnostic);
+    free(executable);free(env);
+    if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
+  }else code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
   free(arguments);
   if(!code){
     __atomic_store_n(&relay_runtime,runtime,__ATOMIC_SEQ_CST);
     if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST)){qaplet_request_stop(runtime,NULL);code=QAPLET_EXECUTION_STOPPED;strcpy(message,"EXECUTION_STOPPED");}
   }
-  if(!code)code=connect_stdio(runtime,&host,&diagnostic);
+  if(!code && !node_mode)code=connect_stdio(runtime,&host,&diagnostic);
   if (!code) code=is_run ? qaplet_run_entry(runtime,input,strlen(input),&progress,&diagnostic) :
                           qaplet_eval(runtime,input,strlen(input),&progress,&diagnostic);
   int unsettled=0;
@@ -603,7 +643,7 @@ int main(int argc, char **argv) {
     if(!retire_relay() && !cleanup)cleanup=QAPLET_BUSY;
     if(cleanup_clock_failed && !cleanup)cleanup=QAPLET_CONTROL_FAILURE;
     if (!cleanup) cleanup=qaplet_destroy(runtime,NULL);
-  }
+  }else restoration=restore_stdio(NULL,&host,1);
   /* SDK byte writes have retired before the Host's final result/diagnostics
    * use these same routes. Blocking flags and complete terminal modes have
    * been restored; a large eval result must not silently truncate on EAGAIN. */

@@ -114,9 +114,11 @@ static char *copy_path(char **cursor,const char *base,qaplet_string value) {
 qaplet_code qaplet_process_init(qaplet_runtime *r) {
   if (!r->m2_enabled) return QAPLET_OK;
   size_t count=0,bytes=0;
-  while (environ[count]) {
-    size_t n=strlen(environ[count]);
-    qaplet_code code=text((qaplet_string){environ[count],n},1);
+  const qaplet_m3_config *node=r->node_factory;
+  while (node ? count<node->env_count : environ[count]!=NULL) {
+    qaplet_string value=node ? node->env[count] : (qaplet_string){environ[count],strlen(environ[count])};
+    size_t n=value.length;
+    qaplet_code code=text(value,1);
     if (code) return code;
     if (!add_size(&bytes,n+1,r->m2_limits.process_data_bytes)) return QAPLET_RESOURCE_LIMIT;
     ++count;
@@ -134,15 +136,16 @@ qaplet_code qaplet_process_init(qaplet_runtime *r) {
   if (!pool->environment) return QAPLET_MEMORY_LIMIT;
   char *cursor=(char *)(pool->environment+count+1);
   for (size_t i=0;i<count;++i) {
-    size_t length=strlen(environ[i]);
-    char *entry=pool->environment[i]=copy_string(&cursor,(qaplet_string){environ[i],length});
+    qaplet_string value=node ? node->env[i] : (qaplet_string){environ[i],strlen(environ[i])};
+    size_t length=value.length;
+    char *entry=pool->environment[i]=copy_string(&cursor,value);
     /* The fixed CRT presents the inherited Windows SYSTEMROOT as /C/Windows.
      * Passing that logical path verbatim to CreateProcess breaks native
      * provider loading (including the child's first Winsock socket). Adapt
      * this existing OS path in the factory's immutable copy only. Explicit
      * replacement environments, other values and missing keys stay exact;
      * reading the current native environment would lose Host setenv changes. */
-    if (IsWindows() && length>=14 && !strncasecmp(entry,"SYSTEMROOT=",11) &&
+    if (!node && IsWindows() && length>=14 && !strncasecmp(entry,"SYSTEMROOT=",11) &&
         entry[11]=='/' && ((entry[12]>='a' && entry[12]<='z') || (entry[12]>='A' && entry[12]<='Z')) && entry[13]=='/')
       mungentpath(entry+11);
   }

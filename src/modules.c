@@ -63,10 +63,14 @@ static char *native_string(qaplet_runtime *runtime, const char *value) {
 static JSValue module_throw(qaplet_runtime *runtime, qaplet_code code) {
   qaplet_code termination = qaplet_execution_check(runtime);
   if (termination) code = termination;
-  JS_ThrowTypeError(runtime->context, "%s", code == QAPLET_MODULE_RESOLVE ? "Module resolution failed" :
+  if(runtime->node_enabled && (code==QAPLET_RESOURCE_LIMIT || code==QAPLET_MODULE_LIMIT || code==QAPLET_SOURCE_TOO_LARGE))
+    JS_ThrowRangeError(runtime->context,"Qaplet resource limit");
+  else JS_ThrowTypeError(runtime->context, "%s", code == QAPLET_MODULE_RESOLVE ? "Module resolution failed" :
       code == QAPLET_MODULE_LIMIT ? "Module count limit" : code == QAPLET_SOURCE_TOO_LARGE ?
       "Module source limit" : code == QAPLET_UNSUPPORTED ? "Unsupported module request" : "Module loading failed");
   JSValue error = JS_GetException(runtime->context);
+  if(runtime->node_enabled && (code==QAPLET_RESOURCE_LIMIT || code==QAPLET_MODULE_LIMIT || code==QAPLET_SOURCE_TOO_LARGE || code==QAPLET_UNSUPPORTED))
+    JS_DefinePropertyValueStr(runtime->context,error,"code",JS_NewString(runtime->context,code==QAPLET_UNSUPPORTED ? "ERR_QAPLET_UNSUPPORTED" : "ERR_QAPLET_LIMIT"),JS_PROP_C_W_E);
   JS_FreeValue(runtime->context, runtime->module_exception);
   runtime->module_exception = JS_DupValue(runtime->context, error);
   runtime->module_exception_code = code;
@@ -185,6 +189,7 @@ static qaplet_module *find_module(qaplet_runtime *runtime, const char *url) {
 static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const char *name, int root) {
   char *path = NULL, *directory = NULL;
   qaplet_code code = QAPLET_MODULE_RESOLVE;
+  if(runtime->node_enabled && strlen(name)>runtime->node.limits.path_bytes){module_throw(runtime,QAPLET_RESOURCE_LIMIT);return NULL;}
   /* Registered host and declared builtin names are not file URLs. */
   if (!root && (!strncmp(name, "host:", 5) || !strcmp(name, "qaplet:events") || !strcmp(name, "qaplet:runtime") ||
       (runtime->m2_enabled && (!strcmp(name, "qaplet:timers") || !strcmp(name, "qaplet:work") || !strcmp(name,"qaplet:process") || !strcmp(name,"qaplet:stdio"))))) {
@@ -228,6 +233,7 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
   } else code = QAPLET_UNSUPPORTED;
   if (directory) qaplet_native_free(runtime, directory, strlen(directory) + 1);
   if (!path) { module_throw(runtime, code); return NULL; }
+  if(runtime->node_enabled && strlen(path)>runtime->node.limits.path_bytes){code=QAPLET_RESOURCE_LIMIT;goto failed;}
   if (!supported_path(path)) { code = QAPLET_UNSUPPORTED; goto failed; }
   char *alias_url = path_url(runtime, path);
   if (!alias_url) goto failed;
@@ -251,6 +257,9 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
   qaplet_native_free(runtime, path, strlen(path) + 1);
   path = NULL;
   if (!real) { qaplet_native_free(runtime, alias_url, strlen(alias_url) + 1); goto failed; }
+  if(runtime->node_enabled && strlen(real)>runtime->node.limits.path_bytes){
+    free(real);qaplet_native_free(runtime,alias_url,strlen(alias_url)+1);code=QAPLET_RESOURCE_LIMIT;goto failed;
+  }
   if (!supported_path(real)) {
     free(real); qaplet_native_free(runtime, alias_url, strlen(alias_url) + 1);
     code = QAPLET_UNSUPPORTED; goto failed;
@@ -530,6 +539,25 @@ qaplet_code qaplet_run_entry(qaplet_runtime *runtime, const char *path, size_t l
   return qaplet_run_entry_with_options(runtime, path, length, NULL, progress, diagnostic);
 }
 
+static qaplet_code entry_failure(qaplet_runtime *r,qaplet_code code,qaplet_diagnostic *d){
+  if(r->node_enabled){
+    qaplet_code first=qaplet_execution_check(r);if(first)code=first;
+    pthread_mutex_lock(&r->mutex);
+    r->node.application=QAPLET_APP_FINISHED;
+    r->node.application_reason=code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
+      r->snapshot.termination_reason ? QAPLET_APP_REASON_CORE_FAILURE : QAPLET_APP_REASON_EXCEPTION;
+    r->node.root_settled=!r->snapshot.termination_reason;
+    if(!r->snapshot.termination_reason)r->node.exit_code=1;
+    r->event_accepting=0;r->execution_active=0;
+    r->snapshot.phase=QAPLET_PHASE_DONE;r->execution_code=code;r->result.code=code;r->has_result=1;
+    pthread_mutex_unlock(&r->mutex);
+    qaplet_process_shutdown(r);
+    if(first)qaplet_loop_shutdown(r);
+    qaplet_driver_set(r,0);
+  }
+  return qaplet_report(d,code);
+}
+
 qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *path, size_t length,
                                           const qaplet_execution_options *options,
                                           qaplet_progress *progress, qaplet_diagnostic *diagnostic) {
@@ -541,13 +569,21 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
   if (!code && !qaplet_utf8_valid(path, length)) code = QAPLET_INVALID_UTF8;
   if (!code) code = qaplet_owner(runtime);
   if (!code && qaplet_get_lifecycle(runtime) != QAPLET_OPEN) code = QAPLET_BAD_STATE;
+  if (!code && runtime->node_enabled && runtime->node.application!=QAPLET_APP_NOT_STARTED) code=QAPLET_BAD_STATE;
+  if (!code && runtime->node_enabled && length>runtime->node.limits.path_bytes)code=QAPLET_RESOURCE_LIMIT;
   if (!code && runtime->snapshot.phase == QAPLET_PHASE_PENDING) code = QAPLET_BUSY;
   if (!code) code = qaplet_check_execution_options(runtime, options);
   qaplet_execution_budget budget;
   if (!code) code = qaplet_execution_prepare(runtime, options, &budget);
   if (code) return qaplet_report(diagnostic, code);
+  if(runtime->node_enabled){
+    /* Syntactic/limit preflight is complete. Resolving and loading this file
+     * now belongs to the one accepted application, including its failures. */
+    pthread_mutex_lock(&runtime->mutex);runtime->node.application=QAPLET_APP_RUNNING;pthread_mutex_unlock(&runtime->mutex);
+    qaplet_driver_set(runtime,1);
+  }
   char *copy = qaplet_native_alloc(runtime, length + 1);
-  if (!copy) return qaplet_report(diagnostic, QAPLET_MEMORY_LIMIT);
+  if (!copy) return entry_failure(runtime,QAPLET_MEMORY_LIMIT,diagnostic);
   memcpy(copy, path, length);
   qaplet_module *entry = resolve(runtime, NULL, copy, 1);
   qaplet_native_free(runtime, copy, length + 1);
@@ -555,10 +591,10 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
     JSValue error = JS_GetException(runtime->context);
     code = qaplet_module_exception_code(runtime, error);
     JS_FreeValue(runtime->context, error);
-    return qaplet_report(diagnostic, code);
+    return entry_failure(runtime,code,diagnostic);
   }
-  /* A root's source-size refusal is discoverable before accepting execution.
-   * Preserve the previous result while freezing the known identity's failure. */
+  /* The legacy root source preflight preserves the previous execution result.
+   * Node has already accepted its one application identity at this boundary. */
   if (!entry->code && !entry->source) {
     char *native = url_path(runtime, entry->url);
     struct stat status;
@@ -570,12 +606,12 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
       save_failure(runtime, entry, error);
       JS_FreeValue(runtime->context, error);
       qaplet_native_free(runtime, native, strlen(native) + 1);
-      return qaplet_report(diagnostic, QAPLET_SOURCE_TOO_LARGE);
+      return entry_failure(runtime,QAPLET_SOURCE_TOO_LARGE,diagnostic);
     }
     if (native) qaplet_native_free(runtime, native, strlen(native) + 1);
   }
   code = qaplet_execution_begin(runtime, &budget);
-  if (code) return qaplet_report(diagnostic, code);
+  if (code) return entry_failure(runtime,code,diagnostic);
   runtime->module_execution = 1;
   runtime->active_module = entry;
   JSValue value = JS_UNDEFINED;
@@ -597,6 +633,7 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
   JS_FreeValue(runtime->context, value);
   runtime->execution_code = code;
   code = qaplet_execution_checkpoint(runtime, progress, 1);
+  if (runtime->node_enabled) qaplet_driver_set(runtime,0);
   return qaplet_report_result(runtime, diagnostic, code);
 }
 
@@ -619,9 +656,10 @@ qaplet_code qaplet_eval_with_base_and_options(qaplet_runtime *runtime, const cha
   if (!code && (!qaplet_utf8_valid(base, base_length) || !qaplet_utf8_valid(source, length))) code = QAPLET_INVALID_UTF8;
   if (!code) code = qaplet_owner(runtime);
   if (!code && qaplet_get_lifecycle(runtime) != QAPLET_OPEN) code = QAPLET_BAD_STATE;
-  if (!code && runtime->snapshot.phase == QAPLET_PHASE_PENDING) code = QAPLET_BUSY;
+  if (!code && !runtime->node_enabled && runtime->snapshot.phase == QAPLET_PHASE_PENDING) code = QAPLET_BUSY;
   if (!code) code = qaplet_check_execution_options(runtime, options);
   if (!code && length > runtime->snapshot.limits.source_bytes) code = QAPLET_SOURCE_TOO_LARGE;
+  if (!code && runtime->node_enabled) code = QAPLET_UNSUPPORTED;
   qaplet_execution_budget budget;
   if (!code) code = qaplet_execution_prepare(runtime, options, &budget);
   if (code) return qaplet_report(diagnostic, code);
