@@ -200,8 +200,9 @@ static void remove_child(JSContext *c,JSValueConst parent,JSValueConst module) {
   if(JS_IsNull(parent))return;
   JSValue children=JS_GetPropertyStr(c,parent,"children"),length=JS_GetPropertyStr(c,children,"length");
   uint32_t n=0;JS_ToUint32(c,&n,length);JS_FreeValue(c,length);
-  for(uint32_t i=0;i<n;++i){JSValue child=JS_GetPropertyUint32(c,children,i);int same=JS_SameValue(c,child,module);JS_FreeValue(c,child);
-    if(same){for(uint32_t j=i+1;j<n;++j)JS_SetPropertyUint32(c,children,j-1,JS_GetPropertyUint32(c,children,j));
+  for(uint32_t i=0;i<n;++i){if(!(i&255) && check(JS_GetContextOpaque(c)))break;
+    JSValue child=JS_GetPropertyUint32(c,children,i);int same=JS_SameValue(c,child,module);JS_FreeValue(c,child);
+    if(same){for(uint32_t j=i+1;j<n;++j){if(!(j&255) && check(JS_GetContextOpaque(c)))break;JS_SetPropertyUint32(c,children,j-1,JS_GetPropertyUint32(c,children,j));}
       JS_SetPropertyStr(c,children,"length",JS_NewUint32(c,n-1));break;}}
   JS_FreeValue(c,children);
 }
@@ -209,7 +210,7 @@ static int add_child(JSContext *c,JSValueConst parent,JSValueConst module) {
   if(JS_IsNull(parent))return 0;
   JSValue children=JS_GetPropertyStr(c,parent,"children"),length=JS_GetPropertyStr(c,children,"length");uint32_t n=0;
   int code=JS_ToUint32(c,&n,length);JS_FreeValue(c,length);
-  for(uint32_t i=0;!code && i<n;++i){JSValue child=JS_GetPropertyUint32(c,children,i);int same=JS_SameValue(c,child,module);JS_FreeValue(c,child);if(same){JS_FreeValue(c,children);return 0;}}
+  for(uint32_t i=0;!code && i<n;++i){if(!(i&255) && check(JS_GetContextOpaque(c))){code=-1;break;}JSValue child=JS_GetPropertyUint32(c,children,i);int same=JS_SameValue(c,child,module);JS_FreeValue(c,child);if(same){JS_FreeValue(c,children);return 0;}}
   if(!code)code=JS_SetPropertyUint32(c,children,n,JS_DupValue(c,module));JS_FreeValue(c,children);return code;
 }
 static JSValue load_file(qaplet_runtime *,const char *,JSValueConst,int);

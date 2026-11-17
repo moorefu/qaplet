@@ -46,12 +46,12 @@ class NodeOracleContracts(unittest.TestCase):
                 self.assertEqual(data['status'],'failed')
                 self.assertIn('Companion input',data['error'])
 
-    def invoke_controlled(self, root, argv, timeout=30, extra=()):
+    def invoke_controlled(self, root, argv, timeout=30, extra=(), stdio='pipes'):
         fixture = root / "assert.mjs"
         fixture.write_text("if (6 * 7 !== 42) throw Error('arithmetic');\n", encoding="utf-8")
         suite = root / "suite.json"
         suite.write_text(json.dumps({"cases": [{"id": "assert", "api": "ESM", "option": "file-entry",
-            "fixture": str(fixture), "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
+            "fixture": str(fixture), "stdio":stdio, "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
         report = root / "report.json"
         subprocess.run([sys.executable, str(CLI), "run", "--suite", str(suite),
             "--cache", str(root / "cache"), "--target", "linux-x64", "--report", str(report),
@@ -101,6 +101,26 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(side["status"], "run_failed")
             self.assertEqual(side["command"]["supervisor_reason"], "output_limit")
             self.assertFalse(side["command"]["product_cleanup_claimed"])
+
+    def test_regular_file_profile_is_explicit_and_captures_outside_fixture_cwd(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data=self.invoke_controlled(Path(temp),[sys.executable,'-c',"import json;from pathlib import Path;print(json.dumps(sorted(p.name for p in Path('.').iterdir())))"],stdio='regular-files')
+            side=data['cases'][0]['product'];command=side['command']
+            self.assertEqual(command['exit_code'],0)
+            self.assertEqual(command['stdio'],{'stdin':'empty regular file','stdout':'regular file','stderr':'regular file'})
+            self.assertEqual(json.loads(Path(command['stdout_log']).read_text(encoding='utf-8')),['assert.mjs'])
+            self.assertNotEqual(Path(command['stdout_log']).parent,Path(command['cwd']))
+            self.assertEqual(data['status'],'not_run')
+
+    def test_regular_file_output_and_timeout_limits_are_preserved(self):
+        for argv,timeout,reason in (([sys.executable,'-c',"print('x'*2000000)"],30,'output_limit'),
+                                    ([sys.executable,'-c','import time;time.sleep(5)'],.05,'timeout')):
+            with self.subTest(reason=reason),tempfile.TemporaryDirectory() as temp:
+                data=self.invoke_controlled(Path(temp),argv,timeout=timeout,stdio='regular-files',extra=['--max-output-bytes','1024'])
+                side=data['cases'][0]['product']
+                self.assertEqual(side['status'],'run_failed')
+                self.assertEqual(side['command']['supervisor_reason'],reason)
+                self.assertFalse(side['command']['product_cleanup_claimed'])
 
     def test_timeout_does_not_claim_product_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -3,6 +3,7 @@
 """Explicit, test-only acquisition and same-byte fixture differential runner."""
 import argparse
 import copy
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -167,16 +168,21 @@ def normalize(value, rules, observation):
     return result
 
 
-def supervised(argv, directory, timeout, environment, max_output_bytes):
+def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes"):
     started = now()
     record = {"argv": argv, "cwd": str(directory), "started_at": started, "exit_code": None,
               "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
               "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
-    input_path = directory / "stdin.bin"
+    capture = directory.parent / (directory.name + "-capture")
+    capture.mkdir()
+    input_path = capture / "stdin.bin"
     input_path.write_bytes(b"")
-    record["stdio"] = {"stdin": "empty regular file", "stdout": "pipe", "stderr": "pipe"}
+    if stdio not in ("pipes", "regular-files"):
+        raise ValueError("Unknown explicit stdio profile")
+    regular = stdio == "regular-files"
+    record["stdio"] = {"stdin": "empty regular file", "stdout": "regular file" if regular else "pipe", "stderr": "regular file" if regular else "pipe"}
     record["stdin"] = identity(input_path)
-    paths = {stream: directory / (stream + ".log") for stream in ("stdout", "stderr")}
+    paths = {stream: capture / (stream + ".log") for stream in ("stdout", "stderr")}
     for stream, path in paths.items():
         path.touch()
         record[stream + "_log"] = str(path)
@@ -205,19 +211,27 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
             except ProcessLookupError:
                 pass
     try:
-        with input_path.open("rb") as input_stream, subprocess.Popen(argv, cwd=directory, env=environment,
-                              stdin=input_stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
+        with ExitStack() as opened:
+            input_stream=opened.enter_context(input_path.open("rb"))
+            outputs={name:opened.enter_context(path.open("wb")) for name,path in paths.items()} if regular else {}
+            proc=opened.enter_context(subprocess.Popen(argv,cwd=directory,env=environment,stdin=input_stream,
+                stdout=outputs.get("stdout",subprocess.PIPE),stderr=outputs.get("stderr",subprocess.PIPE),**options))
             record["pid"] = proc.pid
             readers = [threading.Thread(target=collect, args=(getattr(proc, name), path), daemon=True)
-                       for name, path in paths.items()]
+                       for name, path in paths.items()] if not regular else []
             for reader in readers:
                 reader.start()
             deadline = time.monotonic() + timeout
             while proc.poll() is None and not limit.wait(.01):
+                if regular and sum(path.stat().st_size for path in paths.values()) > max_output_bytes:
+                    limit.set()
+                    break
                 if time.monotonic() >= deadline:
                     record.update(timed_out=True, supervisor_reason="timeout")
                     break
             if limit.is_set():
+                record["supervisor_reason"] = "output_limit"
+            if regular and sum(path.stat().st_size for path in paths.values()) > max_output_bytes:
                 record["supervisor_reason"] = "output_limit"
             if record["supervisor_reason"]:
                 kill(proc)
@@ -271,7 +285,7 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     before = identity(local)
     # The raw fixture is copied without a wrapper or source transformation.
     argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
-    record = supervised(argv, directory, timeout, environment, max_output_bytes)
+    record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"))
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
               "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}
     for relative, item in inputs.items():

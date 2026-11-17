@@ -12,6 +12,11 @@
 typedef struct {char directory[4096];unsigned calls;int stopped;} fixture_state;
 static qaplet_m3_config config(void){qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;return c;}
 static uint64_t field(const char *json,const char *name){char key[80];snprintf(key,sizeof(key),"\"%s\":",name);const char *p=strstr(json,key);return p ? strtoull(p+strlen(key),NULL,10) : UINT64_MAX;}
+static uint64_t resolver_bytes(qaplet_runtime *r){
+  qaplet_result out=QAPLET_RESULT_INIT;if(qaplet_get_instance_capabilities(r,&out,NULL)!=QAPLET_BUFFER_TOO_SMALL)return UINT64_MAX;
+  char *bytes=malloc(out.length+1);if(!bytes)return UINT64_MAX;out.buffer=bytes;out.capacity=out.length;
+  uint64_t value=UINT64_MAX;if(qaplet_get_instance_capabilities(r,&out,NULL)==QAPLET_OK){bytes[out.length]=0;const char *json=strstr(bytes,"\"cjs_exact_file_resolver\":");if(json)value=field(json,"current_bytes");}free(bytes);return value;
+}
 static int query_aliases(qaplet_runtime *r,int closed){
   qaplet_result out=QAPLET_RESULT_INIT;CHECK(qaplet_get_instance_capabilities(r,&out,NULL)==QAPLET_BUFFER_TOO_SMALL && out.length);
   char *bytes=malloc(out.length+1);CHECK(bytes);memset(bytes,'!',out.length+1);out.buffer=bytes;out.capacity=out.length-1;
@@ -113,7 +118,10 @@ static int termination(fixture_state *s){
   qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_EXECUTION_STOPPED && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","try{for(;;){}}catch(e){}delete require.cache[__filename];try{require('./small.cjs')}catch(e){}\n"));
   c=config();c.base.limits.execution_timeout_ms=20;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_DEADLINE_EXCEEDED);
-  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));return 0;
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));
+  CHECK(!write_file(s->directory,"entry.cjs","module.children.length=0xffffffff;try{require('./small.cjs')}catch(e){}\n"));
+  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_DEADLINE_EXCEEDED);
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));return 0;
 }
 static int native_budget(fixture_state *s){
   const char source[]="import('host:cjs').then(({act})=>{let e;for(let i=0;i<4096;i++){try{const value=require('./held.cjs');delete require.cache[value.filename]}catch(x){e=x;break}}"
@@ -141,8 +149,10 @@ static int resolver_budgets(fixture_state *s){
   limits=(qaplet_node_resource_limits)QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.resolver_bytes=1;
   CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_RESOURCE_LIMIT);
   qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && !snapshot.source_cache_bytes && !finish(r));
-  CHECK(!write_file(s->directory,"entry.cjs","let e;try{require('./'.repeat(512)+'small.cjs')}catch(x){e=x}if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('resolver bytes');if(require('./small.cjs')!==42)throw Error('byte recovery');\n"));
-  limits.resolver_bytes=1024;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK && !finish(r));return 0;
+  CHECK(!write_file(s->directory,"entry.cjs","module.exports=1;\n"));
+  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK);uint64_t root_bytes=resolver_bytes(r);CHECK(root_bytes && root_bytes<UINT64_MAX && !finish(r));
+  CHECK(!write_file(s->directory,"entry.cjs","let e;try{require('./small.cjs')}catch(x){e=x}if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('resolver bytes');if(!require('node:module').isBuiltin('module'))throw Error('byte precheck recovery');\n"));
+  limits.resolver_bytes=root_bytes+1;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK && !finish(r));return 0;
 }
 typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;int entered,released,exited;} native_gate;
 static qaplet_code worker(qaplet_work_context *c,const void *input,size_t length,qaplet_work_output *out,void *opaque){
@@ -169,7 +179,12 @@ int sdk_m3_cjs(const char *fixture){
   uint64_t registered=snapshot.module_count;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r) && !retirement(fixture));
   c.base.limits.engine_heap_bytes=1048576;
-  for(unsigned i=0;i<1024;++i)CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r));
+  uint64_t warmup=0;
+  for(unsigned i=0;i<1024;++i){
+    CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK);
+    if(!i)warmup=snapshot.engine_current_bytes;
+    CHECK(snapshot.engine_current_bytes<=warmup+4096 && !finish(r));
+  }
   fixture_state state={0};int fd=sdk_temporary_file(state.directory,sizeof(state.directory),"qaplet-cjs");CHECK(fd>=0 && !close(fd) && !unlink(state.directory) && !mkdir(state.directory,0700));
   CHECK(!files(&state) && !retention(&state,registered) && !limits(&state) && !termination(&state) && !native_budget(&state) && !resolver_budgets(&state));
   const char *names[]={"entry.cjs","repair.cjs","syntax.cjs","missing.cjs","held.cjs","large.cjs","small.cjs"};
