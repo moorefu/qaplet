@@ -98,7 +98,7 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
-RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "compat/matrix.json",
+RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
 RECIPE += ("scripts/sdk_signal.py", "scripts/m2_cli_signal.py", "scripts/m2_cli_signal_windows.py",
