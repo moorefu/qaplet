@@ -31,7 +31,7 @@ class CLIHelper:
             (target / "stderr.txt").write_text(result.stderr, encoding="utf-8")
             (target / "command.json").write_text(json.dumps({"argv": result.args, "exit_code": result.returncode,
                 "original_directory": str(work)}, indent=2), encoding="utf-8")
-        return result, json.loads(report.read_text())
+        return result, json.loads(report.read_text(encoding="utf-8"))
 
 
 class NpmInputCLI(CLIHelper, unittest.TestCase):
@@ -49,13 +49,13 @@ class NpmInputCLI(CLIHelper, unittest.TestCase):
             work = Path(temporary)
             protected = work / "cache/original.json"
             protected.parent.mkdir()
-            protected.write_text("original sentinel")
+            protected.write_text("original sentinel", encoding="utf-8")
             for report, target in [(protected, work / "app"), (work / "app/report.json", work / "app")]:
                 result = subprocess.run([sys.executable, str(CLI), "materialize", "--cache", str(protected.parent),
                     "--report", str(report), "--output", str(target)], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(json.loads(result.stdout)["error"]["code"], "output_collision")
-                self.assertEqual(protected.read_text(), "original sentinel")
+                self.assertEqual(protected.read_text(encoding="utf-8"), "original sentinel")
                 self.assertFalse((work / "app").exists())
 
 
@@ -82,9 +82,9 @@ class OriginalNpmClosure(CLIHelper, unittest.TestCase):
                     path.write_bytes(path.read_bytes() + b"corrupt")
                 else:
                     path = cache / "commander-15.0.0.json"
-                    metadata = json.loads(path.read_text())
+                    metadata = json.loads(path.read_text(encoding="utf-8"))
                     metadata["dependencies"] = {"undeclared": "1.0.0"}
-                    path.write_text(json.dumps(metadata))
+                    path.write_text(json.dumps(metadata), encoding="utf-8")
                 before = {p.name: p.read_bytes() for p in cache.iterdir()}
                 result, report = self.invoke(work, "materialize", cache, "--output", str(work / "application"))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -132,13 +132,13 @@ class OriginalNpmClosure(CLIHelper, unittest.TestCase):
                             modified.addfile(member, io.BytesIO(data))
                 data = buffer.getvalue()
                 path.write_bytes(data)
-                lock = json.loads(LOCK.read_text())
+                lock = json.loads(LOCK.read_text(encoding="utf-8"))
                 entry = lock["packages"]["sisteransi"]["archive"]
                 entry.update(size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
                     integrity="sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode(),
                     sha1=hashlib.sha1(data).hexdigest())
                 modified_lock = work / "controlled-archive-lock.json"
-                modified_lock.write_text(json.dumps(lock))
+                modified_lock.write_text(json.dumps(lock), encoding="utf-8")
                 result, report = self.invoke(work, "materialize", cache, "--output", str(work / "application"),
                                              "--lock", str(modified_lock))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -171,8 +171,8 @@ class OriginalNpmClosure(CLIHelper, unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(report["status"], "pass")
             node_modules = work / "application/node_modules"
-            self.assertEqual(json.loads((node_modules / "@clack/prompts/package.json").read_text())["version"], "1.8.1")
-            self.assertIn("export", (node_modules / "commander/index.js").read_text())
+            self.assertEqual(json.loads((node_modules / "@clack/prompts/package.json").read_text(encoding="utf-8"))["version"], "1.8.1")
+            self.assertIn("export", (node_modules / "commander/index.js").read_text(encoding="utf-8"))
             replay = subprocess.run([sys.executable, str(CLI), "verify", "--cache",
                 os.environ["QAPLET_NPM_INPUT_CACHE"], "--materialized", str(work / "application"),
                 "--report", str(work / "replay.json")], capture_output=True, text=True, timeout=30)
@@ -182,14 +182,14 @@ class OriginalNpmClosure(CLIHelper, unittest.TestCase):
                 os.environ["QAPLET_NPM_INPUT_CACHE"], "--materialized", str(work / "application"),
                 "--report", str(work / "extra.json")], capture_output=True, text=True, timeout=30)
             self.assertEqual(extra.returncode, 1, extra.stdout + extra.stderr)
-            self.assertEqual(json.loads((work / "extra.json").read_text())["error"]["code"], "materialized_mismatch")
+            self.assertEqual(json.loads((work / "extra.json").read_text(encoding="utf-8"))["error"]["code"], "materialized_mismatch")
             (node_modules / "unexpected").rmdir()
-            (node_modules / "sisteransi/src/index.js").write_text("tampered")
+            (node_modules / "sisteransi/src/index.js").write_text("tampered", encoding="utf-8")
             bad = subprocess.run([sys.executable, str(CLI), "verify", "--cache",
                 os.environ["QAPLET_NPM_INPUT_CACHE"], "--materialized", str(work / "application"),
                 "--report", str(work / "tamper.json")], capture_output=True, text=True, timeout=30)
             self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
-            self.assertEqual(json.loads((work / "tamper.json").read_text())["error"]["code"], "materialized_mismatch")
+            self.assertEqual(json.loads((work / "tamper.json").read_text(encoding="utf-8"))["error"]["code"], "materialized_mismatch")
 
 
 if __name__ == "__main__":

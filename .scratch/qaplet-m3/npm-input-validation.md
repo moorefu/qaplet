@@ -105,3 +105,14 @@ stop/close/native-retirement acceptance remains with the corresponding runtime
 tickets. Fixed Node Oracle and Qaplet application execution are `not_run` in this
 ticket. No build was necessary; other native targets, actual ARM64 64K, endurance,
 formal M3 review and release gates retain their original scope.
+
+## Integration follow-up
+
+After merge `9dd9cd4`, repository preflight correctly rejected twelve test text
+operations without explicit encoding. The tests now use UTF-8 for those reads and
+writes; the input CLI and pinned originals are unchanged. Preflight passes at
+`out/qaplet-m3/02-npm-inputs/integration-preflight-utf8.json`. The seven original
+input tests pass again without skips; raw output is retained in
+`integration-contracts-authorized.stdout.log` / `.stderr.log` in the same directory.
+An earlier restricted run could not read the acquired cache and is retained as a
+failed access-context observation in `integration-contracts.*.log`.
