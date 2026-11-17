@@ -1,4 +1,10 @@
-# Ticket 11 CJS local implementation evidence
+# Ticket 11 original fixed298 CJS local evidence
+
+This historical receipt is superseded for final implementation handoff by
+[validation-11-final.md](validation-11-final.md). Its identities and observations
+remain specific to source298 and the documentation-only handoff `02401aa`.
+Later native-scan, uncertain-close and root-dirname corrections are not silently
+relabelled as part of its original results.
 
 This is a pre-review implementation handoff, not acceptance of the parent M3
 specification. The confirmed Q5/Q47/Q53 seams were used: public file CLI,
@@ -12,10 +18,10 @@ the passing execution receipts below.
 - Accepted starting integration: `63cc7d82e2a51ab5ff95e9d11b642fbf609e3782`.
 - Shared resource prefactor merged: `e7eed9d73e0dec85f313a768ed37a3aa0079ecc5`.
 - Final product/recipe source: `298614c6a8204ab4be51fc47a6b075b8a304c889`.
-- Later integration merges through `13b94a1` contain documentation only relative
-  to the final product source. `git diff 298614c HEAD -- src scripts include
-  tests types compat` is empty; actual recipe-file hashes were also rechecked
-  against the supplier receipt with no mismatches.
+- At the historical documentation handoff `02401aa`, integration merges through
+  `13b94a1` contained documentation only relative to source298. The product diff
+  from298 was empty then, and actual recipe-file hashes matched its supplier.
+  This is not a statement about the later corrected source.
 - Branch/worktree: `codex/qaplet-m3-11`, main physical
   `.cache/worktrees/qaplet-m3-11`. The relative `.git` pointer is
   `gitdir: ../../../.git/worktrees/qaplet-m3-11`; the admin backlink was retained.

@@ -23,5 +23,12 @@ notes. Keep these separate from any later independent-axis report.
    cleanup/retirement claim is made for that path. Conservative admission should
    include uncertain ownership if root confirms this interpretation.
 
-No source change after the frozen298 supplier was made for these observations.
-The passing receipts in `validation-11.md` do not resolve these audit notes.
+At the initial handoff no source change after298 had been made for these notes;
+the original298 passes did not resolve them. Root subsequently required both
+corrections before independent review. Shared admission is isolated in
+`baf0eab246b79ffc8ac7e63c53195253fb73e325`; scan/close diagnostics and their public
+negative cases are in `f32a1d3` plus the test-only quiesce contract correction
+`cea451d`. Source3b49aac also fixes and validates root dirname metadata. The
+new source's actual positive, controlled-negative and regression results are in
+[validation-11-final.md](validation-11-final.md); these notes remain historical
+implementation observations, not independent-axis conclusions.
