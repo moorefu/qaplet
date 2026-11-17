@@ -31,8 +31,8 @@ int main(int argc,char **argv){
   qaplet_node_resource_snapshot listeners=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   REQUIRE(!pthread_key_create(&exit_key,destructor));
   REQUIRE(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
-  REQUIRE(qaplet_run_entry(r,argv[1],strlen(argv[1]),&p,NULL)==QAPLET_OK);
   atomic_store(&armed,1);
+  REQUIRE(qaplet_run_entry(r,argv[1],strlen(argv[1]),&p,NULL)==QAPLET_OK);
   REQUIRE(qaplet_run_once(r,0,&d,NULL)==QAPLET_OK);
   pthread_mutex_lock(&mutex);while(!entered)pthread_cond_wait(&condition,&mutex);pthread_mutex_unlock(&mutex);
   REQUIRE(qaplet_get_resource_snapshot(r,&resources,NULL)==QAPLET_OK && resources.helper_threads==1 && resources.operation_data_bytes>0);
