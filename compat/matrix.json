@@ -629,6 +629,16 @@
       "id": "06-default-hard-cap-isolation",
       "source": "tests/native/sdk_node_abort.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-listener-error",
+      "source": "tests/fixtures/node-abort/listener-error.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-listener-exception-channel",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -956,7 +966,9 @@
         "06-event-target",
         "06-event-target-public-budget",
         "06-event-target-contract",
-        "06-event-target-warning"
+        "06-event-target-warning",
+        "06-listener-error",
+        "06-listener-exception-channel"
       ],
       "difference": "Synchronous ordered listeners, duplicate/capture identity, once/passive/signal options and dispatch mutation. Finite shared listener capacities. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []

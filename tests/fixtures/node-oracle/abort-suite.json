@@ -98,6 +98,17 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "06-listener-error",
+      "api": "EventTarget listener exception",
+      "option": "deferred default exception, remaining synchronous listeners still run",
+      "fixture": "../node-abort/listener-error.mjs",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      }
     }
   ]
 }
