@@ -155,15 +155,56 @@ static int physical_retirement(void){
   CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);
   CHECK(!pthread_cond_destroy(&g.condition) && !pthread_mutex_destroy(&g.mutex));return 0;
 }
-static int failed_start(const char *fixture){
+static void failure_tick(qaplet_runtime *r,const qaplet_timer *t,void *opaque){
+  (void)r;(void)t;++*(unsigned *)opaque;
+}
+static int failed_start(const char *fixture,int missing){
   qaplet_m3_config c=configuration();qaplet_runtime *r=NULL;
+  c.native.limits.worker_threads=1;
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_m3_snapshot s=QAPLET_M3_SNAPSHOT_INIT;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
-  const char *missing="missing-node-application-entry-03.mjs";
-  CHECK(qaplet_run_entry(r,missing,strlen(missing),&p,NULL)==QAPLET_MODULE_RESOLVE);
-  CHECK(qaplet_get_m3_snapshot(r,&s,NULL)==QAPLET_OK && s.application==QAPLET_APP_FINISHED && s.application_reason==QAPLET_APP_REASON_EXCEPTION && s.lifecycle==QAPLET_OPEN && !s.termination_reason);
-  CHECK(qaplet_run_entry(r,fixture,strlen(fixture),&p,NULL)==QAPLET_BAD_STATE && !finish(r));
-  return 0;
+  native_gate g={PTHREAD_MUTEX_INITIALIZER,PTHREAD_COND_INITIALIZER,0,0,0};
+  qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held_work;h.userdata=&g;h.input_bytes=1;h.output_bytes=1;
+  qaplet_work_task task=QAPLET_WORK_TASK_INIT,queued=QAPLET_WORK_TASK_INIT,rejected=QAPLET_WORK_TASK_INIT;
+  CHECK(qaplet_register_work_handler(r,&h,NULL)==QAPLET_OK && qaplet_work_submit(r,"held",4,"x",1,&task,NULL)==QAPLET_OK);
+  pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);
+  CHECK(qaplet_work_submit(r,"held",4,"q",1,&queued,NULL)==QAPLET_OK);
+  unsigned ticks=0;qaplet_timer timer=QAPLET_TIMER_INIT;qaplet_keepalive keepalive;
+  CHECK(qaplet_timer_create(r,60000,failure_tick,&ticks,&timer,NULL)==QAPLET_OK && qaplet_keepalive_create(r,&keepalive,NULL)==QAPLET_OK);
+  char *entry=sibling(fixture,missing ? "missing-node-application-entry-03.mjs" : "node-throw.mjs");CHECK(entry);
+  qaplet_code expected=missing ? QAPLET_MODULE_RESOLVE : QAPLET_JS_EXCEPTION;
+  qaplet_code code=qaplet_run_entry(r,entry,strlen(entry),&p,NULL);
+  for(unsigned i=0;i<100 && !code && p.phase==QAPLET_PHASE_PENDING;++i)code=qaplet_pump(r,&p,NULL);
+  CHECK(code==expected);
+  CHECK(qaplet_get_m3_snapshot(r,&s,NULL)==QAPLET_OK && s.application==QAPLET_APP_FINISHED && s.application_reason==QAPLET_APP_REASON_EXCEPTION && s.exit_code==1 && s.lifecycle==QAPLET_OPEN && !s.termination_reason && !s.cleanup_reason);
+  qaplet_timer_snapshot ts=QAPLET_TIMER_SNAPSHOT_INIT;qaplet_m2_snapshot ms=QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_timer_snapshot(r,&ts,NULL)==QAPLET_OK && !ts.current);
+  CHECK(qaplet_get_m2_snapshot(r,&ms,NULL)==QAPLET_OK && !ms.keepalive_tokens);
+  CHECK(qaplet_timer_create(r,0,failure_tick,&ticks,&timer,NULL)==QAPLET_BAD_STATE && qaplet_keepalive_create(r,&keepalive,NULL)==QAPLET_BAD_STATE);
+  CHECK(qaplet_work_submit(r,"held",4,NULL,0,&rejected,NULL)==QAPLET_BAD_STATE);
+  CHECK(qaplet_register_work_handler(r,&h,NULL)==QAPLET_BAD_STATE);
+  qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;
+  qaplet_io_operation operation=QAPLET_IO_OPERATION_INIT;
+  CHECK(qaplet_stdio_attach(r,0,&endpoint,&info,NULL)==QAPLET_BAD_STATE && qaplet_io_read(r,&endpoint,1,&operation,NULL)==QAPLET_BAD_STATE);
+  qaplet_process_options options=QAPLET_PROCESS_OPTIONS_INIT;qaplet_process process=QAPLET_PROCESS_INIT;qaplet_process_status ps=QAPLET_PROCESS_STATUS_INIT;
+  options.path=(qaplet_string){"missing-child",13};
+  CHECK(qaplet_process_spawn(r,&options,&process,&ps,NULL)==QAPLET_BAD_STATE);
+  CHECK(qaplet_post_event(r,1,0,NULL,0,NULL)==QAPLET_BAD_STATE);
+  qaplet_work_status ws=QAPLET_WORK_STATUS_INIT;
+  CHECK(qaplet_get_work_status(r,&task,&ws,NULL)==QAPLET_OK && ws.state==QAPLET_WORK_CANCELLED && ws.code==QAPLET_CANCELLED && ws.physical_pending && !ws.pending_handoff);
+  CHECK(qaplet_get_work_status(r,&queued,&ws,NULL)==QAPLET_OK && ws.state==QAPLET_WORK_CANCELLED && !ws.physical_pending && !ws.pending_handoff);
+  qaplet_work_result result=QAPLET_WORK_RESULT_INIT;
+  CHECK(qaplet_work_copy_result(r,&task,&result,NULL)==QAPLET_OK && result.code==QAPLET_CANCELLED && !result.length);
+  CHECK(qaplet_work_release(r,&queued,NULL)==QAPLET_OK && qaplet_work_release(r,&task,NULL)==QAPLET_OK);
+  qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_pump(r,&p,NULL)==QAPLET_BAD_STATE && qaplet_run_once(r,0,&d,NULL)==QAPLET_BAD_STATE && qaplet_run(r,&d,NULL)==QAPLET_BAD_STATE && !ticks);
+  CHECK(qaplet_run_entry(r,fixture,strlen(fixture),&p,NULL)==QAPLET_BAD_STATE);
+  CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK && d.reason!=QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_BUSY);
+  CHECK(qaplet_get_m3_snapshot(r,&s,NULL)==QAPLET_OK && s.native_state==QAPLET_NATIVE_CLEANING && s.application_reason==QAPLET_APP_REASON_EXCEPTION && s.exit_code==1 && !s.termination_reason);
+  pthread_mutex_lock(&g.mutex);CHECK(!g.exited);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);
+  CHECK(qaplet_quiesce(r,2000,&d,NULL)==QAPLET_OK && d.reason==QAPLET_DRIVE_QUIESCENT && g.exited);
+  CHECK(qaplet_destroy(r,NULL)==QAPLET_OK && !pthread_cond_destroy(&g.condition) && !pthread_mutex_destroy(&g.mutex));
+  free(entry);return 0;
 }
 static int module_errors(const char *fixture){
   char *path=sibling(fixture,"node-limit.mjs");CHECK(path);
@@ -194,7 +235,8 @@ int sdk_m3_runtime(const char *fixture) {
   CHECK(!ownership(fixture));
   CHECK(!active_budget(fixture));
   CHECK(!physical_retirement());
-  CHECK(!failed_start(fixture));
+  CHECK(!failed_start(fixture,0));
+  CHECK(!failed_start(fixture,1));
   CHECK(!module_errors(fixture));
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;
   c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
@@ -227,5 +269,8 @@ int sdk_m3_runtime(const char *fixture) {
   return 0;
 }
 #ifdef SDK_STANDALONE
-int main(int argc,char **argv){return argc==2 ? !strncmp(argv[1],"--m3-stdio-",11) ? sdk_m3_stdio(argv[1]) : sdk_m3_runtime(argv[1]) : 2;}
+int main(int argc,char **argv){
+  if(argc==3 && !strncmp(argv[1],"--failure-",10))return failed_start(argv[2],!strcmp(argv[1],"--failure-missing"));
+  return argc==2 ? !strncmp(argv[1],"--m3-stdio-",11) ? sdk_m3_stdio(argv[1]) : sdk_m3_runtime(argv[1]) : 2;
+}
 #endif

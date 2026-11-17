@@ -385,16 +385,21 @@ qaplet_code qaplet_create_m2_with_diagnostic(const qaplet_config *base, const qa
   return code;
 }
 
+/* Requires mutex; preserve accumulated active time across Host/native waits. */
+static void resume_node_deadline_locked(qaplet_runtime *runtime,uint64_t now) {
+  if (!runtime->node_pause_ns) return;
+  uint64_t elapsed=now-runtime->node_pause_ns;
+  runtime->execution_deadline_ns=elapsed>UINT64_MAX-runtime->execution_deadline_ns ? UINT64_MAX : runtime->execution_deadline_ns+elapsed;
+  runtime->node_pause_ns=0;
+}
+
 void qaplet_driver_set(qaplet_runtime *runtime, int active) {
   pthread_mutex_lock(&runtime->mutex);
   if(runtime->node_enabled && runtime->execution_active){
     uint64_t now;
     if(qaplet_clock_locked(runtime,&now)){
-      if(active && runtime->node_pause_ns){
-        uint64_t elapsed=now-runtime->node_pause_ns;
-        runtime->execution_deadline_ns=elapsed>UINT64_MAX-runtime->execution_deadline_ns ? UINT64_MAX : runtime->execution_deadline_ns+elapsed;
-        runtime->node_pause_ns=0;
-      }else if(!active)runtime->node_pause_ns=now;
+      if(active)resume_node_deadline_locked(runtime,now);
+      else runtime->node_pause_ns=now;
     }
   }
   runtime->driver_active = active;
@@ -544,11 +549,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     pthread_mutex_lock(&runtime->mutex);
     uint64_t after;
     int measured=qaplet_clock_locked(runtime,&after);
-    if(measured && runtime->node_pause_ns){
-      uint64_t elapsed=after-runtime->node_pause_ns;
-      runtime->execution_deadline_ns=elapsed>UINT64_MAX-runtime->execution_deadline_ns ? UINT64_MAX : runtime->execution_deadline_ns+elapsed;
-      runtime->node_pause_ns=0;
-    }
+    if(measured)resume_node_deadline_locked(runtime,after);
     if (measured && !continuous) {
       uint64_t elapsed = after - before;
       remaining = elapsed >= remaining ? 0 : remaining - elapsed;

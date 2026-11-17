@@ -551,8 +551,7 @@ static qaplet_code entry_failure(qaplet_runtime *r,qaplet_code code,qaplet_diagn
     r->event_accepting=0;r->execution_active=0;
     r->snapshot.phase=QAPLET_PHASE_DONE;r->execution_code=code;r->result.code=code;r->has_result=1;
     pthread_mutex_unlock(&r->mutex);
-    qaplet_process_shutdown(r);
-    if(first)qaplet_loop_shutdown(r);
+    qaplet_application_shutdown(r);
     qaplet_driver_set(r,0);
   }
   return qaplet_report(d,code);

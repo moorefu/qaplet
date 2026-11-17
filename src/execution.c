@@ -187,6 +187,11 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
   runtime->execution_active = 0;
 }
 
+void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  qaplet_process_shutdown(runtime);
+  qaplet_loop_shutdown(runtime);
+}
+
 /* A checkpoint is complete only when all runnable jobs have settled. */
 qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
                                        qaplet_progress *progress, unsigned progressed) {
@@ -260,8 +265,9 @@ finished:
   progress->progressed = progressed;
   progress->code = pending ? QAPLET_OK : runtime->execution_code;
   pthread_mutex_unlock(&runtime->mutex);
-  if(runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED)qaplet_process_shutdown(runtime);
-  if (runtime->m2_enabled && qaplet_get_lifecycle(runtime) != QAPLET_OPEN) { qaplet_process_shutdown(runtime); qaplet_loop_shutdown(runtime); }
+  if ((runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED) ||
+      (runtime->m2_enabled && qaplet_get_lifecycle(runtime) != QAPLET_OPEN))
+    qaplet_application_shutdown(runtime);
   return progress->code;
 }
 

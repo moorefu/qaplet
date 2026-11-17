@@ -506,7 +506,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   if (code) return qaplet_report(diagnostic,code);
   qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
   if (!r->m2_enabled) code=QAPLET_UNSUPPORTED;
-  else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else if (o->flags&~(uint64_t)QAPLET_PROCESS_REPLACE_ENV || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
   for (int i=0;i<3 && !code;++i) if (o->stdio[i]>QAPLET_PROCESS_IGNORE) code=QAPLET_INVALID_ARGUMENT;
   if (!code) code=text(o->path,1);
@@ -586,7 +586,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   qaplet_driver_set(r,1);
   pthread_mutex_lock(&r->mutex);
   process_slot *slot=NULL; uint64_t index=0;
-  if (r->snapshot.lifecycle!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  if (r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else for (;index<r->m2_limits.processes;++index) if (!pool->slots[index].active && pool->slots[index].generation!=UINT64_MAX) { slot=&pool->slots[index]; break; }
   if (!code && !slot) code=QAPLET_RESOURCE_LIMIT;
   if (code) { pthread_mutex_unlock(&r->mutex); qaplet_native_free(r,data,bytes); qaplet_driver_set(r,previous_driver); goto rejected; }

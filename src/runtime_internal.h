@@ -135,6 +135,9 @@ qaplet_code qaplet_create_internal(const qaplet_config *, const qaplet_m2_config
 qaplet_code qaplet_create_internal_m3(const qaplet_config *, const qaplet_m2_config *, const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *);
 qaplet_code qaplet_node_init(qaplet_runtime *);
 void qaplet_node_dispose(qaplet_runtime *);
+/* Owner only. Application finalization retires managed native work without
+ * changing the independent core lifecycle or discarding physical ownership. */
+void qaplet_application_shutdown(qaplet_runtime *);
 qaplet_code qaplet_m2_configure(const qaplet_m2_config *, const qaplet_limits *, qaplet_m2_limits *);
 void qaplet_driver_set(qaplet_runtime *, int);
 qaplet_code qaplet_loop_init(qaplet_runtime *);
