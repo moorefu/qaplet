@@ -1,5 +1,39 @@
 # Qaplet Embed SDK
 
+The independent M3 factory `qaplet_create_m3` opts into the partial Node file
+bootstrap. Initialize `qaplet_m3_config` with `QAPLET_M3_CONFIG_INIT`, then choose
+ATTACH or IGNORE for every standard route. ATTACH borrows safe real native
+routes using the existing byte backend or exclusive terminal lease. It never
+changes a Host pipe's flags; a blocking pipe must be prepared by the Host or is
+rejected. The CLI prepares/restores its owned POSIX pipe interval. Actual null
+devices provide EOF/discard; arbitrary character devices are not accepted.
+
+The factory copies explicit argv, replacement env, cwd, optional Host executable
+and separate optional JS launcher descriptions. Empty env means an empty
+replacement. Copied strings and effective finite base/native/M3 limits are
+available through `qaplet_get_m3_string` and `qaplet_get_m3_snapshot`. Descriptions
+are supplied by the Host; an arbitrary embed executable is not assumed to be a
+JS launcher. Normal failure rolls back to NULL. If native rollback cannot be
+proven, a non-NULL CLOSED cleanup handle is retained: retry quiesce and destroy
+only after quiescence. `qaplet_create_m3_with_diagnostic` additionally returns the
+existing independent diagnostic POD with native errors and rollback facts.
+
+`qaplet run --compat=node file.mjs [-- args...]` and public `qaplet_run_entry`
+start one file application. Argument/limit preflight refusals do not start it;
+once accepted, resolution/loading failures consume that startup too. All eval
+variants refuse Node mode after normal argument, owner, reentry and lifecycle
+checks. Multiple pump/run_once/run calls advance the same application. DONE,
+IDLE and root settlement remain separate from application final completion.
+This bootstrap remains partial: natural completion/hooks, Node builtins, package
+formats, Stream/TTY objects and their methods arrive in their own tickets. No
+placeholder Node methods are exported. Active execution pauses across Host gaps
+and native waits; legacy mode retains its absolute execution deadline.
+
+Close does not run user JS. CLOSED and native quiescence remain separate; retain
+worker code/data and notification users until their actual barriers, withdraw
+external callers, then destroy. `host-m3-runtime.c` exercises the public boundary;
+`m3-faults.c` is a separate controlled socket-error probe, not native OS evidence.
+
 M2 hosts may query `qaplet_get_resource_snapshot` from any thread, including
 after CLOSED, for shared Work/I/O count/data and I/O endpoint/operation/data
 current values and persistent peaks, plus combined Process/file/Console helper

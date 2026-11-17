@@ -316,6 +316,72 @@ qaplet_code qaplet_get_timer_snapshot(qaplet_runtime *, qaplet_timer_snapshot *,
 #define QAPLET_KEEPALIVE_INIT {0, 0, 0}
 #define QAPLET_M2_LIMITS_INIT {sizeof(qaplet_m2_limits), QAPLET_ABI_VERSION, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 #define QAPLET_M2_CONFIG_INIT {sizeof(qaplet_m2_config), QAPLET_ABI_VERSION, 0, QAPLET_M2_LIMITS_INIT, {0}}
+
+/* M3 is an independent opt-in factory. Existing structures/enumerations retain
+ * their layouts and values. No Node API is implied by enabling this mode. */
+typedef enum { QAPLET_MODE_LEGACY, QAPLET_MODE_NODE } qaplet_mode;
+typedef enum { QAPLET_NODE_STDIO_UNSET, QAPLET_NODE_STDIO_IGNORE,
+  QAPLET_NODE_STDIO_ATTACH } qaplet_node_stdio;
+typedef enum { QAPLET_APP_NOT_STARTED, QAPLET_APP_RUNNING,
+  QAPLET_APP_FINISHED } qaplet_application_state;
+typedef enum { QAPLET_APP_REASON_NONE, QAPLET_APP_REASON_CLOSED,
+  QAPLET_APP_REASON_EXCEPTION, QAPLET_APP_REASON_STOP,
+  QAPLET_APP_REASON_CORE_FAILURE } qaplet_application_reason;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t env_pairs, env_bytes, argv_items, argv_bytes, path_bytes;
+} qaplet_m3_limits;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t flags;
+  qaplet_config base;
+  qaplet_m2_config native;
+  qaplet_m3_limits limits;
+  qaplet_mode mode;
+  uint32_t stdio[3];
+  /* Complete replacement environment, KEY=value strings. Empty means empty.
+   * Explicit application argv is base.argv; cwd is base.cwd (NULL snapshots cwd).
+   * Host executable and a JS launcher are separate optional descriptions. */
+  const qaplet_string *env;
+  size_t env_count;
+  qaplet_string host_executable, launcher;
+  uint64_t reserved[4];
+} qaplet_m3_config;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  qaplet_mode mode;
+  qaplet_application_state application;
+  qaplet_application_reason application_reason;
+  int32_t exit_code;
+  uint32_t root_settled, partial;
+  qaplet_lifecycle lifecycle;
+  qaplet_phase phase;
+  qaplet_code termination_reason, cleanup_reason;
+  qaplet_native_state native_state;
+  uint32_t stdio[3];
+  qaplet_m3_limits limits;
+  qaplet_limits base_limits;
+  qaplet_m2_limits native_limits;
+  uint64_t argc, env_count, native_current_bytes, native_handles;
+} qaplet_m3_snapshot;
+#define QAPLET_M3_LIMITS_INIT {sizeof(qaplet_m3_limits),QAPLET_ABI_VERSION,0,0,0,0,0}
+#define QAPLET_M3_CONFIG_INIT {sizeof(qaplet_m3_config),QAPLET_ABI_VERSION,0,QAPLET_CONFIG_INIT,QAPLET_M2_CONFIG_INIT,QAPLET_M3_LIMITS_INIT,QAPLET_MODE_NODE,{0},NULL,0,{NULL,0},{NULL,0},{0}}
+#define QAPLET_M3_SNAPSHOT_INIT {sizeof(qaplet_m3_snapshot),QAPLET_ABI_VERSION}
+/* Normally failure leaves *output NULL after full rollback. If native rollback
+ * cannot be proven, *output is a CLOSED handle: retain it and retry quiesce,
+ * then destroy. Its cleanup_reason/native_state report the retained duty. */
+qaplet_code qaplet_create_m3(const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *);
+/* Reuses the existing independent diagnostic POD without changing its layout.
+ * Includes primary native error and complete/incomplete factory rollback. */
+qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Thread-safe POD query, valid through CLOSED. partial remains true until the
+ * later Node API/application completion tickets supply their actual contracts. */
+qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *,qaplet_m3_snapshot *,qaplet_diagnostic *);
+typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
+  QAPLET_M3_HOST_EXECUTABLE, QAPLET_M3_LAUNCHER } qaplet_m3_string_kind;
+/* Owner-only copied UTF-8 string; result buffer/short-buffer rules as get_result.
+ * The three scalar string kinds require index=0. No borrowed pointer escapes. */
+qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *,qaplet_diagnostic *);
 #define QAPLET_DRIVE_RESULT_INIT {sizeof(qaplet_drive_result), QAPLET_ABI_VERSION, 0, 0, 0, 0}
 #define QAPLET_M2_SNAPSHOT_INIT {sizeof(qaplet_m2_snapshot), QAPLET_ABI_VERSION, 0, 0, 0, 0, 0, 0, 0, QAPLET_LIMITS_INIT, QAPLET_M2_LIMITS_INIT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 

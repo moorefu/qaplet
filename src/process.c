@@ -114,9 +114,11 @@ static char *copy_path(char **cursor,const char *base,qaplet_string value) {
 qaplet_code qaplet_process_init(qaplet_runtime *r) {
   if (!r->m2_enabled) return QAPLET_OK;
   size_t count=0,bytes=0;
-  while (environ[count]) {
-    size_t n=strlen(environ[count]);
-    qaplet_code code=text((qaplet_string){environ[count],n},1);
+  const qaplet_m3_config *node=r->node_factory;
+  while (node ? count<node->env_count : environ[count]!=NULL) {
+    qaplet_string value=node ? node->env[count] : (qaplet_string){environ[count],strlen(environ[count])};
+    size_t n=value.length;
+    qaplet_code code=text(value,1);
     if (code) return code;
     if (!add_size(&bytes,n+1,r->m2_limits.process_data_bytes)) return QAPLET_RESOURCE_LIMIT;
     ++count;
@@ -134,15 +136,16 @@ qaplet_code qaplet_process_init(qaplet_runtime *r) {
   if (!pool->environment) return QAPLET_MEMORY_LIMIT;
   char *cursor=(char *)(pool->environment+count+1);
   for (size_t i=0;i<count;++i) {
-    size_t length=strlen(environ[i]);
-    char *entry=pool->environment[i]=copy_string(&cursor,(qaplet_string){environ[i],length});
+    qaplet_string value=node ? node->env[i] : (qaplet_string){environ[i],strlen(environ[i])};
+    size_t length=value.length;
+    char *entry=pool->environment[i]=copy_string(&cursor,value);
     /* The fixed CRT presents the inherited Windows SYSTEMROOT as /C/Windows.
      * Passing that logical path verbatim to CreateProcess breaks native
      * provider loading (including the child's first Winsock socket). Adapt
      * this existing OS path in the factory's immutable copy only. Explicit
      * replacement environments, other values and missing keys stay exact;
      * reading the current native environment would lose Host setenv changes. */
-    if (IsWindows() && length>=14 && !strncasecmp(entry,"SYSTEMROOT=",11) &&
+    if (!node && IsWindows() && length>=14 && !strncasecmp(entry,"SYSTEMROOT=",11) &&
         entry[11]=='/' && ((entry[12]>='a' && entry[12]<='z') || (entry[12]>='A' && entry[12]<='Z')) && entry[13]=='/')
       mungentpath(entry+11);
   }
@@ -503,7 +506,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   if (code) return qaplet_report(diagnostic,code);
   qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
   if (!r->m2_enabled) code=QAPLET_UNSUPPORTED;
-  else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else if (o->flags&~(uint64_t)QAPLET_PROCESS_REPLACE_ENV || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
   for (int i=0;i<3 && !code;++i) if (o->stdio[i]>QAPLET_PROCESS_IGNORE) code=QAPLET_INVALID_ARGUMENT;
   if (!code) code=text(o->path,1);
@@ -583,7 +586,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   qaplet_driver_set(r,1);
   pthread_mutex_lock(&r->mutex);
   process_slot *slot=NULL; uint64_t index=0;
-  if (r->snapshot.lifecycle!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  if (r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else for (;index<r->m2_limits.processes;++index) if (!pool->slots[index].active && pool->slots[index].generation!=UINT64_MAX) { slot=&pool->slots[index]; break; }
   if (!code && !slot) code=QAPLET_RESOURCE_LIMIT;
   if (code) { pthread_mutex_unlock(&r->mutex); qaplet_native_free(r,data,bytes); qaplet_driver_set(r,previous_driver); goto rejected; }

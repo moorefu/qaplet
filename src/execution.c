@@ -74,6 +74,7 @@ qaplet_code qaplet_execution_begin(qaplet_runtime *runtime, const qaplet_executi
     return QAPLET_BAD_STATE;
   }
   runtime->execution_deadline_ns = budget->deadline_ns;
+  runtime->node_pause_ns=0;
   runtime->execution_dispatch_limit = budget->dispatch_limit;
   runtime->snapshot.execution_dispatches = 0;
   runtime->execution_active = 1;
@@ -93,7 +94,7 @@ static qaplet_code execution_check_locked(qaplet_runtime *runtime) {
      * control failure, never inferred from an engine exception. */
     if (runtime->m2_enabled ? !qaplet_clock_locked(runtime, &now) : !monotonic_ns(&now))
       qaplet_record_termination_locked(runtime, runtime->m2_enabled ? QAPLET_CONTROL_FAILURE : QAPLET_BAD_STATE);
-    else if (now >= runtime->execution_deadline_ns)
+    else if (!(runtime->node_enabled && runtime->node_pause_ns) && now >= runtime->execution_deadline_ns)
       qaplet_record_termination_locked(runtime, QAPLET_DEADLINE_EXCEEDED);
   }
   return runtime->snapshot.termination_reason;
@@ -186,6 +187,11 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
   runtime->execution_active = 0;
 }
 
+void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  qaplet_process_shutdown(runtime);
+  qaplet_loop_shutdown(runtime);
+}
+
 /* A checkpoint is complete only when all runnable jobs have settled. */
 qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
                                        qaplet_progress *progress, unsigned progressed) {
@@ -240,6 +246,16 @@ finished:
     pending = 0;
   }
   runtime->snapshot.phase = pending ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
+  if(runtime->node_enabled && runtime->node.application==QAPLET_APP_RUNNING && !pending){
+    if(!runtime->snapshot.termination_reason)runtime->node.root_settled=1;
+    if(runtime->execution_code){
+      runtime->node.application=QAPLET_APP_FINISHED;
+      runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
+        runtime->snapshot.termination_reason ? QAPLET_APP_REASON_CORE_FAILURE : QAPLET_APP_REASON_EXCEPTION;
+      if(!runtime->snapshot.termination_reason)runtime->node.exit_code=1;
+      runtime->event_accepting=0;
+    }
+  }
   if (!pending) {
     runtime->execution_active = 0;
     runtime->result.code = runtime->execution_code;
@@ -249,7 +265,9 @@ finished:
   progress->progressed = progressed;
   progress->code = pending ? QAPLET_OK : runtime->execution_code;
   pthread_mutex_unlock(&runtime->mutex);
-  if (runtime->m2_enabled && qaplet_get_lifecycle(runtime) != QAPLET_OPEN) { qaplet_process_shutdown(runtime); qaplet_loop_shutdown(runtime); }
+  if ((runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED) ||
+      (runtime->m2_enabled && qaplet_get_lifecycle(runtime) != QAPLET_OPEN))
+    qaplet_application_shutdown(runtime);
   return progress->code;
 }
 
@@ -273,6 +291,8 @@ qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,
 qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress,
                              qaplet_diagnostic *diagnostic, int automatic) {
   qaplet_code code = QAPLET_OK;
+  if(runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED && !runtime->snapshot.termination_reason)
+    return qaplet_report(diagnostic,QAPLET_BAD_STATE);
   if (qaplet_execution_check(runtime)) {
     qaplet_process_shutdown(runtime);
     code = qaplet_execution_checkpoint(runtime, progress, 0);

@@ -244,6 +244,8 @@ static int abi_contract(void) {
 }
 
 int main(int argc, char **argv) {
+  if(argc==2 && !strncmp(argv[1],"--m3-stdio-",11)){extern int sdk_m3_stdio(const char *);return sdk_m3_stdio(argv[1]);}
+  if(argc==3 && !strcmp(argv[1],"--m3-runtime")){extern int sdk_m3_runtime(const char *);return sdk_m3_runtime(argv[2]);}
   if (argc > 1 && !strncmp(argv[1], "--m2-cli-", 9)) { extern int sdk_cli(int,char **); return sdk_cli(argc,argv); }
   if (argc > 1 && !strncmp(argv[1], "--m2-mixed", 10)) { extern int sdk_mixed(int,char **); return sdk_mixed(argc,argv); }
   extern int sdk_runtime(const char *), sdk_cli_contract(const char *);

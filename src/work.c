@@ -73,7 +73,7 @@ static work_handler *find_handler(qaplet_work_pool *pool, const char *name, size
 static qaplet_code open_owner(qaplet_runtime *runtime) {
   qaplet_code code=qaplet_owner(runtime);
   if (!code && !runtime->m2_enabled) code=QAPLET_UNSUPPORTED;
-  if (!code && qaplet_get_lifecycle(runtime)!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  if (!code && (qaplet_get_lifecycle(runtime)!=QAPLET_OPEN || runtime->loop_closed)) code=QAPLET_BAD_STATE;
   return code;
 }
 static qaplet_code ensure_pool(qaplet_runtime *runtime) {
@@ -119,7 +119,7 @@ qaplet_code qaplet_register_work_handler(qaplet_runtime *runtime, const qaplet_w
   handler->input_bytes=in; handler->output_bytes=out; handler->concurrency=concurrency;
   handler->name_length=input->name_length; memcpy(handler->name,input->name,input->name_length);
   pthread_mutex_lock(&runtime->mutex);
-  if (runtime->snapshot.lifecycle!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  if (runtime->snapshot.lifecycle!=QAPLET_OPEN || runtime->loop_closed) code=QAPLET_BAD_STATE;
   else {
     handler->next=runtime->work_pool->handlers; runtime->work_pool->handlers=handler;
     ++runtime->work_snapshot.handlers; peak(runtime->work_snapshot.handlers,&runtime->work_snapshot.handlers_peak);
@@ -235,7 +235,7 @@ static qaplet_code submit(qaplet_runtime *runtime,const char *name,size_t name_l
   if (code) return code;
   if (!valid_name(name,name_length) || (!input && input_length) || !output) code=QAPLET_INVALID_ARGUMENT;
   if (!code && !js) code=open_owner(runtime);
-  if (!code && js && (!runtime->m2_enabled || qaplet_get_lifecycle(runtime)!=QAPLET_OPEN)) code=QAPLET_BAD_STATE;
+  if (!code && js && (!runtime->m2_enabled || qaplet_get_lifecycle(runtime)!=QAPLET_OPEN || runtime->loop_closed)) code=QAPLET_BAD_STATE;
   if (code) return qaplet_report(diagnostic,code);
   work_handler *handler=find_handler(runtime->work_pool,name,name_length);
   if (!handler) return qaplet_report(diagnostic,QAPLET_NO_HANDLER);
@@ -269,7 +269,7 @@ static qaplet_code submit(qaplet_runtime *runtime,const char *name,size_t name_l
   qaplet_notification notification={0};
   pthread_mutex_lock(&runtime->mutex);
   work_task *task=NULL; uint64_t slot=0;
-  if (runtime->snapshot.lifecycle!=QAPLET_OPEN) code=QAPLET_BAD_STATE;
+  if (runtime->snapshot.lifecycle!=QAPLET_OPEN || runtime->loop_closed) code=QAPLET_BAD_STATE;
   else for (;slot<runtime->m2_limits.operations;++slot)
     if (!pool->tasks[slot].active && pool->tasks[slot].generation!=UINT64_MAX) { task=&pool->tasks[slot]; break; }
   if (!code && !task) code=QAPLET_RESOURCE_LIMIT;

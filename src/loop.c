@@ -385,8 +385,23 @@ qaplet_code qaplet_create_m2_with_diagnostic(const qaplet_config *base, const qa
   return code;
 }
 
+/* Requires mutex; preserve accumulated active time across Host/native waits. */
+static void resume_node_deadline_locked(qaplet_runtime *runtime,uint64_t now) {
+  if (!runtime->node_pause_ns) return;
+  uint64_t elapsed=now-runtime->node_pause_ns;
+  runtime->execution_deadline_ns=elapsed>UINT64_MAX-runtime->execution_deadline_ns ? UINT64_MAX : runtime->execution_deadline_ns+elapsed;
+  runtime->node_pause_ns=0;
+}
+
 void qaplet_driver_set(qaplet_runtime *runtime, int active) {
   pthread_mutex_lock(&runtime->mutex);
+  if(runtime->node_enabled && runtime->execution_active){
+    uint64_t now;
+    if(qaplet_clock_locked(runtime,&now)){
+      if(active)resume_node_deadline_locked(runtime,now);
+      else runtime->node_pause_ns=now;
+    }
+  }
   runtime->driver_active = active;
   pthread_mutex_unlock(&runtime->mutex);
 }
@@ -441,7 +456,7 @@ qaplet_code qaplet_get_m2_diagnostic(qaplet_runtime *runtime, qaplet_m2_diagnost
   if (!runtime->m2_enabled) code = QAPLET_UNSUPPORTED;
   else {
     value.primary_reason = runtime->snapshot.termination_reason;
-    value.primary_error_domain = runtime->primary_error ? QAPLET_ERROR_DOMAIN_ERRNO : QAPLET_ERROR_DOMAIN_NONE;
+    value.primary_error_domain = runtime->primary_error ? (runtime->node_primary_error_domain ? runtime->node_primary_error_domain : QAPLET_ERROR_DOMAIN_ERRNO) : QAPLET_ERROR_DOMAIN_NONE;
     value.primary_error = runtime->primary_error;
     value.control_error_domain = runtime->control_error ? QAPLET_ERROR_DOMAIN_ERRNO : QAPLET_ERROR_DOMAIN_NONE;
     value.control_error = runtime->control_error;
@@ -517,7 +532,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       if (timer_deadline <= before) { pthread_mutex_unlock(&runtime->mutex); continue; }
       if (duration > timer_deadline - before) duration = timer_deadline - before;
     }
-    if (runtime->execution_active) {
+    if (runtime->execution_active && !runtime->node_enabled) {
       if (before >= runtime->execution_deadline_ns) { pthread_mutex_unlock(&runtime->mutex); continue; }
       uint64_t until_deadline = runtime->execution_deadline_ns - before;
       if (duration > until_deadline) duration = until_deadline;
@@ -528,11 +543,14 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     nfds_t fd_count=0;struct pollfd *fds=qaplet_io_poll_locked(runtime,&fd_count);
     if(!fds){fds=&fd;fd_count=1;}
     increment(&runtime->wait_calls);
+    if(runtime->node_enabled && runtime->execution_active)runtime->node_pause_ns=before;
     pthread_mutex_unlock(&runtime->mutex);
     int ready = poll(fds, fd_count, timeout), error = errno;
     pthread_mutex_lock(&runtime->mutex);
     uint64_t after;
-    if (qaplet_clock_locked(runtime, &after) && !continuous) {
+    int measured=qaplet_clock_locked(runtime,&after);
+    if(measured)resume_node_deadline_locked(runtime,after);
+    if (measured && !continuous) {
       uint64_t elapsed = after - before;
       remaining = elapsed >= remaining ? 0 : remaining - elapsed;
     }

@@ -51,7 +51,14 @@ void qaplet_stdio_classify(uint32_t stream,qaplet_stdio_info *info,int *fd,int64
       info->supported=(flags&O_NONBLOCK)!=0;
     }else if(S_ISREG(status.st_mode)){info->kind=QAPLET_STDIO_FILE;info->supported=1;}
     else if(S_ISCHR(status.st_mode) && isatty(*fd))info->kind=QAPLET_STDIO_TTY;
-    else info->kind=QAPLET_STDIO_OTHER;
+    else {
+      info->kind=QAPLET_STDIO_OTHER;
+      /* /dev/null has bounded immediate EOF/discard semantics. Do not grant
+       * arbitrary character devices this mapping based only on their type. */
+      struct stat null_status;
+      if(S_ISCHR(status.st_mode) && !stat("/dev/null",&null_status) &&
+         S_ISCHR(null_status.st_mode) && status.st_rdev==null_status.st_rdev)info->supported=1;
+    }
   }
 }
 qaplet_code qaplet_stdio_inspect(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *out,qaplet_diagnostic *d) {
