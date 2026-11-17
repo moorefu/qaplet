@@ -104,7 +104,7 @@ static int configuration(void){
   CHECK(qaplet_create(&legacy,&r,NULL)==QAPLET_OK);
   got=(qaplet_node_resource_limits)QAPLET_NODE_RESOURCE_LIMITS_INIT;before=got;
   CHECK(qaplet_get_node_resource_limits(r,&got,NULL)==QAPLET_UNSUPPORTED && !memcmp(&got,&before,sizeof(got)));
-  CHECK(!finish(r));return 0;
+  CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_destroy(r,NULL)==QAPLET_OK);return 0;
 }
 int main(void){
   CHECK(!defaults() && !configuration());
