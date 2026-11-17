@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_resources.h"
+#include "node_events.h"
+#include "node_warnings.h"
 #include <stddef.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -572,12 +574,14 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
     qaplet_work_close(runtime);
+    qaplet_node_warnings_shutdown(runtime);
     qaplet_loop_shutdown(runtime);
     qaplet_process_close(runtime);
     qaplet_events_dispose(runtime);
     qaplet_execution_dispose(runtime);
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
+    qaplet_node_events_shutdown(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     /* Function descriptors/code/userdata remain reachable through engine close. */

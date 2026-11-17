@@ -192,8 +192,8 @@
     {
       "id": "node:events",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "events"
     },
     {
       "id": "node:fs",
@@ -479,6 +479,11 @@
       "id": "04-budget",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "05-order",
+      "source": "tests/fixtures/modules/node-events-order.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -755,6 +760,131 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-",
+      "module": "node:events",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "EventEmitter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-default",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-on",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.on",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-emit",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.emit",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, ...args: any[]) => boolean",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
       "evidence": []
     }
   ],
