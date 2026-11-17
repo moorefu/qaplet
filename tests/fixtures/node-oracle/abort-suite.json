@@ -12,6 +12,17 @@
       }
     },
     {
+      "id": "06-event-target-contract",
+      "api": "Event/EventTarget",
+      "option": "capture/live mutation/once reentry/object callback/passive/propagation/reinitialization/validation",
+      "fixture": "../node-abort/event-contract.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
       "id": "06-abort-controller",
       "api": "AbortController/AbortSignal",
       "option": "reason identity, trusted once delivery, default DOMException and signal-option cleanup",
@@ -25,12 +36,23 @@
     {
       "id": "06-timeout-any",
       "api": "AbortSignal.timeout/any",
-      "option": "actual async timeout winner, exact reason, transitively marked state and owner event ordering",
+      "option": "timeout constructor/prestate, exact any reason, transitively marked state and owner event ordering",
       "fixture": "../node-abort/timeout-any.mjs",
       "contract": {
         "exit_code": 0,
         "stdout": "empty",
         "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-event-target-warning",
+      "api": "EventTarget listener warning",
+      "option": "default10 warning once, AbortSignal warning threshold0, distinct from hard caps",
+      "fixture": "../node-abort/warning.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
       }
     }
   ]

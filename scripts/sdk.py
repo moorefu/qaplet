@@ -32,6 +32,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_abort.c", "host-node-abort.c", None, None),
     ("tests/native/sdk_node_resources.c", "host-node-resources.c", None, None),
     ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
     ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
@@ -91,6 +92,7 @@ RECIPE = ("include/qaplet.h", "src/runtime_internal.h", "src/io_internal.h", "sr
           "tests/fixtures/modules/entry.mjs", "tests/fixtures/modules/dependency.js")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/modules").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
+RECIPE += ("scripts/sdk_node_abort.py", "scripts/node_abort_types.py", "types/node-abort.d.ts")
 RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-abort").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
@@ -479,8 +481,10 @@ def package_consume(args, report, directory):
         report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
                       reason='Both sealed SDK C creation examples compiled outside the checkout and executed; full package/native catalogs remain separate')
         return
-    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume"):
-        if args.operation == "node-resources-consume":
+    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume"):
+        if args.operation == "node-abort-consume":
+            from sdk_node_abort import compile_consumers, run_supplied
+        elif args.operation == "node-resources-consume":
             from sdk_node_resources import compile_consumers, run_supplied
         elif args.operation == "capabilities-consume":
             from sdk_capabilities import compile_consumers, run_supplied
@@ -1002,6 +1006,7 @@ def build(args, report, directory):
         shutil.copyfile(ROOT / "compat" / name, distribution / "compat" / name)
     (distribution / "types").mkdir()
     shutil.copyfile(ROOT / "types/node-module.d.ts", distribution / "types/node-module.d.ts")
+    shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
@@ -1263,7 +1268,7 @@ def consume(args, report, directory):
 def main():
     cache = Path(workspace(ROOT)["cache_root"])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "matrix"))
+    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
@@ -1293,7 +1298,7 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume") else [])],
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume") else [])],
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
@@ -1311,7 +1316,7 @@ def main():
             from sdk_matrix import matrix
             matrix(args, report, directory)
         else:
-            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume,"node-resources-consume":package_consume}[args.operation](args, report, directory)
+            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume,"node-resources-consume":package_consume,"node-abort-consume":package_consume}[args.operation](args, report, directory)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

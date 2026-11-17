@@ -16,7 +16,7 @@ class CapabilitySourceContract(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
-        files = ['scripts/capabilities.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+        files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  *(case['source'] for case in matrix['cases'])]
         for name in set(files):
@@ -127,9 +127,9 @@ class CapabilitySourceContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
-            files = ['scripts/capabilities.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+            files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
-                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/node-module.d.ts',
+                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/node-module.d.ts', 'types/node-abort.d.ts',
                      *(case['source'] for case in matrix['cases'])]
             for name in set(files):
                 target = root / name

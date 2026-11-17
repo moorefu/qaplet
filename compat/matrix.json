@@ -479,6 +479,31 @@
       "id": "04-budget",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-event-target",
+      "source": "tests/fixtures/node-abort/event-target.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-abort-controller",
+      "source": "tests/fixtures/node-abort/controller.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-timeout-any",
+      "source": "tests/fixtures/node-abort/timeout-any.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-public-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-timeout-public-owner",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -755,6 +780,135 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "global-Event",
+      "module": "global",
+      "dimension": "export",
+      "path": "Event",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Event",
+      "cases": [
+        "06-event-target"
+      ],
+      "difference": "Event constructor/properties, initEvent, cancellation/propagation methods and static phase constants. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-EventTarget",
+      "module": "global",
+      "dimension": "export",
+      "path": "EventTarget",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof EventTarget",
+      "cases": [
+        "06-event-target",
+        "06-event-target-public-budget"
+      ],
+      "difference": "Synchronous ordered listeners, duplicate/capture identity, once/passive/signal options and dispatch mutation. Finite shared listener capacities. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-AbortController",
+      "module": "global",
+      "dimension": "export",
+      "path": "AbortController",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof AbortController",
+      "cases": [
+        "06-abort-controller"
+      ],
+      "difference": "Owner-only trusted abort event, one reason identity and at-most-once abort; no side-effect rollback is promised. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-AbortSignal",
+      "module": "global",
+      "dimension": "export",
+      "path": "AbortSignal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof AbortSignal",
+      "cases": [
+        "06-abort-controller",
+        "06-timeout-any",
+        "06-timeout-public-owner"
+      ],
+      "difference": "abort/timeout/any/throwIfAborted; weak composite/source references and observed-signal retention. Timeout uses existing generic native timers, without declaring Node timer globals or exports. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-DOMException",
+      "module": "global",
+      "dimension": "export",
+      "path": "DOMException",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof DOMException",
+      "cases": [
+        "06-abort-controller",
+        "06-timeout-public-owner"
+      ],
+      "difference": "Constructor/name/message/code for abort reasons. Legacy DOMException constants are absent. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []
     }
   ],

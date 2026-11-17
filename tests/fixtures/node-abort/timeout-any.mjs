@@ -1,12 +1,5 @@
-// Node Abort globals compose with the already declared generic native timer seam.
-// This does not claim that Qaplet's later Node timer module is implemented.
-const timers = await import(typeof globalThis.setTimeout === 'function' ? 'node:timers' : 'qaplet:timers');
-const source = new AbortController(), timed=AbortSignal.timeout(2), combined=AbortSignal.any([source.signal,timed]);
-let calls=0, observed;
-combined.addEventListener('abort',()=>{calls++;observed=combined.reason},{once:true});
-await new Promise(resolve=>timers.setTimeout(resolve,20));
-source.abort('too late');
-if(calls!==1 || !combined.aborted || observed!==timed.reason || observed.name!=='TimeoutError' || observed.code!==23)throw new Error('timeout/any race');
+// Constructor/prestate only: actual held-ref timeout delivery uses the public C host.
+const timed=AbortSignal.timeout(2);if(timed.aborted || timed.reason!==undefined)throw new Error('timeout initial state');
 const reason={identity:1}, c=new AbortController(), a=AbortSignal.any([c.signal]), b=AbortSignal.any(new Set([a]));
 const order=[];
 a.addEventListener('abort',()=>order.push('a'));b.addEventListener('abort',()=>order.push('b'));
