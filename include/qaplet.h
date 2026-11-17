@@ -374,6 +374,37 @@ qaplet_code qaplet_create_m3(const qaplet_m3_config *,qaplet_runtime **,qaplet_d
 /* Reuses the existing independent diagnostic POD without changing its layout.
  * Includes primary native error and complete/incomplete factory rollback. */
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Independent immutable Node hard capacities. Zero selects finite defaults.
+ * Upper bounds intersect; capacities are not reservations or guarantees that
+ * all maxima can be reached together. No feature support is implied here. */
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t buffer_bytes, backing_bytes;
+  uint64_t stream_objects, stream_side_bytes, stream_side_items;
+  uint64_t stream_queued_bytes, stream_queued_items;
+  uint64_t file_descriptors, whole_file_bytes, json_bytes;
+  uint64_t directory_items, directory_name_bytes, recursive_depth, recursive_items;
+  uint64_t package_json_bytes, package_scopes, package_metadata_bytes;
+  uint64_t resolver_entries, resolver_bytes;
+  uint64_t listeners_per_object, listeners;
+  uint64_t readline_line_bytes, readline_paste_bytes, readline_history_items;
+  uint64_t readline_history_bytes, readline_escape_bytes, text_bytes;
+  uint64_t exec_stdout_bytes, exec_stderr_bytes;
+} qaplet_node_resource_limits;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t listeners_current, listeners_peak;
+  uint64_t backing_current_bytes, backing_peak_bytes;
+} qaplet_node_resource_snapshot;
+#define QAPLET_NODE_RESOURCE_LIMITS_INIT {sizeof(qaplet_node_resource_limits),QAPLET_ABI_VERSION}
+#define QAPLET_NODE_RESOURCE_SNAPSHOT_INIT {sizeof(qaplet_node_resource_snapshot),QAPLET_ABI_VERSION}
+/* NULL limits selects defaults; borrowed inputs are copied before publication.
+ * Optional detail has the same rollback duties as create_m3_with_diagnostic. */
+qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Allocation-free, thread-safe copied PODs through CLOSED; no HostNotify
+ * reentry; legacy instances return UNSUPPORTED without changing output. */
+qaplet_code qaplet_get_node_resource_limits(qaplet_runtime *,qaplet_node_resource_limits *,qaplet_diagnostic *);
+qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *,qaplet_node_resource_snapshot *,qaplet_diagnostic *);
 /* Thread-safe POD query, valid through CLOSED. partial remains true until the
  * later Node API/application completion tickets supply their actual contracts. */
 qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *,qaplet_m3_snapshot *,qaplet_diagnostic *);

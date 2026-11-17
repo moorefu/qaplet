@@ -45,6 +45,8 @@ struct qaplet_runtime {
   int driver_active, m2_enabled;
   int node_enabled;
   qaplet_m3_snapshot node;
+  qaplet_node_resource_limits node_resource_limits;
+  qaplet_node_resource_snapshot node_resources;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
   qaplet_string *node_env;
@@ -132,7 +134,7 @@ void qaplet_js_io_poll(qaplet_runtime *);
 void qaplet_js_io_shutdown(qaplet_runtime *);
 void qaplet_process_js_checkpoint(qaplet_runtime *);
 qaplet_code qaplet_create_internal(const qaplet_config *, const qaplet_m2_config *, qaplet_runtime **, qaplet_diagnostic *, qaplet_m2_diagnostic *);
-qaplet_code qaplet_create_internal_m3(const qaplet_config *, const qaplet_m2_config *, const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *);
+qaplet_code qaplet_create_internal_m3(const qaplet_config *, const qaplet_m2_config *, const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *);
 qaplet_code qaplet_node_init(qaplet_runtime *);
 void qaplet_node_dispose(qaplet_runtime *);
 const char *qaplet_node_builtin(const char *,size_t,int *);

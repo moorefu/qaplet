@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#include "node_resources.h"
 #include <stddef.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -174,7 +175,7 @@ static qaplet_code node_text(qaplet_string s,uint64_t limit) {
   if(s.length && memchr(s.data,0,s.length))return QAPLET_INVALID_ARGUMENT;
   return qaplet_utf8_valid(s.data,s.length) ? QAPLET_OK : QAPLET_INVALID_UTF8;
 }
-static qaplet_code create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail) {
+static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail) {
   if(out)*out=NULL;
   qaplet_code code=qaplet_check_diagnostic(d);
   if(code)return code;
@@ -215,14 +216,23 @@ static qaplet_code create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qapl
   if(!code)code=node_text(c->host_executable,l.path_bytes);
   if(!code)code=node_text(c->launcher,l.path_bytes);
   if(code)return qaplet_report(d,code);
-  return qaplet_create_internal_m3(&c->base,&c->native,c,out,d,detail);
+  qaplet_node_resource_limits normalized=QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  code=qaplet_node_resources_configure(resources,&normalized);
+  if(code)return qaplet_report(d,code);
+  return qaplet_create_internal_m3(&c->base,&c->native,c,&normalized,out,d,detail);
 }
-qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,out,d,NULL);}
+qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL);}
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
   if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  if(!detail)return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  return qaplet_create_m3_with_resources(c,NULL,out,detail,d);
+}
+qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
+  if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
+  if(!detail)return create_m3(c,resources,out,d,NULL);
   code=qaplet_check_structure(detail,sizeof(*detail));if(code)return qaplet_report(d,code);
   qaplet_m2_diagnostic value=QAPLET_M2_DIAGNOSTIC_INIT;value.native_state=QAPLET_NATIVE_QUIESCENT;
-  code=create_m3(c,out,d,&value);value.primary_reason=code;
+  code=create_m3(c,resources,out,d,&value);value.primary_reason=code;
   value.creation_rollback=!code ? QAPLET_ROLLBACK_NONE : out && *out ? QAPLET_ROLLBACK_INCOMPLETE : QAPLET_ROLLBACK_COMPLETE;
   if(!code)value.native_state=QAPLET_NATIVE_RUNNING;
   memcpy((char *)detail+8,(char *)&value+8,sizeof(value)-8);return code;
@@ -316,10 +326,11 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *r,qaplet_m3_string_kind kind,si
 qaplet_code qaplet_create_internal(const qaplet_config *config, const qaplet_m2_config *m2,
                                   qaplet_runtime **output, qaplet_diagnostic *diagnostic,
                                   qaplet_m2_diagnostic *detail) {
-  return qaplet_create_internal_m3(config,m2,NULL,output,diagnostic,detail);
+  return qaplet_create_internal_m3(config,m2,NULL,NULL,output,diagnostic,detail);
 }
 qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_m2_config *m2,
                                   const qaplet_m3_config *node,
+                                  const qaplet_node_resource_limits *resources,
                                   qaplet_runtime **output, qaplet_diagnostic *diagnostic,
                                   qaplet_m2_diagnostic *detail) {
   if (output) *output = NULL;
@@ -372,6 +383,8 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
   runtime->node_factory = node;
+  if(resources)runtime->node_resource_limits=*resources;
+  runtime->node_resources=(qaplet_node_resource_snapshot)QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   if(node){runtime->node=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;runtime->node.mode=QAPLET_MODE_NODE;runtime->node.partial=1;runtime->node.limits=node_limits(&node->limits);}
   runtime->m2_limits = m2_limits;
   runtime->native_state = QAPLET_NATIVE_RUNNING;
