@@ -1,11 +1,12 @@
 # 03 · Node file bootstrap implementation and local evidence
 
-Product source is frozen at `6b616764c25a4660e93813f903b3d24b32386d02`.
+This historical product source is frozen at `6b616764c25a4660e93813f903b3d24b32386d02`.
 Implementation commits are `aae250e` and `eb1e926`; this head includes the
-integration branches for tickets 01 and 02. The ticket remains
-`review_fixes_pending`: the independent Spec review's APP_FINISHED cleanup
-finding is not resolved by the passing checks below. This record does not close
-ticket 03 or the parent M3 specification.
+integration branches for tickets 01 and 02. At this historical handoff the ticket
+was `review_fixes_pending`; the checks below did not establish application-final
+scheduling cleanup. The matching-source fix and completion evidence are now in
+[initial review fixes](initial-review-fixes.md), frozen at `0e0bc66`. Historical
+results below retain their original source identity and scope.
 
 ## Implemented slice
 
@@ -118,17 +119,16 @@ is claimed here.
   `.git` pointer failures remain in early logs. The authorized worktree pointer
   was made relative for Windows/WSL; no global Git or mount settings changed.
 
-## Pending review fix and limits
+## Historical pending fix and retained limits
 
-The independent Spec finding concerns ordinary APP_FINISHED cleanup:
+At the `6b61676` handoff, ordinary APP_FINISHED cleanup was incomplete:
 `execution.c`/`modules.c` stop processes but only shut down the loop on a core
 termination. Keepalive/timer/native acceptance or retention can therefore remain
-until explicit close. B03/B04 require application finalization to start managed
-cleanup before close. A fresh implementation agent will add a public failing
-test and centralize the transition; this source is deliberately frozen for that
-review. The last acceptance criterion stays unchecked until that fix and its
-actual verification are integrated. The US013 Oracle-target/identity-query
-responsibility is also left for the Spec review's explicit disposition.
+until explicit close. That behavior is superseded by the separately frozen
+`0e0bc66` fix, its old-SDK red/new-SDK green public tests and managed/native
+barrier evidence. See [initial review fixes](initial-review-fixes.md); those new
+results do not rewrite this historical supply. The initial Spec review identified
+no additional independent direct requirement within 01–03.
 
 Node natural completion/hooks, wider Node builtins/format/resolver/identity
 semantics and Stream/TTY JS objects remain their assigned later tickets.

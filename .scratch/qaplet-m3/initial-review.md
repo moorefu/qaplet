@@ -26,4 +26,6 @@ entry_code=7 app=2 app_reason=2 lifecycle=0 termination=0 retained_timers=1 new_
 
 新的修复 agent 从固定 head 的独立 worktree 领取上述两项。要求先在公开 C 接缝增加失败用例，再统一收口应用结束清理；保留应用原因、核心 OPEN、原生清理诊断和物理未退出资源责任。修复后必须固定新的产品提交、重新供应并按新 head 生成和核验审查材料。当前此项尚未关闭，03 不能因先前检查通过而宣称完成。
 
+上述“尚未关闭”描述保留初始审查时点。2026-11-18，fresh fix 已在 `0e0bc66` 固定产品并重新供应，公开红绿、匹配源码 engine/loop/OS/Windows/Oracle/full 检查及 fresh 静态 delta 审查均完成；03 的 first-use 资源标准现已完成。实际边界、原件和未实跑范围见[修复验收](initial-review-fixes.md)。正式 M3 完成仍不在本次范围。
+
 初始 head 的完整本地 `make check` 已在 Ubuntu 原生临时文件系统通过（507 项、239 项因所需专用平台/输入未提供而跳过）；实际 SDK engine、loop、包外 C、Windows 与同 fixture Oracle 检查另有独立原件。既有通过不覆盖本次新发现的缺陷，也不替代修复后验证。

@@ -5,7 +5,7 @@
 **Blocked by:** None (can start immediately)
 
 **Status:** ready-for-agent
-**Execution state:** review_fixes_pending；公开实现与本地验证已取得，APP_FINISHED 清理独立审查修复尚未完成。
+**Execution state:** completed；初始公开实现、APP_FINISHED 托管清理修复及匹配源码本地验证已完成；后续 Node 面与正式平台门禁保持各票范围。
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q1、Q3、Q6、Q26、Q42、Q43
 **User stories:** US-001、US-002、US-003、US-004、US-005、US-006、US-007、US-008、US-009、US-010、US-011、US-012、US-013、US-014
@@ -22,7 +22,7 @@
 - [x] owner/WRONG_THREAD、全驱动调用范围 BUSY、回调重入拒绝、创建失败回收及基本 close/quiesce/destroy 责任通过包外 C 验证；宿主仍可创建/使用其他 Runtime。
 - [x] 创建查询呈现 B22 规定的有效默认限额，非法/溢出配置拒绝；新增能力在实际实现前维持准确缺失/partial 状态。
 - [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -37,3 +37,5 @@
 2026-11-18: Claimed by implement_03 in codex/qaplet-m3-03, based on integration planning 679061c. Applying implement-spec and tdd; confirmed public CLI/package-only C/Oracle seams Q5/Q47/Q53. First vertical slice is explicit factory, minimal ESM, one start, eval refusal, separate state and safe close.
 
 2026-11-18: Product frozen at 6b616764c25a4660e93813f903b3d24b32386d02; Ubuntu immutable SDK supply, engine44/loop67 selected cases, outside-checkout C+OS/fault6 cases, Windows supplied-byte9 cases, and fixed Oracle2 fixtures passed. Full source/recipe/SDK/APE/commands/raw/cleanup pointers and deferred scope: [03 validation](../validation-03.md). The last first-use criterion remains unchecked: independent Spec APP_FINISHED cleanup finding requires a fresh implementation fix before closure. Default triage label preserved; no ticket completion claimed.
+
+2026-11-18: Fresh review fix c6a7527 is frozen with integration at 0e0bc66d879b1bb71b7040c90576f81f823ba992. Both ordinary-exception and accepted-startup-failure public C cases are red on the old SDK and green on the new sealed package. Managed work/timer/keepalive/I/O/process cleanup now begins on APP_FINISHED, rejects new operations and preserves application/core/cleanup separation and physically held workers. Matching Ubuntu SDK supply, engine44, loop67, publicC/OS6, Windows9, fixed Oracle2 and real closed-stdin checks pass; full native-fs check passes507 with239 normal dedicated skips. Both fresh static delta reviews report no actionable findings. [Fix evidence and durable raw pointers](../initial-review-fixes.md). All criteria in this ticket's implemented slice are complete; no parent M3/platform completion is claimed.

@@ -25,6 +25,7 @@
     {"path": ".scratch/qaplet-m3/issues/02-npm-offline-input-closure.md", "audience": "spec", "kind": "reference"},
     {"path": ".scratch/qaplet-m3/issues/03-node-mode-file-entry.md", "audience": "spec", "kind": "reference"},
     {"path": ".scratch/qaplet-m3/implementation.md", "audience": "aggregate"},
-    {"path": ".scratch/qaplet-m3/initial-review.md", "audience": "aggregate"}
+    {"path": ".scratch/qaplet-m3/initial-review.md", "audience": "aggregate"},
+    {"path": ".scratch/qaplet-m3/initial-review-fixes.md", "audience": "aggregate"}
   ]
 }
