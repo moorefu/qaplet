@@ -63,6 +63,28 @@ static int attached(void){
   CHECK(!retire(r) && fputs("host survives",file)>=0 && !fflush(file));
   CHECK(dup2(saved,1)==1 && !close(saved) && !fclose(file));return 0;
 }
+static qaplet_code during_drive(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  (void)call;(void)argc;(void)argv;
+  char *b=NULL;foreign f={r,0};pthread_t thread;
+  if(copied(r,1,&b))return QAPLET_HOST_ERROR;
+  free(b);
+  if(pthread_create(&thread,NULL,query,&f) || pthread_join(thread,NULL) || !f.ok)return QAPLET_HOST_ERROR;
+  ++*(unsigned *)opaque;return QAPLET_OK;
+}
+static int live_query(const char *fixture){
+  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
+  unsigned calls=0;qaplet_host_export e=QAPLET_HOST_EXPORT_INIT;
+  e.name="query";e.name_length=5;e.kind=QAPLET_HOST_FUNCTION;e.function=during_drive;e.userdata=&calls;
+  qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:capabilities";m.name_length=17;m.exports=&e;m.export_count=1;
+  CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
+  char *path=malloc(strlen(fixture)+64);CHECK(path);strcpy(path,fixture);
+  char *slash=strrchr(path,'/'),*back=strrchr(path,'\\');if(back && (!slash || back>slash))slash=back;
+  strcpy(slash ? slash+1 : path,"node-builtin-host-query.mjs");
+  qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(qaplet_run_entry(r,path,strlen(path),&p,NULL)==QAPLET_OK);free(path);
+  qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_OK && calls==1 && !retire(r));
+  return 0;
+}
 int sdk_m3_capabilities(const char *fixture){
   (void)fixture;char *s=NULL,*b=NULL;CHECK(!copied(NULL,0,&s));
   CHECK(strstr(s,"\"registered\":true") && strstr(s,"\"engine\":\"QuickJS\"") && strstr(s,"node:module"));
@@ -93,7 +115,7 @@ int sdk_m3_capabilities(const char *fixture){
   CHECK(strstr(b,"\"mode\":\"legacy\"") && strstr(b,"\"configured\":\"unset\""));free(b);
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_destroy(r,NULL)==QAPLET_OK);
   CHECK(!attached());
-  if(fixture)CHECK(!budgets(fixture));
+  if(fixture)CHECK(!budgets(fixture) && !live_query(fixture));
   free(s);puts("M3 copied static/instance capabilities and truthful Node module discovery: pass");return 0;
 }
 #ifdef SDK_STANDALONE

@@ -66,7 +66,7 @@ def validate(matrix, root=ROOT):
             raise ValueError('Registered builtin must have an actual provider')
         if item['registered'] and (item['provider'] != 'module' or canonical != 'node:module'):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
-    entries = set()
+    entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean')}
     found = {}
@@ -74,17 +74,39 @@ def validate(matrix, root=ROOT):
         if entry['id'] in entries or entry['module'] not in ids:
             raise ValueError('Duplicate entry or unknown module')
         entries.add(entry['id'])
+        selector = (entry['module'], entry['dimension'], entry['path'], tuple(entry['modes']),
+                    tuple(entry['profiles']), tuple(entry['platforms']))
+        if selector in selectors:
+            raise ValueError('Ambiguous duplicate capability selector')
+        selectors.add(selector)
         if set(entry['cases']) - cases.keys():
             raise ValueError('Dangling case identity')
         if not entry['profiles'] or not entry['platforms']:
             raise ValueError('Entry must select profile and platform')
         if entry['status'] == 'verified' and (entry['execution'] != 'pass' or not entry['evidence']):
             raise ValueError('Verified capability lacks actual applicable evidence')
+        if entry['status'] == 'verified':
+            if 'all' in entry['platforms']:
+                raise ValueError('Verified claims must name actually executed platforms')
+            covered = set()
+            for evidence in entry['evidence']:
+                proof = read(root / evidence)
+                if proof.get('status') != 'pass' or 'controlled' in proof.get('scope', ''):
+                    raise ValueError('Verified capability requires actual non-probe passing evidence')
+                platform = proof.get('target')
+                cases_in_proof = {c.get('case_id', c.get('id')) for c in proof.get('cases', ())
+                                  if c.get('status') in ('pass', 'match') and not c.get('controlled_allocator_fixture')}
+                if platform not in entry['platforms'] or not set(entry['cases']) <= cases_in_proof:
+                    raise ValueError('Capability evidence does not cover its platform/cases')
+                covered.add(platform)
+            if covered != set(entry['platforms']):
+                raise ValueError('Capability evidence leaves a platform unexecuted')
         if entry['callable'] and (entry['status'] == 'unsupported' or entry['shape'] != 'function'):
             raise ValueError('Unsupported or non-function callable declaration')
         if entry['declaration']:
             expected = implemented.get(entry['path'])
-            if entry['module'] != 'node:module' or expected != (entry['shape'], entry['declaration']):
+            if (entry['module'] != 'node:module' or entry['modes'] != ['node'] or entry['status'] == 'unsupported'
+                    or expected != (entry['shape'], entry['declaration']) or entry['path'] in found):
                 raise ValueError('Declaration has no actual implemented export')
             found[entry['path']] = entry
         elif entry['callable']:

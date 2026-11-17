@@ -757,5 +757,15 @@
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
       "evidence": []
     }
-  ]
+  ],
+  "catalog_evidence": {
+    "scope": "oracle-api-exploration-only",
+    "target": "win-x64",
+    "receipt": "out/qaplet-m3/04-exploration/receipt.json",
+    "receipt_sha256": "0a41eb7fd4808d8678ce735ed56e7f22e8ae53eeea74d05d0ae912721d9109c2",
+    "stdout_sha256": "6a963989bcd3add5d5130eeb8bd6bf87a43c1ad5729e736248d157f3f74e47ef",
+    "binary_sha256": "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32",
+    "fixture_sha256": "79df52c92c57f974347dd0e1ae88d27ca14aabc4454ef09202927a63771171db",
+    "product_support_claimed": false
+  }
 }

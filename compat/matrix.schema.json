@@ -264,6 +264,46 @@
       },
       "minItems": 1,
       "uniqueItems": true
+    },
+    "catalog_evidence": {
+      "type": "object",
+      "required": [
+        "scope",
+        "target",
+        "receipt",
+        "receipt_sha256",
+        "stdout_sha256",
+        "binary_sha256",
+        "fixture_sha256",
+        "product_support_claimed"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "receipt_sha256": {
+          "type": "string"
+        },
+        "stdout_sha256": {
+          "type": "string"
+        },
+        "binary_sha256": {
+          "type": "string"
+        },
+        "fixture_sha256": {
+          "type": "string"
+        },
+        "product_support_claimed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [
@@ -273,7 +313,8 @@
     "profile",
     "builtins",
     "cases",
-    "entries"
+    "entries",
+    "catalog_evidence"
   ],
   "additionalProperties": false
 }

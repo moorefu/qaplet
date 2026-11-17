@@ -991,7 +991,8 @@ def build(args, report, directory):
     (distribution / "compat").mkdir()
     for name in ("matrix.json", "matrix.schema.json"):
         shutil.copyfile(ROOT / "compat" / name, distribution / "compat" / name)
-    shutil.copytree(ROOT / "types", distribution / "types")
+    (distribution / "types").mkdir()
+    shutil.copyfile(ROOT / "types/node-module.d.ts", distribution / "types/node-module.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
