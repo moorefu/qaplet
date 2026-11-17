@@ -61,7 +61,7 @@ static int attached(void){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;
   qaplet_runtime *r=NULL;char *b=NULL;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !copied(r,1,&b));
-  CHECK(strstr(b,"\"configured\":\"attach\",\"attached\":true,\"kind\":2") && !strstr(b,"\"backend\":\"none\",\"physical_operation\":true"));free(b);
+  CHECK(strstr(b,"\"configured\":\"attach\",\"attached\":true,\"kind\":2") && strstr(b,"\"node_stream_api\":false"));free(b);
   CHECK(!retire(r) && fputs("host survives",file)>=0 && !fflush(file));
   CHECK(dup2(saved,1)==1 && !close(saved) && !fclose(file));return 0;
 }
