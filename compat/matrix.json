@@ -519,6 +519,11 @@
       "id": "11-close-uncertain-quota",
       "source": "tests/native/sdk_m3_cjs_close_faults.c",
       "seam": "separately controlled fclose failure; public SDK quota and retained ownership"
+    },
+    {
+      "id": "11-root-metadata",
+      "source": "tests/fixtures/modules/cjs-root.cjs",
+      "seam": "controlled owned POSIX root namespace; public CLI and unchanged Node Oracle fixture"
     }
   ],
   "entries": [
@@ -820,7 +825,8 @@
         "11-wrapper",
         "11-cycle",
         "11-cache",
-        "11-retry"
+        "11-retry",
+        "11-root-metadata"
       ],
       "difference": "Explicit .cjs files only in this increment. No extension inference, directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS node:module exposes the two actual provider members on a plain object; Oracle Module is a constructor.",
       "evidence": []

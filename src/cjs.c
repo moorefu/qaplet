@@ -316,6 +316,9 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   record->next=r->cjs->records;if(record->next)record->next->previous=record;r->cjs->records=record;
   if(main){JS_FreeValue(c,r->cjs->main);r->cjs->main=JS_DupValue(c,module);}
   char *slash=strrchr(path,'/');size_t directory=slash ? (size_t)(slash-path) : 0;
+  /* Root directories retain their separator: '/' and native '/D/' are not
+   * the empty path or a drive-relative '/D' spelling. */
+  if(slash && (!directory || (IsWindows() && directory==2 && path[0]=='/' && isalpha((unsigned char)path[1]))))++directory;
   char saved=path[directory];path[directory]=0;JSValue dirname=filename(c,path);path[directory]=saved;
   JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=JS_UNDEFINED,result=JS_EXCEPTION;
   if(JS_IsException(exports) || JS_IsException(require) || JS_IsException(dirname))goto failed;
