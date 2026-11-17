@@ -98,6 +98,11 @@ int sdk_m3_capabilities(const char *fixture){
   CHECK(qaplet_get_capabilities(&out,NULL)==QAPLET_INVALID_ARGUMENT);
   qaplet_diagnostic bad=QAPLET_DIAGNOSTIC_INIT;bad.abi_version++;
   CHECK(qaplet_get_capabilities(NULL,&bad)==QAPLET_ABI_MISMATCH);
+  char diagnostic_bytes[2];qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message=diagnostic_bytes;diagnostic.capacity=sizeof(diagnostic_bytes);
+  out=(qaplet_result)QAPLET_RESULT_INIT;
+  CHECK(qaplet_get_capabilities(&out,&diagnostic)==QAPLET_BUFFER_TOO_SMALL && diagnostic.code==QAPLET_BUFFER_TOO_SMALL &&
+      diagnostic.length>1 && (diagnostic.flags&QAPLET_DIAGNOSTIC_TRUNCATED) && !diagnostic_bytes[1]);
   struct {qaplet_result value;uint64_t tail;} extended={QAPLET_RESULT_INIT,0};extended.value.struct_size=sizeof(extended);
   CHECK(qaplet_get_capabilities(&extended.value,NULL)==QAPLET_BUFFER_TOO_SMALL);
   extended.tail=1;CHECK(qaplet_get_capabilities(&extended.value,NULL)==QAPLET_ABI_MISMATCH);
@@ -110,6 +115,7 @@ int sdk_m3_capabilities(const char *fixture){
   CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && !copied(r,1,&b));free(b);
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && !copied(r,1,&b));
   CHECK(strstr(b,"\"lifecycle\":4") && strstr(b,"\"native_state\":2"));free(b);
+  f.ok=0;CHECK(!pthread_create(&thread,NULL,query,&f) && !pthread_join(thread,NULL) && f.ok);
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_quiesce(r,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_OK);
   qaplet_config legacy=QAPLET_CONFIG_INIT;
