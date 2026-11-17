@@ -1,17 +1,20 @@
 (function(make, get, reserve, retire, warning, isError, error) {
   'use strict';
-  const states = new WeakMap();
+  const holderKey = Symbol('EventEmitter state');
   const apply = Reflect.apply;
   const define = Object.defineProperty;
+  const string = String;
   function state(self) {
-    let holder = states.get(self);
+    const native = get(self);
+    if (native !== undefined) return [self, native];
+    let holder = self[holderKey];
     if (!holder) {
       holder = make({events: Object.create(null)});
-      states.set(self, holder);
+      define(self, holderKey, {value:holder});
     }
     return [holder, get(holder)];
   }
-  function key(value) { return typeof value === 'symbol' ? value : String(value); }
+  function key(value) { return typeof value === 'symbol' || typeof value === 'string' ? value : string(value); }
   function invalidListener(value) {
     if (typeof value !== 'function') {
       throw error(1, 'ERR_INVALID_ARG_TYPE', 'The listener argument must be a function');
@@ -24,9 +27,17 @@
     return value;
   }
   function EventEmitter(options) {
-    if (options && options.captureRejections !== undefined) {
-      if (typeof options.captureRejections !== 'boolean') throw error(1,'ERR_INVALID_ARG_TYPE','captureRejections must be boolean');
-      if (options.captureRejections) throw error(0,'ERR_QAPLET_UNSUPPORTED','captureRejections is not supported');
+    const capture = options == null ? undefined : options.captureRejections;
+    if (capture !== undefined) {
+      if (typeof capture !== 'boolean') throw error(1,'ERR_INVALID_ARG_TYPE','captureRejections must be boolean');
+      if (capture) throw error(0,'ERR_QAPLET_UNSUPPORTED','captureRejections is not supported');
+    }
+    if (new.target) {
+      const object = make({events:Object.create(null)}, this);
+      // A nonconfigurable self link makes ordinary Proxy receivers share the
+      // same state without a Runtime-rooted map or an interchangeable token.
+      define(object, holderKey, {value:object});
+      return object;
     }
     state(this);
   }
@@ -55,7 +66,7 @@
     try {
       const listeners = data.events[event] || [];
       let warned = false;
-      const max = self.getMaxListeners();
+      const max = data.maximum === undefined ? defaultMax : data.maximum;
       if (max > 0 && listeners.length + 1 > max && !listeners.warned) {
         const notification = error(0, undefined, 'Possible EventEmitter memory leak detected');
         for (const [name, value] of [['name','MaxListenersExceededWarning'], ['emitter',self], ['type',event], ['count',listeners.length + 1]]) {
@@ -142,10 +153,10 @@
     return (data.events[key(event)] || []).slice();
   };
   EventEmitter.prototype.listeners = function(event) {
-    return this.rawListeners(event).map(listener => listener.listener || listener);
+    return (state(this)[1].events[key(event)] || []).map(listener => listener.listener || listener);
   };
   EventEmitter.prototype.listenerCount = function(event, listener) {
-    const listeners = this.rawListeners(event);
+    const listeners = state(this)[1].events[key(event)] || [];
     return typeof listener === 'function' ? listeners.filter(value => value === listener || value.listener === listener).length : listeners.length;
   };
   EventEmitter.prototype.eventNames = function() { return Reflect.ownKeys(state(this)[1].events); };

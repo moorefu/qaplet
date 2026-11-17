@@ -1,0 +1,103 @@
+{
+  "cases": [
+    {
+      "id": "05-order",
+      "api": "EventEmitter",
+      "option": "identity, synchronous registration order and receiver",
+      "fixture": "../modules/node-events-order.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-removal",
+      "api": "EventEmitter",
+      "option": "duplicate removal, dispatch snapshots and copied queries",
+      "fixture": "../modules/node-events-removal.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-once",
+      "api": "EventEmitter",
+      "option": "once recursion, raw wrapper and prepend ordering",
+      "fixture": "../modules/node-events-once.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-meta",
+      "api": "EventEmitter",
+      "option": "newListener/removeListener notification ordering",
+      "fixture": "../modules/node-events-meta.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-error",
+      "api": "EventEmitter",
+      "option": "error class, code, context and synchronous identity",
+      "fixture": "../modules/node-events-error.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-max",
+      "api": "EventEmitter",
+      "option": "warning threshold maxima, 0/Infinity, invalid argument classes",
+      "fixture": "../modules/node-events-max.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-intrinsics",
+      "api": "EventEmitter",
+      "option": "single option read and method override isolation",
+      "fixture": "../modules/node-events-intrinsics.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "05-warning",
+      "api": "EventEmitter",
+      "option": "default warning existence; host-specific wording is not compared",
+      "fixture": "../modules/node-events-warning.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "05-construction",
+      "api": "EventEmitter",
+      "option": "derived/classic/plain receiver construction",
+      "fixture": "../modules/node-events-construction.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}
