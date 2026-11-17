@@ -15,3 +15,4 @@ Makefile text eol=lf
 .gitattributes text eol=lf
 # Preserve existing Markdown hard breaks and final spacing.
 *.md whitespace=-blank-at-eol,-blank-at-eof
+types/*.d.ts text eol=lf

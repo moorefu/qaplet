@@ -24,7 +24,7 @@ from workflow_support import (guard_evidence_outputs, identity, now, read_json,
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ('engine', 'loop', 'work', 'process', 'tty', 'all', 'ci')
 CORE = {'facts', 'abi', 'lifetime', 'promises', 'modules', 'module-async',
-        'resources', 'close-states', 'm3-runtime'}
+        'resources', 'close-states', 'm3-runtime', 'm3-capabilities'}
 ENGINE = {'scalar', 'state', 'owner', 'creation', 'integers', 'strings', 'bytes',
           'diagnostics', 'value-limits', 'promise-values', 'module-limits',
           'module-pending', 'module-budgets', 'module-nul', 'module-cache',

@@ -382,6 +382,19 @@ typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
 /* Owner-only copied UTF-8 string; result buffer/short-buffer rules as get_result.
  * The three scalar string kinds require index=0. No borrowed pointer escapes. */
 qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *,qaplet_diagnostic *);
+/* Independent, copied JSON capability queries. Static supply requires no Runtime
+ * and describes registration, API shape, Oracle profile and evidence status.
+ * Instance data references the same matrix identity and reports actual mode,
+ * configured standard streams, current attachment/native route and cleanup.
+ * Registration is not initialization/attachment success or Node Stream support.
+ * Both queries are thread-safe through CLOSED (not HostNotify-reentrant), perform
+ * no JS/OS probing/allocation and accept qaplet_result INIT size/ABI/zero tails.
+ * Output type is STRING, length excludes a terminator; capacity may be zero.
+ * BUFFER_TOO_SMALL reports required length and copies no payload. Exactly-sized
+ * buffers work, buffer/capacity are preserved, and no borrowed data escapes.
+ * The host must keep the Runtime alive through each instance query. */
+qaplet_code qaplet_get_capabilities(qaplet_result *,qaplet_diagnostic *);
+qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *,qaplet_result *,qaplet_diagnostic *);
 #define QAPLET_DRIVE_RESULT_INIT {sizeof(qaplet_drive_result), QAPLET_ABI_VERSION, 0, 0, 0, 0}
 #define QAPLET_M2_SNAPSHOT_INIT {sizeof(qaplet_m2_snapshot), QAPLET_ABI_VERSION, 0, 0, 0, 0, 0, 0, 0, QAPLET_LIMITS_INIT, QAPLET_M2_LIMITS_INIT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 

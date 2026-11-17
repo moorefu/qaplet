@@ -32,6 +32,8 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
+    ("tests/native/sdk_m3_capabilities.c", "host-m3-capabilities.c", "m3-capabilities.o", "host-m3-capabilities-compile"),
     ("tests/native/sdk_m3_faults.c", "m3-faults.c", None, None),
     ("tests/native/sdk_m3_runtime.c", "host-m3-runtime.c", "m3-runtime.o", "host-m3-runtime-compile"),
     ("tests/native/sdk_temp.h", "sdk_temp.h", None, None),
@@ -96,6 +98,8 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
+RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "compat/matrix.json",
+           "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
 RECIPE += ("scripts/sdk_signal.py", "scripts/m2_cli_signal.py", "scripts/m2_cli_signal_windows.py",
            "scripts/m2_cli_signal_budget.py", "scripts/m2_cli_signal_mixed.py", "scripts/m2_cli_signal_strong.py")
@@ -242,6 +246,7 @@ HOST_CASES = (
     ("m2-diagnostics", ["--m2-diagnostics"], "M2 diagnostics: independent versioned POD; factory rollback; sizes/tails; bounded caller buffers; CLOSED cross-thread query: pass\n"),
     ("m2-runtime", ["--m2-runtime"], "M2 runtime: explicit empty instance; idle drive; CLOSED/native quiescent; destroy: pass\n"),
     ("m3-runtime", ["--m3-runtime", "{modules}/node-minimal.mjs"], "M3 explicit mode, one start, same-application drive, eval rejection and close: pass\n"),
+    ("m3-capabilities", ["--m3-capabilities", "{modules}/node-builtin-discovery.mjs"], "M3 copied static/instance capabilities and truthful Node module discovery: pass\n"),
     ("close-states", ["--close-states"], "close states: normal/error/PENDING/STOP_REQUESTED/STOPPED/FAILED; reentry; raw cleanup; retained handle: pass\n"),
     ("close-concurrent", ["--close-concurrent"], "close concurrent: producer overlap observed; post/snapshot/stop stable; CLOSED calls drained before destroy: pass\n"),
     ("close-competition", ["--close-competition"], "close competition: actual allocation refusal and worker stop in both recorded orders; first cause survives close: pass\n"),
@@ -354,6 +359,8 @@ CLI_CASES = (
 
 
 def recipe():
+    from capabilities import generate
+    generate(check=True)
     return [{"path": name, "sha256": sha256(ROOT / name), "size_bytes": (ROOT / name).stat().st_size}
             for name in RECIPE]
 
@@ -465,8 +472,10 @@ def package_consume(args, report, directory):
         report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
                       reason='Both sealed SDK C creation examples compiled outside the checkout and executed; full package/native catalogs remain separate')
         return
-    if args.operation in ("tty-consume", "mixed-consume", "cli-consume"):
-        if args.operation == "cli-consume":
+    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume"):
+        if args.operation == "capabilities-consume":
+            from sdk_capabilities import compile_consumers, run_supplied
+        elif args.operation == "cli-consume":
             from sdk_cli import compile_consumers, run_supplied
         elif args.operation == "mixed-consume":
             from sdk_mixed import compile_consumers, run_supplied
@@ -475,7 +484,7 @@ def package_consume(args, report, directory):
         compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        if args.operation == "cli-consume":
+        if args.operation in ("cli-consume", "capabilities-consume"):
             run_supplied(args,report,directory,output,loader,supplied / "qaplet.com",external / "sdk/modules")
         else:run_supplied(args,report,directory,output,loader)
         check_package(producer,external,check_archive=False)
@@ -979,6 +988,10 @@ def build(args, report, directory):
     (distribution / "include").mkdir(parents=True)
     (distribution / "lib/.aarch64").mkdir(parents=True)
     shutil.copyfile(ROOT / "include/qaplet.h", distribution / "include/qaplet.h")
+    (distribution / "compat").mkdir()
+    for name in ("matrix.json", "matrix.schema.json"):
+        shutil.copyfile(ROOT / "compat" / name, distribution / "compat" / name)
+    shutil.copytree(ROOT / "types", distribution / "types")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
@@ -1009,7 +1022,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
@@ -1239,7 +1252,7 @@ def consume(args, report, directory):
 def main():
     cache = Path(workspace(ROOT)["cache_root"])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "matrix"))
+    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
@@ -1269,7 +1282,7 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume") else [])],
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume") else [])],
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
@@ -1287,7 +1300,7 @@ def main():
             from sdk_matrix import matrix
             matrix(args, report, directory)
         else:
-            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume}[args.operation](args, report, directory)
+            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume}[args.operation](args, report, directory)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

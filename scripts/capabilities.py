@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Validate the capability source and generate bounded product data/declarations.
+
+No Node, npm, network, or engine execution is needed. New providers must add a
+real C loader and its implemented export kinds before declaring callables.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def schema_check(value, schema, where='$'):
+    """The deliberately small, closed vocabulary used by matrix.schema.json."""
+    types = {'object': dict, 'array': list, 'string': str, 'boolean': bool, 'integer': int}
+    if 'type' in schema and type(value) is not types[schema['type']]:
+        raise ValueError(where + ': incorrect type')
+    if 'enum' in schema and value not in schema['enum']:
+        raise ValueError(where + ': invalid enum')
+    if 'const' in schema and value != schema['const']:
+        raise ValueError(where + ': incorrect constant')
+    if isinstance(value, dict):
+        if set(schema.get('required', ())) - value.keys():
+            raise ValueError(where + ': missing required field')
+        props = schema.get('properties', {})
+        if schema.get('additionalProperties') is False and value.keys() - props.keys():
+            raise ValueError(where + ': unknown field')
+        for key in value.keys() & props.keys():
+            schema_check(value[key], props[key], where + '.' + key)
+    if isinstance(value, list):
+        if len(value) < schema.get('minItems', 0):
+            raise ValueError(where + ': empty list')
+        if schema.get('uniqueItems') and len({json.dumps(v, sort_keys=True) for v in value}) != len(value):
+            raise ValueError(where + ': duplicate item')
+        for i, item in enumerate(value):
+            schema_check(item, schema.get('items', {}), where + '[' + str(i) + ']')
+
+
+def validate(matrix, root=ROOT):
+    schema_check(matrix, read(root / 'compat/matrix.schema.json'))
+    lock = read(root / 'toolchains/node-oracle.lock.json')
+    if matrix['oracle'] != {k: lock[k] for k in ('version', 'flags', 'profile')}:
+        raise ValueError('Matrix Oracle differs from the fixed lock')
+    if matrix['identity']['engine_commit'] != read(root / 'third_party/quickjs/source.lock.json')['commit']:
+        raise ValueError('Matrix engine identity differs from the actual engine lock')
+    cases = {c['id']: c for c in matrix['cases']}
+    if len(cases) != len(matrix['cases']):
+        raise ValueError('Duplicate case identity')
+    for case in cases.values():
+        if not (root / case['source']).is_file():
+            raise ValueError('Missing case source: ' + case['source'])
+    ids = set()
+    for item in matrix['builtins']:
+        canonical = item['id']
+        if not canonical.startswith('node:') or canonical.startswith('node:node:') or canonical in ids:
+            raise ValueError('Duplicate or invalid canonical builtin identity')
+        ids.add(canonical)
+        if item['registered'] != (item['provider'] != ''):
+            raise ValueError('Registered builtin must have an actual provider')
+        if item['registered'] and (item['provider'] != 'module' or canonical != 'node:module'):
+            raise ValueError('No implemented loader for provider: ' + item['provider'])
+    entries = set()
+    implemented = {'builtinModules': ('array', 'readonly string[]'),
+                   'isBuiltin': ('function', '(specifier: unknown) => boolean')}
+    found = {}
+    for entry in matrix['entries']:
+        if entry['id'] in entries or entry['module'] not in ids:
+            raise ValueError('Duplicate entry or unknown module')
+        entries.add(entry['id'])
+        if set(entry['cases']) - cases.keys():
+            raise ValueError('Dangling case identity')
+        if not entry['profiles'] or not entry['platforms']:
+            raise ValueError('Entry must select profile and platform')
+        if entry['status'] == 'verified' and (entry['execution'] != 'pass' or not entry['evidence']):
+            raise ValueError('Verified capability lacks actual applicable evidence')
+        if entry['callable'] and (entry['status'] == 'unsupported' or entry['shape'] != 'function'):
+            raise ValueError('Unsupported or non-function callable declaration')
+        if entry['declaration']:
+            expected = implemented.get(entry['path'])
+            if entry['module'] != 'node:module' or expected != (entry['shape'], entry['declaration']):
+                raise ValueError('Declaration has no actual implemented export')
+            found[entry['path']] = entry
+        elif entry['callable']:
+            raise ValueError('Callable has no checked declaration')
+        if entry['status'] == 'unsupported' and entry['execution'] == 'pass' and not entry['difference']:
+            raise ValueError('Rejection evidence must describe the unsupported behavior')
+    if set(found) != set(implemented):
+        raise ValueError('Provider/declaration export mismatch')
+    return matrix
+
+
+def outputs(matrix, raw):
+    matrix_id = hashlib.sha256(raw).hexdigest()
+    data = {**matrix, 'matrix_sha256': matrix_id}
+    compact = json.dumps(data, ensure_ascii=True, separators=(',', ':'))
+    if len(compact.encode('ascii')) > 65536:
+        raise ValueError('Static capability output exceeds the bounded CLI buffer')
+    # Keep the embedded blob out of per-instance native/engine allocation.
+    lines = ['/* Generated by scripts/capabilities.py; do not edit. */',
+             '#ifndef QAPLET_CAPABILITIES_GENERATED_H', '#define QAPLET_CAPABILITIES_GENERATED_H',
+             '#define QAPLET_MATRIX_SHA256 ' + json.dumps(matrix_id),
+             'static const char qaplet_capabilities_json[] =']
+    for i in range(0, len(compact), 100):
+        lines.append('  ' + json.dumps(compact[i:i + 100]))
+    lines[-1] += ';'
+    lines += ['typedef struct { const char *id; int bare, registered; } qaplet_builtin_identity;',
+              'static const qaplet_builtin_identity qaplet_builtin_identities[] = {']
+    for b in matrix['builtins']:
+        lines.append('  {' + json.dumps(b['id']) + ',' + str(int(b['bare'])) + ',' + str(int(b['registered'])) + '},')
+    lines += ['};', '#define QAPLET_BUILTIN_COUNT (sizeof(qaplet_builtin_identities)/sizeof(qaplet_builtin_identities[0]))',
+              'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
+              'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
+              'static const qaplet_builtin_export qaplet_module_exports[] = {']
+    declarations = ['// Generated from compat/matrix.json; only implemented Node-mode exports.',
+                    '// This partial module has no default Module constructor.']
+    for e in matrix['entries']:
+        if e['declaration']:
+            kind = 'QAPLET_BUILTIN_MODULES' if e['path'] == 'builtinModules' else 'QAPLET_IS_BUILTIN'
+            lines.append('  {' + json.dumps(e['path']) + ',' + kind + '},')
+    lines += ['};', '#define QAPLET_MODULE_EXPORT_COUNT (sizeof(qaplet_module_exports)/sizeof(qaplet_module_exports[0]))', '#endif', '']
+    for alias in ('module', 'node:module'):
+        declarations.append('declare module ' + json.dumps(alias) + ' {')
+        for e in matrix['entries']:
+            if e['declaration']:
+                declarations.append('  export const ' + e['path'] + ': ' + e['declaration'] + ';')
+        declarations.append('}')
+    declarations.append('')
+    return {'src/capabilities_generated.h': '\n'.join(lines), 'types/node-module.d.ts': '\n'.join(declarations)}
+
+
+def generate(check=False, root=ROOT):
+    raw = (root / 'compat/matrix.json').read_bytes()
+    matrix = validate(json.loads(raw), root)
+    for name, value in outputs(matrix, raw).items():
+        path = root / name
+        if check:
+            if not path.exists() or path.read_bytes() != value.encode('utf-8'):
+                raise ValueError('Generated capability output drift: ' + name)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value, encoding='utf-8', newline='\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    generate(args.check)

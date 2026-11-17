@@ -1,0 +1,761 @@
+{
+  "schema": "qaplet.capabilities.v1",
+  "identity": {
+    "runtime": "qaplet",
+    "version": "0.1.0",
+    "engine": "QuickJS",
+    "engine_commit": "2833510432045f72915919cef680ba59e5153b16"
+  },
+  "oracle": {
+    "version": "v24.21.0",
+    "flags": [
+      "--require-module",
+      "--no-addons",
+      "--unhandled-rejections=throw"
+    ],
+    "profile": {
+      "module-sync": true,
+      "node-addons": false,
+      "unhandled-rejections": "throw"
+    }
+  },
+  "profile": "qaplet-node-initial",
+  "builtins": [
+    {
+      "id": "node:_http_agent",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_http_client",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_http_common",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_http_incoming",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_http_outgoing",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_http_server",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_duplex",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_passthrough",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_readable",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_transform",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_wrap",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_stream_writable",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_tls_common",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:_tls_wrap",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:assert",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:assert/strict",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:async_hooks",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:buffer",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:child_process",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:cluster",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:console",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:constants",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:crypto",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:dgram",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:diagnostics_channel",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:dns",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:dns/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:domain",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:events",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:fs",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:fs/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:http",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:http2",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:https",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:inspector",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:inspector/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:module",
+      "bare": true,
+      "registered": true,
+      "provider": "module"
+    },
+    {
+      "id": "node:net",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:os",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:path",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:path/posix",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:path/win32",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:perf_hooks",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:process",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:punycode",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:querystring",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:readline",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:readline/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:repl",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:stream",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:stream/consumers",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:stream/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:stream/web",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:string_decoder",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:sys",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:timers",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:timers/promises",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:tls",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:trace_events",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:tty",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:url",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:util",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:util/types",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:v8",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:vm",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:wasi",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:worker_threads",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:zlib",
+      "bare": true,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:sea",
+      "bare": false,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:sqlite",
+      "bare": false,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:test",
+      "bare": false,
+      "registered": false,
+      "provider": ""
+    },
+    {
+      "id": "node:test/reporters",
+      "bare": false,
+      "registered": false,
+      "provider": ""
+    }
+  ],
+  "cases": [
+    {
+      "id": "04-sdk-copy",
+      "source": "tests/native/sdk_m3_capabilities.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "04-discovery",
+      "source": "tests/fixtures/modules/node-builtin-discovery.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "04-missing",
+      "source": "tests/fixtures/modules/node-builtin-missing.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "04-rejection",
+      "source": "tests/fixtures/modules/node-builtin-rejection.mjs",
+      "seam": "public file CLI"
+    },
+    {
+      "id": "04-budget",
+      "source": "tests/native/sdk_m3_capabilities.c",
+      "seam": "package-only C header/archive"
+    }
+  ],
+  "entries": [
+    {
+      "id": "node-module",
+      "module": "node:module",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-discovery"
+      ],
+      "difference": "Only builtinModules/isBuiltin named exports; no Module constructor/default export, CJS loader, createRequire or syncBuiltinESMExports. Identity denotes registration, not initialization success.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-builtinModules",
+      "module": "node:module",
+      "dimension": "export",
+      "path": "builtinModules",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "array",
+      "callable": false,
+      "declaration": "readonly string[]",
+      "cases": [
+        "04-discovery"
+      ],
+      "difference": "The frozen list contains Qaplet registered providers only, initially module. Node Oracle has a larger list.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-isBuiltin",
+      "module": "node:module",
+      "dimension": "export",
+      "path": "isBuiltin",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(specifier: unknown) => boolean",
+      "cases": [
+        "04-discovery"
+      ],
+      "difference": "Noncoercing predicate recognizes only registered Qaplet identities and valid aliases.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-default",
+      "module": "node:module",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-missing"
+      ],
+      "difference": "Node Oracle has callable Module default; Qaplet intentionally has no default until a real CJS provider.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-createRequire",
+      "module": "node:module",
+      "dimension": "export",
+      "path": "createRequire",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-missing"
+      ],
+      "difference": "No CJS provider; missing export SyntaxError and absent method TypeError remain natural.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-syncBuiltinESMExports",
+      "module": "node:module",
+      "dimension": "method",
+      "path": "syncBuiltinESMExports",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-missing"
+      ],
+      "difference": "No default facade or placeholder method.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-conditions",
+      "module": "node:module",
+      "dimension": "option",
+      "path": "customConditions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-rejection"
+      ],
+      "difference": "Custom conditions and preserve-symlinks are not enabled in this profile.",
+      "evidence": []
+    },
+    {
+      "id": "node-profile",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "module-sync/no-addons",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-sdk-copy"
+      ],
+      "difference": "Oracle target flags describe the comparison profile, not a Node/V8/addon runtime identity.",
+      "evidence": []
+    },
+    {
+      "id": "node-platform",
+      "module": "node:module",
+      "dimension": "platform",
+      "path": "native-backend",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-sdk-copy"
+      ],
+      "difference": "Static registration is independent of actual per-instance stdio attachment/route and cleanup. All platform validation is not_run in this source; executions are separately input-bound.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-known-unprovided",
+      "module": "node:module",
+      "dimension": "module",
+      "path": "known-but-unprovided",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-rejection"
+      ],
+      "difference": "Known legal Node identities without a Qaplet provider reject ERR_QAPLET_UNSUPPORTED before any npm fallback; rejection is not support.",
+      "evidence": []
+    },
+    {
+      "id": "node-module-budgets",
+      "module": "node:module",
+      "dimension": "option",
+      "path": "module/native/engine budgets",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "04-budget"
+      ],
+      "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    }
+  ]
+}

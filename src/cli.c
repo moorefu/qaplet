@@ -533,6 +533,17 @@ static qaplet_code output_result(const qaplet_result *result) {
 static void report_error(const char *message) {write_output(2,message,strlen(message));}
 
 int main(int argc, char **argv) {
+  /* Static supply is usable without a Runtime or an inherited stdin route. */
+  if(argc>1 && !strcmp(argv[1],"capabilities")){
+    if(!install_interrupts(NULL)){report_error("qaplet: interrupt setup failed\n");return finish(1);}
+    if(argc!=3 || strcmp(argv[2],"--json"))return invalid_arguments();
+    static char bytes[65536];qaplet_result out=QAPLET_RESULT_INIT;
+    out.buffer=bytes;out.capacity=sizeof(bytes);
+    qaplet_code code=qaplet_get_capabilities(&out,NULL);
+    if(!code)code=write_output(1,bytes,out.length);
+    if(!code)code=write_output(1,"\n",1);
+    return finish(code ? 1 : 0);
+  }
   /* Remember actual inherited routes before private relay descriptors can use
    * a vacant standard number. Node ATTACH must not borrow those private fds. */
   int inherited_stdio_valid=1;
@@ -556,6 +567,7 @@ int main(int argc, char **argv) {
   if (argc-position==1 && !strcmp(argv[position],"--help")) {
     const char *text="Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n"
           "       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n"
+          "       qaplet capabilities --json\n"
           "       qaplet --help | --version\n"
           "run uses ESM; argv contains only args after --. eval uses Script.\n"
           "eval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\n"

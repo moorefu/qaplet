@@ -5,7 +5,7 @@
 **Blocked by:** [01 固定 Node Oracle 差分闭环](01-node-oracle-differential.md)、[03 显式 Node 模式与最小文件应用](03-node-mode-file-entry.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q15、Q44、Q45、Q46
 **User stories:** US-039、US-131、US-132、US-134
@@ -30,5 +30,7 @@
 完整要求以[父规格](../spec.md)为准，逐项分工与完整预算见[覆盖表](../coverage.md)，领取顺序见[任务索引](../README.md)。本票不修改父规格或扩大已确认范围；旧M1/M2合同与正式欠项保持原范围。
 
 ## Comments
+
+2026-11-18: Claimed by implement_04 on codex/qaplet-m3-04 at integration a37220b (accepted 0e0bc66 and 9326cbe ancestors). Applying implement-spec/tdd at the confirmed public CLI/package-only C/fixed raw Oracle seams Q5/Q47/Q53. Initial provider is named-only node:module; no unsupported Module constructor/default facade is invented. Static registration and actual instance attachment remain separate copied queries.
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。

@@ -506,6 +506,16 @@ int qaplet_io_standard_locked(qaplet_runtime *r,uint32_t stream,qaplet_io_endpoi
     }
   }return 0;
 }
+const char *qaplet_io_standard_backend_locked(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *info,int *physical,int *helper) {
+  if(r->io_pool)for(uint64_t i=0;i<r->m2_limits.native_handles;++i){io_endpoint *e=&r->io_pool->endpoints[i];
+    if(e->active && !e->detached && e->standard==(int)stream+1){
+      *info=e->standard_info;
+      *physical=e->pending && e->pending->physical;
+      *helper=e->pending && e->pending->helper && !e->pending->exited;
+      return e->terminal ? "terminal-lease" : e->fd>=0 ? "posix-fd" : "win-handle";
+    }
+  }return NULL;
+}
 static qaplet_code standard_preflight(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *info,qaplet_io_endpoint *out,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!code && info)code=qaplet_check_structure(info,sizeof(*info));

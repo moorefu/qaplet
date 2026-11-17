@@ -24,7 +24,7 @@ once accepted, resolution/loading failures consume that startup too. All eval
 variants refuse Node mode after normal argument, owner, reentry and lifecycle
 checks. Multiple pump/run_once/run calls advance the same application. DONE,
 IDLE and root settlement remain separate from application final completion.
-This bootstrap remains partial: natural completion/hooks, Node builtins, package
+This bootstrap remains partial: natural completion/hooks, most Node builtins, package
 formats, Stream/TTY objects and their methods arrive in their own tickets. No
 placeholder Node methods are exported. Active execution pauses across Host gaps
 and native waits; legacy mode retains its absolute execution deadline.
