@@ -1,6 +1,13 @@
 {
   "cases": [
     {
+      "id": "05-remove-all-reentry",
+      "api": "EventEmitter",
+      "option": "bounded remove-all traversal with reentrant removal and addition",
+      "fixture": "../modules/node-events-remove-all-reentry.mjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
       "id": "05-order",
       "api": "EventEmitter",
       "option": "identity, synchronous registration order and receiver",

@@ -12,7 +12,8 @@ int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qap
  * prepare preflights metadata plus caller allocations and initializes only the
  * existing operation table. The transferred buffer must be a whole allocation
  * from qaplet_native_alloc. Failure leaves it caller-owned; success transfers
- * ownership to the ordinary IO physical-retirement path, with no second copy. */
+ * ownership and its already-held operation-data reservation to the ordinary IO
+ * physical-retirement path, with no second copy or second data charge. */
 qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
 qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,qaplet_io_operation *);
 const char *qaplet_io_standard_backend_locked(qaplet_runtime *,uint32_t,qaplet_stdio_info *,int *,int *,const char **);

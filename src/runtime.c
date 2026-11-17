@@ -134,16 +134,25 @@ qaplet_lifecycle qaplet_get_lifecycle(qaplet_runtime *runtime) {
   pthread_mutex_unlock(&runtime->mutex);
   return lifecycle;
 }
-qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
-  if (r->operations_current>=r->m2_limits.operations || bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
+qaplet_code qaplet_operation_data_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
     return QAPLET_RESOURCE_LIMIT;
-  ++r->operations_current; r->operation_data_current+=bytes;
-  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  r->operation_data_current+=bytes;
   if (r->operation_data_current>r->operation_data_peak) r->operation_data_peak=r->operation_data_current;
   return QAPLET_OK;
 }
+void qaplet_operation_data_retire_locked(qaplet_runtime *r,size_t bytes) {
+  r->operation_data_current-=bytes;
+}
+qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (r->operations_current>=r->m2_limits.operations)return QAPLET_RESOURCE_LIMIT;
+  qaplet_code code=qaplet_operation_data_reserve_locked(r,bytes);if(code)return code;
+  ++r->operations_current;
+  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  return QAPLET_OK;
+}
 void qaplet_operation_retire_locked(qaplet_runtime *r,size_t bytes) {
-  --r->operations_current; r->operation_data_current-=bytes;
+  --r->operations_current; qaplet_operation_data_retire_locked(r,bytes);
 }
 
 qaplet_code qaplet_query_abi(qaplet_abi *output) {
