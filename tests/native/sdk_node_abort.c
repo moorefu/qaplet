@@ -56,7 +56,7 @@ int main(int argc,char **argv) {
   if(defaults){for(unsigned i=0;i<3;i++)functions[i].userdata=&second_observed;functions[3].value.number=1;CHECK(qaplet_register_host_module(second,&module,NULL)==QAPLET_OK);}
   if(timeout || retention)CHECK(qaplet_timer_create(r,60000,hold,&observed,&observed.held,NULL)==QAPLET_OK);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;char message[1024];diagnostic.message=message;diagnostic.capacity=sizeof(message);
-  qaplet_code expected=failed ? QAPLET_MEMORY_LIMIT : stopping ? QAPLET_EXECUTION_STOPPED : exception ? QAPLET_JS_EXCEPTION : QAPLET_OK;
+  qaplet_code expected=failed ? QAPLET_MEMORY_LIMIT : stopping ? QAPLET_EXECUTION_STOPPED : QAPLET_OK;
   qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&progress,&diagnostic);
   if(code!=expected)fprintf(stderr,"Node Abort entry code=%u expected=%u %s\n",code,expected,message);
   CHECK(code==expected);
@@ -65,7 +65,7 @@ int main(int argc,char **argv) {
     CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==(stopping ? QAPLET_STOPPED : QAPLET_FAILED) && core.termination_reason==expected);
     CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK && !resources.listeners_current && qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK && !timers.current);
     CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.termination_reason==expected);
-  }else if(exception){qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_OPEN && !core.termination_reason && qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK && app.application==QAPLET_APP_FINISHED && app.application_reason==QAPLET_APP_REASON_EXCEPTION);}
+  }else if(exception){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(progress.phase==QAPLET_PHASE_PENDING && qaplet_run(r,&d,&diagnostic)==QAPLET_JS_EXCEPTION);qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_OPEN && !core.termination_reason && qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK && app.application==QAPLET_APP_FINISHED && app.application_reason==QAPLET_APP_REASON_EXCEPTION);}
   else if(closing){CHECK(progress.phase==QAPLET_PHASE_PENDING);}
   else{qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run(r,&drive,&diagnostic);if(code)fprintf(stderr,"Node Abort drive code=%u %s\n",code,message);CHECK(code==QAPLET_OK);}
   unsigned calls=exception ? 2 : timeout || defaults ? 4 : signal ? 11 : mixed ? 5 : closing || stopping || failed || retention ? 1 : 7;
