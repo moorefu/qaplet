@@ -1,0 +1,15 @@
+import { Buffer as Named } from 'node:buffer';
+import { Buffer as Bare } from 'buffer';
+const assert = (ok, message) => { if (!ok) throw new Error(message); };
+assert(Buffer === Named && Buffer === Bare, 'global/module identity');
+const original = new ArrayBuffer(6);
+const shared = Buffer.from(original, 1, 4);
+shared.set([1, 2, 3, 4]);
+const copy = Buffer.from(shared);
+const narrow = shared.subarray(1, 3);
+narrow[0] = 9;
+assert(new Uint8Array(original)[2] === 9 && copy[1] === 2, 'share/copy');
+assert(shared.slice(1, 2).buffer === original, 'slice shares');
+assert(Buffer.isBuffer(shared) && !Buffer.isBuffer(new Uint8Array(1)), 'brand');
+assert(Buffer.alloc(3, 5).join(',') === '5,5,5', 'fill allocation');
+assert(Buffer.concat([shared, copy], 5).join(',') === '1,9,3,4,1', 'concat');

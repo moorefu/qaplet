@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "io_internal.h"
+#include "node_buffer.h"
 #include "capabilities_generated.h"
 #include <stdio.h>
 #include <string.h>
@@ -99,6 +100,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_load(r,name);
   if(strcmp(name,"node:module"))return NULL;
   JSModuleDef *module=JS_NewCModule(r->context,name,initialize_module);if(!module)return NULL;
   for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i)

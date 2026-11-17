@@ -77,7 +77,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'] != 'module' or canonical != 'node:module'):
+        if item['registered'] and ((item['provider'], canonical) not in (('module','node:module'),('buffer','node:buffer'))):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),

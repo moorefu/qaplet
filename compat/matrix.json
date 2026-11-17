@@ -126,8 +126,8 @@
     {
       "id": "node:buffer",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "buffer"
     },
     {
       "id": "node:child_process",

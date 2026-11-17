@@ -47,6 +47,8 @@ struct qaplet_runtime {
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
+  JSValue node_buffer_exports, node_buffer_arraybuffer;
+  int node_buffer_initialized;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
   qaplet_string *node_env;
