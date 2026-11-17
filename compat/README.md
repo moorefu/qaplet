@@ -18,7 +18,14 @@ supply JSON (including `matrix_sha256`, the SHA-256 of the exact matrix bytes).
 They do not construct a Runtime or depend on Node/npm/source files at runtime.
 The CLI uses the existing finite output/retirement path. `qaplet_get_instance_capabilities`
 copies current mode, configuration, actual attached routes, physical-operation
-and helper facts, lifecycle and native cleanup under the acceptance mutex. Both
+and helper facts, lifecycle and native cleanup under the acceptance mutex.
+`attached`/`backend` describe the live mapping. `helper_retained` remains true
+through logical completion, cancellation, detach and CLOSED until physical join;
+it does not claim the helper is still executing. `retained_backend` identifies
+those operations independently of the current mapping (`none` or `multiple`
+when appropriate). `physical_operation` reports outstanding native I/O.
+The stream/route association survives endpoint reuse; a query never collects
+results or joins a helper. Both
 C queries use caller-owned `qaplet_result` buffers, make no allocations or JS/OS
 probes and remain available through CLOSED; hosts retain/join callers before
 destroy. HostNotify reentry remains BUSY. No old enum/structure layout changes.
