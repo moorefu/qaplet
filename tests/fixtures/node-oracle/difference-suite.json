@@ -1,0 +1,5 @@
+{
+  "cases": [
+    {"id": "console-not-in-bootstrap", "api": "console.log", "option": "JSON output", "fixture": "unsupported-console.mjs", "contract": {"exit_code": 0, "stdout": "json", "stderr": "empty"}, "known_difference": "Initial legacy file-entry bootstrap has no Node console global. This real mismatch must remain a failure and does not claim supported console behavior."}
+  ]
+}
