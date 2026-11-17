@@ -61,8 +61,9 @@ qaplet_code qaplet_node_warning(qaplet_runtime *r,JSValueConst warning,const cha
 }
 static void pop_warning(qaplet_runtime *r,warning_record *w){
   r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;
-  if(w->text)release_queued_data(r,w->bytes);
-  JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,w->bytes);qaplet_native_free(r,w,sizeof(*w));
+  JS_FreeValue(r->context,w->warning);
+  if(w->text){qaplet_native_free(r,w->text,w->bytes);release_queued_data(r,w->bytes);}
+  qaplet_native_free(r,w,sizeof(*w));
 }
 qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
   if(!r->context || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;

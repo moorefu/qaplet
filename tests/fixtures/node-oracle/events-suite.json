@@ -1,6 +1,13 @@
 {
   "cases": [
     {
+      "id": "05-remove-all-three",
+      "api": "EventEmitter",
+      "option": "pinned Node rejection and remaining listener after three-listener nested removal",
+      "fixture": "../modules/node-events-remove-all-three.mjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
       "id": "05-remove-all-reentry",
       "api": "EventEmitter",
       "option": "bounded remove-all traversal with reentrant removal and addition",
