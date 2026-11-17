@@ -23,3 +23,5 @@
 第二个独立修复扩大 report/case 层的受控证据排除，并禁止 absent shape 因拒绝测试通过而晋级 verified；普通同报告 case 和显式 false 标志仍按实际范围处理。最终产品固定为 `cf117635f4593286adcb07fb2e2bc95c28d89283`。新的两轴 packet 均先验证再派发；Spec 为零 actionable findings，Standards 为零 documented breaches，另有一个可选重复代码建议（两个包外消费者的文件路由 runner）。此建议不阻塞本票，后续修改仍须保留真实 route 与 timeout 元数据。
 
 最终报告分别保存在 `out/qaplet-m3/reviews/04-cf11763/standards-report.md` 与 `spec-report.md`；中间头报告保存在 `04-d4d5fe0/`。静态复审不签发实际执行成绩，产品供应与各宿主消费另见本票验收记录。根集成者补跑的旧 engine/loop 合同在同一产品字节上各只有 `qaplet.help` 精确文本失败，正在独立修复消费者帮助合同并保留原始失败，完成前不将这两次回归写为通过。
+
+帮助合同随后在 `e11c309` 补齐已有 `capabilities --json` 行；因消费者工具亦是配方输入，旧供应复用被严格拒绝并保留，Ubuntu 重新供应。新头的单独 Standards/Spec packet 验证后独立复审均零发现，报告位于 `out/qaplet-m3/reviews/04-help-e11c309/`。新配方 engine 45 项、loop 68 项及包外 C/Windows/Oracle/真实静态路由复验通过，原始失败保持原状态；摘要见 `04-help-revalidation-receipts.json`。04 最终合入 `23e3c46`，不表示父 M3 或正式平台门槛完成。

@@ -25,3 +25,13 @@
 最终固定输入 SDK 的 engine 44 项、loop 67 项（有重叠）、包外 C/OS 六项、Windows 九项、同 fixture Oracle 两项及闭合 stdin 负测通过。完整本地检查运行 507 项、239 项因专用平台/输入未提供而跳过；不以这些 skip 声称平台通过。两轴初审分别报告一个可选重复代码判断和一个应用结束清理问题，修复后的新 head 独立复审均无新增发现。
 
 后续仍须实现 04–48 的实际能力与正式门槛；Node API、自然结束钩子、CJS/Resolver、更多平台、实际 64K、循环长测及严格 reader 尚未由前三票签发完成。
+
+## 04 已交付，推进下一组任务
+
+2026-11-18，04 及两项独立审查修复、帮助合同修正已合入 `23e3c46`。能力源/生成器、真实 partial `node:module`、独立 CLI/C 静态与实例查询、物理 helper 退役事实和受控证据准入分别实现并验收。固定产品 `cf11763` 的[验收](validation-04.md)与[独立审查](review-04.md)保留原身份；帮助合同修正后的固定供应为 `e11c309`，其[回归记录](04-help-contract-validation.md)和下述新配方复验不改写旧成绩。
+
+新配方 `341b214c5ae5884b98662054cf1f21b1a1043cacc9968c86682b264893b8239f` 的 Ubuntu SDK 供应、包外 C 19 项、Windows 同字节 20 项、engine 45 项、loop 68 项、真实 POSIX 静态输出三项全部通过；两个旧合同 profile 各完成实际千次生命周期。Linux/Windows 原版 Oracle 公共用例各两项匹配，缺失默认 Module 的差异各一项仍为 mismatch。新帮助修正的两轴 delta 复审均零发现；实际原件及摘要入口为 `out/qaplet-m3/04-help-revalidation-receipts.json`。
+
+完整本地检查在 `cf11763` 执行 513 项、239 项专用平台/输入 skip；所有产品/测试/生成器字节对应固定输入，605 个捕获文件中 602 个原字节与 Git 相同，另三个文档仅有已单独审计的 CRLF/LF 差异。检查原件保存在 `out/qaplet-m3/04-worktree-out-retained/full-check-cf11763/`，82 个旧工作区输出文件的保留摘要及路径映射见 `04-worktree-retention.json`。这不是将旧完整检查重签为 `e11c309` 的执行。
+
+任务图复核仍为 48 票；当前 frontier 为 05、06、09、11。05 先交付自身需要且与 06/09 共用的独立 Node 容量与账本接缝，再共享固定提交；此为工程提交次序，不增加任务依赖。11 使用独立 CJS 执行缓存，保持旧冻结 ESM 语义。正式多平台、实际 64K、耐久与严格最终判定继续由后续票承担，父规格未关闭。
