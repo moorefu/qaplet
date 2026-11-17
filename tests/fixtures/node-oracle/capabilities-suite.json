@@ -1,6 +1,6 @@
 {
   "cases": [
     {"id":"04-builtin-common","api":"module.builtinModules/isBuiltin","option":"shared identity, frozen list, noncoercion, natural missing property","fixture":"../modules/node-builtin-discovery.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
-    {"id":"04-builtin-missing-export","api":"module missing sentinel export","option":"natural SyntaxError with no manufactured code","fixture":"../modules/node-builtin-missing-observer.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+    {"id":"04-builtin-missing-export","api":"module missing sentinel export","option":"natural link rejection; companion package fixture asserts SyntaxError with no manufactured code","fixture":"../modules/node-builtin-missing.mjs","contract":{"exit_code":1,"stdout":"empty","stderr":"present"}}
   ]
 }
