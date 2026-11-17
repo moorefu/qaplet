@@ -172,6 +172,10 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
     record = {"argv": argv, "cwd": str(directory), "started_at": started, "exit_code": None,
               "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
               "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
+    input_path = directory / "stdin.bin"
+    input_path.write_bytes(b"")
+    record["stdio"] = {"stdin": "empty regular file", "stdout": "pipe", "stderr": "pipe"}
+    record["stdin"] = identity(input_path)
     paths = {stream: directory / (stream + ".log") for stream in ("stdout", "stderr")}
     for stream, path in paths.items():
         path.touch()
@@ -201,8 +205,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
             except ProcessLookupError:
                 pass
     try:
-        with subprocess.Popen(argv, cwd=directory, env=environment, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
+        with input_path.open("rb") as input_stream, subprocess.Popen(argv, cwd=directory, env=environment,
+                              stdin=input_stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
             record["pid"] = proc.pid
             readers = [threading.Thread(target=collect, args=(getattr(proc, name), path), daemon=True)
                        for name, path in paths.items()]
@@ -238,7 +242,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
 def observe(argv, fixture, case, directory, timeout, environment, max_output_bytes):
     directory.mkdir()
     local = directory / fixture.name
-    if fixture.name in ("stdout.log", "stderr.log"):
+    if fixture.name in ("stdout.log", "stderr.log", "stdin.bin"):
         raise ValueError("Fixture basename collides with a raw stream log")
     local.write_bytes(fixture.read_bytes())
     before = identity(local)

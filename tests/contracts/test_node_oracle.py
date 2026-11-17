@@ -3,6 +3,7 @@
 import json
 from contextlib import nullcontext
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -130,6 +131,37 @@ class NodeOracleContracts(unittest.TestCase):
                 self.assertEqual(data["scope"], "controlled-runner-probe")
                 self.assertEqual(data["cases"][0]["oracle"]["fixture"]["sha256"],
                                  data["cases"][0]["product"]["fixture"]["sha256"])
+
+    @unittest.skipUnless(os.environ.get("QAPLET_NODE_ORACLE_CACHE") and shutil.which("gpg") and shutil.which("gpgv"),
+                         "explicit original Oracle and GPG tools required")
+    def test_valid_signature_from_untrusted_primary_is_rejected(self):
+        original = Path(os.environ["QAPLET_NODE_ORACLE_CACHE"])
+        evidence = os.environ.get("QAPLET_NODE_ORACLE_EVIDENCE_ROOT")
+        retained = Path(evidence) / "foreign-signer" if evidence else None
+        if retained:
+            retained.mkdir(parents=True, exist_ok=False)
+        context = nullcontext(str(retained)) if retained else tempfile.TemporaryDirectory()
+        with context as temp:
+            root = Path(temp)
+            cache, home = root / "cache", root / "gnupg"
+            cache.mkdir()
+            home.mkdir(mode=0o700)
+            for name in ("SHASUMS256.txt", "node-v24.21.0-linux-x64.tar.xz"):
+                shutil.copyfile(original / name, cache / name)
+            common = ["gpg", "--homedir", str(home), "--batch", "--pinentry-mode", "loopback", "--passphrase", ""]
+            generated = subprocess.run([*common, "--quick-generate-key", "Controlled runner signer <oracle-probe@invalid.example>",
+                                        "ed25519", "sign", "0"], capture_output=True)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            signed = subprocess.run([*common, "--detach-sign", str(cache / "SHASUMS256.txt")], capture_output=True)
+            subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], capture_output=True)
+            self.assertEqual(signed.returncode, 0, signed.stderr)
+            report = root / "report.json"
+            run = subprocess.run([sys.executable, str(CLI), "acquire", "--target", "linux-x64", "--cache", str(cache),
+                "--keyring", str(home / "pubring.kbx"), "--report", str(report)], capture_output=True)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(data["signature"]["command"]["exit_code"], 0, data)
+            self.assertEqual(data["signature"]["verification"], "failed")
 
 
 if __name__ == "__main__":

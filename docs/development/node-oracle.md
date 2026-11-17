@@ -73,6 +73,11 @@ into pass or suppress other cases.
 `not_run`, `run_failed`, and `mismatch` remain distinct case outcomes and all
 return nonzero for the suite. Missing either endpoint cannot produce a match.
 Each side preserves its outcome even when the other is missing. Subprocesses
+use an identically empty retained regular file for stdin and pipes for stdout
+and stderr, with that stdio profile and input identity recorded. This avoids
+conflating Windows NUL or POSIX character-device behavior with file-entry
+semantics; device/Console/TTY mapping remains separate actual OS coverage.
+Subprocesses
 have a finite deadline and combined stdout/stderr limit (defaults 30 seconds and
 8 MiB). Supervisor timeout, output limit, spawn failure and retained output pipes
 are explicit failures; forced termination never proves product stop/close or
