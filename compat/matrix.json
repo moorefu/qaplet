@@ -514,6 +514,11 @@
       "id": "11-builtin-esm",
       "source": "tests/fixtures/modules/cjs-builtin-esm.cjs",
       "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-close-uncertain-quota",
+      "source": "tests/native/sdk_m3_cjs_close_faults.c",
+      "seam": "separately controlled fclose failure; public SDK quota and retained ownership"
     }
   ],
   "entries": [
@@ -870,9 +875,10 @@
       "declaration": "",
       "cases": [
         "11-resources",
-        "11-core-first-cause"
+        "11-core-first-cause",
+        "11-close-uncertain-quota"
       ],
-      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases.",
+      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
       "evidence": []
     }
   ],

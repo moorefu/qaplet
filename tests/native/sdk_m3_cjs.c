@@ -9,7 +9,7 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"CJS contract line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {char directory[4096];unsigned calls;int stopped;} fixture_state;
+typedef struct {char directory[4096];unsigned calls;int stopped,scanned;} fixture_state;
 static qaplet_m3_config config(void){qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;return c;}
 static uint64_t field(const char *json,const char *name){char key[80];snprintf(key,sizeof(key),"\"%s\":",name);const char *p=strstr(json,key);return p ? strtoull(p+strlen(key),NULL,10) : UINT64_MAX;}
 static uint64_t resolver_bytes(qaplet_runtime *r){
@@ -53,6 +53,7 @@ static qaplet_code host(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet
   }else if(length==6 && !memcmp(word,"unlink",6)){
     char path[8192];snprintf(path,sizeof(path),"%s/repair.cjs",s->directory);if(unlink(path))return QAPLET_HOST_ERROR;++s->calls;
   }else if(length==4 && !memcmp(word,"stop",4)){s->stopped=1;return qaplet_request_stop(r,NULL);}
+  else if(length==4 && !memcmp(word,"scan",4)){s->scanned=1;}
   else {
     qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;if(qaplet_get_snapshot(r,&snapshot,NULL))return QAPLET_HOST_ERROR;
     v.unsigned_integer=length==6 && !memcmp(word,"source",6) ? snapshot.source_cache_bytes : length==6 && !memcmp(word,"native",6) ? snapshot.native_current_bytes : snapshot.module_count;
@@ -121,6 +122,10 @@ static int termination(fixture_state *s){
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","module.children.length=0xffffffff;try{require('./small.cjs')}catch(e){}\n"));
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_DEADLINE_EXCEEDED);
+  CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));
+  CHECK(!write_file(s->directory,"entry.cjs","import('host:cjs').then(({act})=>{act('scan');module.parent=module;try{require('./never-created.cjs')}catch(e){}});\n"));
+  c.base.limits.module_count=100000000;c.base.limits.engine_heap_bytes=268435456;
+  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !registration(r,s) && execute(r,path)==QAPLET_DEADLINE_EXCEEDED && s->scanned);
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));return 0;
 }
 static int native_budget(fixture_state *s){

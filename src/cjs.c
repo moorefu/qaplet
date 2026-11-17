@@ -122,11 +122,13 @@ static JSValue filename(JSContext *c,const char *path) {
   return JS_NewString(c,path);
 }
 static const char *resolved(qaplet_runtime *r,const char *request) {
-  for(cjs_alias *a=r->cjs->aliases;a;a=a->next)if(!strcmp(a->request,request))return a->canonical;
+  uint64_t scanned=0;
+  for(cjs_alias *a=r->cjs->aliases;a;a=a->next){if(!(scanned++&255) && check(r))return NULL;if(!strcmp(a->request,request))return a->canonical;}
   return NULL;
 }
 static int alias_held(qaplet_runtime *r,cjs_alias *alias) {
-  for(cjs_record *record=r->cjs->records;record;record=record->next)if(!strcmp(record->path,alias->canonical))return 1;
+  uint64_t scanned=0;
+  for(cjs_record *record=r->cjs->records;record;record=record->next){if(!(scanned++&255) && check(r))return -1;if(!strcmp(record->path,alias->canonical))return 1;}
   JSValue key=filename(r->context,alias->canonical);JSAtom atom=JS_ValueToAtom(r->context,key);JS_FreeValue(r->context,key);
   if(atom==JS_ATOM_NULL)return -1;
   JSPropertyDescriptor descriptor;
@@ -147,7 +149,7 @@ static int remember(qaplet_runtime *r,const char *request,const char *canonical)
     JS_RunGC(r->engine);
     if(check(r))return -1;
     cjs_alias *previous=NULL,*a=r->cjs->aliases;
-    while(a){int held=alias_held(r,a);if(held<0)return -1;if(!held)break;previous=a;a=a->next;}
+    while(a){if(check(r))return -1;int held=alias_held(r,a);if(held<0)return -1;if(!held)break;previous=a;a=a->next;}
     if(!a){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
     if(previous)previous->next=a->next;else r->cjs->aliases=a->next;
     if(r->cjs->last_alias==a)r->cjs->last_alias=previous;
@@ -166,6 +168,7 @@ static JSValue missing(qaplet_runtime *r,JSValueConst parent) {
   JS_DefinePropertyValueStr(c,e,"message",JS_NewString(c,"Cannot find module"),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,"MODULE_NOT_FOUND"),JS_PROP_C_W_E);
   for(uint32_t i=0;!JS_IsNull(p) && !JS_IsUndefined(p) && i<r->snapshot.limits.module_count;++i){
+    if(!(i&255) && check(r)){JS_FreeValue(c,p);JS_FreeValue(c,stack);JS_FreeValue(c,e);return JS_EXCEPTION;}
     JSValue name=JS_GetPropertyStr(c,p,"filename"),next=JS_GetPropertyStr(c,p,"parent");
     JS_FreeValue(c,p);p=next;
     if(JS_IsException(name) || JS_SetPropertyUint32(c,stack,i,name)<0)break;
@@ -187,7 +190,7 @@ static JSValue os_failure(qaplet_runtime *r,const char *path,int error) {
 }
 static int source_handle(qaplet_runtime *r) {
   pthread_mutex_lock(&r->mutex);
-  int room=r->native_handles<r->m2_limits.native_handles;
+  int room=qaplet_native_handles_room_locked(r,1);
   if(room){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
   pthread_mutex_unlock(&r->mutex);
   if(!room)limit(r,QAPLET_RESOURCE_LIMIT);return room;
@@ -195,7 +198,7 @@ static int source_handle(qaplet_runtime *r) {
 static int close_source(qaplet_runtime *r,int fd,FILE *file) {
   int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
   pthread_mutex_lock(&r->mutex);--r->native_handles;
-  if(error){++r->native_uncertain_handles;if(!r->cleanup_error)r->cleanup_error=error;if(!r->cleanup_reason)r->cleanup_reason=QAPLET_IO_ERROR;}
+  if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
   pthread_mutex_unlock(&r->mutex);return error;
 }
 static void source_retire(qaplet_runtime *r,char *source,size_t length) {
@@ -261,6 +264,7 @@ static JSValue require_function(qaplet_runtime *r,JSValueConst module,int decora
 static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst parent,int main) {
   JSContext *c=r->context;if(check(r))return JS_EXCEPTION;
   const char *alias=resolved(r,request);
+  if(check(r))return JS_EXCEPTION;
   char *canonical=alias ? strdup(alias) : realpath(request,NULL);
   if(!canonical){
     if(alias){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
