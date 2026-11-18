@@ -1,5 +1,7 @@
 (function(native) {
 'use strict';
+// Concrete owner-only operations; same contract and names as node_abort.c.
+const ABORT_CREATE_TARGET=0, ABORT_GET_RECORDS=1, ABORT_RESERVE_LISTENER=2, ABORT_RETIRE_LISTENER=3, ABORT_CAN_DELIVER=4, ABORT_MONOTONIC_NOW=5, ABORT_DEFER_EXCEPTION=6, ABORT_CREATE_TIMEOUT=7, ABORT_CANCEL_TIMEOUT=8, ABORT_SET_SIGNAL_ROOT=9, ABORT_QUEUE_WARNING=10, ABORT_TARGET_STATE=11, ABORT_IS_TARGET=12, ABORT_WARNING_DEFAULT=14;
 const apply=Reflect.apply, define=Object.defineProperty, prototype=Object.setPrototypeOf, IntrinsicError=Error, IntrinsicTypeError=TypeError, IntrinsicRangeError=RangeError, integer=Number.isInteger, iterator=Symbol.iterator, asString=String;
 const arrayIndexOf=Array.prototype.indexOf, arraySplice=Array.prototype.splice, arraySome=Array.prototype.some, arrayFind=Array.prototype.find, arrayPush=Array.prototype.push;
 const indexOf=(list,value)=>apply(arrayIndexOf,list,[value]), splice=(list,index)=>apply(arraySplice,list,[index,1]);
@@ -8,13 +10,13 @@ let eventAccess,signalAccess,exceptionAccess;
 const WeakReference=WeakRef, weakDeref=WeakRef.prototype.deref, registryRegister=FinalizationRegistry.prototype.register, registryUnregister=FinalizationRegistry.prototype.unregister;
 const deref=ref=>apply(weakDeref,ref,[]);
 const internalBinding=Symbol(), compositeLink=Symbol();
-const compositeRegistry=new FinalizationRegistry(links=>{if(native(4))clearCompositeLinks(links);});
-const timeoutRegistry=new FinalizationRegistry(token=>{if(native(4))native(8,token);});
-const bindingRegistry=new FinalizationRegistry(link=>{if(native(4))unlinkBinding(link);});
+const compositeRegistry=new FinalizationRegistry(links=>{if(native(ABORT_CAN_DELIVER))clearCompositeLinks(links);});
+const timeoutRegistry=new FinalizationRegistry(token=>{if(native(ABORT_CAN_DELIVER))native(ABORT_CANCEL_TIMEOUT,token);});
+const bindingRegistry=new FinalizationRegistry(link=>{if(native(ABORT_CAN_DELIVER))unlinkBinding(link);});
 const text = value => { if(typeof value === 'symbol')throw new IntrinsicTypeError('Cannot convert symbol to string');return asString(value); };
 const bad = (code, message) => { const error=new IntrinsicTypeError(message);define(error,'code',{value:code,writable:true,configurable:true,enumerable:true});return error; };
 const eventState = value => { const data = eventAccess(value); if (!data) throw bad('ERR_INVALID_THIS', 'Invalid Event'); return data; };
-const target = value => { if(!native(12,value))throw bad('ERR_INVALID_THIS','Invalid EventTarget');return native(11,value); };
+const target = value => { if(!native(ABORT_IS_TARGET,value))throw bad('ERR_INVALID_THIS','Invalid EventTarget');return native(ABORT_TARGET_STATE,value); };
 class Event {
   #data;
   static {eventAccess=value=>value!==null && (typeof value==='object' || typeof value==='function') && #data in value ? value.#data : undefined;}
@@ -22,7 +24,7 @@ class Event {
     if (!arguments.length) throw bad('ERR_MISSING_ARGS', 'Event type required');
     if (options !== null && (typeof options !== 'object' && typeof options !== 'function')) throw bad('ERR_INVALID_ARG_TYPE', 'Invalid event options');
     this.#data={type: text(type), bubbles:!!options?.bubbles, cancelable:!!options?.cancelable, composed:!!options?.composed,
-      target:null, currentTarget:null, phase:0, canceled:false, stopped:false, immediate:false, dispatching:false, timestamp:native(5)};
+      target:null, currentTarget:null, phase:0, canceled:false, stopped:false, immediate:false, dispatching:false, timestamp:native(ABORT_MONOTONIC_NOW)};
   }
   initEvent(type, bubbles=false, cancelable=false) {
     const d=eventState(this);if(!arguments.length)throw bad('ERR_MISSING_ARGS','Event type required');
@@ -60,15 +62,15 @@ function options(value) {
 function remove(data, record) {
   if (!record.active) return;
   record.active=false;
-  const records=native(1,data.token), index=indexOf(records,record);
+  const records=native(ABORT_GET_RECORDS,data.token), index=indexOf(records,record);
   if(index>=0) { if(index>0)records[index-1].next=record.next;splice(records,index); }
-  native(3,record.ticket); record.ticket=null;
+  native(ABORT_RETIRE_LISTENER,record.ticket); record.ticket=null;
   if(record.binding) { unlinkBinding(record.binding);record.binding=null; }
   record.signal=null;
   listenerChanged(data.owner ? deref(data.owner) : undefined);
 }
 class EventTarget {
-  constructor() {const value=native(0);prototype(value,new.target.prototype);native(11,value,{token:value,owner:new WeakReference(value),warned:false,maximum:native(14)});return value;}
+  constructor() {const value=native(ABORT_CREATE_TARGET);prototype(value,new.target.prototype);native(ABORT_TARGET_STATE,value,{token:value,owner:new WeakReference(value),warned:false,maximum:native(ABORT_WARNING_DEFAULT)});return value;}
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
     type=text(type);const o=options(opt);
@@ -76,9 +78,9 @@ class EventTarget {
     if(o.signal?.aborted)return;
     if(callback===null || callback===undefined){emitWarning(2);return;}
     if(typeof callback!=='function' && typeof callback!=='object')throw bad('ERR_INVALID_ARG_TYPE','Invalid listener');
-    const records=native(1,data.token);
+    const records=native(ABORT_GET_RECORDS,data.token);
     if(some(records,r=>r.active && r.type===type && r.callback===callback && r.capture===o.capture))return;
-    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,active:true,ticket:native(2,data.token),signal:null,binding:null,next:null};
+    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,active:true,ticket:native(ABORT_RESERVE_LISTENER,data.token),signal:null,binding:null,next:null};
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
       let count=1;for(let index=0;index<records.length;index++)if(records[index].active && records[index].type===type)count++;
@@ -89,28 +91,28 @@ class EventTarget {
   removeEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
     type=text(type);const capture=typeof opt==='boolean' ? opt : !!(opt!=null && opt.capture);
-    const record=find(native(1,data.token),r=>r.active && r.type===type && r.callback===callback && r.capture===capture);
+    const record=find(native(ABORT_GET_RECORDS,data.token),r=>r.active && r.type===type && r.callback===callback && r.capture===capture);
     if(record)remove(data,record);
   }
   dispatchEvent(value) {
     const data=target(this), d=eventAccess(value);
     if(!d)throw bad('ERR_INVALID_ARG_TYPE','Invalid event');
     if(d.dispatching) { const error=new IntrinsicError('Event already dispatching');define(error,'code',{value:'ERR_EVENT_RECURSION',writable:true,configurable:true,enumerable:true});throw error; }
-    if(d.immediate || !native(4))return !(d.cancelable && d.canceled);
+    if(d.immediate || !native(ABORT_CAN_DELIVER))return !(d.cancelable && d.canceled);
     d.dispatching=true;d.target=d.currentTarget=this;d.phase=2;
     try {
       // Capture the next callback reference before invoking user code. Native
       // registration storage can retire while the engine retains this traversal.
-      let cursor=native(1,data.token)[0];
+      let cursor=native(ABORT_GET_RECORDS,data.token)[0];
       while(cursor) {
         const r=cursor;cursor=r.next;
-        if(!r.active || r.type!==d.type || !native(4))continue;
+        if(!r.active || r.type!==d.type || !native(ABORT_CAN_DELIVER))continue;
         if(r.once)remove(data,r);
         d.passive=r.passive;
         try { let returned;if(typeof r.callback==='function')returned=apply(r.callback,this,[value]);else { const fn=r.callback.handleEvent;if(fn)returned=apply(fn,r.callback,[value]); }
-          if(returned!=null){const then=returned.then;if(typeof then==='function')apply(then,returned,[undefined,error=>native(6,error)]);}
+          if(returned!=null){const then=returned.then;if(typeof then==='function')apply(then,returned,[undefined,error=>native(ABORT_DEFER_EXCEPTION,error)]);}
         }
-        catch(error) { native(6,error); }
+        catch(error) { native(ABORT_DEFER_EXCEPTION,error); }
         d.passive=false;
         if(d.immediate)break;
       }
@@ -124,13 +126,13 @@ function emitWarning(kind, targetValue, type, count) {
   const message=kind===0 ? 'Possible EventTarget memory leak detected.' : kind===1 ? 'Timeout duration does not fit a signed 32-bit integer; it was set to 1.' : 'A null or undefined event listener has no effect.';
   const warning=new IntrinsicError(message);define(warning,'name',{value:name,writable:true,configurable:true});
   if(kind===0){define(warning,'target',{value:targetValue,writable:true,configurable:true,enumerable:true});define(warning,'type',{value:type,writable:true,configurable:true,enumerable:true});define(warning,'count',{value:count,writable:true,configurable:true,enumerable:true});}
-  native(10,warning,kind);
+  native(ABORT_QUEUE_WARNING,warning,kind);
 }
 function append(data, record) {
-  const records=native(1,data.token);if(records.length)records[records.length-1].next=record;push(records,record);
+  const records=native(ABORT_GET_RECORDS,data.token);if(records.length)records[records.length-1].next=record;push(records,record);
 }
 function bindAbort(source, owner, registration) {
-  const data=target(source), link={type:internalBinding,active:true,next:null,ticket:native(2,data.token),source:new WeakReference(source),owner:new WeakReference(owner),registration:new WeakReference(registration)};
+  const data=target(source), link={type:internalBinding,active:true,next:null,ticket:native(ABORT_RESERVE_LISTENER,data.token),source:new WeakReference(source),owner:new WeakReference(owner),registration:new WeakReference(registration)};
   try { append(data,link);apply(registryRegister,bindingRegistry,[owner,link,link]);listenerChanged(source);return link; }
   catch(error){remove(data,link);throw error;}
 }
@@ -138,7 +140,7 @@ function unlinkBinding(link) {
   apply(registryUnregister,bindingRegistry,[link]);
   const source=deref(link.source);
   if(source && link.active)remove(target(source),link);
-  else if(link.active){link.active=false;native(3,link.ticket);link.ticket=null;}
+  else if(link.active){link.active=false;native(ABORT_RETIRE_LISTENER,link.ticket);link.ticket=null;}
 }
 function signal(value) { const data=signalAccess(value);if(!data)throw bad('ERR_INVALID_THIS','Invalid AbortSignal');return data; }
 const exceptionCodes=Object.assign(Object.create(null),{IndexSizeError:1,DOMStringSizeError:2,HierarchyRequestError:3,WrongDocumentError:4,InvalidCharacterError:5,NoDataAllowedError:6,NoModificationAllowedError:7,NotFoundError:8,NotSupportedError:9,InUseAttributeError:10,InvalidStateError:11,SyntaxError:12,InvalidModificationError:13,NamespaceError:14,InvalidAccessError:15,ValidationError:16,TypeMismatchError:17,SecurityError:18,NetworkError:19,AbortError:20,URLMismatchError:21,QuotaExceededError:22,TimeoutError:23,InvalidNodeTypeError:24,DataCloneError:25});
@@ -151,13 +153,13 @@ class DOMException extends IntrinsicError {
   get code(){const d=exceptionAccess(this);if(!d)throw bad('ERR_INVALID_THIS','Invalid DOMException');return exceptionCodes[d.name]||0;}
 }
 
-function retainSignal(value, retain) {native(9,target(value).token,retain ? value : undefined);}
+function retainSignal(value, retain) {native(ABORT_SET_SIGNAL_ROOT,target(value).token,retain ? value : undefined);}
 function clearCompositeLinks(links) {
   apply(registryUnregister,compositeRegistry,[links]);
   for(let index=0;index<links.length;index++) {
     const link=links[index], source=deref(link.source);
     if(source && link.active)remove(target(source),link);
-    else if(link.active){link.active=false;native(3,link.ticket);link.ticket=null;}
+    else if(link.active){link.active=false;native(ABORT_RETIRE_LISTENER,link.ticket);link.ticket=null;}
   }
   links.length=0;
 }
@@ -168,7 +170,7 @@ function followComposite(value, data) {
     for(let index=0;index<data.sources.length;index++) {
       const source=deref(data.sources[index]);if(!source)continue;
       refreshSignal(source);if(signal(source).aborted){abortSignal(value,signal(source).reason);break;}
-      const sourceTarget=target(source), link={type:compositeLink,active:true,next:null,ticket:native(2,sourceTarget.token),source:new WeakReference(source),dependent:new WeakReference(value)};
+      const sourceTarget=target(source), link={type:compositeLink,active:true,next:null,ticket:native(ABORT_RESERVE_LISTENER,sourceTarget.token),source:new WeakReference(source),dependent:new WeakReference(value)};
       append(sourceTarget,link);push(links,link);
     }
     if(links.length)apply(registryRegister,compositeRegistry,[value,links,links]);
@@ -185,7 +187,7 @@ function refreshSignal(value) {
 }
 function listenerChanged(value) {
   const data=signalAccess(value);if(!data)return;
-  const records=native(1,target(value).token);let active=0,attribute=false;
+  const records=native(ABORT_GET_RECORDS,target(value).token);let active=0,attribute=false;
   for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || (r.type!=='abort' && r.type!==internalBinding))continue;if(r.callback===data.attribute)attribute=true;else active++;}
   const observed=active+(attribute ? data.attributeWeight : 0)>0;
   if(observed && data.sources && !data.aborted){refreshSignal(value);if(!data.aborted)followComposite(value,data);}
@@ -194,7 +196,7 @@ function listenerChanged(value) {
 function runAbort(value) {
   const data=signal(value);
   for(;;) {
-    const link=find(native(1,target(value).token),r=>r.active && r.type===internalBinding);if(!link)break;
+    const link=find(native(ABORT_GET_RECORDS,target(value).token),r=>r.active && r.type===internalBinding);if(!link)break;
     const owner=deref(link.owner), registration=deref(link.registration);
     if(owner && registration)remove(target(owner),registration);else unlinkBinding(link);
   }
@@ -204,11 +206,11 @@ function runAbort(value) {
   apply(EventTarget.prototype.dispatchEvent,value,[event]);
 }
 function abortSignal(value, reason) {
-  const data=signal(value);if(data.aborted || !native(4))return;
+  const data=signal(value);if(data.aborted || !native(ABORT_CAN_DELIVER))return;
   data.aborted=true;data.reason=reason;
   const pending=[value];
   for(let index=0;index<pending.length;index++) {
-    const records=native(1,target(pending[index]).token);
+    const records=native(ABORT_GET_RECORDS,target(pending[index]).token);
     for(let entry=0;entry<records.length;entry++) {
       const link=records[entry];if(!link.active || link.type!==compositeLink)continue;
       const dependent=deref(link.dependent);if(!dependent)continue;
@@ -256,8 +258,8 @@ class AbortSignal extends EventTarget {
     if(typeof delay!=='number')throw bad('ERR_INVALID_ARG_TYPE','Invalid timeout delay');
     if(!integer(delay) || delay<0 || delay>4294967295){const error=new IntrinsicRangeError('Invalid timeout delay');define(error,'code',{value:'ERR_OUT_OF_RANGE',enumerable:true,writable:true,configurable:true});throw error;}
     const value=new AbortSignal(signalSecret), data=signal(value);data.timeout=true;
-    const timer=native(7,delay<1 || delay>2147483647 ? 1 : delay,timeoutCallback(new WeakReference(value)));data.timer=timer;
-    try{if(delay>2147483647)emitWarning(1);apply(registryRegister,timeoutRegistry,[value,timer,value]);}catch(error){native(8,timer);throw error;}
+    const timer=native(ABORT_CREATE_TIMEOUT,delay<1 || delay>2147483647 ? 1 : delay,timeoutCallback(new WeakReference(value)));data.timer=timer;
+    try{if(delay>2147483647)emitWarning(1);apply(registryRegister,timeoutRegistry,[value,timer,value]);}catch(error){native(ABORT_CANCEL_TIMEOUT,timer);throw error;}
     return value;
   }
   static any(signals) {

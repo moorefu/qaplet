@@ -4,6 +4,24 @@
 #include "node_warnings.h"
 #include <string.h>
 
+/* Concrete private owner-only JS/native boundary. Values are shared with
+ * node_abort.js; the native operation never transfers user JS to a worker. */
+enum abort_operation {
+  ABORT_CREATE_TARGET=0, /* () -> new native EventTarget records owner */
+  ABORT_GET_RECORDS=1, /* (target) -> borrowed registration array as an owned JS value */
+  ABORT_RESERVE_LISTENER=2, /* (target) -> charged listener ticket, or precheck refusal */
+  ABORT_RETIRE_LISTENER=3, /* (ticket) -> idempotently retire listener capacity */
+  ABORT_CAN_DELIVER=4, /* () -> application permits owner JS delivery */
+  ABORT_MONOTONIC_NOW=5, /* () -> milliseconds since Runtime creation */
+  ABORT_DEFER_EXCEPTION=6, /* (error) -> enqueue owner exception job */
+  ABORT_CREATE_TIMEOUT=7, /* (delay, callback) -> unreferenced native timer token */
+  ABORT_CANCEL_TIMEOUT=8, /* (token) -> cancel and retire native timer responsibility */
+  ABORT_SET_SIGNAL_ROOT=9, /* (target, signal|undefined) -> replace observed-signal native root */
+  ABORT_QUEUE_WARNING=10, /* (warning, kind) -> bounded warning admission */
+  ABORT_TARGET_STATE=11, /* (target[, state]) -> get/replace state marked with target */
+  ABORT_IS_TARGET=12, /* (value) -> native EventTarget brand check */
+  ABORT_WARNING_DEFAULT=14, /* () -> current shared listener warning default */
+};
 typedef struct abort_state abort_state;
 typedef struct abort_target abort_target;
 typedef struct abort_ticket abort_ticket;
@@ -61,17 +79,17 @@ static void timer_deliver(qaplet_runtime *r,const qaplet_timer *token,void *opaq
   JS_FreeValue(r->context,function);timer_release(r->engine,timer);
 }
 static JSValue throw_job(JSContext *context,int argc,JSValueConst *argv) { return JS_Throw(context,JS_DupValue(context,argc ? argv[0] : JS_UNDEFINED)); }
-static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
+static JSValue abort_operation_dispatch(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
   (void)self;qaplet_runtime *runtime=JS_GetContextOpaque(context);abort_state *state=runtime->node_abort_state;
   int action=-1;if(!argc || JS_ToInt32(context,&action,argv[0]))return JS_EXCEPTION;
-  if(action==14)return JS_NewFloat64(context,qaplet_node_warning_default_get(runtime));
-  if(action==12)return JS_NewBool(context,argc>1 && JS_IsObject(argv[1]) && JS_GetOpaque(argv[1],target_class)!=NULL);
-  if(action==4)return JS_NewBool(context,!state->stopped && !qaplet_execution_check(runtime));
-  if(action==5){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)(now-state->origin_ns)/1000000) : JS_ThrowInternalError(context,"Monotonic clock failure");}
-  if(action==6){if(argc<2 || state->stopped || qaplet_execution_check(runtime))return JS_UNDEFINED;return JS_EnqueueJob(context,throw_job,1,&argv[1])<0 ? JS_EXCEPTION : JS_UNDEFINED;}
-  if(action==3){abort_ticket *ticket=argc>1 ? JS_GetOpaque2(context,argv[1],ticket_class) : NULL;if(!ticket)return JS_EXCEPTION;ticket_retire(ticket);return JS_UNDEFINED;}
+  if(action==ABORT_WARNING_DEFAULT)return JS_NewFloat64(context,qaplet_node_warning_default_get(runtime));
+  if(action==ABORT_IS_TARGET)return JS_NewBool(context,argc>1 && JS_IsObject(argv[1]) && JS_GetOpaque(argv[1],target_class)!=NULL);
+  if(action==ABORT_CAN_DELIVER)return JS_NewBool(context,!state->stopped && !qaplet_execution_check(runtime));
+  if(action==ABORT_MONOTONIC_NOW){uint64_t now=0;pthread_mutex_lock(&runtime->mutex);int ok=qaplet_clock_locked(runtime,&now);pthread_mutex_unlock(&runtime->mutex);return ok ? JS_NewFloat64(context,(double)(now-state->origin_ns)/1000000) : JS_ThrowInternalError(context,"Monotonic clock failure");}
+  if(action==ABORT_DEFER_EXCEPTION){if(argc<2 || state->stopped || qaplet_execution_check(runtime))return JS_UNDEFINED;return JS_EnqueueJob(context,throw_job,1,&argv[1])<0 ? JS_EXCEPTION : JS_UNDEFINED;}
+  if(action==ABORT_RETIRE_LISTENER){abort_ticket *ticket=argc>1 ? JS_GetOpaque2(context,argv[1],ticket_class) : NULL;if(!ticket)return JS_EXCEPTION;ticket_retire(ticket);return JS_UNDEFINED;}
   if(state->stopped || qaplet_execution_check(runtime))return JS_ThrowTypeError(context,"Application stopped");
-  if(action==10){
+  if(action==ABORT_QUEUE_WARNING){
     int kind=0;if(argc<3 || JS_ToInt32(context,&kind,argv[2]))return JS_EXCEPTION;
     const char *name=kind==0 ? "MaxListenersExceededWarning" : kind==1 ? "TimeoutOverflowWarning" : "AddEventListenerArgumentTypeWarning";
     const char *message=kind==0 ? "Possible EventTarget memory leak detected." : kind==1 ? "Timeout duration does not fit a signed 32-bit integer; it was set to 1." : "A null or undefined event listener has no effect.";
@@ -80,15 +98,15 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
     if(code){if(JS_HasException(context))return JS_EXCEPTION;return code==QAPLET_MEMORY_LIMIT ? JS_ThrowOutOfMemory(context) : JS_ThrowInternalError(context,"Warning delivery failed");}
     return JS_UNDEFINED;
   }
-  if(action==0){
+  if(action==ABORT_CREATE_TARGET){
     JSValue value=JS_NewObjectClass(context,target_class);if(JS_IsException(value))return value;
     abort_target *target=js_mallocz(context,sizeof(*target));if(!target){JS_FreeValue(context,value);return JS_EXCEPTION;}
     target->state=state;target->refs=1;target->state_value=target->retained=JS_UNDEFINED;target->records=JS_NewArray(context);
     if(JS_IsException(target->records)){js_free(context,target);JS_FreeValue(context,value);return JS_EXCEPTION;}
     target->next=state->targets;state->targets=target;JS_SetOpaque(value,target);return value;
   }
-  if(action==8){abort_timer *timer=argc>1 ? JS_GetOpaque2(context,argv[1],timer_class) : NULL;if(!timer)return JS_EXCEPTION;timer_cancel(timer);return JS_UNDEFINED;}
-  if(action==7){
+  if(action==ABORT_CANCEL_TIMEOUT){abort_timer *timer=argc>1 ? JS_GetOpaque2(context,argv[1],timer_class) : NULL;if(!timer)return JS_EXCEPTION;timer_cancel(timer);return JS_UNDEFINED;}
+  if(action==ABORT_CREATE_TIMEOUT){
     uint32_t delay=0;if(argc<3 || JS_ToUint32(context,&delay,argv[1]) || !JS_IsFunction(context,argv[2]))return JS_ThrowTypeError(context,"Invalid abort timer");
     JSValue value=JS_NewObjectClass(context,timer_class);if(JS_IsException(value))return value;
     abort_timer *timer=js_mallocz(context,sizeof(*timer));if(!timer){JS_FreeValue(context,value);return JS_EXCEPTION;}
@@ -100,14 +118,14 @@ static JSValue helper(JSContext *context,JSValueConst self,int argc,JSValueConst
     timer->function=JS_DupValue(context,argv[2]);timer->active=1;++timer->refs;timer->next=state->timers;state->timers=timer;return value;
   }
   abort_target *target=argc>1 ? JS_GetOpaque2(context,argv[1],target_class) : NULL;if(!target)return JS_EXCEPTION;
-  if(action==11){if(argc>2){JSValue old=target->state_value;target->state_value=JS_DupValue(context,argv[2]);JS_FreeValue(context,old);}return JS_DupValue(context,target->state_value);}
-  if(action==9){
+  if(action==ABORT_TARGET_STATE){if(argc>2){JSValue old=target->state_value;target->state_value=JS_DupValue(context,argv[2]);JS_FreeValue(context,old);}return JS_DupValue(context,target->state_value);}
+  if(action==ABORT_SET_SIGNAL_ROOT){
     /* This is an explicit native root for Node's observed timeout/composite
      * retention. It is intentionally not an edge of the target GC object. */
     JSValue old=target->retained;target->retained=argc>2 ? JS_DupValue(context,argv[2]) : JS_UNDEFINED;JS_FreeValue(context,old);return JS_UNDEFINED;
   }
-  if(action==1)return JS_DupValue(context,target->records);
-  if(action==2){
+  if(action==ABORT_GET_RECORDS)return JS_DupValue(context,target->records);
+  if(action==ABORT_RESERVE_LISTENER){
     qaplet_code code=qaplet_node_listener_reserve(runtime,target->count);if(code)return qaplet_node_limit_error(context);
     JSValue value=JS_NewObjectClass(context,ticket_class);
     if(JS_IsException(value)){qaplet_node_listener_retire(runtime);return value;}
@@ -135,7 +153,7 @@ qaplet_code qaplet_node_abort_init(qaplet_runtime *runtime) {
   ;
   JSValue function=JS_Eval(runtime->context,source,sizeof(source)-1,"qaplet:internal/event-target",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(function))return QAPLET_MEMORY_LIMIT;
-  JSValue native=JS_NewCFunction(runtime->context,helper,"",3);
+  JSValue native=JS_NewCFunction(runtime->context,abort_operation_dispatch,"",3);
   JSValue result=JS_IsException(native) ? JS_EXCEPTION : JS_Call(runtime->context,function,JS_UNDEFINED,1,&native);
   JS_FreeValue(runtime->context,native);JS_FreeValue(runtime->context,function);
   int failed=JS_IsException(result);JS_FreeValue(runtime->context,result);
