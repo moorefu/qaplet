@@ -246,6 +246,10 @@
       "path": ".scratch/qaplet-m3/issues/07-process-instance-view.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-review-fix.md",
+      "audience": "aggregate"
     }
   ]
 }
