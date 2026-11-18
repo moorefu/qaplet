@@ -250,6 +250,10 @@
     {
       "path": ".scratch/qaplet-m3/validation-06-review-fix.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-observer-fix.md",
+      "audience": "aggregate"
     }
   ]
 }
