@@ -13,6 +13,41 @@
 #include "libc/nt/shell32.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/enum/knownfolder.h"
+#include "libc/nt/dll.h"
+
+#ifdef __x86_64__
+static pthread_once_t comparison_once=PTHREAD_ONCE_INIT;
+static int32_t (__msabi *compare_ordinal)(const char16_t *,int32_t,const char16_t *,int32_t,bool32);
+static void comparison_init(void){
+  /* Borrow the permanently loaded system module; no DLL reference is acquired. */
+  intptr_t module=GetModuleHandleW(u"kernel32.dll");
+  if(module)compare_ordinal=(void *)GetProcAddress(module,"CompareStringOrdinal");
+}
+#endif
+static uint32_t point(const unsigned char **text){
+  uint32_t p=*(*text)++;unsigned count=0;
+  if(p>=0xf0){p&=7;count=3;}else if(p>=0xe0){p&=15;count=2;}else if(p>=0xc0){p&=31;count=1;}
+  while(count--)p=(p<<6)|(*(*text)++&63);return p;
+}
+static int utf16_point(char16_t *out,uint32_t p){
+  if(p<65536){out[0]=p;return 1;}p-=65536;out[0]=0xd800+(p>>10);out[1]=0xdc00+(p&1023);return 2;
+}
+static int key_equal(const char *first,const char *second){
+  if(!IsWindows())return !strcmp(first,second);
+#ifdef __x86_64__
+  /* Windows ordinal case folding uses the OS uppercase table, independent of
+   * locale and without normalization or multi-character expansions.
+   * https://learn.microsoft.com/windows/win32/api/stringapiset/nf-stringapiset-comparestringordinal */
+  const unsigned char *a=(const unsigned char *)first,*b=(const unsigned char *)second;
+  while(*a && *b){
+    char16_t x[2],y[2];int nx=utf16_point(x,point(&a)),ny=utf16_point(y,point(&b));
+    if(compare_ordinal(x,nx,y,ny,1)!=2)return 0;
+  }
+  return !*a && !*b;
+#else
+  return 0;
+#endif
+}
 
 typedef struct environment_entry {
   struct environment_entry *next;
@@ -33,7 +68,7 @@ static int room(qaplet_runtime *r,size_t bytes){
 }
 static environment_entry **find(process_view *v,const char *key){
   environment_entry **link=&v->env;
-  while(*link && (IsWindows() ? strcasecmp((*link)->text,key) : strcmp((*link)->text,key)))link=&(*link)->next;
+  while(*link && !key_equal((*link)->text,key))link=&(*link)->next;
   return link;
 }
 static const char *lookup(qaplet_runtime *r,const char *key){
@@ -44,6 +79,7 @@ static void publish(qaplet_runtime *r,process_view *v){
   pthread_mutex_lock(&r->mutex);r->node_view_env_pairs=v->count;r->node_view_env_bytes=v->bytes;pthread_mutex_unlock(&r->mutex);
 }
 static qaplet_code put(qaplet_runtime *r,const char *key,const char *value){
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_BAD_STATE;
   process_view *v=r->node_process_state;
   if(!*key || strchr(key,'='))return QAPLET_OK;
   environment_entry **link=find(v,key),*old=*link;
@@ -122,6 +158,9 @@ static int env_define(JSContext *c,JSValueConst self,JSAtom atom,JSValueConst va
 static int env_prevent_extensions(JSContext *c,JSValueConst self){(void)c;(void)self;return 0;}
 static JSClassExoticMethods env_exotic={.get_own_property=env_get,.get_own_property_names=env_keys,.delete_property=env_delete,.define_own_property=env_define,.set_property=env_set,.prevent_extensions=env_prevent_extensions};
 qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
+#ifdef __x86_64__
+  if(IsWindows()){pthread_once(&comparison_once,comparison_init);if(!compare_ordinal)return QAPLET_UNSUPPORTED;}
+#endif
   if(!room(r,sizeof(process_view)))return QAPLET_RESOURCE_LIMIT;
   process_view *v=qaplet_native_alloc(r,sizeof(*v));if(!v)return QAPLET_MEMORY_LIMIT;r->node_process_state=v;
   for(size_t i=0;i<r->node.env_count;++i){
