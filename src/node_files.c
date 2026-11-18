@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
  * semantics; the Windows dispatch still owns its fd table. */
-extern int sys_openat(int,const char *,int,unsigned);
+extern int __sys_openat(int,const char *,int,unsigned);
 extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
 typedef struct file_record {struct file_record *next;int token,fd,uncertain,streaming;} file_record;
@@ -75,7 +75,7 @@ static int open_file(const char *path,int flags,unsigned mode,int numeric,int *n
   /* Preserve the actual Linux kernel numeric namespace, including ignored
    * bits and read-only truncation. The public libc adds rejection policies
    * and its own O_UNLINK extension; neither belongs to Node numeric flags. */
-  if(numeric && IsLinux())return sys_openat(AT_FDCWD,path,flags,mode);
+  if(numeric && IsLinux())return __sys_openat(AT_FDCWD,path,flags,mode);
   return open(path,flags,mode);
 }
 static int flags(JSContext *c,JSValueConst value,int *out){
