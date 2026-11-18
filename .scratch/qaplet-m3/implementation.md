@@ -1,5 +1,7 @@
 # M3 实施记录
 
+10候选babf5b4/普通供应7975a1e经独立Standards/Spec均零发现，见[10审查聚合](review-10.md)。NaN符号/载荷保留精确已知表示差异，Spec独立判定冻结合同没有承诺经JS Number保持该编码；不把partial当豁免，不签发字节一致。交新鲜merger合入，07完整process继续独立tmpdir预算修复及实际组合供应，08仍待07。
+
 07最终29a普通供应通过双宿主公开C/文件及实际Windows上下文，并完成332配方/829快照核对。完整独立审查收齐Standards零发现、Spec一项P2：POSIX tmpdir环境覆盖未执行配置路径额度。新的独立实施者继续定向修复，见[07审查聚合](review-07.md)；07尚未接收，08仍等待07。10最终数值候选正在交接，固定NaN符号/载荷差异单独声明，尚未审查接收。
 
 2026-11-18，用户调用 `/implement-spec`，要求先固化当前规划，再从 01、02、03 按依赖推进，沿用 Q5／Q47／Q53 测试边界。
@@ -118,3 +120,6 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 当前frontier为07＋10；07完整process仍独立in_progress且未接收，10 numeric尚未实现；08等07，12等08＋11。central review-context只保留唯一路径的持久Git规范及aggregate叙述分类，2628项短期file-backed raw/旧axis入口从central移除；不可变out packet/index/context及所有原件未修改/删除。无正式M3/Cross/Full/64K/release或平台全扫声明；未运行CI、push、PR或清理工作树。
 
 2026-11-18: Ticket 07 implementation handed off for fresh independent review; local source 29a2311 and recipe 9f452e9c combine accepted 05/06/09/11. [Validation07](validation-07.md) / [machine index](validation-07.json) bind complete both-host supplied-byte checks, real Windows contexts and engine 45/loop 68 lifecycle. Real default warning printer consumes one listener; runtime caps remain unchanged. Mainout07-final-inputs.json retains all 24 report identities and 332 raw/Git/frozen inputs. Formal gates/release remain unclaimed; status is ready-for-agent/in_progress pending acceptance.
+## 10 numeric implemented pending independent review
+
+2026-11-18：独立产品7975a1e完成62项数值方法/Uint及BigUint别名，沿用真实共享backing；actual two-host29公开parity文件、九份09原件、capabilities/冻结七合同及相同封存包外C通过。292配方/786冻结快照/214 SDK组件逐字复核，5069条数值字面量观察加形状/别名/intrinsics断言；默认NaN写入修复后，八条sign/payload roundtrip差异独立标为observed x86_64 profile，能力保持partial，等待独立Spec判断。见[10验证聚合](validation-10.md)。Status保留ready-for-agent，execution为implemented_pending_review；父规格、07全process、未运行平台/64K/耐久/发布门禁未晋级。root将生成新鲜两轴packet后独立审查，未运行CI/push/PR或清理工作树。

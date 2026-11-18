@@ -121,6 +121,24 @@ static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,
   if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
   JSValue arg=JS_NewInt64(c,requested);JSValue result=JS_Call(c,data[0],self,1,&arg);JS_FreeValue(c,arg);return result;
 }
+/* Private scalar reinterpretation for borrowed float methods on indexed
+ * objects. JavaScript retains conversion/validation/index access order; these
+ * helpers own no backing, storage, resource or public SDK interface. */
+_Static_assert(sizeof(float)==sizeof(uint32_t) && sizeof(double)==sizeof(uint64_t),"IEEE scalar storage sizes");
+static JSValue number_bits(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;(void)argc;double value;int32_t width,upper;
+  if(!admission(c,JS_GetContextOpaque(c)))return JS_EXCEPTION;
+  if(JS_ToFloat64(c,&value,argv[0]) || JS_ToInt32(c,&width,argv[1]) || JS_ToInt32(c,&upper,argv[2]))return JS_EXCEPTION;
+  if(width==4){float single=(float)value;uint32_t bits;memcpy(&bits,&single,sizeof(bits));return JS_NewUint32(c,bits);}
+  uint64_t bits;memcpy(&bits,&value,sizeof(bits));return JS_NewUint32(c,upper ? bits>>32 : bits);
+}
+static JSValue bits_number(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;(void)argc;uint32_t low,high;int32_t width;
+  if(!admission(c,JS_GetContextOpaque(c)))return JS_EXCEPTION;
+  if(JS_ToUint32(c,&low,argv[0]) || JS_ToUint32(c,&high,argv[1]) || JS_ToInt32(c,&width,argv[2]))return JS_EXCEPTION;
+  if(width==4){float value;memcpy(&value,&low,sizeof(value));return JS_NewFloat64(c,value);}
+  uint64_t bits=((uint64_t)high<<32)|low;double value;memcpy(&value,&bits,sizeof(value));return JS_NewFloat64(c,value);
+}
 qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   JSContext *c=r->context;JSValue global=JS_GetGlobalObject(c);
   r->node_buffer_exports=JS_UNDEFINED;r->node_buffer_arraybuffer=JS_GetPropertyStr(c,global,"ArrayBuffer");
@@ -141,9 +159,10 @@ qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   if(failed)return QAPLET_MEMORY_LIMIT;
   JSValue factory=JS_Eval(c,qaplet_node_buffer_js,sizeof(qaplet_node_buffer_js)-1,"<qaplet:node-buffer>",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
-  JSValue args[]={JS_NewCFunction(c,allocate,"allocate",1),JS_NewCFunction(c,adopt,"adopt",1),JS_NewInt64(c,r->node_resource_limits.buffer_bytes)};
-  r->node_buffer_exports=JS_Call(c,factory,JS_UNDEFINED,3,args);
-  for(int i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);
+  JSValue args[]={JS_NewCFunction(c,allocate,"allocate",1),JS_NewCFunction(c,adopt,"adopt",1),JS_NewInt64(c,r->node_resource_limits.buffer_bytes),
+    JS_NewCFunction(c,number_bits,"numberBits",3),JS_NewCFunction(c,bits_number,"bitsNumber",3)};
+  r->node_buffer_exports=JS_Call(c,factory,JS_UNDEFINED,5,args);
+  for(int i=0;i<5;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_buffer_exports) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_buffer_dispose(qaplet_runtime *r){

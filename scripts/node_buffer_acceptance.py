@@ -15,6 +15,8 @@ import time
 
 ROOT=Path(__file__).resolve().parent.parent
 FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
+TEXT_CASES=['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint','fill-defaults','fill-overloads','fill-side-effects','fill-encoding-argument']
+NUMERIC_CASES=['numeric-integers','numeric-bigint','numeric-floats','numeric-errors','numeric-receivers','numeric-aliases','numeric-intrinsics','numeric-reference','numeric-coercion']
 def identity(path):
     path=Path(path).resolve();data=path.read_bytes()
     return {'path':str(path),'sha256':hashlib.sha256(data).hexdigest(),'size_bytes':len(data)}
@@ -38,18 +40,18 @@ def main():
     p.add_argument('--consumer-artifact',type=Path)
     p.add_argument('--consumer-fixture',type=Path)
     a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
-    report={'scope':'09-controlled-selected-input-public-file-fixtures' if a.controlled_candidate else '09-ordinary-public-file-fixtures',
+    report={'scope':'buffer-controlled-selected-input-public-file-fixtures' if a.controlled_candidate else 'buffer-ordinary-public-file-fixtures',
             'controlled_probe':a.controlled_candidate,'consumer_source':identity(Path(__file__)),'host':platform.platform(),
             'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
     product=([a.loader] if a.loader else [])+[a.artifact,'run','--compat=node']
-    for name in a.case or ['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint','fill-defaults','fill-overloads','fill-side-effects','fill-encoding-argument']:
+    for name in a.case or TEXT_CASES+NUMERIC_CASES:
         fixture=ROOT/'tests/fixtures/node-buffer'/(name if Path(name).suffix else name+'.mjs')
         x=run([*product,fixture],a.output_dir,name+'-qaplet')
         y=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle')
         passed=x['exit_code']==y['exit_code']==0 and not x['timed_out'] and not y['timed_out']
         passed=passed and x['stdout']['sha256']==y['stdout']['sha256'] and x['stderr']['size_bytes']==y['stderr']['size_bytes']==0
-        report['cases'].append({'id':'09-'+Path(name).stem,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
+        report['cases'].append({'id':('10-' if name.startswith('numeric-') else '09-')+Path(name).stem,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
     if a.consumer_artifact:
         if not a.consumer_fixture:raise ValueError('Explicit supplied C consumer fixture required')
         command=run([*([a.loader] if a.loader else []),a.consumer_artifact,a.consumer_fixture],a.output_dir,'public-c')

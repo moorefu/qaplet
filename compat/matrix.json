@@ -934,6 +934,61 @@
       "id": "09-review-edges",
       "source": "tests/fixtures/node-buffer/review-edges.mjs",
       "seam": "public-file-cli"
+    },
+    {
+      "id": "10-numeric-integers",
+      "source": "tests/fixtures/node-buffer/numeric-integers.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-bigint",
+      "source": "tests/fixtures/node-buffer/numeric-bigint.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-floats",
+      "source": "tests/fixtures/node-buffer/numeric-floats.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-errors",
+      "source": "tests/fixtures/node-buffer/numeric-errors.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-receivers",
+      "source": "tests/fixtures/node-buffer/numeric-receivers.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-aliases",
+      "source": "tests/fixtures/node-buffer/numeric-aliases.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-intrinsics",
+      "source": "tests/fixtures/node-buffer/numeric-intrinsics.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-reference",
+      "source": "tests/fixtures/node-buffer/numeric-reference.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-public-c",
+      "source": "tests/native/sdk_node_buffer.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "10-numeric-coercion",
+      "source": "tests/fixtures/node-buffer/numeric-coercion.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "10-numeric-nan-profile",
+      "source": "tests/fixtures/node-buffer/numeric-nan-profile.mjs",
+      "seam": "public file CLI known engine NaN representation profile; not differential parity"
     }
   ],
   "entries": [
@@ -2898,7 +2953,7 @@
         "09-construction",
         "09-identity-cjs"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only. The legacy constructor warning/deprecation profile is not implemented.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only. The legacy constructor warning/deprecation profile is not implemented.",
       "evidence": []
     },
     {
@@ -2924,7 +2979,7 @@
         "09-construction",
         "09-identity-cjs"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3024,7 +3079,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3049,7 +3104,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3075,7 +3130,7 @@
         "09-construction",
         "09-encoding-cases"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3102,7 +3157,7 @@
         "09-encoding-cases",
         "09-intrinsics"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3127,7 +3182,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3152,7 +3207,7 @@
       "cases": [
         "09-text"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3177,7 +3232,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3204,7 +3259,7 @@
         "09-encoding-cases",
         "09-intrinsics"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3230,7 +3285,7 @@
         "09-text",
         "09-encoding-cases"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3255,7 +3310,7 @@
       "cases": [
         "09-text"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3281,7 +3336,7 @@
         "09-construction",
         "09-copy-edges"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3306,7 +3361,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3331,7 +3386,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3356,7 +3411,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3381,32 +3436,7 @@
       "cases": [
         "09-construction"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
-      "evidence": []
-    },
-    {
-      "id": "09-numeric-absent",
-      "module": "node:buffer",
-      "dimension": "method",
-      "path": "Buffer.prototype.readUInt8",
-      "modes": [
-        "node"
-      ],
-      "profiles": [
-        "qaplet-node-initial"
-      ],
-      "platforms": [
-        "all"
-      ],
-      "status": "unsupported",
-      "execution": "not_run",
-      "shape": "absent",
-      "callable": false,
-      "declaration": "",
-      "cases": [
-        "09-buffer-public-c"
-      ],
-      "difference": "Numeric Buffer methods remain absent until ticket10.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
     },
     {
@@ -3744,6 +3774,1936 @@
         "09-review-edges"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUInt8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUInt8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUInt8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUInt16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUInt16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUInt16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUInt16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUInt16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUInt16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUInt32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUInt32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUInt32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUInt32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUInt32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUInt32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUIntLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUIntLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUIntLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUIntLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUIntBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUIntBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUIntBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUIntBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readInt8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readInt8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeInt8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeInt8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readInt16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readInt16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeInt16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeInt16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readInt16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readInt16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeInt16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeInt16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readInt32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readInt32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeInt32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeInt32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readInt32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readInt32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeInt32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeInt32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readIntLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readIntLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeIntLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeIntLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readIntBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readIntBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeIntBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeIntBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUint8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUint8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUint8",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUint8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUint16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUint16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUint16LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUint16LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUint16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUint16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUint16BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUint16BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUint32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUint32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUint32LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUint32LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUint32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUint32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUint32BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUint32BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUintLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUintLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUintLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUintLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readUintBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUintBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeUintBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeUintBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset: number, byteLength: number) => number",
+      "cases": [
+        "10-numeric-integers",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigUInt64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigUInt64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigUInt64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigUInt64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigUInt64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigUInt64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigUInt64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigUInt64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigInt64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigInt64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigInt64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigInt64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigInt64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigInt64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigInt64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigInt64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigUint64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigUint64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigUint64LE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigUint64LE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readBigUint64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readBigUint64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => bigint",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeBigUint64BE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeBigUint64BE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: bigint, offset?: number) => number",
+      "cases": [
+        "10-numeric-bigint",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readFloatLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readFloatLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeFloatLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeFloatLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readFloatBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readFloatBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeFloatBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeFloatBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readDoubleLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readDoubleLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeDoubleLE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeDoubleLE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-readDoubleBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readDoubleBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "10-prototype-writeDoubleBE",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.writeDoubleBE",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: number, offset?: number) => number",
+      "cases": [
+        "10-numeric-floats",
+        "10-numeric-errors",
+        "10-numeric-receivers",
+        "10-numeric-aliases",
+        "10-numeric-intrinsics",
+        "10-numeric-public-c",
+        "10-numeric-coercion",
+        "10-numeric-nan-profile"
+      ],
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     }
   ],

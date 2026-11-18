@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-(function(allocate, adopt, maximum) {
+(function(allocate, adopt, maximum, numberBits, bitsNumber) {
   'use strict';
   const U8 = Uint8Array, AB = ArrayBuffer, SAB = SharedArrayBuffer;
+  const DV=DataView, toBigInt=BigInt, toNumber=Number;
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
   const isFinite=Number.isFinite,isInteger=Number.isInteger,isNaN=Number.isNaN;
   const trunc=Math.trunc,min=Math.min,max=Math.max,floor=Math.floor;
@@ -233,6 +234,138 @@
     if(!isU8(other))throw type('target');if(targetEnd===undefined)targetEnd=len(other);uint(targetStart,'targetStart',4294967296);uint(targetEnd,'targetEnd',len(other));uint(sourceStart,'sourceStart',4294967296);uint(sourceEnd,'sourceEnd',len(this));
     return compare(new U8(backing(this),offset(this)+min(sourceStart,len(this)),max(0,sourceEnd-sourceStart)),new U8(backing(other),offset(other)+min(targetStart,len(other)),max(0,targetEnd-targetStart)));
   };
+  // Numeric methods deliberately use indexed receivers, as does the fixed
+  // Oracle: borrowing onto Uint8Array does not adopt or copy its storage.
+  function numberOffset(value){if(typeof value!=='number')throw type('offset');}
+  function boundsError(value,length,name){
+    if(floor(value)!==value){if(typeof value!=='number')throw type(name||'offset');throw range(name||'offset');}
+    if(length<0)throw range('Buffer bounds','ERR_BUFFER_OUT_OF_BOUNDS');
+    throw range(name||'offset');
+  }
+  function numericBounds(buf,start,count){
+    numberOffset(start);
+    if(buf[start]===undefined||buf[start+count-1]===undefined)boundsError(start,buf.length-count);
+  }
+  function numericLength(count){if(count!==1&&count!==2&&count!==3&&count!==4&&count!==5&&count!==6)boundsError(count,6,'byteLength');}
+  function readInteger(buf,start,count,little,signed){
+    numberOffset(start);
+    const first=buf[start],last=count===1?first:buf[start+count-1];
+    if(first===undefined||last===undefined)boundsError(start,buf.length-count);
+    if(count===1)return signed?first|(first&128)*0x1fffffe:first;
+    let value;
+    if(signed&&count>4){
+      const high=count===5?(little?last:first):little?buf[start+4]+last*256:buf[start+1]+first*256;
+      value=(high|(high&(count===5?128:32768))*(count===5?0x1fffffe:0x1fffe))*2**32;
+      if(little)return value+first+buf[start+1]*256+buf[start+2]*65536+buf[start+3]*16777216;
+      return value+buf[start+count-4]*16777216+buf[start+count-3]*65536+buf[start+count-2]*256+last;
+    }
+    value=little?first:(signed&&count===4?first<<24:first*2**(8*(count-1)));
+    for(let i=1;i<count-1;i++)value+=buf[start+i]*2**(8*(little?i:count-1-i));
+    value+=little?(signed&&count===4?last<<24:last*2**(8*(count-1))):last;
+    return signed&&count<4?value|(value&2**(8*count-1))*(count===2?0x1fffe:0x1fe):value;
+  }
+  function writeInteger(buf,value,start,count,little,signed){
+    value=+value;
+    // UInt8/Int8 validate offset before the value range. Wider methods do
+    // their value check first. NaN is accepted and typed storage writes zero.
+    if(count===1)numberOffset(start);
+    const low=signed?-(2**(8*count-1)):0,high=2**(8*count-(signed?1:0))-1;
+    if(value>high||value<low)throw range('value');
+    if(count===1){if(buf[start]===undefined)boundsError(start,buf.length-1);buf[start]=value;return start+1;}
+    numericBounds(buf,start,count);
+    if(little){
+      let part=value;
+      for(let i=0;i<min(count,4);i++){buf[start+i]=part;part=part>>>8;}
+      if(count>4){const high=floor(value*2**-32);buf[start+4]=high;if(count===6)buf[start+5]=high>>>8;}
+    }else if(count===2){buf[start]=value>>>8;buf[start+1]=value;}
+    else{
+      if(count>4){const high=floor(value*2**-32);if(count===6){buf[start]=high>>>8;buf[start+1]=high;}else buf[start]=high;}
+      let part=value;
+      for(let i=0;i<min(count,4);i++){buf[start+count-1-i]=part;part=part>>>8;}
+    }
+    return start+count;
+  }
+  for(const signed of [false,true]){
+    const label=signed?'Int':'UInt';
+    for(const count of [1,2,4])for(const little of count===1?[true]:[true,false]){
+      const suffix=count===1?'8':count*8+(little?'LE':'BE');
+      Buffer.prototype['read'+label+suffix]=function(start){return readInteger(this,start===undefined?0:start,count,little,signed);};
+      Buffer.prototype['write'+label+suffix]=function(value,start=0){return writeInteger(this,value,start,count,little,signed);};
+    }
+    for(const little of [true,false]){
+      Buffer.prototype['read'+label+(little?'LE':'BE')]=function(start,count){
+        if(start===undefined)throw type('offset');numericLength(count);return readInteger(this,start,count,little,signed);
+      };
+      Buffer.prototype['write'+label+(little?'LE':'BE')]=function(value,start,count){numericLength(count);return writeInteger(this,value,start,count,little,signed);};
+    }
+  }
+  function readBig(buf,start,little,signed){
+    numberOffset(start);const first=buf[start],last=buf[start+7];
+    if(first===undefined||last===undefined)boundsError(start,buf.length-8);
+    let low,high;
+    if(little){
+      if(signed){high=buf[start+4]+buf[start+5]*256+buf[start+6]*65536+(last<<24);low=first+buf[start+1]*256+buf[start+2]*65536+buf[start+3]*16777216;}
+      else{low=first+buf[start+1]*256+buf[start+2]*65536+buf[start+3]*16777216;high=buf[start+4]+buf[start+5]*256+buf[start+6]*65536+last*16777216;}
+    }else{high=(signed?first<<24:first*16777216)+buf[start+1]*65536+buf[start+2]*256+buf[start+3];low=buf[start+4]*16777216+buf[start+5]*65536+buf[start+6]*256+last;}
+    return (toBigInt(high)<<32n)+toBigInt(low);
+  }
+  function writeBig(buf,value,start,little,signed){
+    const low=signed?-0x8000000000000000n:0n,high=signed?0x7fffffffffffffffn:0xffffffffffffffffn;
+    if(value>high||value<low)throw range('value');numericBounds(buf,start,8);
+    // Keep the Oracle's native BigInt operators and conversion order. Invalid
+    // mixed numeric values throw TypeError without an invented Node error code.
+    let part=toNumber(value&0xffffffffn);
+    for(let i=0;i<4;i++){buf[start+(little?i:7-i)]=part;part=part>>8;}
+    part=toNumber((value>>32n)&0xffffffffn);
+    for(let i=0;i<4;i++){buf[start+(little?4+i:3-i)]=part;part=part>>8;}
+    return start+8;
+  }
+  for(const signed of [false,true])for(const little of [true,false]){
+    const suffix=(signed?'BigInt':'BigUInt')+'64'+(little?'LE':'BE');
+    Buffer.prototype['read'+suffix]=function(start=0){return readBig(this,start,little,signed);};
+    Buffer.prototype['write'+suffix]=function(value,start=0){return writeBig(this,value,start,little,signed);};
+  }
+  const floatReads={4:DV.prototype.getFloat32,8:DV.prototype.getFloat64};
+  const floatWrites={4:DV.prototype.setFloat32,8:DV.prototype.setFloat64};
+  function numericView(buf){return new DV(backing(buf),offset(buf),apply(byteLength,buf,[]));}
+  function readFloat(buf,start,count,little){
+    numberOffset(start);const first=buf[start],last=buf[start+count-1];
+    if(first===undefined||last===undefined)boundsError(start,buf.length-count);
+    if(isU8(buf))return apply(floatReads[count],numericView(buf),[start,little]);
+    // Node also permits indexed objects and other typed arrays. Convert their
+    // elements to bytes, in Oracle access order, without a temporary backing.
+    let low=0,high=0;
+    for(let i=0;i<count;i++){
+      const byte=(i===0?first:i===count-1?last:buf[start+i])&255,shift=little?i:count-1-i;
+      if(shift<4)low+=byte*2**(shift*8);else high+=byte*2**((shift-4)*8);
+    }
+    return bitsNumber(low,high,count);
+  }
+  function writeFloat(buf,value,start,count,little){
+    value=+value;numericBounds(buf,start,count);
+    // The selected x86 NaN-boxing representation canonicalizes Number NaN
+    // negatively. Emit Node's ordinary positive quiet NaN representation.
+    if(isNaN(value))for(let i=0;i<count;i++){
+      const shift=little?i:count-1-i,word=count===4?0x7fc00000:shift<4?0:0x7ff80000;
+      buf[start+i]=(word>>>((shift%4)*8))&255;
+    }
+    else if(isU8(buf))apply(floatWrites[count],numericView(buf),[start,value,little]);
+    else{
+      const low=numberBits(value,count,0),high=count===8?numberBits(value,count,1):0;
+      for(let i=0;i<count;i++){const shift=little?i:count-1-i;buf[start+i]=((shift<4?low:high)>>>((shift%4)*8))&255;}
+    }
+    return start+count;
+  }
+  for(const count of [4,8])for(const little of [true,false]){
+    const suffix=(count===4?'Float':'Double')+(little?'LE':'BE');
+    Buffer.prototype['read'+suffix]=function(start=0){return readFloat(this,start,count,little);};
+    Buffer.prototype['write'+suffix]=function(value,start=0){return writeFloat(this,value,start,count,little);};
+  }
+  // The Oracle exposes these spellings as the same function objects.
+  for(const operation of ['read','write']){
+    for(const suffix of ['8','16LE','16BE','32LE','32BE','LE','BE'])Buffer.prototype[operation+'Uint'+suffix]=Buffer.prototype[operation+'UInt'+suffix];
+    for(const suffix of ['64LE','64BE'])Buffer.prototype[operation+'BigUint'+suffix]=Buffer.prototype[operation+'BigUInt'+suffix];
+  }
   const codecStates=new WeakMap(), wmGet=WeakMap.prototype.get, wmSet=WeakMap.prototype.set;
   const viewLength=Object.getOwnPropertyDescriptor(DataView.prototype,'byteLength').get;
   const viewOffset=Object.getOwnPropertyDescriptor(DataView.prototype,'byteOffset').get;
