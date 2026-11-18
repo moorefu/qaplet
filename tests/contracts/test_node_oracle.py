@@ -145,7 +145,7 @@ class NodeOracleContracts(unittest.TestCase):
                     proc_root.mkdir()
                     if fault == 'inspection-refused':
                         (proc_root / 'self').mkdir()
-                        (proc_root / 'self/stat').write_text('controlled observation source')
+                        (proc_root / 'self/stat').write_text('controlled observation source', encoding='utf-8')
                         # A filesystem refusal at an actual stat read, not host /proc mutation.
                         (proc_root / '123').mkdir()
                         (proc_root / '123/stat').mkdir()
