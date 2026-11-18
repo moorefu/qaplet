@@ -258,6 +258,10 @@
     {
       "path": ".scratch/qaplet-m3/validation-06-merge.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-09.md",
+      "audience": "aggregate"
     }
   ]
 }
