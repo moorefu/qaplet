@@ -12,8 +12,9 @@
 #include "libc/str/str.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/dll.h"
-#include "libc/nt/files.h"
 #include "libc/nt/runtime.h"
+/* Pinned files.h has a duplicated SID tag; use its exact public thunk declaration. */
+extern bool32 OpenProcessToken(int64_t,uint32_t,int64_t *);
 
 #ifdef __x86_64__
 static pthread_once_t comparison_once=PTHREAD_ONCE_INIT;
