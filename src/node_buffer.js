@@ -98,7 +98,7 @@
   function brand(v) {setProto(v,Buffer.prototype);apply(add,brands,[v]);return v;}
   function fresh(n) {return brand(new U8(allocate(limit(n))));}
   function abSize(v) {try{return apply(abLength,v,[]);}catch(e){try{return apply(sabLength,v,[]);}catch(e){return -1;}}}
-  function Buffer(value, encoding, length) {return typeof value==='number' ? Buffer.alloc(value) : Buffer.from(value,encoding,length);}
+  function Buffer(value, encoding, length) {if(typeof value==='number'){if(typeof encoding==='string')throw type('numeric Buffer argument');return Buffer.alloc(value);}return Buffer.from(value,encoding,length);}
   setProto(Buffer.prototype,U8.prototype);
   define(Buffer.prototype,'constructor',{value:Buffer,writable:true,configurable:true});
   Buffer.alloc=function(n,fill=0,encoding) {const v=fresh(size(n));if(fill!==0&&len(v))v.fill(fill,0,len(v),encoding);return v;};

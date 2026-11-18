@@ -100,7 +100,7 @@ static const char qaplet_node_buffer_js[] =
   "  function brand(v) {setProto(v,Buffer.prototype);apply(add,brands,[v]);return v;}\n"
   "  function fresh(n) {return brand(new U8(allocate(limit(n))));}\n"
   "  function abSize(v) {try{return apply(abLength,v,[]);}catch(e){try{return apply(sabLength,v,[]);}catch(e){return -1;}}}\n"
-  "  function Buffer(value, encoding, length) {return typeof value==='number' ? Buffer.alloc(value) : Buffer.from(value,encoding,length);}\n"
+  "  function Buffer(value, encoding, length) {if(typeof value==='number'){if(typeof encoding==='string')throw type('numeric Buffer argument');return Buffer.alloc(value);}return Buffer.from(value,encoding,length);}\n"
   "  setProto(Buffer.prototype,U8.prototype);\n"
   "  define(Buffer.prototype,'constructor',{value:Buffer,writable:true,configurable:true});\n"
   "  Buffer.alloc=function(n,fill=0,encoding) {const v=fresh(size(n));if(fill!==0&&len(v))v.fill(fill,0,len(v),encoding);return v;};\n"
