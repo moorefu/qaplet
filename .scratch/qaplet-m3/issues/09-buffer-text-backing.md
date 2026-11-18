@@ -36,3 +36,5 @@
 2026-11-18：从已验 04 和共享 Node 容量接缝领取，由新鲜上下文实施者在独立分支/工作树推进；初始 backing 生命周期探索仅作设计输入，不算产品成绩。沿用 Q5／Q47／Q53，保留全部预算、错误首因和真实别名退役责任。
 
 2026-11-18：实现及定向验证见[validation-09](../validation-09.md)。最终普通 SDK 冻结 d9577e2，最新主集成 074506e 已合入且配方核对一致；Ubuntu/原生 Windows 同字节公开文件与包外纯 C 通过。已识别 metadata 预检、receiver 转换次序 red 均先留原件再修正；旧 loop 首次并发等待失败原件保留，独立精确重放及新完整 loop 尝试通过，不宣称已知首败原因。能力保持实际 partial，numeric 票10未实现；独立审查与正式平台收口未签发。
+
+2026-11-18: Both first-review axes implemented on the accepted06 integration in isolated review-fix branch; source 7a9583c has a new ordinary combined SDK, same-byte two-host public/C regressions and engine45/loop68 with actual1000 cycles each. See [review-fix validation](../validation-09-review-fix.md). Execution state remains implemented_pending_review and Status ready-for-agent; root independent re-review/acceptance is pending. Old failures and supplier identities remain separate.
