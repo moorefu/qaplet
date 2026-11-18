@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-19：仅提前完成固定原版Node的有界参考探索，本票仍not_started、依赖20未解锁。原件索引 `out/qaplet-m3/21-exception-events-exploration/index.json`（SHA256 `4a0e57edb2156d8a59ad546ff0925125fb40a156319637863658662b3f2443cc`），说明在共享外部笔记 `qaplet-m3-21-exception-events-exploration.md`。Linux/Windows各16组×CJS/ESM，共64次实际执行；固定三flag、清除四项规范Node环境变量、全部有界退出并reap。覆盖根/回调/Promise异常、早/迟处理、monitor及监听器自身抛错；ESM根失败的origin和拒绝事件路径与CJS区分。root独立核对318索引项、323个物理文件、14个固定Git blob及两宿主32份相同fixture和启动后轨迹，记录 `out/qaplet-m3/21-root-verification.json`。这不是Qaplet差分或验收；安全诊断、预算/真实OOM、core FAILED、stop/close和其余平台未实跑，仍须实施本票时完成。
