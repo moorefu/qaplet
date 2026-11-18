@@ -53,17 +53,17 @@
     },
     {
       "path": "docs/development.md",
-      "audience": "standards",
+      "audience": "common",
       "kind": "reference"
     },
     {
       "path": "docs/development/environment.md",
-      "audience": "standards",
+      "audience": "common",
       "kind": "reference"
     },
     {
       "path": "docs/development/sdk.md",
-      "audience": "standards",
+      "audience": "common",
       "kind": "reference"
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "path": "docs/agents/review.md",
-      "audience": "standards",
+      "audience": "common",
       "kind": "reference"
     },
     {
