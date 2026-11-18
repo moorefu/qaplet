@@ -20,7 +20,7 @@ struct qaplet_module {
   size_t source_length;
   JSValue compiled, failure;
   qaplet_code code;
-  int main;
+  int main,cjs_main_esm;
   enum { MODULE_FAILURE_NONE, MODULE_FAILURE_PARSE, MODULE_FAILURE_LOAD, MODULE_FAILURE_LINK, MODULE_FAILURE_EVAL } failure_stage;
   qaplet_module *next;
 };
@@ -548,7 +548,10 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     char *path=url_path(runtime,entry->url);qaplet_node_format format;JSValue function=JS_UNDEFINED;
     if(!path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     int selected=qaplet_node_check_esm_extension(runtime,path);
-    if(!selected)selected=qaplet_node_select_format(runtime,path,source,length,0,&format,&function);
+    if(!selected) {
+      if(entry->cjs_main_esm)format=QAPLET_NODE_ESM;
+      else selected=qaplet_node_select_format(runtime,path,source,length,QAPLET_NODE_IMPORT,&format,&function);
+    }
     qaplet_native_free(runtime,path,strlen(path)+1);JS_FreeValue(runtime->context,function);
     if(selected)goto failure;
     if(format!=QAPLET_NODE_ESM){module_throw(runtime,QAPLET_UNSUPPORTED);goto failure;}
@@ -597,12 +600,13 @@ failure:;
   JS_Throw(runtime->context,exception);return -1;
 }
 
-JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *source,size_t length) {
+JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *source,size_t length,int cjs_main_esm) {
   qaplet_module *entry=resolve(runtime,NULL,path,1);
   if(!entry || entry->source) {
     free(source);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;pthread_mutex_unlock(&runtime->mutex);
     if(!entry)return JS_EXCEPTION;
   } else {entry->source=source;entry->source_length=length;}
+  entry->cjs_main_esm=cjs_main_esm;
   runtime->active_module=entry;
   if(compile_module(runtime,entry))return JS_EXCEPTION;
   return JS_EvalFunction(runtime->context,JS_DupValue(runtime->context,entry->compiled));

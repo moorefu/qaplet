@@ -32,7 +32,7 @@ url/main/filename/dirname 使用同一 registry。parse／load 失败允许同 U
 的 name/message 分类。默认未处理 rejection 仍报告，内部同步 runner Promise 的已消费
 结果不会产生第二个无主 rejection。旧模式没有开启此 Node 策略。
 
-ESM加载在realpath之后检查实际目标扩展；未知扩展以TypeError／ERR_UNKNOWN_FILE_EXTENSION拒绝，正文不执行。extensionless目标仍参与package type判型；CJS require对extensionless及未注册扩展使用语法判定fallback，不把ESM import的扩展拒绝规则施加到CJS请求。主文件先按实际目标和package scope选择启动路径，再执行相应格式规则。相对require的exact文件在canonicalization后判型；已识别而未实现的JSON、native addon、Wasm和TypeScript后缀保持ERR_QAPLET_UNSUPPORTED，在任何正文前拒绝。
+ESM加载在realpath之后检查实际目标扩展；未知扩展以TypeError／ERR_UNKNOWN_FILE_EXTENSION拒绝，正文不执行。extensionless目标仍参与package type判型；CJS require对extensionless及未注册扩展使用语法判定fallback，不把ESM import的扩展拒绝规则施加到CJS请求。主文件先按实际目标和package scope选择启动路径，再执行相应格式规则。ESM把仅有起始点的basename视为extensionless；CJS入口／require的文件名.js/.mjs/.cjs后缀判型与其分开。非module scope的CLI主文件经CJS bootstrap语法检测成为ESM时，仅该实际主job接收typed来源，ESM目标扩展检查仍无条件执行；unknown后缀主文件也在正文前拒绝，extensionless主文件可继续正常加载。相对require的exact文件在canonicalization后判型；已识别而未实现的JSON、native addon、Wasm和TypeScript后缀保持ERR_QAPLET_UNSUPPORTED，在任何正文前拒绝。
 
 Node Promise 在发布前把候选队列链接随自身存储计入 engine heap；拒绝、handled 移除和
 barrier drain 不再申请 native 记录，也不使用隐藏的固定候选数额度。真实未处理的候选

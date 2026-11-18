@@ -331,22 +331,33 @@ static int format_warning(qaplet_runtime *r,int sync,qaplet_package_snapshot *sc
   return reject(r,code,code==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);
 }
 int qaplet_node_cjs_syntax_warning(qaplet_runtime *r){return format_warning(r,1,NULL);}
+const char *qaplet_node_file_extension(const char *path) {
+  const char *base=strrchr(path,'/');base=base ? base+1 : path;
+  const char *extension=strrchr(base,'.');
+  return extension==base ? NULL : extension;
+}
 int qaplet_node_check_esm_extension(qaplet_runtime *r,const char *path) {
-  const char *base=strrchr(path,'/'),*extension=strrchr(base ? base+1 : path,'.');
+  const char *extension=qaplet_node_file_extension(path);
   if(!extension || !strcmp(extension,".js") || !strcmp(extension,".mjs") || !strcmp(extension,".cjs"))return 0;
   return reject(r,QAPLET_MODULE_LOAD,"ERR_UNKNOWN_FILE_EXTENSION",1);
 }
-int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,int require_request,qaplet_node_format *format,JSValue *compiled) {
+int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_request request,qaplet_node_format *format,JSValue *compiled) {
   JSContext *c=r->context;*compiled=JS_UNDEFINED;
   qaplet_package_snapshot *scope=NULL;
-  const char *base=strrchr(path,'/'),*extension=strrchr(base ? base+1 : path,'.');
+  const char *base=strrchr(path,'/');base=base ? base+1 : path;
+  /* ESM observes extensionless dotfiles; the CJS .js handler separately
+   * recognizes its .mjs/.cjs/.js filename suffixes, including leading dots. */
+  const char *extension=request==QAPLET_NODE_IMPORT ? qaplet_node_file_extension(path) : strrchr(base,'.');
   if(extension && !strcmp(extension,".mjs")){*format=QAPLET_NODE_ESM;return 0;}
   if(extension && !strcmp(extension,".cjs"))*format=QAPLET_NODE_CJS;
   /* Node's require fallback for extensionless and unregistered suffixes
    * detects source syntax independently of package type. Main selection still
    * uses package scope; ESM loading checks its canonical target extension. */
-  else if(require_request && (!extension || strcmp(extension,".js")))*format=QAPLET_NODE_DETECT;
-  else if(package_format(r,path,format,&scope))return -1;
+  else if(request==QAPLET_NODE_REQUIRE && (!extension || strcmp(extension,".js")))*format=QAPLET_NODE_DETECT;
+  else {
+    if(package_format(r,path,format,&scope))return -1;
+    if(request==QAPLET_NODE_MAIN && (!extension || strcmp(extension,".js")) && *format!=QAPLET_NODE_ESM){*format=QAPLET_NODE_DETECT;scope=NULL;}
+  }
   if(*format==QAPLET_NODE_ESM)return 0;
   size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
   /* CJS strips a shebang only at the original start; BOM+shebang is invalid. */
@@ -371,7 +382,7 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
   if(outcome==JS_COMPILE_OK){
     *compiled=JS_UNDEFINED;
     if(declared_cjs){JS_Throw(c,cjs_error);return QAPLET_NODE_CJS_SYNTAX_WARNING;}
-    JS_FreeValue(c,cjs_error);*format=QAPLET_NODE_ESM;
+    JS_FreeValue(c,cjs_error);*format=request==QAPLET_NODE_MAIN ? QAPLET_NODE_CJS_MAIN_ESM : QAPLET_NODE_ESM;
     if(scope&&!scope->typeless_warning&&!strstr(path,"/node_modules/")){if(format_warning(r,0,scope))return -1;}
     return check(r);
   }

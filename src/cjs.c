@@ -268,7 +268,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   }
   /* Exact-file require uses the canonical target and Node's unregistered
    * extension fallback. Recognized deferred formats must not execute as JS. */
-  const char *basename=strrchr(canonical,'/'),*extension=strrchr(basename ? basename+1 : canonical,'.');
+  const char *extension=qaplet_node_file_extension(canonical);
   if(extension && (!strcmp(extension,".json") || !strcmp(extension,".node") || !strcmp(extension,".wasm") ||
       !strcmp(extension,".ts") || !strcmp(extension,".mts") || !strcmp(extension,".cts"))) {
     qaplet_node_realpath_release(r,canonical);return failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
@@ -276,7 +276,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   size_t path_size=strlen(canonical)+1;
   if(path_size-1>r->node.limits.path_bytes){qaplet_node_realpath_release(r,canonical);return limit(r,QAPLET_RESOURCE_LIMIT);}
   if(main && path_size>=5 && !strcmp(canonical+path_size-5,".mjs")) {
-    JSValue value=qaplet_node_esm_entry(r,entry_url?entry_url:canonical,NULL,0);qaplet_node_realpath_release(r,canonical);return value;
+    JSValue value=qaplet_node_esm_entry(r,entry_url?entry_url:canonical,NULL,0,0);qaplet_node_realpath_release(r,canonical);return value;
   }
   if(!main && !alias && remember(r,request,canonical)){qaplet_node_realpath_release(r,canonical);return JS_EXCEPTION;}
   JSValue key=filename(c,canonical);JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
@@ -317,13 +317,13 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(!file || actual!=length || extra!=EOF || bad){source_retire(r,source,length);JSValue result=os_failure(r,path,EIO);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;}
   source[length]=0;record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
   qaplet_node_format format;JSValue function=JS_UNDEFINED;
-  int selection=qaplet_node_select_format(r,path,source,length,!main,&format,&function);
+  int selection=qaplet_node_select_format(r,path,source,length,main?QAPLET_NODE_MAIN:QAPLET_NODE_REQUIRE,&format,&function);
   if(selection && selection!=QAPLET_NODE_CJS_SYNTAX_WARNING) {
     source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return JS_EXCEPTION;
   }
-  if(format==QAPLET_NODE_ESM) {
+  if(format==QAPLET_NODE_ESM || format==QAPLET_NODE_CJS_MAIN_ESM) {
     JSValue value;
-    if(main)value=qaplet_node_esm_entry(r,entry_url?entry_url:path,source,length);
+    if(main)value=qaplet_node_esm_entry(r,entry_url?entry_url:path,source,length,format==QAPLET_NODE_CJS_MAIN_ESM);
     else {source_retire(r,source,length);value=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
     qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return value;
   }
