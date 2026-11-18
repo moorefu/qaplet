@@ -59,3 +59,11 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 合入没有产品冲突；审查上下文按唯一路径保留主文档/聚合报告和候选验收记录，全部报告继续归入 aggregate。父规格和设计保持原字节，03/04 历史原件范围不变；原05工作树输出的7737文件/800095401字节已保存并由 `out/qaplet-m3/05-worktree-retention.json` 映射，旧根完整检查26个文件另由 `05-check-retention.json` 映射，工作树清理留待根复核。
 
 05 在本票范围 completed，07 直接前置完成；当前 frontier 为06、07、09、11。已合入的 known-plus-uncertain native-handle helper属于05自身资源责任，尚未合入06全票、11全票或09引擎输入；06 shared default 与 CJS constructor-value 组合仍待后续固定输入整合验收。父M3、正式多平台、实际64K、耐久和发布门禁继续未完成，未运行CI、推送或PR。
+
+## 11 已审组件合入，组合验收保留
+
+2026-11-18，最终交接 `50eb59299ce7fa10427356aa3e36eaabca73f00f` 经独立两轴 delta 复审均零新发现，以 `cada15a34d79676f533865eda04c1b5dd5dd0c04` 无快进合入。本票 completed 仅指已审 CJS 组件、资源/首因/关闭责任及监督修复；[组件合入记录](validation-11-merge.md)和[审查聚合](review-11.md)保存范围。主工作区新配方207项 raw/Git相同，相对05供应新增19/改变9项，相对11供应新增36/改变11项，无删除；精确delta及188/171项原供应审计见 `out/qaplet-m3/11-merge-50eb592/source-inventory.json`。
+
+机械合并保留05队列数据额度/owned IO/真实events ESM及共享known-plus-uncertain handle helper，并加入11独立CJS owner/cache/metadata/close状态和真实node:module值；能力/类型/source catalog并集由实际matrix重新生成。Ubuntu主入口先发现受控fixture缺显式encoding，`1d793cc`仅补UTF-8后通过，失败及新成功原件分开保留；没有SDK重建、组合执行声明或旧供应重签。原供应 `dbc7610` 与 `addd5d9` 的执行成绩及cleanup-incomplete/destroy BUSY负测保持原身份。
+
+当前frontier为06/07/09；12的11前置满足但仍等待08。06 shared default、CJS constructor-value与实际05/06/11组合必须由新实施者实现、独立审查、固定新普通供应并复验。此合并未加入06源码或09引擎输入，父规格/设计原字节、05完成状态与其审查聚合保留；未运行CI、推送、PR、全量重复回归或清理其他工作树。

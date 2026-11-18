@@ -229,6 +229,10 @@
     {
       "path": ".scratch/qaplet-m3/validation-11-proc-observation.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-merge.md",
+      "audience": "aggregate"
     }
   ]
 }
