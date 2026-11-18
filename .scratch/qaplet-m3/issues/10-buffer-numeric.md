@@ -5,7 +5,7 @@
 **Blocked by:** [09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q21
 **User stories:** US-059
@@ -31,3 +31,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：09经完整独立审查修复后已合入8b713578；本票由新鲜上下文实施者从该已接收基线领取。沿用Q5／Q47／Q53，数值接口保持实际backing/别名责任、错误通道和单一能力源；原版Node参考探索仅为输入，不当作产品通过。
