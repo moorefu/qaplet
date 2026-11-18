@@ -114,3 +114,7 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 新037c22c实际双宿主各20公开文件、九份逐字原件、相同封存包外C及冻结七项合同通过。native/resource/engine源自7a之后未改变，05/06/11及engine45/loop68保留7a实际组合范围与两个宿主各实际千次生命周期，不称为新037执行。旧d957 unexplained loop失败、e53错误backing期望及所有producer/routing失败仍保留原身份。
 
 当前frontier为07＋10；07完整process仍独立in_progress且未接收，10 numeric尚未实现；08等07，12等08＋11。central review-context只保留唯一路径的持久Git规范及aggregate叙述分类，2628项短期file-backed raw/旧axis入口从central移除；不可变out packet/index/context及所有原件未修改/删除。无正式M3/Cross/Full/64K/release或平台全扫声明；未运行CI、push、PR或清理工作树。
+
+## 10 numeric implemented pending independent review
+
+2026-11-18：独立产品7975a1e完成62项数值方法/Uint及BigUint别名，沿用真实共享backing；actual two-host29公开parity文件、九份09原件、capabilities/冻结七合同及相同封存包外C通过。292配方/786冻结快照/214 SDK组件逐字复核，5069条数值字面量观察加形状/别名/intrinsics断言；默认NaN写入修复后，八条sign/payload roundtrip差异独立标为observed x86_64 profile，能力保持partial，等待独立Spec判断。见[10验证聚合](validation-10.md)。Status保留ready-for-agent，execution为implemented_pending_review；父规格、07全process、未运行平台/64K/耐久/发布门禁未晋级。root将生成新鲜两轴packet后独立审查，未运行CI/push/PR或清理工作树。

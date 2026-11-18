@@ -307,6 +307,11 @@
       "path": ".scratch/qaplet-m3/validation-09-merge.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-10.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
