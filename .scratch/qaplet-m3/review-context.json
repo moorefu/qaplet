@@ -436,6 +436,11 @@
       "path": ".scratch/qaplet-m3/12-review-fixes.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-deferred-admission-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
