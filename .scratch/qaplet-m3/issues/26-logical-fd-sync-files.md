@@ -38,3 +38,5 @@
 2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
 
 2026-11-18：活动实施的额外原版重载参考完成：两宿主各48＋25＋2用例，涵盖公开byteLength getter／参数校验顺序、零字节短路、位置重载、UTF8快路与append选项复制；负数-2位置的已有游标行为有实际平台区别。原始命令／文件副作用／stderr／回收及原包身份保存在 `out/qaplet-m3/26-overload-reference/evidence-index.json`（SHA256 `cdaee6d06af456d8bcb07cde386cae673d75691b4f6692fe39e1dc4ef0d1c20f`），根重核171原件＋报告＋4原包／执行文件身份。公开Function.toString仅为实现参考，不是私有binding或行为断言；该调查不等于Qaplet执行或验收，不改变本票范围与状态。
+
+2026-11-19：新候选d9a6cb0经第四轮完整独立复审，仍需修复，见[Windows flags复审聚合](../review-26-windows-flags.md)。Standards为fault harness数字协议命名的P3判断项；Spec为非空FILEMAP|TEMPORARY在section额度预检拒绝后删除已有文件的P1准入顺序问题，包外公开C已在隔离fixture重现。当前scope未接收，原SDK02/探针和物理观察不改写；交fresh修复者后对新head匹配供应及完整复审。
