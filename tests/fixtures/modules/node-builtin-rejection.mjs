@@ -1,5 +1,6 @@
 import * as m from 'node:module';
-if (m.builtinModules.length !== 1 || m.builtinModules[0] !== 'module') throw new Error('truthful registered subset');
+const provided=['buffer','events','module','os','process'];
+if (JSON.stringify(m.builtinModules)!==JSON.stringify(provided)) throw new Error('truthful registered subset');
 for (const key of ['default','Module','createRequire','syncBuiltinESMExports','register','registerHooks']) {
   if (key in m) throw new Error('unimplemented export exists');
   try { m[key](); throw new Error('placeholder callable'); }
