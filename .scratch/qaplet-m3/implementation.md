@@ -1,5 +1,7 @@
 # M3 实施记录
 
+10已通过合入检查并以a3e7a3e记录本票completed。其本次实施工作树已在精确绝对路径、干净状态、主集成祖先和忽略文件范围复核后清理；仅有可再生Python字节码缓存，没有工作树out证据需迁移。分支babf5b4和全部主供给/索引/raw/packet保持，实际回执 `out/qaplet-m3/10-worktree-cleanup.json` 及preconditions留证；活动07及独立修复工作树未动。07实际组合7e1供给继续验证，08仍待07。
+
 10候选babf5b4/普通供应7975a1e经独立Standards/Spec均零发现，见[10审查聚合](review-10.md)。NaN符号/载荷保留精确已知表示差异，Spec独立判定冻结合同没有承诺经JS Number保持该编码；不把partial当豁免，不签发字节一致。交新鲜merger合入，07完整process继续独立tmpdir预算修复及实际组合供应，08仍待07。
 
 07最终29a普通供应通过双宿主公开C/文件及实际Windows上下文，并完成332配方/829快照核对。完整独立审查收齐Standards零发现、Spec一项P2：POSIX tmpdir环境覆盖未执行配置路径额度。新的独立实施者继续定向修复，见[07审查聚合](review-07.md)；07尚未接收，08仍等待07。10最终数值候选正在交接，固定NaN符号/载荷差异单独声明，尚未审查接收。
