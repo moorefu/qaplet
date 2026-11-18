@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <unistd.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"file C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef struct {int token;unsigned seen;int stop;char cwd[4096];} observed;
@@ -14,12 +15,19 @@ static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qap
  if(qaplet_close(r,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
  o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
 }
+static qaplet_code native_error(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+ (void)argv;(void)opaque;if(argc)return QAPLET_HOST_ERROR;char bytes[4096];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes);
+ qaplet_code code=qaplet_get_instance_capabilities(r,&result,NULL);if(code)return code;
+ qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_STRING;value.data=bytes;value.length=result.length;return qaplet_host_set_result(r,call,&value,NULL);
+}
 static int register_host(qaplet_runtime *r,observed *o,int token){
  if(!getcwd(o->cwd,sizeof(o->cwd)))return QAPLET_HOST_ERROR;
- qaplet_host_export exports[2]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+ qaplet_host_export exports[4]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
  exports[0].name="capture";exports[0].name_length=7;exports[0].kind=QAPLET_HOST_FUNCTION;exports[0].function=capture;exports[0].userdata=o;
  exports[1].name="token";exports[1].name_length=5;exports[1].kind=QAPLET_HOST_CONSTANT;exports[1].value.type=QAPLET_VALUE_DOUBLE;exports[1].value.number=token;
- qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:files";m.name_length=10;m.exports=exports;m.export_count=2;
+ exports[2].name="nativeError";exports[2].name_length=11;exports[2].kind=QAPLET_HOST_FUNCTION;exports[2].function=native_error;
+ exports[3].name="enoent";exports[3].name_length=6;exports[3].kind=QAPLET_HOST_CONSTANT;exports[3].value.type=QAPLET_VALUE_DOUBLE;exports[3].value.number=ENOENT;
+ qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:files";m.name_length=10;m.exports=exports;m.export_count=4;
  return qaplet_register_host_module(r,&m,NULL);
 }
 static int finish(qaplet_runtime *r){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_close(r,NULL)==QAPLET_OK);CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;}
