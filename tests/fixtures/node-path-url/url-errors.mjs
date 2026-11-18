@@ -1,0 +1,20 @@
+import {URL,URLSearchParams} from 'node:url';
+const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw new Error('URL error assertion: '+JSON.stringify([a,b]));};
+function failure(fn,name,code){let e;try{fn();}catch(caught){e=caught;}if(!e)throw new Error('Expected URL error');eq([e.name,e.code??null],[name,code]);return e;}
+eq(failure(()=>new URL('/x'),'TypeError','ERR_INVALID_URL').input,'/x');
+const bad=failure(()=>new URL('/x','invalid'),'TypeError','ERR_INVALID_URL');eq([bad.input,bad.base],['/x','invalid']);
+failure(()=>new URL(),'TypeError','ERR_MISSING_ARGS');failure(()=>new URL(Symbol()),'TypeError',null);
+const effects=[];eq(new URL({toString(){effects.push('input');return '/x';}},{toString(){effects.push('base');return 'https://a/';}}).href,'https://a/x');eq(effects,['input','base']);
+for(const method of ['append','set','get','getAll','has','delete'])failure(()=>new URLSearchParams()[method](),'TypeError','ERR_MISSING_ARGS');
+failure(()=>new URLSearchParams().append('a'),'TypeError','ERR_MISSING_ARGS');
+failure(()=>new URLSearchParams([['a']]),'TypeError','ERR_INVALID_TUPLE');failure(()=>new URLSearchParams([['a','b','c']]),'TypeError','ERR_INVALID_TUPLE');
+failure(()=>new URLSearchParams({[Symbol('key')]:'x'}),'TypeError',null);
+failure(()=>new URLSearchParams({[Symbol.iterator]:7}),'TypeError','ERR_ARG_NOT_ITERABLE');
+let closed=0;const outer={*[Symbol.iterator](){try{yield ['one'];yield ['two','2'];}finally{closed++;}}};failure(()=>new URLSearchParams(outer),'TypeError','ERR_INVALID_TUPLE');eq(closed,1);
+let innerClosed=0,outerClosed=0;const conversion={toString(){throw new RangeError('user conversion');}};
+const pair={*[Symbol.iterator](){try{yield 'a';yield conversion;}finally{innerClosed++;}}};
+const source={*[Symbol.iterator](){try{yield pair;}finally{outerClosed++;}}};failure(()=>new URLSearchParams(source),'RangeError',null);eq([innerClosed,outerClosed],[1,1]);
+let reads=0;new URLSearchParams({get [Symbol.iterator](){reads++;return function*(){yield ['a','b'];};}});eq(reads,2);
+const u=new URL('https://a/');failure(()=>Object.getOwnPropertyDescriptor(URL.prototype,'href').get.call(new Proxy(u,{})),'TypeError',null);
+failure(()=>URLSearchParams.prototype.get.call({},'a'),'TypeError','ERR_INVALID_THIS');
+u.search=undefined;u.hash=undefined;eq(u.href,'https://a/?undefined#undefined');

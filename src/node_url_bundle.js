@@ -3172,7 +3172,7 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
   }
   const get=(map,key)=>apply(wmGet,map,[key]);
   const set=(map,key,value)=>apply(wmSet,map,[key,value]);
-  function urlState(self){const state=get(urls,self);if(!state)throw error('ERR_INVALID_THIS');return state;}
+  function urlState(self){const state=get(urls,self);if(!state)throw error();return state;}
   function paramState(self){const state=get(params,self);if(!state)throw error('ERR_INVALID_THIS');return state;}
   const URLImpl=load('whatwg-url/lib/URL-impl.js').implementation;
   const ParamsImpl=load('whatwg-url/lib/URLSearchParams-impl.js').implementation;
