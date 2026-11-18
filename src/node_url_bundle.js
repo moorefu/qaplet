@@ -3253,6 +3253,7 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
   }
   define(URLSearchParams.prototype,iteratorSymbol,{value:URLSearchParams.prototype.entries,writable:true,configurable:true});
   define(URLSearchParams.prototype,tagSymbol,{value:'URLSearchParams',configurable:true});
+  define(URLSearchParams.prototype,'size',{...ownDescriptor(URLSearchParams.prototype,'size'),enumerable:true});
   class ParamsIterator {
     #state;
     constructor(target,kind){this.#state=_qObject({target,kind,index:0});}

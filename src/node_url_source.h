@@ -3255,6 +3255,7 @@ static const char node_url_source[] =
   "  }\n"
   "  define(URLSearchParams.prototype,iteratorSymbol,{value:URLSearchParams.prototype.entries,writable:true,configurable:true});\n"
   "  define(URLSearchParams.prototype,tagSymbol,{value:'URLSearchParams',configurable:true});\n"
+  "  define(URLSearchParams.prototype,'size',{...ownDescriptor(URLSearchParams.prototype,'size'),enumerable:true});\n"
   "  class ParamsIterator {\n"
   "    #state;\n"
   "    constructor(target,kind){this.#state=_qObject({target,kind,index:0});}\n"
