@@ -39,8 +39,10 @@ def run_supplied(args, report, directory, output, loader):
             'artifact':identity(artifact),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
 
     artifact=output/'qaplet-node-abort-gc.com'
-    command,stdout,stderr=run(report,directory,'06-controlled-engine-retention',[*loader,artifact,output/'node-abort/retention-probe.mjs','retention'],args.timeout,expected=None)
-    passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
-    report['cases'].append({'case_id':'06-controlled-engine-retention','required':True,'status':'pass' if passed else 'fail','commands':[command],
-        'artifact':identity(artifact),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},'scope':'controlled-engine-gc',
-        'controlled_engine_probe':True,'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
+    for case,fixture in [('06-controlled-engine-retention','retention-probe.mjs'),
+                         ('06-independent-timeout-retention','composite-timeout-retention.mjs')]:
+        command,stdout,stderr=run(report,directory,case,[*loader,artifact,output/'node-abort'/fixture,'retention'],args.timeout,expected=None)
+        passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
+        report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail','commands':[command],
+            'artifact':identity(artifact),'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},'scope':'controlled-engine-gc',
+            'controlled_engine_probe':True,'platform_scope':report['host']['os'],'native_cleanup_complete':passed})

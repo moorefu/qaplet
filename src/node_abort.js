@@ -202,7 +202,6 @@ function runAbort(value) {
   retainSignal(value,false);
   const event=new Event('abort');eventState(event).trusted=true;
   apply(EventTarget.prototype.dispatchEvent,value,[event]);
-  if(data.sources)for(let index=0;index<data.sources.length;index++){const source=deref(data.sources[index]);if(source)retainSignal(source,false);}
 }
 function abortSignal(value, reason) {
   const data=signal(value);if(data.aborted || !native(4))return;
