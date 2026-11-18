@@ -293,6 +293,7 @@ qaplet_code qaplet_node_init(qaplet_runtime *r) {
   return code;
 }
 void qaplet_node_dispose(qaplet_runtime *r) {
+  qaplet_node_process_view_dispose(r);
   if(r->node_env){
     for(size_t i=0;i<r->node.env_count;++i)qaplet_native_free(r,(void *)r->node_env[i].data,r->node_env[i].length+1);
     qaplet_native_free(r,r->node_env,r->node.env_count*sizeof(*r->node_env));r->node_env=NULL;

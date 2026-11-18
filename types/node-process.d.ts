@@ -8,6 +8,7 @@ declare module "process" {
     version: string;
     versions: Record<string, string>;
     release: {name: string};
+    env: Record<string, string | undefined>;
   }
   export const pid: number;
   export const platform: string;
@@ -15,6 +16,7 @@ declare module "process" {
   export const version: string;
   export const versions: Record<string, string>;
   export const release: {name: string};
+  export const env: Record<string, string | undefined>;
   const defaultExport: Process;
   export default defaultExport;
 }
@@ -27,6 +29,7 @@ declare module "node:process" {
     version: string;
     versions: Record<string, string>;
     release: {name: string};
+    env: Record<string, string | undefined>;
   }
   export const pid: number;
   export const platform: string;
@@ -34,6 +37,7 @@ declare module "node:process" {
   export const version: string;
   export const versions: Record<string, string>;
   export const release: {name: string};
+  export const env: Record<string, string | undefined>;
   const defaultExport: Process;
   export default defaultExport;
 }

@@ -1,0 +1,186 @@
+/* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
+#include "node_process.h"
+#include "node_resources.h"
+#include <errno.h>
+#include <pwd.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+#include "libc/dce.h"
+#include "libc/str/str.h"
+#include "libc/nt/shell32.h"
+#include "libc/nt/systeminfo.h"
+#include "libc/nt/enum/knownfolder.h"
+
+typedef struct environment_entry {
+  struct environment_entry *next;
+  size_t size,key_length,value_length;
+  char text[]; /* key NUL value NUL; first spelling and insertion order survive replacement. */
+} environment_entry;
+typedef struct process_view {
+  environment_entry *env,*tail;
+  size_t count,bytes;
+} process_view;
+static pthread_once_t env_once=PTHREAD_ONCE_INIT;
+static JSClassID env_class;
+static void env_class_id(void){JS_NewClassID(&env_class);}
+static int room(qaplet_runtime *r,size_t bytes){
+  pthread_mutex_lock(&r->mutex);
+  int result=bytes<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+  pthread_mutex_unlock(&r->mutex);return result;
+}
+static environment_entry **find(process_view *v,const char *key){
+  environment_entry **link=&v->env;
+  while(*link && (IsWindows() ? strcasecmp((*link)->text,key) : strcmp((*link)->text,key)))link=&(*link)->next;
+  return link;
+}
+static const char *lookup(qaplet_runtime *r,const char *key){
+  process_view *v=r->node_process_state;environment_entry *entry=*find(v,key);
+  return entry ? entry->text+entry->key_length+1 : NULL;
+}
+static void publish(qaplet_runtime *r,process_view *v){
+  pthread_mutex_lock(&r->mutex);r->node_view_env_pairs=v->count;r->node_view_env_bytes=v->bytes;pthread_mutex_unlock(&r->mutex);
+}
+static qaplet_code put(qaplet_runtime *r,const char *key,const char *value){
+  process_view *v=r->node_process_state;
+  if(!*key || strchr(key,'='))return QAPLET_OK;
+  environment_entry **link=find(v,key),*old=*link;
+  size_t a=old ? old->key_length : strlen(key),b=strlen(value);
+  size_t before=old ? old->key_length+old->value_length+2 : 0;
+  uint64_t available=r->node.limits.env_bytes-(v->bytes-before);
+  if((!old && v->count>=r->node.limits.env_pairs) || a>=available || b>=available-a-1 ||
+     a>SIZE_MAX-b-2 || a+b+2>SIZE_MAX-sizeof(environment_entry))return QAPLET_RESOURCE_LIMIT;
+  size_t size=sizeof(environment_entry)+a+b+2;
+  environment_entry *entry=old;
+  if(!old || size>old->size){
+    if(!room(r,size))return QAPLET_RESOURCE_LIMIT;
+    entry=qaplet_native_alloc(r,size);if(!entry)return QAPLET_MEMORY_LIMIT;
+    entry->size=size;entry->key_length=a;
+    memcpy(entry->text,old ? old->text : key,a+1);
+    if(old){entry->next=old->next;*link=entry;if(v->tail==old)v->tail=entry;}
+    else {if(v->tail)v->tail->next=entry;else v->env=entry;v->tail=entry;++v->count;}
+  }
+  memcpy(entry->text+a+1,value,b+1);entry->value_length=b;
+  v->bytes=v->bytes-before+a+b+2;
+  if(old && old!=entry)qaplet_native_free(r,old,old->size);
+  publish(r,v);return QAPLET_OK;
+}
+static int erase(qaplet_runtime *r,const char *key){
+  process_view *v=r->node_process_state;environment_entry **link=find(v,key),*entry=*link;
+  if(entry){
+    *link=entry->next;if(v->tail==entry){v->tail=v->env;while(v->tail && v->tail->next)v->tail=v->tail->next;}
+    --v->count;v->bytes-=entry->key_length+entry->value_length+2;qaplet_native_free(r,entry,entry->size);publish(r,v);
+  }
+  return 1;
+}
+static JSValue typed_error(JSContext *c,const char *code,const char *message){
+  JS_ThrowTypeError(c,"%s",message);JSValue error=JS_GetException(c);
+  if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,error);return JS_EXCEPTION;}
+  return JS_Throw(c,error);
+}
+static const char *key_text(JSContext *c,JSAtom atom){
+  JSValue key=JS_AtomToValue(c,atom);int symbol=JS_IsSymbol(key);JS_FreeValue(c,key);
+  return symbol ? NULL : JS_AtomToCString(c,atom);
+}
+static int env_get(JSContext *c,JSPropertyDescriptor *desc,JSValueConst self,JSAtom atom){
+  (void)self;const char *key=key_text(c,atom);if(!key)return JS_HasException(c) ? -1 : 0;
+  const char *value=lookup(JS_GetContextOpaque(c),key);JS_FreeCString(c,key);if(!value)return 0;
+  if(desc){desc->flags=JS_PROP_C_W_E;desc->getter=desc->setter=JS_UNDEFINED;desc->value=JS_NewString(c,value);if(JS_IsException(desc->value))return -1;}
+  return 1;
+}
+static int env_keys(JSContext *c,JSPropertyEnum **out,uint32_t *count,JSValueConst self){
+  (void)self;process_view *v=((qaplet_runtime *)JS_GetContextOpaque(c))->node_process_state;
+  *out=NULL;*count=0;if(!v->count)return 0;
+  JSPropertyEnum *keys=js_mallocz(c,v->count*sizeof(*keys));if(!keys)return -1;
+  uint32_t n=0;for(environment_entry *entry=v->env;entry;entry=entry->next){
+    keys[n].atom=JS_NewAtomLen(c,entry->text,entry->key_length);
+    if(!keys[n].atom){for(uint32_t i=0;i<n;++i)JS_FreeAtom(c,keys[i].atom);js_free(c,keys);return -1;}
+    keys[n++].is_enumerable=1;
+  }
+  *out=keys;*count=n;return 0;
+}
+static int env_set(JSContext *c,JSValueConst self,JSAtom atom,JSValueConst value,JSValueConst receiver,int flags){
+  (void)self;(void)receiver;(void)flags;
+  const char *key=key_text(c,atom);if(!key){if(!JS_HasException(c))JS_ThrowTypeError(c,"Environment keys must be strings");return -1;}
+  const char *text=JS_ToCString(c,value);if(!text){JS_FreeCString(c,key);return -1;}
+  qaplet_code code=put(JS_GetContextOpaque(c),key,text);JS_FreeCString(c,key);JS_FreeCString(c,text);
+  if(code){if(code==QAPLET_RESOURCE_LIMIT)qaplet_node_limit_error(c);else JS_ThrowOutOfMemory(c);return -1;}return 1;
+}
+static int env_delete(JSContext *c,JSValueConst self,JSAtom atom){
+  (void)self;const char *key=key_text(c,atom);if(!key)return JS_HasException(c) ? -1 : 1;
+  int result=erase(JS_GetContextOpaque(c),key);JS_FreeCString(c,key);return result;
+}
+static int env_define(JSContext *c,JSValueConst self,JSAtom atom,JSValueConst value,JSValueConst getter,JSValueConst setter,int flags){
+  (void)getter;(void)setter;
+  if((flags&(JS_PROP_HAS_GET|JS_PROP_HAS_SET)) || (flags&JS_PROP_C_W_E)!=JS_PROP_C_W_E || !(flags&JS_PROP_HAS_VALUE)){
+    typed_error(c,"ERR_INVALID_OBJECT_DEFINE_PROPERTY","Environment properties require a writable, enumerable, configurable value");return -1;
+  }
+  return env_set(c,self,atom,value,self,flags);
+}
+static int env_prevent_extensions(JSContext *c,JSValueConst self){(void)c;(void)self;return 0;}
+static JSClassExoticMethods env_exotic={.get_own_property=env_get,.get_own_property_names=env_keys,.delete_property=env_delete,.define_own_property=env_define,.set_property=env_set,.prevent_extensions=env_prevent_extensions};
+qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
+  if(!room(r,sizeof(process_view)))return QAPLET_RESOURCE_LIMIT;
+  process_view *v=qaplet_native_alloc(r,sizeof(*v));if(!v)return QAPLET_MEMORY_LIMIT;r->node_process_state=v;
+  for(size_t i=0;i<r->node.env_count;++i){
+    const qaplet_string *input=&r->node_env[i];const char *separator=memchr(input->data,'=',input->length);size_t a=separator-input->data;
+    /* Initial input is copied without temporarily modifying the immutable snapshot. */
+    if(!room(r,input->length+2))return QAPLET_RESOURCE_LIMIT;
+    char *text=qaplet_native_alloc(r,input->length+2);if(!text)return QAPLET_MEMORY_LIMIT;
+    memcpy(text,input->data,input->length);text[a]=0;text[input->length]=0;
+    qaplet_code code=put(r,text,text+a+1);qaplet_native_free(r,text,input->length+2);if(code)return code;
+  }
+  pthread_once(&env_once,env_class_id);
+  JSClassDef definition={"process.env",.exotic=&env_exotic};
+  if(JS_NewClass(r->engine,env_class,&definition)<0)return QAPLET_MEMORY_LIMIT;
+  return QAPLET_OK;
+}
+JSValue qaplet_node_process_environment(qaplet_runtime *r){
+  JSContext *c=r->context;JSValue object=JS_NewObject(c);if(JS_IsException(object))return object;
+  JSValue prototype=JS_GetPrototype(c,object);JS_FreeValue(c,object);if(JS_IsException(prototype))return prototype;
+  object=JS_NewObjectProtoClass(c,prototype,env_class);JS_FreeValue(c,prototype);return object;
+}
+void qaplet_node_process_view_dispose(qaplet_runtime *r){
+  process_view *v=r->node_process_state;if(!v)return;
+  environment_entry *entry=v->env;while(entry){environment_entry *next=entry->next;qaplet_native_free(r,entry,entry->size);entry=next;}
+  qaplet_native_free(r,v,sizeof(*v));r->node_process_state=NULL;
+}
+static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
+  /* Bound the OS-owned UTF-16 buffer before the Windows API allocates it. */
+  size_t capacity=IsWindows() ? 98305 : r->node.limits.path_bytes+1;
+  size_t external=IsWindows() ? 65536 : 0;
+  if(capacity>SIZE_MAX-external || !room(r,capacity+external))return qaplet_node_limit_error(c);
+  char *buffer=qaplet_native_alloc(r,capacity);if(!buffer)return JS_EXCEPTION;
+  JSValue result=JS_UNDEFINED;
+  if(IsWindows()){
+    size_t reserved=external;
+    pthread_mutex_lock(&r->mutex);r->snapshot.native_current_bytes+=reserved;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;pthread_mutex_unlock(&r->mutex);
+    char16_t *wide=NULL;struct NtGuid profile=FOLDERID_Profile;int32_t status=SHGetKnownFolderPath(&profile,0,0,&wide);
+    if(status>=0 && wide){tprecode16to8(buffer,capacity,wide);result=strlen(buffer)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,buffer);}
+    else if((uint32_t)status==0x8007000e){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);result=JS_ThrowOutOfMemory(c);}
+    else result=JS_ThrowInternalError(c,"OS home directory lookup failed");
+    CoTaskMemFree(wide);pthread_mutex_lock(&r->mutex);r->snapshot.native_current_bytes-=reserved;pthread_mutex_unlock(&r->mutex);
+  }else{
+    struct passwd user,*found=NULL;int status=getpwuid_r(geteuid(),&user,buffer,capacity,&found);
+    if(!status && found && found->pw_dir)result=JS_NewString(c,found->pw_dir);
+    else result=JS_ThrowInternalError(c,"OS home directory lookup failed");
+  }
+  qaplet_native_free(r,buffer,capacity);return result;
+}
+JSValue qaplet_node_process_directory(JSContext *c,int home){
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  const char *value=lookup(r,home ? (IsWindows() ? "USERPROFILE" : "HOME") : IsWindows() ? "TEMP" : "TMPDIR");
+  if(home)return value ? JS_NewString(c,value) : home_fallback(c,r);
+  if(!value || !*value)value=lookup(r,"TMP");
+  if(!IsWindows() && (!value || !*value))value=lookup(r,"TEMP");
+  if(value && *value){size_t n=strlen(value);if(n>(IsWindows() ? 3u : 1u) && (value[n-1]=='/' || (IsWindows() && value[n-1]=='\\')))--n;return JS_NewStringLen(c,value,n);}
+  if(!IsWindows())return JS_NewString(c,"/tmp");
+  value=lookup(r,"SystemRoot");if(!value || !*value)value=lookup(r,"windir");
+  char native[32769];
+  if(!value || !*value){char16_t wide[32768];uint32_t n=GetWindowsDirectory(wide,32768);if(!n || n>=32768)return JS_ThrowInternalError(c,"OS temporary directory lookup failed");tprecode16to8(native,sizeof(native),wide);value=native;}
+  size_t n=strlen(value);if(n>r->node.limits.path_bytes || r->node.limits.path_bytes-n<5)return qaplet_node_limit_error(c);
+  if(!room(r,n+6))return qaplet_node_limit_error(c);char *path=qaplet_native_alloc(r,n+6);if(!path)return JS_EXCEPTION;
+  memcpy(path,value,n);memcpy(path+n,"\\temp",6);JSValue result=JS_NewString(c,path);qaplet_native_free(r,path,n+6);return result;
+}

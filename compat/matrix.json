@@ -589,6 +589,11 @@
       "id": "07-identity",
       "source": "tests/fixtures/modules/node-process-identity.mjs",
       "seam": "public CLI and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-env",
+      "source": "tests/fixtures/modules/node-process-env.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
     }
   ],
   "entries": [
@@ -2052,6 +2057,81 @@
         "07-identity"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-env",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "env",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, string | undefined>",
+      "cases": [
+        "07-env"
+      ],
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-homedir",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "homedir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-env"
+      ],
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-tmpdir",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "tmpdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-env"
+      ],
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
       "evidence": []
     }
   ],

@@ -7,6 +7,8 @@ declare module "os" {
     release: () => string;
     endianness: () => string;
     EOL: string;
+    homedir: () => string;
+    tmpdir: () => string;
   }
   export const platform: () => string;
   export const arch: () => string;
@@ -14,6 +16,8 @@ declare module "os" {
   export const release: () => string;
   export const endianness: () => string;
   export const EOL: string;
+  export const homedir: () => string;
+  export const tmpdir: () => string;
   const defaultExport: OS;
   export default defaultExport;
 }
@@ -25,6 +29,8 @@ declare module "node:os" {
     release: () => string;
     endianness: () => string;
     EOL: string;
+    homedir: () => string;
+    tmpdir: () => string;
   }
   export const platform: () => string;
   export const arch: () => string;
@@ -32,6 +38,8 @@ declare module "node:os" {
   export const release: () => string;
   export const endianness: () => string;
   export const EOL: string;
+  export const homedir: () => string;
+  export const tmpdir: () => string;
   const defaultExport: OS;
   export default defaultExport;
 }

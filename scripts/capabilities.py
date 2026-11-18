@@ -104,11 +104,11 @@ def validate(matrix, root=ROOT):
     has_events=any(b['id']=='node:events' and b['registered'] for b in matrix['builtins'])
     actual = {('node:module',k):v for k,v in implemented.items()}
     if has_events:actual.update({('node:events',k):v for k,v in events_implemented.items()})
-    process_implemented = {name:('number' if name=='pid' else 'object' if name in ('default','versions','release') else 'string',
-        'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
-        for name in ('default','pid','platform','arch','version','versions','release')}
+    process_implemented = {name:('number' if name=='pid' else 'object' if name in ('default','versions','release','env') else 'string',
+        'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
+        for name in ('default','pid','platform','arch','version','versions','release','env')}
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
-        for name in ('default','platform','arch','type','release','endianness','EOL')}
+        for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
     if any(b['id']=='node:os' and b['registered'] for b in matrix['builtins']):actual.update({('node:os',k):v for k,v in os_implemented.items()})
     found = {}
