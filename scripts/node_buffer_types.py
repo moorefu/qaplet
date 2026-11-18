@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Closed declarations for the actual Buffer/text provider; numeric APIs absent."""
+"""Closed declarations for the actual Buffer/text/numeric provider."""
 METHODS={
     'alloc':'(size: number, fill?: string | number | Uint8Array, encoding?: string) => QapletBuffer',
     'allocUnsafe':'(size: number) => QapletBuffer',
@@ -17,6 +17,21 @@ METHODS={
     'prototype.subarray':'(start?: number, end?: number) => QapletBuffer',
     'prototype.slice':'(start?: number, end?: number) => QapletBuffer',
 }
+NUMERIC_METHODS={}
+for kind in ('UInt','Int','Uint'):
+    for suffix in ('8','16LE','16BE','32LE','32BE','LE','BE'):
+        variable=suffix in ('LE','BE')
+        NUMERIC_METHODS['prototype.read'+kind+suffix]='(offset: number, byteLength: number) => number' if variable else '(offset?: number) => number'
+        NUMERIC_METHODS['prototype.write'+kind+suffix]='(value: number, offset: number, byteLength: number) => number' if variable else '(value: number, offset?: number) => number'
+for kind in ('BigUInt','BigInt','BigUint'):
+    for suffix in ('64LE','64BE'):
+        NUMERIC_METHODS['prototype.read'+kind+suffix]='(offset?: number) => bigint'
+        NUMERIC_METHODS['prototype.write'+kind+suffix]='(value: bigint, offset?: number) => number'
+for kind in ('Float','Double'):
+    for suffix in ('LE','BE'):
+        NUMERIC_METHODS['prototype.read'+kind+suffix]='(offset?: number) => number'
+        NUMERIC_METHODS['prototype.write'+kind+suffix]='(value: number, offset?: number) => number'
+METHODS.update(NUMERIC_METHODS)
 IMPLEMENTED={('node:buffer','Buffer'):('function','QapletBufferConstructor'),
              ('node:buffer','default'):('module','{ Buffer: QapletBufferConstructor }'),
              ('global','Buffer'):('function','QapletBufferConstructor'),
@@ -61,7 +76,7 @@ def validate_codec_profiles(matrix,root):
 
 def declarations(matrix):
     lines=['// Generated from compat/matrix.json by scripts/capabilities.py.',
-           '// Node mode only. Numeric Buffer APIs belong to a later provider increment.',
+           '// Node mode only. Selected numeric methods share the managed Buffer backing.',
            'interface QapletBuffer extends Uint8Array {']
     entries=[e for e in matrix['entries'] if e['module']=='node:buffer' and e['declaration']]
     for e in entries:

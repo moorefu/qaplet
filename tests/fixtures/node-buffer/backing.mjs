@@ -1,7 +1,7 @@
 import { check } from 'host:backing';
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
-assert(typeof Buffer.prototype.readUInt8==='undefined','future numeric API absent');
-let missing;try{Buffer.alloc(1).readUInt8(0);}catch(e){missing=e;}assert(missing instanceof TypeError&&missing.code===undefined,'natural missing numeric method');check(0);
+assert(typeof Buffer.prototype.readUInt8==='function','numeric method provided');
+assert(Buffer.from([42]).readUInt8()===42,'numeric read');check(0);
 const refused=fn=>{let e;try{fn();}catch(x){e=x;}assert(e instanceof RangeError && e.code==='ERR_QAPLET_LIMIT','limit error');};
 let b=Buffer.alloc(8),initial=check();assert(initial>=8&&initial<=16,'actual retained capacity');check(initial);
 let raw=b.buffer,sibling=new Uint8Array(raw),narrow=b.subarray(1,2);b=null;
@@ -13,6 +13,16 @@ const encodedCapacity=check();assert(encodedCapacity>=12&&encodedCapacity<=16,'e
 encoded=null;check(encodedCapacity);encodedBacking=null;check(0);
 raw=new ArrayBuffer(16);b=Buffer.from(raw,2,4);check(16);
 b.fill('é');assert(b.toString('hex')==='c3a9c3a9','fill full backing quota');check(16);
+let numeric=Buffer.from(raw,0,8),numericAlias=numeric.subarray();
+for(let i=0;i<50;i++){
+  assert(numeric.writeDoubleLE(-0)===8&&Object.is(numericAlias.readDoubleLE(),-0),'float at full backing quota');
+  assert(numeric.writeBigInt64BE(-1n)===8&&numericAlias.readBigInt64BE()===-1n,'BigInt at full backing quota');
+  assert(numeric.writeUIntLE(0x123456789abc,1,6)===7&&numericAlias.readUIntLE(1,6)===0x123456789abc,'variable at full backing quota');
+  check(16);
+}
+let numericError;try{numeric.writeUInt32LE(1,6);}catch(e){numericError=e;}
+assert(numericError instanceof RangeError&&numericError.code==='ERR_OUT_OF_RANGE','synchronous numeric bounds refusal');
+assert(numeric.writeFloatBE(1.5)===4&&numericAlias.readFloatBE()===1.5,'numeric refusal recovers');check(16);numeric=null;numericAlias=null;
 b.set([1,2,3,4]);b.fill(b.subarray(1,3));assert(b.join(',')==='2,3,2,3','overlap pattern');check(16);
 b=null;check(16);
 refused(()=>Buffer.alloc(1));raw=null;check(0);
