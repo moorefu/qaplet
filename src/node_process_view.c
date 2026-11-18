@@ -12,9 +12,8 @@
 #include "libc/str/str.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/dll.h"
-#include "libc/nt/runtime.h"
-/* Pinned files.h has a duplicated SID tag; use its exact public thunk declaration. */
-extern bool32 OpenProcessToken(int64_t,uint32_t,int64_t *);
+#include "libc/nt/shell32.h"
+#include "libc/nt/enum/knownfolder.h"
 
 #ifdef __x86_64__
 static pthread_once_t comparison_once=PTHREAD_ONCE_INIT;
@@ -187,51 +186,21 @@ void qaplet_node_process_view_dispose(qaplet_runtime *r){
   environment_entry *entry=v->env;while(entry){environment_entry *next=entry->next;qaplet_native_free(r,entry,entry->size);entry=next;}
   qaplet_native_free(r,v,sizeof(*v));r->node_process_state=NULL;
 }
-static void profile_retire(qaplet_runtime *r,int64_t handle,int library){
-  int ok=library ? FreeLibrary(handle) : CloseHandle(handle);int error=ok ? 0 : GetLastError();
-  pthread_mutex_lock(&r->mutex);--r->native_handles;
-  if(!ok){
-    ++r->native_uncertain_handles;
-    if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_WIN32;}
-  }
-  pthread_mutex_unlock(&r->mutex);
-}
 static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
+  /* Bound the OS-owned UTF-16 buffer before the Windows API allocates it. */
   size_t capacity=IsWindows() ? 98305 : r->node.limits.path_bytes+1;
-  pthread_mutex_lock(&r->mutex);
-  int fits=capacity<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes && (!IsWindows() || qaplet_native_handles_room_locked(r,2));
-  if(fits && IsWindows()){r->native_handles+=2;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
-  pthread_mutex_unlock(&r->mutex);
-  if(!fits)return qaplet_node_limit_error(c);
-  char *buffer=qaplet_native_alloc(r,capacity);
-  if(!buffer){if(IsWindows()){pthread_mutex_lock(&r->mutex);r->native_handles-=2;pthread_mutex_unlock(&r->mutex);}return JS_EXCEPTION;}
+  size_t external=IsWindows() ? 65536 : 0;
+  if(capacity>SIZE_MAX-external || !room(r,capacity+external))return qaplet_node_limit_error(c);
+  char *buffer=qaplet_native_alloc(r,capacity);if(!buffer)return JS_EXCEPTION;
   JSValue result=JS_UNDEFINED;
   if(IsWindows()){
-#ifdef __x86_64__
-    /* Userenv is loaded only from the actual system directory. Unlike the
-     * Shell Known Folder environment expansion, this query reads the token's
-     * real profile even when the Host inherited a synthetic USERPROFILE.
-     * https://learn.microsoft.com/windows/win32/api/userenv/nf-userenv-getuserprofiledirectoryw */
-    char16_t system[32768],wide[32768];uint32_t n=GetSystemDirectory(system,32768);
-    int64_t library=0,token=0;uint32_t error=0;int success=0;
-    if(n && n<32768-12){
-      const char16_t suffix[]=u"\\userenv.dll";memcpy(system+n,suffix,sizeof(suffix));
-      library=LoadLibraryEx(system,0,0x800);if(!library)error=GetLastError();
-    }else error=GetLastError();
-    if(library){
-      bool32 (__msabi *profile)(int64_t,char16_t *,uint32_t *)=(void *)GetProcAddress(library,"GetUserProfileDirectoryW");
-      if(profile && OpenProcessToken(GetCurrentProcess(),8,&token)){
-        uint32_t size=32768;success=profile(token,wide,&size);if(!success)error=GetLastError();
-      }else error=GetLastError();
-    }
-    if(token)profile_retire(r,token,0);else {pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);}
-    if(library)profile_retire(r,library,1);else {pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);}
-    if(success){tprecode16to8(buffer,capacity,wide);result=strlen(buffer)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,buffer);}
-    else if(error==8 || error==14){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);result=JS_ThrowOutOfMemory(c);}
+    size_t reserved=external;
+    pthread_mutex_lock(&r->mutex);r->snapshot.native_current_bytes+=reserved;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;pthread_mutex_unlock(&r->mutex);
+    char16_t *wide=NULL;struct NtGuid profile=FOLDERID_Profile;int32_t status=SHGetKnownFolderPath(&profile,0,0,&wide);
+    if(status>=0 && wide){tprecode16to8(buffer,capacity,wide);result=strlen(buffer)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,buffer);}
+    else if((uint32_t)status==0x8007000e){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);result=JS_ThrowOutOfMemory(c);}
     else result=JS_ThrowInternalError(c,"OS home directory lookup failed");
-#else
-    result=JS_ThrowInternalError(c,"OS home directory lookup unavailable");
-#endif
+    CoTaskMemFree(wide);pthread_mutex_lock(&r->mutex);r->snapshot.native_current_bytes-=reserved;pthread_mutex_unlock(&r->mutex);
   }else{
     struct passwd user,*found=NULL;int status=getpwuid_r(geteuid(),&user,buffer,capacity,&found);
     if(!status && found && found->pw_dir)result=JS_NewString(c,found->pw_dir);

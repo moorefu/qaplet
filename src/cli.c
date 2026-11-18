@@ -29,10 +29,65 @@ qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_d
 #include "libc/nt/synchronization.h"
 #include "libc/nt/nt/file.h"
 #include "libc/nt/struct/filemodeinformation.h"
+#include "libc/str/str.h"
 extern uint32_t GetFileType(int64_t);
 extern bool32 GetOverlappedResult(int64_t,struct NtOverlapped *,uint32_t *,bool32);
 extern bool32 CancelIoEx(int64_t,struct NtOverlapped *);
 extern bool32 DuplicateHandle(int64_t,int64_t,int64_t,int64_t *,uint32_t,bool32,uint32_t);
+
+/* Node mode takes raw Windows environment strings. Cosmopolitan's environ
+ * deliberately translates path-like values for POSIX consumers; using it here
+ * would change application data such as USERPROFILE and arbitrary path values.
+ * The returned single allocation is Host input, copied by the M3 factory. */
+static qaplet_code node_environment(qaplet_string **output,size_t *count){
+  extern char **environ;*output=NULL;*count=0;
+  const size_t pair_limit=1024,byte_limit=1048576;
+  size_t pairs=0,bytes=0;
+  /* Refuse known oversize inherited input before the OS snapshot allocation. */
+  while(environ[pairs]){
+    if(pairs==pair_limit)return QAPLET_RESOURCE_LIMIT;
+    size_t n=strnlen(environ[pairs],byte_limit+1);
+    if(n>=byte_limit || n+1>byte_limit-bytes)return QAPLET_RESOURCE_LIMIT;
+    bytes+=n+1;++pairs;
+  }
+  if(!IsWindows()){
+    qaplet_string *env=pairs ? calloc(pairs,sizeof(*env)) : NULL;
+    if(pairs && !env)return QAPLET_MEMORY_LIMIT;
+    for(size_t i=0;i<pairs;++i)env[i]=(qaplet_string){environ[i],strlen(environ[i])};
+    *output=env;*count=pairs;return QAPLET_OK;
+  }
+  char16_t *wide=GetEnvironmentStrings();if(!wide)return QAPLET_IO_ERROR;
+  qaplet_code code=QAPLET_OK;pairs=bytes=0;size_t scanned=0;
+  const size_t scan_limit=byte_limit+26*32768;
+  for(const char16_t *row=wide;*row && !code;){
+    size_t n=0;
+    while(row[n]){if(++scanned>scan_limit){code=QAPLET_RESOURCE_LIMIT;break;}++n;}
+    if(code)break;
+    if(row[0]!='='){
+      if(pairs==pair_limit){code=QAPLET_RESOURCE_LIMIT;break;}
+      size_t encoded=0;
+      for(size_t i=0;i<n;++i){uint32_t p=row[i];if(p>=0xd800 && p<=0xdbff && i+1<n && row[i+1]>=0xdc00 && row[i+1]<=0xdfff){p=0x10000+((p-0xd800)<<10)+(row[++i]-0xdc00);}encoded+=p<128 ? 1 : p<2048 ? 2 : p<65536 ? 3 : 4;}
+      if(encoded>=byte_limit || encoded+1>byte_limit-bytes){code=QAPLET_RESOURCE_LIMIT;break;}
+      bytes+=encoded+1;++pairs;
+    }
+    row+=n+1;
+  }
+  qaplet_string *env=NULL;
+  if(!code){env=calloc(1,pairs*sizeof(*env)+bytes);if(!env && (pairs || bytes))code=QAPLET_MEMORY_LIMIT;}
+  if(!code && pairs){
+    char *cursor=(char *)(env+pairs);size_t i=0;
+    for(const char16_t *row=wide;*row;){
+      size_t n=0;while(row[n])++n;
+      if(row[0]!='='){
+        tprecode16to8(cursor,bytes-(size_t)(cursor-(char *)(env+pairs)),row);
+        size_t length=strlen(cursor);env[i++]=(qaplet_string){cursor,length};cursor+=length+1;
+      }
+      row+=n+1;
+    }
+  }
+  if(!FreeEnvironmentStrings(wide) && !code)code=QAPLET_IO_ERROR;
+  if(code){free(env);return code;}*output=env;*count=pairs;return QAPLET_OK;
+}
 
 /* Process-owned interrupt facilities deliberately survive until process exit.
  * Removing a handler cannot join an entry which already copied its fd/HANDLE.
@@ -616,10 +671,8 @@ int main(int argc, char **argv) {
     qaplet_m3_config node=QAPLET_M3_CONFIG_INIT;
     node.base=config;
     node.stdio[0]=node.stdio[1]=node.stdio[2]=QAPLET_NODE_STDIO_ATTACH;
-    extern char **environ;size_t count=0;while(environ[count])++count;
-    qaplet_string *env=count ? calloc(count,sizeof(*env)) : NULL;
-    if(!code && count && !env)code=QAPLET_MEMORY_LIMIT;
-    for(size_t i=0;i<count && !code;++i)env[i]=(qaplet_string){environ[i],strlen(environ[i])};
+    size_t count=0;qaplet_string *env=NULL;
+    if(!code)code=node_environment(&env,&count);
     node.env=env;node.env_count=count;
     char *executable=realpath(argv[0],NULL);
     if(executable)node.host_executable=(qaplet_string){executable,strlen(executable)};
