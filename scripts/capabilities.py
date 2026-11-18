@@ -77,9 +77,10 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
+    from node_buffer_types import IMPLEMENTED as buffer_implemented
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean')}
@@ -106,6 +107,7 @@ def validate(matrix, root=ROOT):
     actual = {('node:module',k):v for k,v in implemented.items()}
     if has_events:actual.update({('node:events',k):v for k,v in events_implemented.items()})
     actual.update({('global',key):value for key,value in abort_implemented.items()})
+    actual.update(buffer_implemented)
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -181,7 +183,7 @@ def outputs(matrix, raw):
               'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
               'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
-    declarations = ['// Generated from compat/matrix.json; only implemented Node-mode exports.',
+    declarations = ['/// <reference path="./node-buffer.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '// This partial module has no default Module constructor.']
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
@@ -239,10 +241,14 @@ declare var exports: unknown;
 declare var __filename: string;
 declare var __dirname: string;
 '''
+    from node_buffer_types import declarations as buffer_declarations
+    result['types/node-buffer.d.ts']=buffer_declarations(matrix)
     return result
 
 
 def generate(check=False, root=ROOT):
+    from node_buffer_source import generate as buffer_source
+    if root==ROOT:buffer_source(check)
     raw = (root / 'compat/matrix.json').read_bytes()
     matrix = validate(json.loads(raw), root)
     for name, value in outputs(matrix, raw).items():

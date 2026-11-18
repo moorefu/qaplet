@@ -262,6 +262,1790 @@
     {
       "path": ".scratch/qaplet-m3/review-09.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/09-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": "docs/development/input-lock.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "tests/native/engine_storage_observer.c",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/promotion-inputs.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/promotion-canonical-byte-audit.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/selected-original.lock.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/input-migration.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/ordinary-selected-refusal.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-reconstruction.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-verify-controlled.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe-initial-overlay/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-linux-corrected/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-windows/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-linux/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-windows/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-aarch64-symbols.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-aarch64-symbols.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-link.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-link.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-pe-imports.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-pe-imports.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-repack.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-repack.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-repacked-pecheck.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-repacked-pecheck.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-x86_64-symbols.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/engine-storage-probe-x86_64-symbols.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/run-linux.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe/run-linux.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-linux-corrected/run.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-linux-corrected/run.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-windows/run.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/ape-probe-windows/run.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/evidence/6390cf8f7b974992b59b5e3792d936c3/migration-source-objects.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/evidence/6390cf8f7b974992b59b5e3792d936c3/migration-source-objects.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/evidence/6896c051-bb3d-46ed-a585-3ea7eaaa742e/0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/evidence/6896c051-bb3d-46ed-a585-3ea7eaaa742e/0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/old-objects.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/old-objects.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-1.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-1.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-2.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-apply-2.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-1.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-1.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-2.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/patch-check-2.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-checkout.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-checkout.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-fetch.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-fetch.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-init.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/final-overlay/source-init.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-linux/evidence/797bedf8-c618-4d9b-9db0-43ea5b9d0edb/qaplet.node-file.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-linux/evidence/797bedf8-c618-4d9b-9db0-43ea5b9d0edb/qaplet.node-file.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-windows/evidence/61ad5fa7-ea2f-477a-aad4-6687e36866f8/qaplet.node-file.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/legacy-controlled-windows/evidence/61ad5fa7-ea2f-477a-aad4-6687e36866f8/qaplet.node-file.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe/compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe/compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe/run.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe/run.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe-initial-overlay/compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe-initial-overlay/compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe-initial-overlay/run.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/native-probe-initial-overlay/run.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/old-objects.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/old-objects.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-1.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-1.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-2.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-apply-2.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-1.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-1.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-2.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/patch-check-2.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-checkout.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-checkout.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-fetch.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-fetch.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-init.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/source-init.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/accepted05-files.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/accepted05-files.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/accepted05-pipes.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/accepted05-pipes.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/candidate09-files.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/candidate09-files.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/candidate09-pipes.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-input/windows-node-route-control/candidate09-pipes.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-sdk-d9577e2/sdk-build.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-sdk-d9577e2/workflow.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-sdk-d9577e2/source-snapshot.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-consumer-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-final-oracle-inputs/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-red-ba6f5d8/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-red-ba6f5d8/consumer.c",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-green-5f61759/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-full-c-green-5f61759/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-provider-relink-5f61759/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-provider-relink-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-sdk-final-2dc41cf/sdk-build.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/construction-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/copy-edges-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/encoding-cases-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/errors-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/identity-cjs.cjs-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/intrinsics-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/mutable-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-codecs-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-linux-d9577e2/text-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/construction-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/copy-edges-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/encoding-cases-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/errors-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/identity-cjs.cjs-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/intrinsics-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/mutable-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/public-c.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/public-c.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/public-c.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-codecs-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-windows-d9577e2/text-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-red-ba6f5d8/logs/09-buffer-public-c.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-red-ba6f5d8/logs/09-buffer-public-c.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-green-5f61759/logs/09-buffer-public-c.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-metadata-green-5f61759/logs/09-buffer-public-c.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-full-c-green-5f61759/logs/09-buffer-public-c.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-full-c-green-5f61759/logs/09-buffer-public-c.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-consumer-d9577e2/evidence/0a1972d5-5a34-4ed4-93b1-950576d80a6f/09-buffer-public-c.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-consumer-d9577e2/evidence/0a1972d5-5a34-4ed4-93b1-950576d80a6f/09-buffer-public-c.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-consumer-d9577e2/evidence/0a1972d5-5a34-4ed4-93b1-950576d80a6f/buffer-compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-consumer-d9577e2/evidence/0a1972d5-5a34-4ed4-93b1-950576d80a6f/buffer-compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/command-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/command-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/evidence/6f3eb487d63e48ec8d1e573423d4558d/public-c/public-c-compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/evidence/6f3eb487d63e48ec8d1e573423d4558d/public-c/public-c-compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/evidence/6f3eb487d63e48ec8d1e573423d4558d/selected/qaplet-host.lifetime.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/evidence/6f3eb487d63e48ec8d1e573423d4558d/selected/qaplet-host.lifetime.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/local-check.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/progress.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/public-c.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/selected-sdk.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-engine-d9577e2/workflow.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/command-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/command-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/public-c/public-c-compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/public-c/public-c-compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/selected/qaplet-host.lifetime.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/selected/qaplet-host.lifetime.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/selected/qaplet-host.m2-wait-concurrent.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/evidence/b31e2a4f0a974a99b8f99ba4e527fb31/selected/qaplet-host.m2-wait-concurrent.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/local-check.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/progress.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/public-c.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/selected-sdk.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2/workflow.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/command-0.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/command-0.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/public-c/public-c-compile.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/public-c/public-c-compile.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/selected/qaplet-host.lifetime.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/selected/qaplet-host.lifetime.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/selected/qaplet-host.m2-wait-concurrent.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/evidence/de1a522c81b045cd929a5ae32a818103/selected/qaplet-host.m2-wait-concurrent.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/local-check.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/progress.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/public-c.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/selected-sdk.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-check-loop-d9577e2-replay/workflow.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-wait-replay-d9577e2/m2-wait-concurrent.stderr.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-wait-replay-d9577e2/m2-wait-concurrent.stdout.log",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-wait-replay-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/mutable-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-mutable-receiver-red-0064f6f/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-oracle.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-oracle.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-oracle.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-qaplet.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-qaplet.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/mutable-qaplet.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-receiver-green-d9577e2/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-metadata-cli-green-native-5f61759/public-c.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-metadata-cli-green-native-5f61759/public-c.stdin",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-metadata-cli-green-native-5f61759/public-c.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": ".cache/worktrees/qaplet-m3-09/out/09-metadata-cli-green-native-5f61759/report.json",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-final-oracle-inputs/windows-version.stderr",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
+    },
+    {
+      "path": "out/qaplet-m3/09-final-oracle-inputs/windows-version.stdout",
+      "audience": "common",
+      "kind": "reference",
+      "source": "file"
     }
   ]
 }

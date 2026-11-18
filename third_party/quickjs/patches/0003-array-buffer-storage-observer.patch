@@ -1,0 +1,184 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -776,6 +776,8 @@
+     struct list_head array_list;
+     void *opaque;
+     JSFreeArrayBufferDataFunc *free_func;
++    JSArrayBufferStorageObserver *storage_observer;
++    void *storage_opaque;
+ } JSArrayBuffer;
+ 
+ typedef struct JSTypedArray {
+@@ -60529,6 +60531,8 @@
+     abuf->shared = (class_id == JS_CLASS_SHARED_ARRAY_BUFFER);
+     abuf->opaque = opaque;
+     abuf->free_func = free_func;
++    abuf->storage_observer = NULL;
++    abuf->storage_opaque = NULL;
+     if (alloc_flag && buf)
+         memcpy(abuf->data, buf, len);
+     JS_SetOpaque(obj, abuf);
+@@ -60633,6 +60637,17 @@
+                                         JS_CLASS_SHARED_ARRAY_BUFFER);
+ }
+ 
++/* Deliver after physical storage retirement, while the Runtime owner exists. */
++static void js_array_buffer_storage_retired(JSRuntime *rt, JSArrayBuffer *abuf)
++{
++    JSArrayBufferStorageObserver *observer = abuf->storage_observer;
++    void *opaque = abuf->storage_opaque;
++    abuf->storage_observer = NULL;
++    abuf->storage_opaque = NULL;
++    if (observer)
++        observer(rt, opaque, 0);
++}
++
+ /* also used for SharedArrayBuffer */
+ static void js_array_buffer_finalizer(JSRuntime *rt, JSValue val)
+ {
+@@ -60664,6 +60679,7 @@
+             if (abuf->free_func)
+                 abuf->free_func(rt, abuf->opaque, abuf->data);
+         }
++        js_array_buffer_storage_retired(rt, abuf);
+         js_free_rt(rt, abuf);
+     }
+ }
+@@ -60799,6 +60815,7 @@
+     abuf->data = NULL;
+     abuf->byte_length = 0;
+     abuf->detached = TRUE;
++    js_array_buffer_storage_retired(ctx->rt, abuf);
+     js_array_buffer_update_typed_arrays(abuf);
+ }
+ 
+@@ -60834,6 +60851,59 @@
+  fail:
+     *psize = 0;
+     return NULL;
++}
++
++size_t JS_ArrayBufferStorageAllocationSize(size_t length)
++{
++    size_t total;
++    if (length == 0)
++        length = 1;
++    if (length > SIZE_MAX - JS_MALLOC_ALIGN - sizeof(JSMallocBlockHeader))
++        return SIZE_MAX;
++    total = ((length + JS_MALLOC_ALIGN - 1) & ~(JS_MALLOC_ALIGN - 1)) + sizeof(JSMallocBlockHeader);
++    if (!JS_MALLOC_LARGE_BLOCKS_ONLY && total <= JS_MALLOC_MAX_SMALL_SIZE)
++        return js_malloc_block_sizes[get_block_size_index(total)] - sizeof(JSMallocBlockHeader);
++    return length;
++}
++
++int JS_GetArrayBufferStorageInfo(JSContext *ctx, JSValueConst obj,
++                               JSArrayBufferStorageInfo *info)
++{
++    JSArrayBuffer *abuf = js_get_array_buffer(ctx, obj);
++    if (!abuf)
++        return -1;
++    if (abuf->detached || abuf->shared || abuf->free_func != js_array_buffer_free) {
++        JS_ThrowTypeError(ctx, "storage observation requires an ordinary engine-owned ArrayBuffer");
++        return -1;
++    }
++    info->capacity = js_malloc_usable_size(ctx, abuf->data);
++    info->observer = abuf->storage_observer;
++    info->opaque = abuf->storage_opaque;
++    return 0;
++}
++
++int JS_ObserveArrayBufferStorage(JSContext *ctx, JSValueConst obj,
++                                JSArrayBufferStorageObserver *observer, void *opaque)
++{
++    JSArrayBufferStorageInfo info;
++    JSArrayBuffer *abuf;
++    if (JS_GetArrayBufferStorageInfo(ctx, obj, &info))
++        return -1;
++    if (!observer || info.observer) {
++        JS_ThrowTypeError(ctx, "storage already observed or missing observer");
++        return -1;
++    }
++    abuf = js_get_array_buffer(ctx, obj);
++    abuf->storage_observer = observer;
++    abuf->storage_opaque = opaque;
++    return 0;
++}
++
++static void js_array_buffer_storage_changed(JSContext *ctx, JSArrayBuffer *abuf)
++{
++    if (abuf->storage_observer)
++        abuf->storage_observer(ctx->rt, abuf->storage_opaque,
++                               js_malloc_usable_size(ctx, abuf->data));
+ }
+ 
+ static BOOL array_buffer_is_resizable(const JSArrayBuffer *abuf)
+@@ -60879,7 +60949,18 @@
+         res = js_array_buffer_constructor2(ctx, JS_UNDEFINED, 0, pmax_len, JS_CLASS_ARRAY_BUFFER);
+         if (JS_IsException(res))
+             return res;
+-        JS_DetachArrayBuffer(ctx, this_val);
++        /* The new empty buffer owns a real allocation too. Preserve managed
++           responsibility when the result is retained, without retiring its
++           metadata while the old storage is physically freed. */
++        {
++            JSArrayBuffer *new_abuf = js_get_array_buffer(ctx, res);
++            new_abuf->storage_observer = abuf->storage_observer;
++            new_abuf->storage_opaque = abuf->storage_opaque;
++            abuf->storage_observer = NULL;
++            abuf->storage_opaque = NULL;
++            JS_DetachArrayBuffer(ctx, this_val);
++            js_array_buffer_storage_changed(ctx, new_abuf);
++        }
+     } else {
+         uint64_t old_len;
+         
+@@ -60931,6 +61012,16 @@
+             if (JS_IsException(res))
+                 return res;
+         }
++        /* Only now has storage ownership successfully moved. The old
++           container must no longer retire the transferred observer. */
++        {
++            JSArrayBuffer *new_abuf = js_get_array_buffer(ctx, res);
++            new_abuf->storage_observer = abuf->storage_observer;
++            new_abuf->storage_opaque = abuf->storage_opaque;
++            abuf->storage_observer = NULL;
++            abuf->storage_opaque = NULL;
++            js_array_buffer_storage_changed(ctx, new_abuf);
++        }
+         /* neuter the backing buffer */
+         abuf->data = NULL;
+         abuf->byte_length = 0;
+@@ -60985,6 +61076,7 @@
+             memset(&data[abuf->byte_length], 0, len - abuf->byte_length);
+         abuf->byte_length = len;
+         abuf->data = data;
++        js_array_buffer_storage_changed(ctx, abuf);
+     }
+     js_array_buffer_update_typed_arrays(abuf);
+     return JS_UNDEFINED;
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -920,6 +920,22 @@
+ JSValue JS_NewArrayBufferCopy(JSContext *ctx, const uint8_t *buf, size_t len);
+ void JS_DetachArrayBuffer(JSContext *ctx, JSValueConst obj);
+ uint8_t *JS_GetArrayBuffer(JSContext *ctx, size_t *psize, JSValueConst obj);
++/* Qaplet: observe storage of an ordinary engine-owned ArrayBuffer. Capacity is
++   retained allocator payload, not byteLength. The callback runs only after a
++   successful storage change or physical free (capacity zero); it must neither
++   allocate nor run JS. Ownership follows a successful transfer, not the old
++   ArrayBuffer container. Existing APIs and external free callbacks are intact. */
++typedef void JSArrayBufferStorageObserver(JSRuntime *rt, void *opaque, size_t capacity);
++typedef struct {
++    size_t capacity;
++    JSArrayBufferStorageObserver *observer;
++    void *opaque;
++} JSArrayBufferStorageInfo;
++size_t JS_ArrayBufferStorageAllocationSize(size_t length);
++int JS_GetArrayBufferStorageInfo(JSContext *ctx, JSValueConst obj,
++                               JSArrayBufferStorageInfo *info);
++int JS_ObserveArrayBufferStorage(JSContext *ctx, JSValueConst obj,
++                                JSArrayBufferStorageObserver *observer, void *opaque);
+ 
+ typedef enum JSTypedArrayEnum {
+     JS_TYPED_ARRAY_UINT8C = 0,
