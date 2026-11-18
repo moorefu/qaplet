@@ -42,6 +42,10 @@ def preflight(repo, receipt=None):
         from capabilities import generate
         generate(check=True, root=repo)
         result['capability_source_consistency'] = 'pass'
+    if (repo / 'src/node_abort.js').is_file():
+        from embed_node_abort import generate as generate_abort
+        generate_abort(check=True, root=repo)
+        result['node_abort_source_consistency'] = 'pass'
     if (repo / 'src/node_events.js').is_file():
         from embed_node_events import generate as events_source
         events_source(root=repo,check=True)

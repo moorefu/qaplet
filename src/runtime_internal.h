@@ -45,6 +45,8 @@ struct qaplet_runtime {
   uint64_t notify_inflight, notify_inflight_peak;
   int driver_active, m2_enabled;
   int node_enabled;
+  double node_default_max_listeners;
+  void *node_abort_state;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
@@ -102,7 +104,7 @@ struct qaplet_runtime {
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
-  JSValue node_module_value;
+  JSValue node_module_value, node_events_value;
   JSValue module_exception;
   qaplet_code module_exception_code;
   int module_execution;
