@@ -1,0 +1,1 @@
+for(const method of ['subarray','slice']){let calls=0;const out=Buffer.from([10,20,30,40])[method]({valueOf(){calls++;return calls;}},3);if(calls!==1||out.length!==2||out[0]!==20||out[1]!==30)throw new Error('start conversion and returned bytes');}

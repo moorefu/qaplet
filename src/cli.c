@@ -627,7 +627,7 @@ int main(int argc, char **argv) {
   if(argc>1 && !strcmp(argv[1],"capabilities")){
     if(!install_interrupts(NULL)){report_error("qaplet: interrupt setup failed\n");return finish(1);}
     if(argc!=3 || strcmp(argv[2],"--json"))return invalid_arguments();
-    static char bytes[65536];qaplet_result out=QAPLET_RESULT_INIT;
+    static char bytes[QAPLET_CAPABILITIES_JSON_SIZE];qaplet_result out=QAPLET_RESULT_INIT;
     out.buffer=bytes;out.capacity=sizeof(bytes);
     qaplet_code code=qaplet_get_capabilities(&out,NULL);
     if(!code)code=write_output(1,bytes,out.length);

@@ -50,6 +50,8 @@ struct qaplet_runtime {
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
+  JSValue node_buffer_exports, node_buffer_arraybuffer;
+  int node_buffer_initialized;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
   qaplet_string *node_env;
@@ -226,6 +228,8 @@ qaplet_code qaplet_modules_init(qaplet_runtime *, const qaplet_config *);
 qaplet_code qaplet_check_runtime_config(const qaplet_config *);
 void qaplet_runtime_snapshot_dispose(qaplet_runtime *);
 void *qaplet_native_alloc(qaplet_runtime *, size_t);
+/* Caller holds mutex; same actual-calloc failure/first-cause semantics. */
+void *qaplet_native_alloc_locked(qaplet_runtime *, size_t);
 void qaplet_native_free(qaplet_runtime *, void *, size_t);
 qaplet_code qaplet_modules_register_host(qaplet_runtime *, const char *);
 JSModuleDef *qaplet_host_load(qaplet_runtime *, const char *);

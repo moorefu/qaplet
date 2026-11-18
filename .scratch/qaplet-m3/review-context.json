@@ -262,6 +262,46 @@
     {
       "path": ".scratch/qaplet-m3/review-09.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/09-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": "docs/development/input-lock.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "tests/native/engine_storage_observer.c",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-bigint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-fill-defaults.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-encoding-argument.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
