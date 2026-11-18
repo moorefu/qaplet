@@ -9,11 +9,11 @@ typedef struct {unsigned checks,failed;} observations;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   observations *o=opaque;qaplet_node_resource_snapshot s=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;++o->checks;
-  if(argc>1 || (argc && argv[0].type!=QAPLET_VALUE_NUMBER) || qaplet_get_node_resource_snapshot(r,&s,NULL) ||
+  if(argc>1 || (argc && argv[0].type!=QAPLET_VALUE_DOUBLE) || qaplet_get_node_resource_snapshot(r,&s,NULL) ||
      qaplet_get_snapshot(r,&core,NULL) || (argc && s.backing_current_bytes!=(uint64_t)argv[0].number) ||
      core.termination_reason || core.lifecycle!=QAPLET_OPEN)o->failed=1;
   if(o->failed)return QAPLET_HOST_ERROR;
-  qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_NUMBER;value.number=s.backing_current_bytes;
+  qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_DOUBLE;value.number=s.backing_current_bytes;
   return qaplet_host_set_result(r,call,&value,NULL);
 }
 static int finish(qaplet_runtime *r){
