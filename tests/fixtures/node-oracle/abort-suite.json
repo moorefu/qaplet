@@ -1,0 +1,125 @@
+{
+  "cases": [
+    {
+      "id": "06-event-target",
+      "api": "Event/EventTarget",
+      "option": "duplicate suppression, once, this/target identity and cancelable return",
+      "fixture": "../node-abort/event-target.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-event-target-contract",
+      "api": "Event/EventTarget",
+      "option": "capture/live mutation/once reentry/object callback/passive/propagation/reinitialization/validation",
+      "fixture": "../node-abort/event-contract.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-abort-controller",
+      "api": "AbortController/AbortSignal",
+      "option": "reason identity, trusted once delivery, default DOMException and signal-option cleanup",
+      "fixture": "../node-abort/controller.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-timeout-any",
+      "api": "AbortSignal.timeout/any",
+      "option": "timeout constructor/prestate, exact any reason, transitively marked state and owner event ordering",
+      "fixture": "../node-abort/timeout-any.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-event-target-warning",
+      "api": "EventTarget listener warning",
+      "option": "default10 warning once, AbortSignal warning threshold0, distinct from hard caps",
+      "fixture": "../node-abort/warning.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "06-onabort-attribute",
+      "api": "AbortSignal.onabort",
+      "option": "raw getter, stable attribute registration position, replacement and clear",
+      "fixture": "../node-abort/onabort.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-default-one",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "ET captures the mutable EE default1 at construction",
+      "fixture": "../node-abort/default-one.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "06-default-zero-infinity",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "legal0/Infinity suppress warnings, AbortSignal remains0",
+      "fixture": "../node-abort/default-zero-infinity.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-default-capture",
+      "api": "EventEmitter default/EventTarget warning profile",
+      "option": "existing ET retains its captured default after EE default changes",
+      "fixture": "../node-abort/default-capture.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "06-listener-error",
+      "api": "EventTarget listener exception",
+      "option": "deferred default exception, remaining synchronous listeners still run",
+      "fixture": "../node-abort/listener-error.mjs",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "06-composite-signal-option",
+      "api": "AbortSignal.any / EventTarget signal option",
+      "option": "internal cancellation binding observes and follows composite; exact source reason",
+      "fixture": "../node-abort/composite-option.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

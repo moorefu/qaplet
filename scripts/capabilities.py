@@ -79,6 +79,7 @@ def validate(matrix, root=ROOT):
             raise ValueError('Registered builtin must have an actual provider')
         if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('process','node:process'),('os','node:os')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
+    from node_abort_types import IMPLEMENTED as abort_implemented
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean')}
@@ -112,9 +113,10 @@ def validate(matrix, root=ROOT):
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
     if any(b['id']=='node:os' and b['registered'] for b in matrix['builtins']):actual.update({('node:os',k):v for k,v in os_implemented.items()})
+    actual.update({('global',key):value for key,value in abort_implemented.items()})
     found = {}
     for entry in matrix['entries']:
-        if entry['id'] in entries or entry['module'] not in ids:
+        if entry['id'] in entries or entry['module'] not in ids | {'global'}:
             raise ValueError('Duplicate entry or unknown module')
         entries.add(entry['id'])
         selector = (entry['module'], entry['dimension'], entry['path'], tuple(entry['modes']),
@@ -219,6 +221,8 @@ def outputs(matrix, raw):
                      '  }','  export const EventEmitter: EventEmitterConstructor;',
                      '  const defaultExport: EventEmitterConstructor;','  export default defaultExport;','}']
         result['types/node-events.d.ts']='\n'.join(events)+'\n'
+    from node_abort_types import DECLARATIONS as abort_declarations
+    result['types/node-abort.d.ts']=abort_declarations
     if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
         result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; explicit .cjs files only.
 // No package resolver, ESM bridge or Module constructor is declared.

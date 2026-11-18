@@ -481,8 +481,48 @@
       "seam": "package-only C header/archive"
     },
     {
+      "id": "06-event-target",
+      "source": "tests/fixtures/node-abort/event-target.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-abort-controller",
+      "source": "tests/fixtures/node-abort/controller.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-timeout-any",
+      "source": "tests/fixtures/node-abort/timeout-any.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-public-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-timeout-public-owner",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
       "id": "05-order",
       "source": "tests/fixtures/modules/node-events-order.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-contract",
+      "source": "tests/fixtures/node-abort/event-contract.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-event-target-warning",
+      "source": "tests/fixtures/node-abort/warning.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-onabort-attribute",
+      "source": "tests/fixtures/node-abort/onabort.mjs",
       "seam": "public file CLI and fixed raw Oracle"
     },
     {
@@ -516,6 +556,36 @@
       "seam": "public file CLI and fixed raw Oracle"
     },
     {
+      "id": "06-signal-public-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-shared-ee-et-budget",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-stop-no-listeners",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-close-pending",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-real-engine-memory-first-cause",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-controlled-engine-retention",
+      "source": "tests/native/sdk_node_abort_gc.c",
+      "seam": "separate controlled public-engine GC probe; public liveness and SDK counters"
+    },
+    {
       "id": "05-intrinsics",
       "source": "tests/fixtures/modules/node-events-intrinsics.mjs",
       "seam": "public file CLI and fixed raw Oracle"
@@ -539,6 +609,36 @@
       "id": "05-warning-retirement",
       "source": "tests/native/sdk_node_warning_retirement.c",
       "seam": "separately controlled public C helper-exit probe"
+    },
+    {
+      "id": "06-default-one",
+      "source": "tests/fixtures/node-abort/default-one.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-zero-infinity",
+      "source": "tests/fixtures/node-abort/default-zero-infinity.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-capture",
+      "source": "tests/fixtures/node-abort/default-capture.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-default-hard-cap-isolation",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
+    },
+    {
+      "id": "06-listener-error",
+      "source": "tests/fixtures/node-abort/listener-error.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "06-listener-exception-channel",
+      "source": "tests/native/sdk_node_abort.c",
+      "seam": "package-only C header/archive"
     },
     {
       "id": "11-wrapper",
@@ -890,6 +990,141 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "global-Event",
+      "module": "global",
+      "dimension": "export",
+      "path": "Event",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Event",
+      "cases": [
+        "06-event-target",
+        "06-event-target-contract"
+      ],
+      "difference": "Event constructor/properties, initEvent, cancellation/propagation methods and static phase constants. Platform evidence is separately input-bound; no unrun platform is verified here. timeStamp uses a per-instance monotonic epoch installed during Runtime creation rather than the Node host process origin.",
+      "evidence": []
+    },
+    {
+      "id": "global-EventTarget",
+      "module": "global",
+      "dimension": "export",
+      "path": "EventTarget",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof EventTarget",
+      "cases": [
+        "06-event-target",
+        "06-event-target-public-budget",
+        "06-event-target-contract",
+        "06-event-target-warning",
+        "06-listener-error",
+        "06-listener-exception-channel"
+      ],
+      "difference": "Synchronous ordered listeners, duplicate/capture identity, once/passive/signal options and dispatch mutation. Finite shared listener capacities. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-AbortController",
+      "module": "global",
+      "dimension": "export",
+      "path": "AbortController",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof AbortController",
+      "cases": [
+        "06-abort-controller"
+      ],
+      "difference": "Owner-only trusted abort event, one reason identity and at-most-once abort; no side-effect rollback is promised. Platform evidence is separately input-bound; no unrun platform is verified here.",
+      "evidence": []
+    },
+    {
+      "id": "global-AbortSignal",
+      "module": "global",
+      "dimension": "export",
+      "path": "AbortSignal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": false,
+      "declaration": "typeof AbortSignal",
+      "cases": [
+        "06-abort-controller",
+        "06-timeout-any",
+        "06-timeout-public-owner",
+        "06-onabort-attribute"
+      ],
+      "difference": "abort/timeout/any/throwIfAborted; weak composite/source references and observed-signal retention. Timeout uses existing generic native timers, without declaring Node timer globals or exports. Platform evidence is separately input-bound; no unrun platform is verified here. The constructor is illegal; actual static factories create signals.",
+      "evidence": []
+    },
+    {
+      "id": "global-DOMException",
+      "module": "global",
+      "dimension": "export",
+      "path": "DOMException",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof DOMException",
+      "cases": [
+        "06-abort-controller",
+        "06-timeout-public-owner"
+      ],
+      "difference": "Constructor/name/message/code for abort reasons. Legacy DOMException constants are absent. Platform evidence is separately input-bound; no unrun platform is verified here.",
       "evidence": []
     },
     {
@@ -1419,6 +1654,62 @@
       "evidence": []
     },
     {
+      "id": "global-abort-resources",
+      "module": "global",
+      "dimension": "profile",
+      "path": "listeners/timers and terminal cleanup",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-event-target-public-budget",
+        "06-signal-public-budget",
+        "06-shared-ee-et-budget",
+        "06-timeout-public-owner",
+        "06-stop-no-listeners",
+        "06-close-pending",
+        "06-real-engine-memory-first-cause"
+      ],
+      "difference": "Shared EventEmitter/EventTarget listener accounting; generic native timer accounting remains charged during delivery; actual core allocation failure and ordinary operation refusal remain distinct. No cancellation rollback of external side effects is promised.",
+      "evidence": []
+    },
+    {
+      "id": "global-abort-retention-probe",
+      "module": "global",
+      "dimension": "profile",
+      "path": "GC ownership sensitivity",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "experimental",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-controlled-engine-retention"
+      ],
+      "difference": "Separately labelled controlled engine GC observes required strong signal retention and collectible callback/reason/event cycles. It supplements ordinary public behavior and does not verify native OS/platform support.",
+      "evidence": []
+    },
+    {
       "id": "node-events-export-EventEmitterAsyncResource",
       "module": "node:events",
       "dimension": "export",
@@ -1642,6 +1933,34 @@
         "05-warning"
       ],
       "difference": "Initially10; accepts0/Infinity and changes soft warnings only. Shared finite listener hard caps remain immutable.",
+      "evidence": []
+    },
+    {
+      "id": "global-listener-warning-default",
+      "module": "global",
+      "dimension": "option",
+      "path": "EE defaultMaxListeners / ET captured warning default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "06-default-one",
+        "06-default-zero-infinity",
+        "06-default-capture",
+        "06-default-hard-cap-isolation"
+      ],
+      "difference": "One owner-only per-Runtime behavior default drives the validated EE accessor; new EventTargets capture it while AbortSignal remains0. Legal0/Infinity never release hard listener capacity.",
       "evidence": []
     },
     {

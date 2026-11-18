@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#include "node_abort.h"
 #include "node_events.h"
 #include "node_warnings.h"
 #include "io_internal.h"
@@ -190,6 +191,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
 }
 
 void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  qaplet_node_abort_shutdown(runtime);
   qaplet_node_events_shutdown(runtime);
   qaplet_node_warnings_shutdown(runtime);
   qaplet_process_shutdown(runtime);

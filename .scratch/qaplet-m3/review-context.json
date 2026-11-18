@@ -194,6 +194,10 @@
       "audience": "aggregate"
     },
     {
+      "path": ".scratch/qaplet-m3/validation-06.md",
+      "audience": "aggregate"
+    },
+    {
       "path": ".scratch/qaplet-m3/validation-05.md",
       "audience": "aggregate"
     },
@@ -235,10 +239,6 @@
       "audience": "aggregate"
     },
     {
-      "path": ".scratch/qaplet-m3/validation-06.md",
-      "audience": "aggregate"
-    },
-    {
       "path": ".scratch/qaplet-m3/review-06.md",
       "audience": "aggregate"
     },
@@ -246,6 +246,18 @@
       "path": ".scratch/qaplet-m3/issues/07-process-instance-view.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-review-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-observer-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-merge.md",
+      "audience": "aggregate"
     }
   ]
 }

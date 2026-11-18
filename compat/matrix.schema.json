@@ -138,7 +138,8 @@
             "type": "string"
           },
           "module": {
-            "type": "string"
+            "type": "string",
+            "description": "Canonical node: builtin identity, or global for an explicitly implemented Node-mode global constructor."
           },
           "dimension": {
             "type": "string",

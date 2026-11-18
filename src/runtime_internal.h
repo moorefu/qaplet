@@ -45,6 +45,8 @@ struct qaplet_runtime {
   uint64_t notify_inflight, notify_inflight_peak;
   int driver_active, m2_enabled;
   int node_enabled;
+  double node_default_max_listeners;
+  void *node_abort_state;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
@@ -103,7 +105,6 @@ struct qaplet_runtime {
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
   JSValue node_module_value, node_events_value, node_process_value, node_os_value;
-  double node_default_max_listeners;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
   JSValue module_exception;
