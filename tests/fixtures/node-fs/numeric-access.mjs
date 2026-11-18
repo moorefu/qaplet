@@ -10,3 +10,6 @@ if(w){eq(fs.writeSync(fd,'X',0),1);eq(fs.readFileSync('append.tmp','utf8'),'seed
 else err(()=>fs.writeSync(fd,'X',0),'EBADF');
 fs.closeSync(fd);
 for(const flags of [-2147483648,0x40000000]){fd=fs.openSync('append.tmp',flags);fs.closeSync(fd);}
+if(!w){
+ fd=fs.openSync('linux-unknown-create.tmp',0x10000000|64|128|1,0o600);eq(fs.writeSync(fd,'kept'),4);fs.closeSync(fd);eq(fs.readFileSync('linux-unknown-create.tmp','utf8'),'kept');
+}

@@ -8,8 +8,8 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
-/* Locked Cosmopolitan dispatch ABIs. Used only to avoid its extra policy
- * refusing read-only truncation; Windows dispatch still owns its fd table. */
+/* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
+ * semantics; the Windows dispatch still owns its fd table. */
 extern int sys_openat(int,const char *,int,unsigned);
 extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
@@ -72,9 +72,10 @@ static int open_file(const char *path,int flags,unsigned mode,int numeric,int *n
     if((flags&O_ACCMODE)==O_RDONLY && (flags&O_APPEND))flags=(flags&~O_ACCMODE)|O_RDWR;
     if((flags&O_ACCMODE)==O_RDONLY && (flags&O_TRUNC))return sys_open_nt(AT_FDCWD,path,flags,mode);
   }
-  /* The Linux kernel accepts O_RDONLY|O_TRUNC, keeping the returned fd
-   * read-only. Avoid Cosmo's additional EINVAL policy without an RW reopen. */
-  if(numeric && IsLinux() && (flags&O_ACCMODE)==O_RDONLY && (flags&O_TRUNC))return sys_openat(AT_FDCWD,path,flags,mode);
+  /* Preserve the actual Linux kernel numeric namespace, including ignored
+   * bits and read-only truncation. The public libc adds rejection policies
+   * and its own O_UNLINK extension; neither belongs to Node numeric flags. */
+  if(numeric && IsLinux())return sys_openat(AT_FDCWD,path,flags,mode);
   return open(path,flags,mode);
 }
 static int flags(JSContext *c,JSValueConst value,int *out){
