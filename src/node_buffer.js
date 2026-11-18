@@ -2,6 +2,10 @@
 (function(allocate, adopt, maximum) {
   'use strict';
   const U8 = Uint8Array, AB = ArrayBuffer, SAB = SharedArrayBuffer;
+  const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
+  const isFinite=Number.isFinite,isInteger=Number.isInteger,toNumber=Number;
+  const trunc=Math.trunc,min=Math.min,max=Math.max,floor=Math.floor;
+  const isArray=Array.isArray,assign=Object.assign;
   const setProto = Object.setPrototypeOf, getProto = Object.getPrototypeOf;
   const apply = Reflect.apply, define = Object.defineProperty;
   const ta = getProto(U8.prototype), get = name => Object.getOwnPropertyDescriptor(ta,name).get;
@@ -11,10 +15,82 @@
   const sabLength = Object.getOwnPropertyDescriptor(SAB.prototype,'byteLength').get;
   const brands = new WeakSet(), has = WeakSet.prototype.has, add = WeakSet.prototype.add;
   const type = (message, code='ERR_INVALID_ARG_TYPE') => { const e=new TypeError(message);e.code=code;return e; };
-  const range = message => { const e=new RangeError(message);e.code='ERR_OUT_OF_RANGE';return e; };
+  const range = (message,code='ERR_OUT_OF_RANGE') => { const e=new RangeError(message);e.code=code;return e; };
   function limit(n) { if(n>maximum){const e=new RangeError('Buffer limit exceeded');e.code='ERR_QAPLET_LIMIT';throw e;}return n; }
   const len = v => apply(getLength,v,[]), backing = v => apply(getBuffer,v,[]), offset = v => apply(getOffset,v,[]);
-  function size(n) { if(typeof n!=='number')throw type('size must be a number');if(n<0 || !Number.isFinite(n))throw range('size');return limit(Math.trunc(n)); }
+  const byteLength = Object.getOwnPropertyDescriptor(ta,'byteLength').get;
+  const lower=String.prototype.toLowerCase, codeAt=String.prototype.charCodeAt, fromCode=String.fromCharCode;
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function encoding(name,strict=true) {
+    if(name===undefined || name==='')return 'utf8';
+    if(typeof name!=='string'){if(!strict)return 'utf8';throw type('encoding');}
+    switch(apply(lower,name,[])){
+      case 'utf8':case 'utf-8':return 'utf8';
+      case 'utf16le':case 'utf-16le':case 'ucs2':case 'ucs-2':return 'utf16le';
+      case 'ascii':return 'ascii';case 'latin1':case 'binary':return 'latin1';
+      case 'hex':return 'hex';case 'base64':return 'base64';case 'base64url':return 'base64url';
+      default:if(!strict)return 'utf8';throw type('Unknown encoding','ERR_UNKNOWN_ENCODING');
+    }
+  }
+  const cc=(s,i)=>apply(codeAt,s,[i]);
+  function hex(c){return c>=48 && c<=57 ? c-48 : c>=65 && c<=70 ? c-55 : c>=97 && c<=102 ? c-87 : -1;}
+  function b64(c){return c>=65&&c<=90 ? c-65 : c>=97&&c<=122 ? c-71 : c>=48&&c<=57 ? c+4 : c===43||c===45 ? 62 : c===47||c===95 ? 63 : -1;}
+  /* A counting pass does not allocate intermediate byte arrays. A writing pass
+   * emits only complete UTF-8/UTF-16 code units within the caller's capacity. */
+  function encode(s,enc,out,at=0,capacity=Infinity) {
+    let written=0,read=0;
+    const emit=v=>{if(out)out[at+written]=v;written++;};
+    if(enc==='hex'){
+      for(let i=0;i+1<s.length && written<capacity;i+=2){const a=hex(cc(s,i)),b=hex(cc(s,i+1));if(a<0||b<0)break;emit((a<<4)|b);read=i+2;}
+    }else if(enc==='base64'||enc==='base64url'){
+      let bits=0,value=0;
+      for(let i=0;i<s.length && written<capacity;i++){const c=cc(s,i);if(c===61)break;const n=b64(c);if(n<0)continue;
+        value=(value<<6)|n;bits+=6;if(bits>=8){bits-=8;emit((value>>bits)&255);}read=i+1;}
+    }else for(let i=0;i<s.length;i++){
+      let c=cc(s,i),units=1,n;
+      if(enc==='ascii'||enc==='latin1'){if(written===capacity)break;emit(c&255);read=i+1;continue;}
+      if(enc==='utf16le'){if(written+2>capacity)break;emit(c&255);emit(c>>8);read=i+1;continue;}
+      if(c>=0xd800&&c<=0xdbff){const d=cc(s,i+1);if(d>=0xdc00&&d<=0xdfff){c=0x10000+((c-0xd800)<<10)+d-0xdc00;units=2;}else c=0xfffd;}
+      else if(c>=0xdc00&&c<=0xdfff)c=0xfffd;
+      n=c<0x80 ? 1 : c<0x800 ? 2 : c<0x10000 ? 3 : 4;if(written+n>capacity)break;
+      if(n===1)emit(c);else{if(n===2)emit(0xc0|(c>>6));else if(n===3)emit(0xe0|(c>>12));else{emit(0xf0|(c>>18));emit(0x80|((c>>12)&63));}emit(0x80|((c>>6)&63));emit(0x80|(c&63));}
+      i+=units-1;read=i+1;
+    }
+    return {written,read};
+  }
+  function fromText(text,enc){enc=encoding(enc);const n=limit(encode(text,enc).written),out=fresh(n);encode(text,enc,out,0,n);return out;}
+  function utf8(bytes,start,end,state,final=true,fatal=false){
+    let out='';let need=state.need||0,value=state.value||0,seen=state.seen||0,low=state.low||128,high=state.high||191;
+    const fail=()=>{if(fatal){const e=new TypeError('Invalid encoded data');e.code='ERR_ENCODING_INVALID_ENCODED_DATA';throw e;}out+='�';};
+    const emit=c=>{out+=c<0x10000 ? fromCode(c) : fromCode(0xd800+((c-0x10000)>>10),0xdc00+((c-0x10000)&1023));};
+    for(let i=start;i<end;i++){
+      const c=bytes[i];
+      if(!need){
+        if(c<128){emit(c);continue;}
+        seen=0;low=128;high=191;
+        if(c>=0xc2&&c<=0xdf){need=1;value=c&31;}
+        else if(c>=0xe0&&c<=0xef){need=2;value=c&15;if(c===0xe0)low=160;if(c===0xed)high=159;}
+        else if(c>=0xf0&&c<=0xf4){need=3;value=c&7;if(c===0xf0)low=144;if(c===0xf4)high=143;}
+        else fail();
+      }else if(c<low||c>high){need=seen=value=0;low=128;high=191;fail();i--;}
+      else{low=128;high=191;value=(value<<6)|(c&63);if(++seen===need){emit(value);need=seen=value=0;}}
+    }
+    if(final&&need){fail();need=seen=value=0;}
+    assign(state,{need,value,seen,low,high});return out;
+  }
+  function decode(bytes,enc,start=0,end=len(bytes)) {
+    if(enc==='utf8')return utf8(bytes,start,end,{});
+    let text='';
+    if(enc==='hex'){for(let i=start;i<end;i++)text+='0123456789abcdef'[bytes[i]>>4]+'0123456789abcdef'[bytes[i]&15];}
+    else if(enc==='base64'||enc==='base64url'){
+      for(let i=start;i<end;i+=3){const a=bytes[i],b=i+1<end?bytes[i+1]:0,c=i+2<end?bytes[i+2]:0;
+        text+=alphabet[a>>2]+alphabet[((a&3)<<4)|(b>>4)]+(i+1<end?alphabet[((b&15)<<2)|(c>>6)]:'=')+(i+2<end?alphabet[c&63]:'=');}
+      if(enc==='base64url')text=text.replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+    }else if(enc==='utf16le'){for(let i=start;i+1<end;i+=2)text+=fromCode(bytes[i]|(bytes[i+1]<<8));}
+    else for(let i=start;i<end;i++)text+=fromCode(bytes[i]&(enc==='ascii'?127:255));
+    return text;
+  }
+  function size(n) { if(typeof n!=='number')throw type('size must be a number');if(n<0 || !isFinite(n))throw range('size');return limit(trunc(n)); }
   function brand(v) {setProto(v,Buffer.prototype);apply(add,brands,[v]);return v;}
   function fresh(n) {return brand(new U8(allocate(limit(n))));}
   function abSize(v) {try{return apply(abLength,v,[]);}catch(e){try{return apply(sabLength,v,[]);}catch(e){return -1;}}}
@@ -24,24 +100,133 @@
   Buffer.alloc=function(n,fill=0,encoding) {const v=fresh(size(n));if(fill!==0)v.fill(fill,0,len(v),encoding);return v;};
   Buffer.allocUnsafe=function(n) {return fresh(size(n));};
   Buffer.from=function(value,encoding,length) {
+    if(typeof value==='string')return fromText(value,encoding);
     const total=abSize(value);
-    if(total>=0){let start=encoding===undefined ? 0 : +encoding;if(Number.isNaN(start))start=0;start=Math.trunc(start);
-      if(start<0 || start>total)throw range('offset');let n=length===undefined ? total-start : Math.trunc(+length)||0;
-      if(n<0 || n>total-start)throw range('length');limit(n);adopt(value);return brand(new U8(value,start,n));}
+    if(total>=0){let start=encoding===undefined ? 0 : +encoding;if(Number.isNaN(start))start=0;start=trunc(start);
+      if(start<0 || start>total)throw range('offset','ERR_BUFFER_OUT_OF_BOUNDS');let n=length===undefined ? total-start : trunc(+length)||0;
+      if(n<0 || n>total-start)throw range('length','ERR_BUFFER_OUT_OF_BOUNDS');limit(n);adopt(value);return brand(new U8(value,start,n));}
     if(value===null || typeof value!=='object')throw type('from input');
-    if(value.type==='Buffer' && Array.isArray(value.data))value=value.data;
-    const n=Number(value.length);if(!Number.isFinite(n) || n<=0)return fresh(0);
-    const result=fresh(limit(Math.trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
+    if(typeof value.valueOf==='function'){const primitive=value.valueOf();if(primitive!==value)return Buffer.from(primitive,encoding,length);}
+    if(value.type==='Buffer' && isArray(value.data))value=value.data;
+    const n=value.length;if(typeof n!=='number' || !isFinite(n) || n<=0){if(value[Symbol.toPrimitive])return Buffer.from(value[Symbol.toPrimitive]('string'),encoding,length);return fresh(0);}
+    const result=fresh(limit(trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
   };
   Buffer.isBuffer=v=>apply(has,brands,[v]);
-  Buffer.concat=function(list,total) {if(!Array.isArray(list))throw type('list');let sum=0;
+  Buffer.isEncoding=name=>{if(typeof name!=='string'||!name)return false;try{encoding(name);return true;}catch(e){return false;}};
+  Buffer.byteLength=function(value,enc){
+    if(typeof value==='string'){
+      enc=encoding(enc,false);
+      if(enc==='hex')return floor(value.length/2);
+      if(enc==='base64'||enc==='base64url'){let n=value.length;if(n&&value[n-1]==='=')n--;if(n&&value[n-1]==='=')n--;return floor(n*3/4);}
+      return encode(value,enc).written;
+    }
+    const n=abSize(value);if(n>=0)return n;
+    if(AB.isView(value))return value.byteLength;
+    throw type('byteLength input');
+  };
+  Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');let sum=0;
     for(const v of list){if(!(v instanceof U8))throw type('list item');sum+=len(v);}
     const out=fresh(total===undefined ? limit(sum) : size(total));let cursor=0;
-    for(const v of list){const count=Math.min(len(v),len(out)-cursor);if(count<=0)break;apply(set,out,[apply(sub,v,[0,count]),cursor]);cursor+=count;}return out;};
-  Buffer.prototype.subarray=function(start,end) {return Buffer.from(backing(this),offset(this)+normalize(start,len(this)),Math.max(0,normalize(end===undefined ? len(this) : end,len(this))-normalize(start,len(this))));};
-  function normalize(i,n) {i=Math.trunc(+i)||0;return i<0 ? Math.max(n+i,0) : Math.min(i,n);}
+    for(const v of list){const count=min(len(v),len(out)-cursor);if(count<=0)break;apply(set,out,[new U8(backing(v),offset(v),count),cursor]);cursor+=count;}return out;};
+  Buffer.prototype.subarray=function(start,end) {return Buffer.from(backing(this),offset(this)+normalize(start,len(this)),max(0,normalize(end===undefined ? len(this) : end,len(this))-normalize(start,len(this))));};
+  function normalize(i,n) {i=trunc(+i)||0;return i<0 ? max(n+i,0) : min(i,n);}
   Buffer.prototype.slice=Buffer.prototype.subarray;
-  Buffer.prototype.fill=function(value,start=0,end=len(this)) {for(let i=start;i<end;i++)this[i]=value;return this;};
+  function uint(value,name,max){if(typeof value!=='number')throw type(name);if(!isInteger(value)||value<0||value>max)throw range(name);return value;}
+  Buffer.prototype.toString=function(enc,start=0,end=len(this)) {
+    const n=len(this);start=min(max(trunc(+start)||0,0),n);end=min(max(trunc(+end)||0,0),n);
+    if(end<=start)return '';return decode(this,encoding(enc),start,end);
+  };
+  Buffer.prototype.write=function(text,start=0,length,enc) {
+    if(typeof text!=='string')throw type('string');
+    if(typeof start==='string'){enc=start;start=0;length=len(this);}
+    else{uint(start,'offset',len(this));if(typeof length==='string'){enc=length;length=len(this)-start;}else if(length===undefined)length=len(this)-start;else uint(length,'length',len(this));}
+    return encode(text,encoding(enc),this,start,min(length,len(this)-start)).written;
+  };
+  Buffer.prototype.fill=function(value,start=0,end=len(this),enc) {
+    if(typeof start==='string'){enc=start;start=0;end=len(this);}else if(typeof end==='string'){enc=end;end=len(this);}
+    uint(start,'offset',4294967296);uint(end,'end',len(this));
+    if(end<=start)return this;
+    let pattern;
+    if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else pattern=fromText(value,e);}
+    else if(value instanceof U8)pattern=value;
+    else value=toNumber(value)&255;
+    if(pattern){const n=len(pattern);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
+      /* Snapshot a pattern sharing this storage before writes can overwrite it. */
+      const bytes=new U8(n);apply(set,bytes,[pattern]);for(let i=start;i<end;i++)this[i]=bytes[(i-start)%n];
+    }else for(let i=start;i<end;i++)this[i]=value;
+    return this;
+  };
+  Buffer.prototype.copy=function(target,targetStart=0,sourceStart=0,sourceEnd=len(this)) {
+    if(!(target instanceof U8))throw type('target');
+    targetStart=trunc(+targetStart)||0;sourceStart=trunc(+sourceStart)||0;sourceEnd=sourceEnd===undefined?len(this):trunc(+sourceEnd)||0;
+    if(targetStart<0||sourceStart<0||sourceStart>len(this)||sourceEnd<0)throw range('copy offset');
+    const count=max(0,min(sourceEnd,len(this))-sourceStart),n=min(count,max(0,len(target)-targetStart));
+    if(n)apply(set,target,[new U8(backing(this),offset(this)+sourceStart,n),targetStart]);return n;
+  };
+  function compare(a,b){const n=min(len(a),len(b));for(let i=0;i<n;i++)if(a[i]!==b[i])return a[i]<b[i]?-1:1;return len(a)===len(b)?0:len(a)<len(b)?-1:1;}
+  Buffer.prototype.equals=function(other){if(!(other instanceof U8))throw type('otherBuffer');return compare(this,other)===0;};
+  Buffer.prototype.compare=function(other,targetStart=0,targetEnd=len(other),sourceStart=0,sourceEnd=len(this)) {
+    if(!(other instanceof U8))throw type('target');uint(targetStart,'targetStart',4294967296);uint(targetEnd,'targetEnd',len(other));uint(sourceStart,'sourceStart',4294967296);uint(sourceEnd,'sourceEnd',len(this));
+    return compare(new U8(backing(this),offset(this)+min(sourceStart,len(this)),max(0,sourceEnd-sourceStart)),new U8(backing(other),offset(other)+min(targetStart,len(other)),max(0,targetEnd-targetStart)));
+  };
+  const codecStates=new WeakMap(), wmGet=WeakMap.prototype.get, wmSet=WeakMap.prototype.set;
+  const viewLength=Object.getOwnPropertyDescriptor(DataView.prototype,'byteLength').get;
+  const viewOffset=Object.getOwnPropertyDescriptor(DataView.prototype,'byteOffset').get;
+  const viewBuffer=Object.getOwnPropertyDescriptor(DataView.prototype,'buffer').get;
+  const isView=AB.isView;
+  function bytes(value){
+    const n=abSize(value);if(n>=0)return new U8(value);
+    if(apply(isView,AB,[value])){
+      try{return new U8(backing(value),offset(value),apply(byteLength,value,[]));}
+      catch(e){return new U8(apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[]));}
+    }
+    throw type('input must be an ArrayBuffer or view');
+  }
+  class TextEncoder {
+    get encoding(){return 'utf-8';}
+    encode(input=''){const text=''+input,n=encode(text,'utf8').written,out=new U8(allocate(n));encode(text,'utf8',out,0,n);return out;}
+    encodeInto(input,destination){
+      if(!(destination instanceof U8))throw type('destination');
+      const text=''+input;return encode(text,'utf8',destination,0,len(destination));
+    }
+  }
+  function decoderState(self){const s=apply(wmGet,codecStates,[self]);if(!s)throw type('Invalid TextDecoder receiver','ERR_INVALID_THIS');return s;}
+  function decoderLabel(label){
+    label=apply(lower,(''+label).trim(),[]);
+    if(['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'].includes(label))return 'utf-8';
+    if(['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'].includes(label))return 'utf-16le';
+    const e=new RangeError('Unsupported encoding');e.code='ERR_ENCODING_NOT_SUPPORTED';throw e;
+  }
+  function utf16(input,state,final,fatal){
+    let text='';
+    const fail=()=>{if(fatal){const e=new TypeError('Invalid encoded data');e.code='ERR_ENCODING_INVALID_ENCODED_DATA';throw e;}text+='�';};
+    const unit=c=>{
+      if(state.high!==undefined){const h=state.high;state.high=undefined;if(c>=0xdc00&&c<=0xdfff){text+=fromCode(h,c);return;}fail();}
+      if(c>=0xd800&&c<=0xdbff)state.high=c;else if(c>=0xdc00&&c<=0xdfff)fail();else text+=fromCode(c);
+    };
+    for(let i=0;i<len(input);i++){if(state.byte===undefined)state.byte=input[i];else{unit(state.byte|(input[i]<<8));state.byte=undefined;}}
+    if(final){if(state.high!==undefined){fail();state.high=undefined;}if(state.byte!==undefined){fail();state.byte=undefined;}}
+    return text;
+  }
+  class TextDecoder {
+    constructor(label='utf-8',options={}){
+      if(options===null)options={};if(typeof options!=='object')throw type('options');
+      apply(wmSet,codecStates,[this,{encoding:decoderLabel(label),fatal:!!options.fatal,ignoreBOM:!!options.ignoreBOM,pending:{},bom:false}]);
+    }
+    get encoding(){return decoderState(this).encoding;}
+    get fatal(){return decoderState(this).fatal;}
+    get ignoreBOM(){return decoderState(this).ignoreBOM;}
+    decode(input=undefined,options={}){
+      const state=decoderState(this);if(options===null)options={};if(typeof options!=='object')throw type('options');
+      const stream=!!options.stream,data=input===undefined?new U8(0):bytes(input);
+      try{
+        let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.fatal):utf16(data,state.pending,!stream,state.fatal);
+        if(!state.bom && text.length){state.bom=true;if(!state.ignoreBOM&&cc(text,0)===0xfeff)text=text.slice(1);}
+        return text;
+      }finally{if(!stream){state.pending={};state.bom=false;}}
+    }
+  }
   globalThis.Buffer=Buffer;
+  globalThis.TextEncoder=TextEncoder;globalThis.TextDecoder=TextDecoder;
   return {Buffer};
 })

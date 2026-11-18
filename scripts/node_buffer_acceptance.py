@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Execute identical public file fixtures using regular-file stdio routes.
+
+This runner records actual bytes and process results. It makes no claims about
+unrun targets, formal M3 gates, or controlled lifecycle/engine probes.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import subprocess
+import time
+
+ROOT=Path(__file__).resolve().parent.parent
+FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
+def identity(path):
+    path=Path(path).resolve();data=path.read_bytes()
+    return {'path':str(path),'sha256':hashlib.sha256(data).hexdigest(),'size_bytes':len(data)}
+def run(command,directory,name):
+    stdout=directory/(name+'.stdout');stderr=directory/(name+'.stderr');stdin=directory/(name+'.stdin')
+    stdin.write_bytes(b'');started=time.monotonic()
+    with stdin.open('rb') as inp,stdout.open('wb') as out,stderr.open('wb') as err:
+        try:
+            result=subprocess.run([str(a) for a in command],stdin=inp,stdout=out,stderr=err,timeout=60)
+            code=result.returncode;timed_out=False
+        except subprocess.TimeoutExpired:code=None;timed_out=True
+    return {'argv':[str(a) for a in command],'exit_code':code,'timed_out':timed_out,
+            'duration_seconds':time.monotonic()-started,'stdin':identity(stdin),
+            'stdout':identity(stdout),'stderr':identity(stderr)}
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True)
+    p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--loader',type=Path)
+    p.add_argument('--case',action='append')
+    a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
+    report={'scope':'09-ordinary-public-file-fixtures','host':platform.platform(),
+            'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,
+            'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
+    product=([a.loader] if a.loader else [])+[a.artifact,'run','--compat=node']
+    for name in a.case or ['construction','text','text-codecs','errors','mutable']:
+        fixture=ROOT/'tests/fixtures/node-buffer'/(name+'.mjs')
+        x=run([*product,fixture],a.output_dir,name+'-qaplet')
+        y=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle')
+        passed=x['exit_code']==y['exit_code']==0 and not x['timed_out'] and not y['timed_out']
+        passed=passed and x['stdout']['sha256']==y['stdout']['sha256'] and x['stderr']['size_bytes']==y['stderr']['size_bytes']==0
+        report['cases'].append({'id':'09-'+name,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
+    report['status']='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail'
+    (a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n')
+    print(report['status']);return 0 if report['status']=='pass' else 1
+if __name__=='__main__':raise SystemExit(main())

@@ -1,7 +1,9 @@
-import { Buffer as Named } from 'node:buffer';
+import Default, { Buffer as Named } from 'node:buffer';
+import * as Namespace from 'node:buffer';
 import { Buffer as Bare } from 'buffer';
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 assert(Buffer === Named && Buffer === Bare, 'global/module identity');
+assert(Default.Buffer===Buffer&&Namespace.default===Default,'default/namespace identity');
 const original = new ArrayBuffer(6);
 const shared = Buffer.from(original, 1, 4);
 shared.set([1, 2, 3, 4]);

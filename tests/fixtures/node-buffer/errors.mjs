@@ -1,0 +1,14 @@
+const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+const error=(fn,cls,code)=>{let e;try{fn();}catch(x){e=x;}assert(e instanceof cls&&e.code===code,'error '+code);};
+error(()=>Buffer.alloc('2'),TypeError,'ERR_INVALID_ARG_TYPE');
+error(()=>Buffer.alloc(-1),RangeError,'ERR_OUT_OF_RANGE');
+error(()=>Buffer.from(2),TypeError,'ERR_INVALID_ARG_TYPE');
+error(()=>Buffer.from(new ArrayBuffer(2),3),RangeError,'ERR_BUFFER_OUT_OF_BOUNDS');
+error(()=>Buffer.from(new ArrayBuffer(2),0,3),RangeError,'ERR_BUFFER_OUT_OF_BOUNDS');
+error(()=>Buffer.alloc(2).write('x',-1),RangeError,'ERR_OUT_OF_RANGE');
+error(()=>Buffer.alloc(2).copy(Buffer.alloc(2),0,3),RangeError,'ERR_OUT_OF_RANGE');
+error(()=>Buffer.alloc(2).fill(Buffer.alloc(0)),TypeError,'ERR_INVALID_ARG_VALUE');
+error(()=>Buffer.from('x','wrong'),TypeError,'ERR_UNKNOWN_ENCODING');
+error(()=>new TextDecoder('utf16le'),RangeError,'ERR_ENCODING_NOT_SUPPORTED');
+assert(Buffer.from({length:'2',0:1,1:2}).length===0,'non-numeric array length');
+assert(new TextDecoder('utf8',null).decode(undefined,null)==='','null decoder options');

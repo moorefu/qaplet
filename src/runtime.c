@@ -19,8 +19,7 @@ static void memory_failure(qaplet_runtime *runtime) {
   qaplet_record_termination_locked(runtime, QAPLET_MEMORY_LIMIT);
 }
 
-static void *engine_malloc(JSMallocState *state, size_t size) {
-  qaplet_runtime *runtime = state->opaque;
+static void *runtime_malloc(qaplet_runtime *runtime, JSMallocState *state, size_t size) {
   if (!size) return NULL;
   pthread_mutex_lock(&runtime->mutex);
   uint64_t current = runtime->snapshot.engine_current_bytes;
@@ -45,29 +44,30 @@ static void *engine_malloc(JSMallocState *state, size_t size) {
   runtime->snapshot.engine_current_bytes += sizeof(*block) + size;
   if (runtime->snapshot.engine_current_bytes > runtime->snapshot.engine_peak_bytes)
     runtime->snapshot.engine_peak_bytes = runtime->snapshot.engine_current_bytes;
-  state->malloc_count++;
-  state->malloc_size += sizeof(*block) + size;
+  if(state){state->malloc_count++;state->malloc_size += sizeof(*block) + size;}
   pthread_mutex_unlock(&runtime->mutex);
   return block + 1;
 }
 
-static void engine_free(JSMallocState *state, void *pointer) {
+static void *engine_malloc(JSMallocState *state,size_t size){return runtime_malloc(state->opaque,state,size);}
+
+static void runtime_free(qaplet_runtime *runtime,JSMallocState *state,void *pointer) {
   if (!pointer) return;
-  qaplet_runtime *runtime = state->opaque;
   allocation *block = (allocation *)pointer - 1;
   pthread_mutex_lock(&runtime->mutex);
   if (block->record.previous) block->record.previous->record.next = block->record.next;
   else runtime->engine_allocations = block->record.next;
   if (block->record.next) block->record.next->record.previous = block->record.previous;
   runtime->snapshot.engine_current_bytes -= sizeof(*block) + block->record.size;
-  state->malloc_count--;
-  state->malloc_size -= sizeof(*block) + block->record.size;
+  if(state){state->malloc_count--;state->malloc_size -= sizeof(*block) + block->record.size;}
   /* Physical storage retires before its backing capacity becomes available. */
   size_t backing = block->record.backing ? block->record.size : 0;
   free(block);
   runtime->node_resources.backing_current_bytes -= backing;
   pthread_mutex_unlock(&runtime->mutex);
 }
+
+static void engine_free(JSMallocState *state,void *pointer){runtime_free(state->opaque,state,pointer);}
 
 static void *engine_realloc(JSMallocState *state, void *pointer, size_t size) {
   if (!pointer) return engine_malloc(state, size);
@@ -133,7 +133,7 @@ qaplet_code qaplet_engine_backing(qaplet_runtime *r,void *data,size_t required,i
   pthread_mutex_unlock(&r->mutex);return code;
 }
 static void *shared_allocate(void *opaque,size_t size){
-  qaplet_runtime *r=opaque;void *p=js_malloc_rt(r->engine,size);
+  qaplet_runtime *r=opaque;void *p=runtime_malloc(r,NULL,size);
   if(p)((allocation *)p-1)->record.shared_refs=1;
   return p;
 }
@@ -145,7 +145,7 @@ static void shared_free(void *opaque,void *p){
   if(!p)return;
   qaplet_runtime *r=opaque;pthread_mutex_lock(&r->mutex);
   unsigned remaining=--((allocation *)p-1)->record.shared_refs;pthread_mutex_unlock(&r->mutex);
-  if(!remaining)js_free_rt(r->engine,p);
+  if(!remaining)runtime_free(r,NULL,p);
 }
 
 static void discard_unpublished_engine(qaplet_runtime *runtime) {

@@ -479,6 +479,36 @@
       "id": "04-budget",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "09-construction",
+      "source": "tests/fixtures/node-buffer/construction.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-text",
+      "source": "tests/fixtures/node-buffer/text.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-text-codecs",
+      "source": "tests/fixtures/node-buffer/text-codecs.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-errors",
+      "source": "tests/fixtures/node-buffer/errors.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-mutable",
+      "source": "tests/fixtures/node-buffer/mutable.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-buffer-public-c",
+      "source": "tests/native/sdk_node_buffer.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -755,6 +785,531 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer",
+      "module": "node:buffer",
+      "dimension": "export",
+      "path": "Buffer",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "QapletBufferConstructor",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-default",
+      "module": "node:buffer",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "{ Buffer: QapletBufferConstructor }",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-global-Buffer",
+      "module": "global",
+      "dimension": "export",
+      "path": "Buffer",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "QapletBufferConstructor",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-global-TextEncoder",
+      "module": "global",
+      "dimension": "export",
+      "path": "TextEncoder",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof TextEncoder",
+      "cases": [
+        "09-text-codecs"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-global-TextDecoder",
+      "module": "global",
+      "dimension": "export",
+      "path": "TextDecoder",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof TextDecoder",
+      "cases": [
+        "09-text-codecs"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-alloc",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.alloc",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size: number, fill?: string | number | Uint8Array, encoding?: string) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-allocUnsafe",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.allocUnsafe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size: number) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-from",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.from",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: string | ArrayBufferLike | ArrayLike<number> | { type: \"Buffer\"; data: number[] }, encodingOrOffset?: string | number, length?: number) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-byteLength",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.byteLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: string | ArrayBufferLike | ArrayBufferView, encoding?: string) => number",
+      "cases": [
+        "09-text"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-isBuffer",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.isBuffer",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: unknown) => value is QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-isEncoding",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.isEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(encoding: unknown) => boolean",
+      "cases": [
+        "09-text"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-concat",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.concat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(list: readonly Uint8Array[], totalLength?: number) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-toString",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.toString",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(encoding?: string, start?: number, end?: number) => string",
+      "cases": [
+        "09-text"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-write",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(text: string, offsetOrEncoding?: number | string, lengthOrEncoding?: number | string, encoding?: string) => number",
+      "cases": [
+        "09-text"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-fill",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.fill",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(value: string | number | Uint8Array, offsetOrEncoding?: number | string, endOrEncoding?: number | string, encoding?: string) => this",
+      "cases": [
+        "09-text"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-copy",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.copy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-equals",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.equals",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(other: Uint8Array) => boolean",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-compare",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.compare",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(other: Uint8Array, targetStart?: number, targetEnd?: number, sourceStart?: number, sourceEnd?: number) => number",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-subarray",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.subarray",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(start?: number, end?: number) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-node-buffer-Buffer-prototype-slice",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.slice",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(start?: number, end?: number) => QapletBuffer",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "evidence": []
+    },
+    {
+      "id": "09-numeric-absent",
+      "module": "node:buffer",
+      "dimension": "method",
+      "path": "Buffer.prototype.readUInt8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "09-construction"
+      ],
+      "difference": "Numeric Buffer methods remain absent until ticket10.",
       "evidence": []
     }
   ],

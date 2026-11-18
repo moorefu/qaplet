@@ -4,6 +4,18 @@
 #include "node_buffer_js.h"
 #include <string.h>
 
+typedef struct {qaplet_runtime *runtime;size_t capacity;} backing_record;
+static void changed(JSRuntime *engine,void *opaque,size_t capacity){
+  (void)engine;backing_record *record=opaque;qaplet_runtime *r=record->runtime;
+  pthread_mutex_lock(&r->mutex);
+  r->node_resources.backing_current_bytes-=record->capacity;
+  r->node_resources.backing_current_bytes+=capacity;
+  if(r->node_resources.backing_current_bytes>r->node_resources.backing_peak_bytes)
+    r->node_resources.backing_peak_bytes=r->node_resources.backing_current_bytes;
+  record->capacity=capacity;pthread_mutex_unlock(&r->mutex);
+  if(!capacity)qaplet_native_free(r,record,sizeof(*record));
+}
+
 static JSValue unsupported(JSContext *c){
   JS_ThrowTypeError(c,"Backing storage is not owned by this Runtime");JSValue e=JS_GetException(c);
   if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,"ERR_QAPLET_UNSUPPORTED"),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}
@@ -13,13 +25,29 @@ static JSValue adopt(JSContext *c,JSValueConst self,int argc,JSValueConst *argv)
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);size_t length;
   void *data=JS_GetArrayBuffer(c,&length,argv[0]);if(!data)return JS_EXCEPTION;
   qaplet_code code=qaplet_engine_backing(r,data,0,1);
+  if(code==QAPLET_UNSUPPORTED){
+    JSArrayBufferStorageInfo info;
+    if(JS_GetArrayBufferStorageInfo(c,argv[0],&info)){
+      JS_FreeValue(c,JS_GetException(c));return unsupported(c);
+    }
+    if(info.observer)return info.observer==changed ? JS_DupValue(c,argv[0]) : unsupported(c);
+    code=qaplet_node_backing_reserve(r,info.capacity);
+    if(!code){
+      backing_record *record=qaplet_native_alloc(r,sizeof(*record));
+      if(!record){qaplet_node_backing_retire(r,info.capacity);return JS_ThrowOutOfMemory(c);}
+      *record=(backing_record){r,info.capacity};
+      if(JS_ObserveArrayBufferStorage(c,argv[0],changed,record)){
+        qaplet_native_free(r,record,sizeof(*record));qaplet_node_backing_retire(r,info.capacity);return JS_EXCEPTION;
+      }
+    }
+  }
   return code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : code ? unsupported(c) : JS_DupValue(c,argv[0]);
 }
 static JSValue allocate(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t length;
   if(JS_ToIndex(c,&length,argv[0]))return JS_EXCEPTION;
   if(length>r->node_resource_limits.buffer_bytes)return qaplet_node_limit_error(c);
-  uint64_t storage=length ? length : 1;
+  uint64_t storage=JS_ArrayBufferStorageAllocationSize(length);
   pthread_mutex_lock(&r->mutex);
   int over=storage>r->node_resource_limits.backing_bytes-r->node_resources.backing_current_bytes;
   pthread_mutex_unlock(&r->mutex);
@@ -38,6 +66,18 @@ static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,
   }else if(JS_ToIndex(c,&requested,argc ? argv[0] : JS_UNDEFINED))return JS_EXCEPTION;
   void *pointer=JS_GetArrayBuffer(c,&length,self);if(!pointer)return JS_EXCEPTION;
   qaplet_code code=qaplet_engine_backing(r,pointer,requested ? requested : 1,0);
+  if(code==QAPLET_UNSUPPORTED){
+    JSArrayBufferStorageInfo info;
+    if(!JS_GetArrayBufferStorageInfo(c,self,&info)){
+      if(info.observer==changed){
+        size_t capacity=JS_ArrayBufferStorageAllocationSize(requested);
+        pthread_mutex_lock(&r->mutex);
+        if(capacity>info.capacity && capacity-info.capacity>r->node_resource_limits.backing_bytes-r->node_resources.backing_current_bytes)
+          code=QAPLET_RESOURCE_LIMIT;
+        pthread_mutex_unlock(&r->mutex);
+      }
+    }else JS_FreeValue(c,JS_GetException(c));
+  }
   if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
   JSValue arg=JS_NewInt64(c,requested);JSValue result=JS_Call(c,data[0],self,1,&arg);JS_FreeValue(c,arg);return result;
 }
@@ -70,9 +110,10 @@ void qaplet_node_buffer_dispose(qaplet_runtime *r){
 JSValue qaplet_node_buffer_exports(qaplet_runtime *r){return JS_DupValue(r->context,r->node_buffer_exports);}
 static int initialize(JSContext *c,JSModuleDef *m){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue value=JS_GetPropertyStr(c,r->node_buffer_exports,"Buffer");
-  return JS_SetModuleExport(c,m,"Buffer",value);
+  if(JS_SetModuleExport(c,m,"Buffer",value)<0)return -1;
+  return JS_SetModuleExport(c,m,"default",JS_DupValue(c,r->node_buffer_exports));
 }
 JSModuleDef *qaplet_node_buffer_load(qaplet_runtime *r,const char *name){
   JSModuleDef *m=JS_NewCModule(r->context,name,initialize);
-  if(!m || JS_AddModuleExport(r->context,m,"Buffer")<0)return NULL;return m;
+  if(!m || JS_AddModuleExport(r->context,m,"Buffer")<0 || JS_AddModuleExport(r->context,m,"default")<0)return NULL;return m;
 }
