@@ -244,8 +244,7 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(!native_room(r,size))goto done;
   char *path=qaplet_native_alloc(r,size);if(!path){result=failure(r,QAPLET_MEMORY_LIMIT,NULL,0);goto done;}
   if(name[0]=='/')memcpy(path,name,length+1);else {memcpy(path,base,directory);path[directory]='/';memcpy(path+directory+1,name,length+1);}
-  if(qaplet_cjs_path(name,length) || (length>=3 && !memcmp(name+length-3,".js",3)))result=load_file(r,path,data[0],0,NULL);
-  else {struct stat st;result=stat(path,&st) ? missing(r,data[0]) : failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
+  result=load_file(r,path,data[0],0,NULL);
   qaplet_native_free(r,path,size);
 done:JS_FreeCString(c,name);return result;
 }
@@ -266,6 +265,13 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(!canonical){
     if(alias || errno==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
     return missing(r,parent);
+  }
+  /* Exact-file require uses the canonical target and Node's unregistered
+   * extension fallback. Recognized deferred formats must not execute as JS. */
+  const char *basename=strrchr(canonical,'/'),*extension=strrchr(basename ? basename+1 : canonical,'.');
+  if(extension && (!strcmp(extension,".json") || !strcmp(extension,".node") || !strcmp(extension,".wasm") ||
+      !strcmp(extension,".ts") || !strcmp(extension,".mts") || !strcmp(extension,".cts"))) {
+    qaplet_node_realpath_release(r,canonical);return failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
   }
   size_t path_size=strlen(canonical)+1;
   if(path_size-1>r->node.limits.path_bytes){qaplet_node_realpath_release(r,canonical);return limit(r,QAPLET_RESOURCE_LIMIT);}

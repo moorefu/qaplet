@@ -21,6 +21,8 @@ def main():
     fixture.mkdir(exist_ok=True);target=fixture/'real';target.mkdir();link=fixture/'linked'
     sources={
         'driver.mjs':"const a=await import('./real/target.mjs?one#part');const b=await import('./linked/target.mjs?one#part');const c=await import('./linked/target.mjs?two#part');if(a!==b||a.ordinal!==1||c.ordinal!==2||!b.filename.replaceAll('\\\\','/').endsWith('/real/target.mjs'))throw Error('realpath complete identity');\n",
+        'real/require.cjs':"module.exports=44;\n",
+        'canonical-require.cjs':"if(require('./canonical-require.xyz')!==44)throw Error('canonical CJS require target extension');\n",
         'real/unknown.xyz':"globalThis.unknownCanonicalBody=true;export const value=44;\n",
         'canonical-driver.mjs':"if((await import('./canonical-known.xyz')).ordinal!==1)throw Error('known canonical target extension');let error;try{await import('./canonical-unknown.mjs')}catch(e){error=e}if(error?.code!=='ERR_UNKNOWN_FILE_EXTENSION'||!(error instanceof TypeError)||globalThis.unknownCanonicalBody!==undefined)throw Error('unknown canonical target extension');\n",
         'real/target.mjs':"export const ordinal=globalThis.aliasExecutions=(globalThis.aliasExecutions||0)+1;export const filename=import.meta.filename;if(import.meta.main!==false)throw Error('dependency main');\n",
@@ -52,9 +54,11 @@ def main():
         passed=all(x['exit_code']==0 and not x['timed_out'] and x['stdout']['size_bytes']==x['stderr']['size_bytes']==0 for x in (product,oracle))
         report['cases'].append({'id':name,'fixture':identity(path),'product':product,'oracle':oracle,'status':'pass' if passed else 'fail'})
     try:
+        os.symlink(target/'require.cjs',fixture/'canonical-require.xyz')
         os.symlink(target/'target.mjs',fixture/'canonical-known.xyz')
         os.symlink(target/'unknown.xyz',fixture/'canonical-unknown.mjs')
         cases.append(('canonical-target-extensions',fixture/'canonical-driver.mjs'))
+        cases.append(('canonical-CJS-request-extension',fixture/'canonical-require.cjs'))
     except OSError as error:
         report['not_run'].append({'case_id':'canonical-target-extensions','reason':str(error),'optional_OS_fixture':True})
     for name,path in cases:execute(name,path)

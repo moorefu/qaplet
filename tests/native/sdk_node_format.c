@@ -74,6 +74,18 @@ static int bom_budget(state *s){
  limits.package_json_bytes=20;r=NULL;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK);
  progress=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&progress)==QAPLET_OK&&progress.phase==QAPLET_PHASE_DONE&&!finish(r));return 0;
 }
+static int deferred_formats(state *s){
+ const char *names[]={"bad.json","bad.node","bad.wasm","bad.ts","bad.mts","bad.cts"};
+ qaplet_m3_config c=config();char path[8192];
+ for(unsigned i=0;i<sizeof(names)/sizeof(*names);++i){
+  CHECK(!write_file(s,names[i],"globalThis.deferredBody=true;\n"));
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);snprintf(path,sizeof(path),"%s/%s",s->directory,names[i]);
+  qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&p)==QAPLET_UNSUPPORTED&&!finish(r));
+ }
+ const char *source="import('host:format').then(({act})=>{for(const name of ['bad.json','bad.node','bad.wasm','bad.ts','bad.mts','bad.cts']){let error;try{require('./'+name)}catch(e){error=e}if(!(error instanceof TypeError)||error.code!=='ERR_QAPLET_UNSUPPORTED'||globalThis.deferredBody!==undefined)throw Error('deferred format executed');}act('observe');});\n";
+ CHECK(!write_file(s,"entry.cjs",source));qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!registration(r,s));
+ snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&p)==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&s->observed==1&&!finish(r));return 0;
+}
 static int resources(state *s,const char *mode) {
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;size_t parent_payload=0;
  if(!strcmp(mode,"native-byte")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
@@ -248,5 +260,5 @@ static int warning_drain(state *s,const char *mode){
  return 0;
 }
 int main(int argc,char **argv){CHECK(argc==3);state s={0};CHECK(strlen(argv[2])<sizeof(s.directory));strcpy(s.directory,argv[2]);const char *mode=argv[1];
- int code=!strncmp(mode,"warning-drain",13)?warning_drain(&s,mode):!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"package-bom")?bom_budget(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"warning-throw")?warning_failure(&s):!strcmp(mode,"native-held")||!strcmp(mode,"native-held-unhandled")?held_native(&s,!strcmp(mode,"native-held-unhandled")):!strcmp(mode,"pending")||!strcmp(mode,"stop")||!strcmp(mode,"entry-url")||!strcmp(mode,"candidate-close")?lifetime(&s,mode):resources(&s,mode);
+ int code=!strncmp(mode,"warning-drain",13)?warning_drain(&s,mode):!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"deferred-formats")?deferred_formats(&s):!strcmp(mode,"package-bom")?bom_budget(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"warning-throw")?warning_failure(&s):!strcmp(mode,"native-held")||!strcmp(mode,"native-held-unhandled")?held_native(&s,!strcmp(mode,"native-held-unhandled")):!strcmp(mode,"pending")||!strcmp(mode,"stop")||!strcmp(mode,"entry-url")||!strcmp(mode,"candidate-close")?lifetime(&s,mode):resources(&s,mode);
  if(!code)puts("format public C: pass");return code;}
