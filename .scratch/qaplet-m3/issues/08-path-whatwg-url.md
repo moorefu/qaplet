@@ -5,7 +5,7 @@
 **Blocked by:** [07 实例 process 视图与 OS 身份](07-process-instance-view.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q13、Q36、Q37
 **User stories:** US-097、US-098
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：07最终独立修复及实际07＋09＋10组合经两轴零发现复审，以c8dab572合入并在63d0c390完成根验收。本票由fresh实施者从该已接收基线领取；沿用Q5／Q47／Q53及既有实例视图/有限预算/错误/实际退役边界。已有Path/URL原版探索及候选解析器有限可行性仅作输入，不自动晋级依赖选择或本票通过；正式选择需固定完整来源、闭包、许可证和精确已知差异。
