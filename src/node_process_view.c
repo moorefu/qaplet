@@ -277,6 +277,13 @@ JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueC
   char *joined=qaplet_native_alloc(r,joined_size),*canonical=NULL;JSValue result=JS_UNDEFINED;
   if(!joined){JS_FreeCString(c,input);return JS_EXCEPTION;}
   if(prefix)memcpy(joined,base,prefix);size_t cursor=prefix;if(separator)joined[cursor++]=IsWindows() ? '\\' : '/';memcpy(joined+cursor,tail,n+1);
+  if(IsWindows()){
+    /* The public view uses Windows spelling; the pinned native path resolver
+     * consumes Cosmopolitan's absolute /D/... spelling. No host chdir occurs. */
+    int volume=drive_index(joined);
+    if(volume>=0 && (joined[2]=='/' || joined[2]=='\\')){joined[0]='/';joined[1]='A'+volume;joined[2]='/';}
+    for(char *p=joined;*p;++p)if(*p=='\\')*p='/';
+  }
   canonical=qaplet_native_alloc(r,canonical_size);
   if(!canonical){result=JS_EXCEPTION;goto end;}
   if(!realpath(joined,canonical)){result=cwd_error(c,errno,input);goto end;}
