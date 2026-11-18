@@ -188,7 +188,9 @@ function refreshSignal(value) {
 function listenerChanged(value) {
   const data=signalAccess(value);if(!data)return;
   const records=native(ABORT_GET_RECORDS,target(value).token);let active=0,attribute=false;
-  for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || (r.type!=='abort' && r.type!==internalBinding))continue;if(r.callback===data.attribute)attribute=true;else active++;}
+  // Every live cancellation observer participates in the same retention decision:
+  // user listeners, signal-option bindings, and other observed composites.
+  for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || (r.type!=='abort' && r.type!==internalBinding && r.type!==compositeLink))continue;if(r.callback===data.attribute)attribute=true;else active++;}
   const observed=active+(attribute ? data.attributeWeight : 0)>0;
   if(observed && data.sources && !data.aborted){refreshSignal(value);if(!data.aborted)followComposite(value,data);}
   retainSignal(value,!!observed && !data.aborted && (data.timeout || !!data.sources?.length));
