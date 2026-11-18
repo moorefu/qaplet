@@ -9,3 +9,13 @@ Spec：五项已确认公开差异。四项 P2 分别为 slice/subarray 重复�
 根复核232个配方文件在工作树/Git/冻结供应字节一致，631份按轴上下文快照摘要正确。已有两平台九项公开 fixture、同字节包外 C、engine45 的通过保留 d957 原范围；loop 首次67/68失败仍保留且原因未知，精确用例重放和完整68项重跑通过不等于解释首次失败。受控 engine-storage observer、输入选择/晋级、旧回归与普通最终供应保持各自输入和执行身份，未据静态检查或两次重放签发正式 M3。
 
 新鲜修复实施者将在已接收06的集成基线上整合本候选，修复上述两轴问题，保留共同资源/原生分配与实际退役责任，然后固定新的普通组合供应和复审材料；不得将旧成绩改写成新源码成绩。10继续等待09，07的全process实现独立推进。
+
+## 首次修复与实际组合供应复审
+
+复审 base `2f3a5bc2a27f11df97be9d56349205032a1e3e8c` 是已接收06集成与原09候选的机械并集，Buffer/allocator/engine输入与原候选逐字节一致；交接 head `7c4edeb39fb46dd15bcab85fa86a83c1d3f7bbe4`，实际普通供应 `7a9583ca657e3d290b9b492ce340e400dff6848e`。两轴新packet生成、验证后并行派发，各自只收到本轴前次报告。Standards初次尝试误读已排除的aggregate叙述，停止且不签发审查结果，由全新上下文替换；仅将替换后的有效报告与Spec报告聚合。原件位于 `out/qaplet-m3/reviews/09-review-fix-7a9583c/`。
+
+Standards：零发现，前次ADR0012问题关闭，方法、选项、只读属性及label profile由matrix生成/验证并进入公共查询。Spec：前五项发现全部关闭，另确认一个P2：fill使用显式Number()，使BigInt、包装BigInt及转换返回BigInt的对象被接受；原版Node对fill(1n)和alloc(2,1n)均以普通TypeError拒绝，且无code。新公开文件在固定Node退出0、新供应退出1，原件 `spec-probes/fill-bigint-report.json`。这是已选fill/构造合同中原有的相邻转换问题，不是五项修复引入；尚不接收09。
+
+实际组合供应配方275项、冻结快照764项和根复核2344项证据身份一致；两平台各15个冻结fixture、五个逐字节原审查fixture、同字节包外Buffer C、05/06/11组合及其独立受控所有权负测通过，engine45/loop68各实际完成千次生命周期。全部保持7a供应身份，不能外推为后续fill修复成绩。原d957首次loop失败仍原因未知；一次探索使用尚未提供的console和另一处own-length预期错误均保持fixture问题，没有计为产品缺陷。
+
+由新的独立实施者修复真实ToNumber拒绝通道，补BigInt及返回BigInt对象的公开正负闭环、失败不写入/回收责任，固定新普通供应后再次复审；保留所有既有原件，不扩大不相关API或重写父合同。
