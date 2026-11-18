@@ -5,7 +5,7 @@
 **Blocked by:** [05 EventEmitter 事件闭环](05-event-emitter.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q4、Q13、Q14、Q15、Q37
 **User stories:** US-029、US-030、US-031、US-032、US-033、US-034、US-035、US-036、US-037、US-038、US-040、US-041
@@ -33,3 +33,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：05 已完成独立修复/复审并合入，领取07于独立分支实施。先交付当前 process 事件基座实际需要的 per-Runtime EventEmitter constructor-value 接缝，再推进实例 env/cwd/身份与 os；沿用已确认公开接缝及预算/错误/真实资源责任，不把依赖组件成绩重标为本票或组合成绩。

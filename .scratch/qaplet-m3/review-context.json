@@ -233,6 +233,19 @@
     {
       "path": ".scratch/qaplet-m3/validation-11-merge.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-06.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/07-process-instance-view.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }

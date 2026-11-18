@@ -50,6 +50,8 @@
 
 11 的首轮修复供应为 `addd5d9`，其 delta Spec 复审关闭四项原问题；Standards 复审关闭 FIFO 问题，又发现无法观察 POSIX 后代时把 unknown 当成无后代的工具监督错误。根继续交给新的独立实施者处理该窄边界，详见同一[11 聚合记录](review-11.md)；本票尚未签发根验收。
 
+06 的首次两轴已收齐，Spec 复现 signal-option composite 未跟随和独立 timeout 保留被误清两项问题；Standards 无规范违反，另有可选跨语言操作命名建议，见[06 审查聚合](review-06.md)。由新的独立实施者修复，不将旧组件通过晋级为合入。07 从已验 05 进入实施，先提供自身 process 事件基座所需的具体共享 EventEmitter constructor-value 接缝，并与 06 修复者共享独立稳定提交；实际组合供应仍待验证。
+
 ## 05 EventEmitter 已交付，07 解锁
 
 2026-11-18，最终交接 `0204757e3fe3157f79525eb35a71d218f329b1a1` 经独立两轴 delta 复审均零发现，由新鲜 merger 以 `eec8b230d44fcf89425e60afb1374a322e251d89` 无快进合入。原警告队列 operation-data 额度、remove-all 通知重入、once 通知身份与可选重复提交判断已收口；[复审聚合](review-05.md)和[最终定向验收](validation-05-review-fix.md)保留各自原件。实际供应源码 `dbc761063f3eeca9eaca28a73b18805756e2a82c`，配方 `a31ecf82fa80847727e4cdad1c49637b8dc3ac53c1b4201d75fdf6e63741b600`，SDK `8b7315a2c78ca2240a579c7001c511ab56d667877380ad0a438d377a6f75ac53`；188 个配方文件的主工作区 raw/Git、候选、产品和供应快照字节一致。生成能力表与嵌入 events 源保持相同输入，未手工拼接生成头。
