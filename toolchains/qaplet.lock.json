@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "f544d0cac9ee446210962bc38624f64653aca01ec7f6a8702592a92f4d5e6d25",
-      "size_bytes": 36842
+      "sha256": "845b61b779557721dc0b57012440924daf1f9715e6fc4b13c858897fd3c2d4c1",
+      "size_bytes": 37393
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "d418e131993e6539270055ac75c95973cc72159eb4de18d20864f33953d0c1f2",
-      "size_bytes": 1027
+      "sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b",
+      "size_bytes": 1578
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -58,6 +58,11 @@
       "path": "third_party/quickjs/patches/0002-module-name-no-nul.patch",
       "sha256": "5c559b810cd1e280ec3426ad18f64f6ea49068a9edfd8712ed1e9b1ba1317b66",
       "size_bytes": 1625
+    },
+    {
+      "path": "third_party/quickjs/patches/0003-array-buffer-storage-observer.patch",
+      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
+      "size_bytes": 7014
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -134,8 +139,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "e4dee17eb0a1bb1c109b96f5236cf26f8ed346f9075c91d4ce3265f6ab85b805",
-      "patchset_sha256": "d418e131993e6539270055ac75c95973cc72159eb4de18d20864f33953d0c1f2"
+      "source_sha256": "4923b11118e778d1cd62683ac9dffa6993880a93eec85d310d42b424fd3110c9",
+      "patchset_sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b"
     },
     "cosmocc": {
       "archive": {

@@ -11,5 +11,8 @@ qaplet_code qaplet_node_listener_reserve(qaplet_runtime *,uint64_t object_curren
 void qaplet_node_listener_retire(qaplet_runtime *);
 qaplet_code qaplet_node_backing_reserve(qaplet_runtime *,uint64_t bytes);
 void qaplet_node_backing_retire(qaplet_runtime *,uint64_t bytes);
+/* Concrete combined metadata/backing acceptance holds the same mutex. */
+qaplet_code qaplet_node_backing_reserve_locked(qaplet_runtime *,uint64_t bytes);
+void qaplet_node_backing_retire_locked(qaplet_runtime *,uint64_t bytes);
 JSValue qaplet_node_limit_error(JSContext *);
 #endif

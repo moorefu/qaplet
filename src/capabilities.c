@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "io_internal.h"
+#include "node_buffer.h"
 #include "capabilities_generated.h"
 #include "node_events.h"
 #include <stdio.h>
@@ -98,6 +99,7 @@ static JSValue builtin_modules(JSContext *context) {
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_exports(r);
   JSContext *context=r->context;
   if(!strcmp(name,"node:events"))return qaplet_node_events_value(r);
   if(strcmp(name,"node:module"))return JS_EXCEPTION;
@@ -121,6 +123,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_load(r,name);
   if(!strcmp(name,"node:events"))return qaplet_node_events_load(r);
   if(strcmp(name,"node:module"))return NULL;
   JSModuleDef *module=JS_NewCModule(r->context,name,initialize_module);if(!module)return NULL;
