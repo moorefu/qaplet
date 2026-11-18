@@ -1126,6 +1126,266 @@
       "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
     },
     {
+      "id": "12-plain",
+      "source": "tests/fixtures/node-format/plain.js",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-lexical",
+      "source": "tests/fixtures/node-format/lexical.js",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-runtime-once",
+      "source": "tests/fixtures/node-format/runtime-once.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-type-module",
+      "source": "tests/fixtures/node-format/type-module/entry.js",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-type-commonjs",
+      "source": "tests/fixtures/node-format/type-commonjs/entry.js",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-body-boundary",
+      "source": "tests/fixtures/node-format/body-boundary.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-identity",
+      "source": "tests/fixtures/node-format/identity.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-dynamic",
+      "source": "tests/fixtures/node-format/dynamic.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-resolution-errors",
+      "source": "tests/fixtures/node-format/resolution-errors.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-handled-evaluation",
+      "source": "tests/fixtures/node-format/handled-evaluation.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-unhandled-evaluation",
+      "source": "tests/fixtures/node-format/unhandled-evaluation.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-source-utf8",
+      "source": "tests/fixtures/node-format/source-utf8.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-bom-shebang",
+      "source": "tests/fixtures/node-format/bom-shebang.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-c-metadata",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-package-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-package-json",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-package-bytes",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-native-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-source-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-source-cache",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-module-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-resolver-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-resolver-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-pending",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-stop",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-body-boundary-observer",
+      "source": "tests/fixtures/node-format/body-boundary-observer.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-long-query",
+      "source": "tests/fixtures/node-format/long-query.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-captured-url-service",
+      "source": "tests/fixtures/node-format/captured-url-service.mjs",
+      "seam": "owned URL profile"
+    },
+    {
+      "id": "12-c-allocation-calloc",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "fault C"
+    },
+    {
+      "id": "12-c-allocation-realpath",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "fault C"
+    },
+    {
+      "id": "12-c-close-source",
+      "source": "tests/native/sdk_node_format_close_faults.c",
+      "seam": "fault C"
+    },
+    {
+      "id": "12-c-close-package",
+      "source": "tests/native/sdk_node_format_close_faults.c",
+      "seam": "fault C"
+    },
+    {
+      "id": "12-metadata-own-fields",
+      "source": "tests/fixtures/node-format/metadata-own-fields.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-source-nul-esm",
+      "source": "tests/fixtures/node-format/source-nul.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-source-nul-cjs",
+      "source": "tests/fixtures/node-format/source-nul.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-c-entry-url",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-os-alias",
+      "source": "scripts/node_format_os_acceptance.py",
+      "seam": "OS/Node"
+    },
+    {
+      "id": "12-os-permission",
+      "source": "scripts/node_format_os_acceptance.py",
+      "seam": "OS/Node"
+    },
+    {
+      "id": "12-c-close-canonical",
+      "source": "tests/native/sdk_node_format_close_faults.c",
+      "seam": "fault C"
+    },
+    {
+      "id": "12-c-native-held",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-native-held-unhandled",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-candidate-close",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-allocation-malloc",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "malloc fault"
+    },
+    {
+      "id": "12-format-warnings",
+      "source": "tests/fixtures/node-format/format-warnings.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-c-warning-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-format-warning-order",
+      "source": "tests/fixtures/node-format/format-warning-order.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "12-c-warning-throw",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-warning-drain",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "C"
+    },
+    {
+      "id": "12-c-warning-drain-stop",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "OS C"
+    },
+    {
+      "id": "12-c-warning-drain-deadline",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "OS C"
+    },
+    {
+      "id": "12-c-warning-drain-error",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "OS C"
+    },
+    {
+      "id": "12-default-format-warnings",
+      "source": "scripts/node_format_acceptance.py",
+      "seam": "CLI/Node"
+    },
+    {
       "id": "26-sync-files",
       "source": "tests/fixtures/node-fs/basic.mjs",
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
@@ -2422,7 +2682,7 @@
       "id": "node-cjs-explicit-files",
       "module": "node:module",
       "dimension": "profile",
-      "path": "explicit .cjs entry / exact relative .cjs require",
+      "path": "Node-selected CJS entry / exact relative .cjs and .js require",
       "modes": [
         "node"
       ],
@@ -2444,7 +2704,7 @@
         "11-retry",
         "11-root-metadata"
       ],
-      "difference": "Explicit .cjs files only in this increment. No extension inference, directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS node:module exposes the two actual provider members on a plain object; Oracle Module is a constructor. Buffer require() uses its concrete shared provider object, with bare-cache interception and node: prefix bypass.",
+      "difference": "Node .cjs, package commonjs .js and typeless syntax-selected CJS use the exact FunctionBody compiler. No extension/directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS execution and immutable package metadata have separate owners.",
       "evidence": []
     },
     {
@@ -5913,7 +6173,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -5939,7 +6199,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -5965,7 +6225,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -5991,7 +6251,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6017,7 +6277,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6043,7 +6303,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6069,7 +6329,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6096,7 +6356,7 @@
         "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6123,7 +6383,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6150,7 +6410,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6177,7 +6437,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6203,7 +6463,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6229,7 +6489,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6255,7 +6515,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6281,7 +6541,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6307,7 +6567,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6333,7 +6593,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6359,7 +6619,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6385,7 +6645,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6411,7 +6671,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6437,7 +6697,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6463,7 +6723,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6489,7 +6749,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6516,7 +6776,7 @@
         "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6543,7 +6803,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6570,7 +6830,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6597,7 +6857,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6623,7 +6883,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6649,7 +6909,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6675,7 +6935,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6701,7 +6961,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6727,7 +6987,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6753,7 +7013,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6779,7 +7039,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6805,7 +7065,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6831,7 +7091,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6857,7 +7117,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6883,7 +7143,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6909,7 +7169,7 @@
         "08-path-lexical",
         "08-path-errors"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6936,7 +7196,7 @@
         "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6963,7 +7223,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -6990,7 +7250,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7017,7 +7277,7 @@
         "08-path-errors",
         "08-path-resolution"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7043,7 +7303,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7069,7 +7329,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7095,7 +7355,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7121,7 +7381,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7147,7 +7407,7 @@
         "08-identity",
         "08-identity-cjs"
       ],
-      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
+      "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
     },
     {
@@ -7174,7 +7434,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7201,7 +7461,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7228,7 +7488,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7255,7 +7515,7 @@
         "08-file-errors",
         "08-file-getters"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7282,7 +7542,7 @@
         "08-file-errors",
         "08-file-getters"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7309,7 +7569,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7336,7 +7596,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7362,7 +7622,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7388,7 +7648,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7414,7 +7674,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7440,7 +7700,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7466,7 +7726,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7492,7 +7752,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7518,7 +7778,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7544,7 +7804,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7570,7 +7830,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7596,7 +7856,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7622,7 +7882,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7648,7 +7908,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7674,7 +7934,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7700,7 +7960,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7726,7 +7986,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7752,7 +8012,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7778,7 +8038,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7804,7 +8064,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7830,7 +8090,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7856,7 +8116,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7882,7 +8142,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7908,7 +8168,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7934,7 +8194,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7960,7 +8220,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -7986,7 +8246,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8012,7 +8272,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8038,7 +8298,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8064,7 +8324,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8152,6 +8412,155 @@
         "08-windows-current"
       ],
       "difference": "Explicit style is distinct from the actual host/current instance cwd. Runtime nullish selection and semantic getter order follow the fixed Oracle. Existing Windows C/D/root-relative/localhost UNC are a separate actual-host case; lexical UNC alone proves no OS access.",
+      "evidence": []
+    },
+    {
+      "id": "12-node-file-formats",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "Node format selection",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-plain",
+        "12-lexical",
+        "12-runtime-once",
+        "12-type-module",
+        "12-type-commonjs",
+        "12-body-boundary",
+        "12-body-boundary-observer"
+      ],
+      "difference": "Typed syntax detection; no execution retry.",
+      "evidence": []
+    },
+    {
+      "id": "12-esm-url-identity",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "Realpath ESM URL",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-identity",
+        "12-dynamic",
+        "12-resolution-errors",
+        "12-handled-evaluation",
+        "12-unhandled-evaluation",
+        "12-long-query",
+        "12-c-entry-url",
+        "12-os-alias"
+      ],
+      "difference": "Realpath URL jobs: load retry; link/eval retained.",
+      "evidence": []
+    },
+    {
+      "id": "12-source-and-metadata",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "Source and metadata budgets",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-source-utf8",
+        "12-bom-shebang",
+        "12-c-metadata",
+        "12-c-package-count",
+        "12-c-package-json",
+        "12-c-package-bytes",
+        "12-c-native-byte",
+        "12-c-source-byte",
+        "12-c-source-cache",
+        "12-c-module-count",
+        "12-c-resolver-count",
+        "12-c-resolver-byte",
+        "12-c-pending",
+        "12-c-stop",
+        "12-c-allocation-calloc",
+        "12-c-allocation-realpath",
+        "12-c-close-source",
+        "12-c-close-package",
+        "12-metadata-own-fields",
+        "12-source-nul-esm",
+        "12-source-nul-cjs",
+        "12-os-permission",
+        "12-c-close-canonical",
+        "12-c-native-held",
+        "12-c-native-held-unhandled",
+        "12-c-candidate-close",
+        "12-c-allocation-malloc",
+        "12-format-warnings",
+        "12-c-warning-byte",
+        "12-format-warning-order",
+        "12-c-warning-throw",
+        "12-c-warning-drain",
+        "12-c-warning-drain-stop",
+        "12-c-warning-drain-deadline",
+        "12-c-warning-drain-error",
+        "12-default-format-warnings"
+      ],
+      "difference": "Finite source/config; search/JSON/interop separate.",
+      "evidence": []
+    },
+    {
+      "id": "12-owned-loader-url-hardening",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "Loader href mutation",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-owned-loader-url-hardening"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-captured-url-service"
+      ],
+      "difference": "Controlled loader href: Qaplet0/Node1; no parity or public URL waiver.",
       "evidence": []
     },
     {

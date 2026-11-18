@@ -67,6 +67,16 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   if(!code && r->node_enabled){
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"module_store\":{\"package_json_bytes_limit\":%llu,\"package_scopes_limit\":%llu,\"package_metadata_bytes_limit\":%llu,\"package_scopes_current\":%llu,\"package_scopes_peak\":%llu,\"package_metadata_current_bytes\":%llu,\"package_metadata_peak_bytes\":%llu,\"resolver_entries_limit\":%llu,\"resolver_bytes_limit\":%llu,\"resolver_entries_current\":%llu,\"resolver_entries_peak\":%llu,\"resolver_current_bytes\":%llu,\"resolver_peak_bytes\":%llu}}",
+      (unsigned long long)r->node_resource_limits.package_json_bytes,(unsigned long long)r->node_resource_limits.package_scopes,(unsigned long long)r->node_resource_limits.package_metadata_bytes,
+      (unsigned long long)r->node_module_snapshot.package_scopes_current,(unsigned long long)r->node_module_snapshot.package_scopes_peak,
+      (unsigned long long)r->node_module_snapshot.package_metadata_current_bytes,(unsigned long long)r->node_module_snapshot.package_metadata_peak_bytes,
+      (unsigned long long)r->node_resource_limits.resolver_entries,(unsigned long long)r->node_resource_limits.resolver_bytes,
+      (unsigned long long)r->node_module_snapshot.resolver_entries_current,(unsigned long long)r->node_module_snapshot.resolver_entries_peak,
+      (unsigned long long)r->node_module_snapshot.resolver_current_bytes,(unsigned long long)r->node_module_snapshot.resolver_peak_bytes);
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
+  if(!code && r->node_enabled){
     --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"synchronous_files\":{\"managed_current\":%llu,\"managed_peak\":%llu,\"managed_limit\":%llu,\"whole_file_bytes_limit\":%llu,\"owner_blocking\":true,\"last_native_error\":{\"domain\":\"%s\",\"value\":%d}}}",
       (unsigned long long)r->node_files_current,(unsigned long long)r->node_files_peak,
       (unsigned long long)r->node_resource_limits.file_descriptors,(unsigned long long)r->node_resource_limits.whole_file_bytes,

@@ -147,6 +147,7 @@ static void release_rejection(qaplet_runtime *runtime, qaplet_rejection *entry) 
 }
 
 static void clear_rejections(qaplet_runtime *runtime) {
+  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   while (runtime->rejections) {
     qaplet_rejection *entry = runtime->rejections;
     runtime->rejections = entry->next;
@@ -158,6 +159,10 @@ static void clear_rejections(qaplet_runtime *runtime) {
 static void rejection_tracker(JSContext *context, JSValueConst promise,
                               JSValueConst reason, JS_BOOL handled, void *opaque) {
   qaplet_runtime *runtime = opaque;
+  /* Node candidates already own their links and reasons inside engine heap.
+   * Reject/handle notifications must not allocate native bookkeeping after a
+   * recoverable native quota refusal. Legacy keeps its original record path. */
+  if(runtime->node_enabled)return;
   qaplet_rejection **slot = &runtime->rejections;
   while (*slot && !JS_SameValue(context, (*slot)->promise, promise)) slot = &(*slot)->next;
   if (handled) {
@@ -192,6 +197,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
 }
 
 void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   qaplet_node_files_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
   qaplet_node_events_shutdown(runtime);
@@ -205,6 +211,7 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
                                        qaplet_progress *progress, unsigned progressed) {
   int pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
+  if(runtime->node_format_warning_failed)goto finished;
   pending = JS_IsJobPending(runtime->engine);
   if (pending && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
     pthread_mutex_lock(&runtime->mutex);
@@ -230,7 +237,13 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
     qaplet_work_checkpoint(runtime);
     qaplet_js_io_checkpoint(runtime);
     qaplet_js_async_checkpoint(runtime);
-    if (runtime->rejections && !runtime->execution_code) {
+    JSValue node_reason=JS_UNDEFINED;
+    if(runtime->node_enabled && JS_GetNodeUnhandledRejection(runtime->context,&node_reason) && !runtime->execution_code){
+      qaplet_capture_exception(runtime,node_reason);
+      runtime->execution_code=qaplet_module_exception_code(runtime,node_reason);
+    }
+    JS_FreeValue(runtime->context,node_reason);
+    if (!runtime->node_enabled && runtime->rejections && !runtime->execution_code) {
       qaplet_capture_exception(runtime, runtime->rejections->reason);
       runtime->execution_code = qaplet_module_exception_code(runtime, runtime->rejections->reason);
     }
@@ -246,6 +259,8 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   }
 finished:
   qaplet_execution_check(runtime);
+  if(runtime->node_enabled && runtime->execution_code && !runtime->snapshot.termination_reason)
+    qaplet_node_warnings_finish(runtime);
   pthread_mutex_lock(&runtime->mutex);
   if (runtime->snapshot.termination_reason) {
     if (runtime->snapshot.lifecycle == QAPLET_STOP_REQUESTED)
@@ -255,7 +270,7 @@ finished:
   }
   runtime->snapshot.phase = pending ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
   if(runtime->node_enabled && runtime->node.application==QAPLET_APP_RUNNING && !pending){
-    if(!runtime->snapshot.termination_reason)runtime->node.root_settled=1;
+    if(!runtime->snapshot.termination_reason&&!runtime->node_format_warning_failed)runtime->node.root_settled=1;
     if(runtime->execution_code){
       runtime->node.application=QAPLET_APP_FINISHED;
       runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
@@ -346,6 +361,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
           }
           JS_FreeValue(context, exception);
         }
+        if(runtime->node_format_warning_failed)break;
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
       if (code || JS_IsJobPending(runtime->engine)) break;

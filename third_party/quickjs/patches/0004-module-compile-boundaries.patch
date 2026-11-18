@@ -1,0 +1,362 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -358,6 +358,7 @@
+     /* true if the current exception cannot be catched */
+     BOOL current_exception_is_uncatchable : 8;
+     /* true if inside an out of memory error, to avoid recursing */
++    uint64_t compile_resource_failures;
+     BOOL in_out_of_memory : 8;
+ 
+     struct JSStackFrame *current_stack_frame;
+@@ -544,6 +545,7 @@
+     JSValue eval_obj;
+     JSValue user_values[JS_CONTEXT_VALUE_COUNT];
+ 
++    BOOL node_module_policy;
+     JSValue global_obj; /* global object */
+     JSValue global_var_obj; /* contains the global let/const definitions */
+ 
+@@ -922,6 +924,7 @@
+     JSValue func_obj; /* only used for JS modules */
+     JSModuleInitFunc *init_func; /* only used for C modules */
+     BOOL has_tla : 8; /* true if func_obj contains await */
++    JSValue link_exception;
+     BOOL resolved : 8;
+     BOOL func_created : 8;
+     JSModuleStatus status : 8;
+@@ -1359,6 +1362,7 @@
+                                JS_MarkFunc *mark_func);
+ static JSValue js_import_meta(JSContext *ctx);
+ static JSValue js_dynamic_import(JSContext *ctx, JSValueConst specifier, JSValueConst options);
++static void js_module_runner_promise_handled(JSContext *ctx, JSValueConst promise);
+ static void free_var_ref(JSRuntime *rt, JSVarRef *var_ref);
+ static JSValue js_new_promise_capability(JSContext *ctx,
+                                          JSValue *resolving_funcs,
+@@ -2094,7 +2098,11 @@
+ {
+     uintptr_t sp;
+     sp = js_get_stack_pointer() - alloca_size;
+-    return unlikely(sp < rt->stack_limit);
++    if (unlikely(sp < rt->stack_limit)) {
++        rt->compile_resource_failures++;
++        return TRUE;
++    }
++    return FALSE;
+ }
+ #endif
+ 
+@@ -7914,6 +7922,7 @@
+ JSValue JS_ThrowOutOfMemory(JSContext *ctx)
+ {
+     JSRuntime *rt = ctx->rt;
++    rt->compile_resource_failures++;
+     if (!rt->in_out_of_memory) {
+         rt->in_out_of_memory = TRUE;
+         JS_ThrowInternalError(ctx, "out of memory");
+@@ -22583,6 +22592,7 @@
+     struct list_head child_list; /* list of JSFunctionDef.link */
+     struct list_head link;
+ 
++    BOOL is_function_body; /* standalone host-compiled FunctionBody */
+     BOOL is_eval; /* TRUE if eval code */
+     int eval_type; /* only valid if is_eval = TRUE */
+     BOOL is_global_var; /* TRUE if variables are not defined locally:
+@@ -30616,7 +30626,7 @@
+ }
+ 
+ /* 'name' is freed. The module is referenced by 'ctx->loaded_modules' */
+-static JSModuleDef *js_new_module_def(JSContext *ctx, JSAtom name)
++static JSModuleDef *js_new_module_def_internal(JSContext *ctx, JSAtom name, BOOL publish)
+ {
+     JSModuleDef *m;
+     m = js_mallocz(ctx, sizeof(*m));
+@@ -30630,13 +30640,20 @@
+     m->module_ns = JS_UNDEFINED;
+     m->func_obj = JS_UNDEFINED;
+     m->eval_exception = JS_UNDEFINED;
++    m->link_exception = JS_UNDEFINED;
+     m->meta_obj = JS_UNDEFINED;
+     m->promise = JS_UNDEFINED;
+     m->resolving_funcs[0] = JS_UNDEFINED;
+     m->resolving_funcs[1] = JS_UNDEFINED;
+     m->private_value = JS_UNDEFINED;
+-    list_add_tail(&m->link, &ctx->loaded_modules);
++    if (publish)
++        list_add_tail(&m->link, &ctx->loaded_modules);
+     return m;
++}
++
++static JSModuleDef *js_new_module_def(JSContext *ctx, JSAtom name)
++{
++    return js_new_module_def_internal(ctx, name, TRUE);
+ }
+ 
+ static void js_mark_module_def(JSRuntime *rt, JSModuleDef *m,
+@@ -30660,6 +30677,7 @@
+     JS_MarkValue(rt, m->module_ns, mark_func);
+     JS_MarkValue(rt, m->func_obj, mark_func);
+     JS_MarkValue(rt, m->eval_exception, mark_func);
++    JS_MarkValue(rt, m->link_exception, mark_func);
+     JS_MarkValue(rt, m->meta_obj, mark_func);
+     JS_MarkValue(rt, m->promise, mark_func);
+     JS_MarkValue(rt, m->resolving_funcs[0], mark_func);
+@@ -30701,6 +30719,7 @@
+     JS_FreeValueRT(rt, m->module_ns);
+     JS_FreeValueRT(rt, m->func_obj);
+     JS_FreeValueRT(rt, m->eval_exception);
++    JS_FreeValueRT(rt, m->link_exception);
+     JS_FreeValueRT(rt, m->meta_obj);
+     JS_FreeValueRT(rt, m->promise);
+     JS_FreeValueRT(rt, m->resolving_funcs[0]);
+@@ -31519,14 +31538,18 @@
+                                                   rme->module_name,
+                                                   rme->attributes);
+         if (!m1)
+-            return -1;
++            goto fail;
+         rme->module = m1;
+         /* already done in js_host_resolve_imported_module() except if
+            the module was loaded with JS_EvalBinary() */
+         if (js_resolve_module(ctx, m1) < 0)
+-            return -1;
++            goto fail;
+     }
+     return 0;
++ fail:
++    if (ctx->node_module_policy)
++        m->resolved = FALSE;
++    return -1;
+ }
+ 
+ /* Create the <eval> function associated with the module */
+@@ -31808,12 +31831,20 @@
+            m->status == JS_MODULE_STATUS_LINKED ||
+            m->status == JS_MODULE_STATUS_EVALUATING_ASYNC ||
+            m->status == JS_MODULE_STATUS_EVALUATED);
++    if (ctx->node_module_policy && !JS_IsUndefined(m->link_exception)) {
++        JS_Throw(ctx, JS_DupValue(ctx, m->link_exception));
++        return -1;
++    }
+     stack_top = NULL;
+     if (js_inner_module_linking(ctx, m, &stack_top, 0) < 0) {
++        if (ctx->node_module_policy)
++            m->link_exception = JS_DupValue(ctx, ctx->rt->current_exception);
+         while (stack_top != NULL) {
+             m1 = stack_top;
+             assert(m1->status == JS_MODULE_STATUS_LINKING);
+             m1->status = JS_MODULE_STATUS_UNLINKED;
++            if (ctx->node_module_policy && JS_IsUndefined(m1->link_exception))
++                m1->link_exception = JS_DupValue(ctx, ctx->rt->current_exception);
+             stack_top = m1->stack_prev;
+         }
+         return -1;
+@@ -32379,6 +32410,8 @@
+         if (state == JS_PROMISE_FULFILLED) {
+             JS_FreeValue(ctx, promise);
+         } else if (state == JS_PROMISE_REJECTED) {
++            if (ctx->node_module_policy)
++                js_module_runner_promise_handled(ctx, promise);
+             *pvalue = JS_PromiseResult(ctx, promise);
+             JS_FreeValue(ctx, promise);
+             return -1;
+@@ -34186,7 +34219,7 @@
+        which is necessarily at the top level) */
+     if (!fd)
+         fd = s;
+-    if (var_idx < 0 && fd->is_eval) {
++    if (var_idx < 0 && (fd->is_eval || fd->is_function_body)) {
+         int idx1;
+         for (idx1 = 0; idx1 < fd->closure_var_count; idx1++) {
+             JSClosureVar *cv = &fd->closure_var[idx1];
+@@ -38229,6 +38262,99 @@
+     return JS_EvalFunctionInternal(ctx, fun_obj, ctx->global_obj, NULL, NULL);
+ }
+ 
++
++/* A compiler outcome is captured before returning to the embedding caller.
++ * No JavaScript property access, loader call or body evaluation is involved. */
++static JSCompileOutcome js_compile_outcome(JSContext *ctx)
++{
++    JSValueConst e = ctx->rt->current_exception;
++    if (JS_VALUE_GET_TAG(e) == JS_TAG_OBJECT) {
++        JSObject *p = JS_VALUE_GET_OBJ(e);
++        if (p->class_id == JS_CLASS_ERROR &&
++            p->shape->proto == JS_VALUE_GET_OBJ(ctx->native_error_proto[JS_SYNTAX_ERROR]))
++            return JS_COMPILE_SYNTAX_ERROR;
++    }
++    return JS_COMPILE_FAILURE;
++}
++
++JSValue JS_CompileFunctionBody(JSContext *ctx, const char *input,
++                             size_t input_len, const char *filename,
++                             int argc, const char *const *argv,
++                             JSCompileOutcome *outcome)
++{
++    JSParseState state, *s = &state;
++    JSFunctionDef *fd;
++    JSValue bytecode, value;
++    BlockEnv using_be;
++    int i;
++
++    uint64_t resource_serial = ctx->rt->compile_resource_failures;
++    *outcome = JS_COMPILE_FAILURE;
++    js_parse_init(ctx, s, input, input_len, filename);
++    fd = js_new_function_def(ctx, NULL, FALSE, TRUE, filename,
++                             s->buf_start, &s->get_line_col_cache);
++    if (!fd)
++        return JS_EXCEPTION;
++    s->cur_func = fd;
++    fd->is_function_body = TRUE;
++    fd->func_type = JS_PARSE_FUNC_EXPR;
++    fd->func_kind = JS_FUNC_NORMAL;
++    fd->has_prototype = TRUE;
++    fd->has_arguments_binding = TRUE;
++    fd->has_this_binding = TRUE;
++    fd->new_target_allowed = TRUE;
++    fd->arguments_allowed = TRUE;
++    fd->has_simple_parameter_list = TRUE;
++    fd->in_function_body = TRUE;
++    s->allow_html_comments = TRUE;
++    for (i = 0; i < argc; ++i) {
++        JSAtom name = JS_NewAtom(ctx, argv[i]);
++        int idx;
++        if (name == JS_ATOM_NULL)
++            goto fail;
++        idx = add_arg(ctx, fd, name);
++        JS_FreeAtom(ctx, name);
++        if (idx < 0)
++            goto fail;
++    }
++    fd->defined_arg_count = argc;
++    if (push_scope(s) < 0)
++        goto fail;
++    fd->body_scope = fd->scope_level;
++    if (next_token(s) || js_parse_directives(s) ||
++        js_parse_function_check_names(s, fd, JS_ATOM_NULL))
++        goto fail;
++    push_break_entry(fd, &using_be, JS_ATOM_NULL, -1, -1, 0);
++    while (s->token.val != TOK_EOF) {
++        if (js_parse_source_element(s))
++            goto fail;
++    }
++    pop_break_entry(s);
++    if (js_is_live_code(s))
++        emit_return(s, FALSE);
++    if (!fd->strip_source) {
++        fd->source_len = input_len;
++        fd->source = js_strndup(ctx, input, input_len);
++        if (!fd->source)
++            goto fail;
++    }
++    bytecode = js_create_function(ctx, fd); /* consumes fd, including on failure */
++    if (JS_IsException(bytecode))
++        goto failed;
++    value = js_closure(ctx, bytecode, NULL, NULL, FALSE);
++    if (JS_IsException(value))
++        goto failed;
++    *outcome = JS_COMPILE_OK;
++    return value;
++ fail:
++    free_token(s, &s->token);
++    js_free_function_def(ctx, fd);
++ failed:
++    *outcome = resource_serial == ctx->rt->compile_resource_failures ?
++        js_compile_outcome(ctx) : JS_COMPILE_FAILURE;
++    return JS_EXCEPTION;
++}
++
+ /* 'input' must be zero terminated i.e. input[input_len] = '\0'. */
+ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
+                                  const char *input, size_t input_len,
+@@ -38269,7 +38395,7 @@
+             JSAtom module_name = JS_NewAtom(ctx, filename);
+             if (module_name == JS_ATOM_NULL)
+                 return JS_EXCEPTION;
+-            m = js_new_module_def(ctx, module_name);
++            m = js_new_module_def_internal(ctx, module_name, !(flags & (1 << 12)));
+             if (!m)
+                 return JS_EXCEPTION;
+             js_mode |= JS_MODE_STRICT;
+@@ -38328,6 +38454,10 @@
+     /* Could add a flag to avoid resolution if necessary */
+     if (m) {
+         m->func_obj = fun_obj;
++        if (flags & (1 << 12)) {
++            JS_FreeValue(ctx, JS_MKPTR(JS_TAG_MODULE, m));
++            return JS_UNDEFINED;
++        }
+         if (js_resolve_module(ctx, m) < 0)
+             goto fail1;
+         fun_obj = JS_NewModuleValue(ctx, m);
+@@ -38343,6 +38473,25 @@
+     if (m)
+         JS_FreeValue(ctx, JS_MKPTR(JS_TAG_MODULE, m));
+     return JS_EXCEPTION;
++}
++
++
++void JS_SetNodeModulePolicy(JSContext *ctx, int enabled)
++{
++    ctx->node_module_policy = enabled != 0;
++}
++
++JSCompileOutcome JS_CheckModuleSyntax(JSContext *ctx, const char *input,
++                                     size_t input_len, const char *filename)
++{
++    uint64_t serial = ctx->rt->compile_resource_failures;
++    JSValue value = __JS_EvalInternal(ctx, JS_UNDEFINED, input, input_len,
++        filename, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY | (1 << 12), -1);
++    if (JS_IsException(value))
++        return serial == ctx->rt->compile_resource_failures ?
++            js_compile_outcome(ctx) : JS_COMPILE_FAILURE;
++    JS_FreeValue(ctx, value);
++    return JS_COMPILE_OK;
+ }
+ 
+ /* the indirection is needed to make 'eval' optional */
+@@ -56673,6 +56822,21 @@
+     JSValue promise_result;
+ } JSPromiseData;
+ 
++/* Only the synchronous module runner calls this after it takes ownership of
++ * the rejected result. No user Promise or public module job is suppressed. */
++static void js_module_runner_promise_handled(JSContext *ctx, JSValueConst promise)
++{
++    JSPromiseData *s = JS_GetOpaque(promise, JS_CLASS_PROMISE);
++    JSRuntime *rt = ctx->rt;
++    if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
++        s->is_handled = TRUE;
++        if (rt->host_promise_rejection_tracker)
++            rt->host_promise_rejection_tracker(ctx, promise, s->promise_result,
++                TRUE, rt->host_promise_rejection_tracker_opaque);
++    }
++}
++
++
+ typedef struct JSPromiseFunctionDataResolved {
+     int ref_count;
+     BOOL already_resolved;
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1062,6 +1062,21 @@
+ /* instantiate and evaluate a bytecode function. Only used when
+    reading a script or module with JS_ReadObject() */
+ JSValue JS_EvalFunction(JSContext *ctx, JSValue fun_obj);
++
++/* Project-owned compile boundaries. input[input_len] must be NUL.
++ * argv contains trusted, distinct ECMAScript identifier names; argc >= 0.
++ * Only JS_COMPILE_SYNTAX_ERROR permits format selection; FAILURE includes
++ * allocation and stack failure. No source is evaluated by these functions. */
++typedef enum JSCompileOutcome {
++    JS_COMPILE_OK, JS_COMPILE_SYNTAX_ERROR, JS_COMPILE_FAILURE
++} JSCompileOutcome;
++JSValue JS_CompileFunctionBody(JSContext *ctx, const char *input, size_t input_len,
++                             const char *filename, int argc,
++                             const char *const *argv, JSCompileOutcome *outcome);
++JSCompileOutcome JS_CheckModuleSyntax(JSContext *ctx, const char *input, size_t input_len,
++                                     const char *filename);
++void JS_SetNodeModulePolicy(JSContext *ctx, int enabled);
++
+ /* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
+    returns a module. */
+ int JS_ResolveModule(JSContext *ctx, JSValueConst obj);

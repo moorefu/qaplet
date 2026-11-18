@@ -8,6 +8,7 @@
 #include "node_events.h"
 #include "node_process.h"
 #include "node_path_url.h"
+#include "node_module_store.h"
 #include "node_warnings.h"
 #include <stddef.h>
 #include <limits.h>
@@ -522,6 +523,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_abort_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
+  if (!code && node) code = qaplet_node_module_store_init(runtime);
   if (!code && node) code = qaplet_node_files_init(runtime);
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);

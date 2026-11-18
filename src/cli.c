@@ -6,6 +6,8 @@
  * automatic liveness rules and returns before the first independent delivery
  * can replace the completed entry result that the CLI must copy. */
 qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);
+/* Product-private strict input validation, shared with the SDK path boundary. */
+int qaplet_utf8_valid(const char *,size_t);
 #include <inttypes.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -97,6 +99,43 @@ static char *node_launch_path(const char *native){
   char *path=malloc(n+1);if(!path)return NULL;memcpy(path,native,n+1);
   if(drive){path[0]=native[1];path[1]=':';}
   if(IsWindows())for(char *p=path;*p;++p)if(*p=='/')*p='\\';return path;
+}
+static char *node_entry_path(const char *input,qaplet_code *code){
+  char *native=realpath(input,NULL),*path=NULL;int error=errno;
+  if(native){if(strlen(native)>32768)*code=QAPLET_RESOURCE_LIMIT;else{path=node_launch_path(native);if(!path)*code=QAPLET_MEMORY_LIMIT;}free(native);return path;}
+  if(error==ENOMEM){*code=QAPLET_MEMORY_LIMIT;return NULL;}
+#ifdef __x86_64__
+  if(IsWindows()&&error==ENOLINK){
+    /* The selected libc refuses junction traversal. argv needs an absolute
+     * launcher spelling; the Runtime performs actual target canonicalization
+     * under its native storage/handle quotas. This bootstrap creates no handle. */
+    size_t length=strlen(input);
+    if(length>32768){*code=QAPLET_RESOURCE_LIMIT;return NULL;}
+    if(!qaplet_utf8_valid(input,length)){*code=QAPLET_INVALID_UTF8;return NULL;}
+    char *display=node_launch_path(input);if(!display){*code=QAPLET_MEMORY_LIMIT;return NULL;}
+    intptr_t module=GetModuleHandleW(u"kernel32.dll");
+    uint32_t (__msabi *absolute)(const char16_t *,uint32_t,char16_t *,char16_t **)=module?(void *)GetProcAddress(module,"GetFullPathNameW"):NULL;
+    if(!absolute){free(display);*code=QAPLET_UNSUPPORTED;return NULL;}
+    const size_t units=32769,bytes=units*(2*sizeof(char16_t)+3)+1;
+    char16_t *wide=malloc(bytes);if(!wide){free(display);*code=QAPLET_MEMORY_LIMIT;return NULL;}
+    char16_t *result=wide+units;char *utf8=(char *)(result+units);
+    tprecode8to16(wide,units,display);free(display);
+    uint32_t count=absolute(wide,(uint32_t)units,result,NULL);
+    if(!count)*code=QAPLET_MODULE_RESOLVE;
+    else if(count>=units)*code=QAPLET_RESOURCE_LIMIT;
+    else {
+      for(uint32_t i=0;!*code&&i<count;++i)if(result[i]>=0xd800&&result[i]<=0xdfff){
+        if(result[i]>0xdbff||i+1==count||result[i+1]<0xdc00||result[i+1]>0xdfff)*code=QAPLET_INVALID_UTF8;
+        else ++i;
+      }
+      if(!*code){tprecode16to8(utf8,units*3+1,result);size_t n=strlen(utf8);
+        if(n>32768)*code=QAPLET_RESOURCE_LIMIT;
+        else {path=malloc(n+1);if(path)memcpy(path,utf8,n+1);else *code=QAPLET_MEMORY_LIMIT;}}
+    }
+    free(wide);return path;
+  }
+#endif
+  *code=QAPLET_MODULE_RESOLVE;return NULL;
 }
 static qaplet_code node_application_arguments(int argc,char **argv,size_t first,qaplet_string *out,char **storage){
   *storage=NULL;if(first>=(size_t)argc)return QAPLET_OK;
@@ -708,10 +747,12 @@ int main(int argc, char **argv) {
     size_t count=0;qaplet_string *env=NULL;
     if(!code)code=node_environment(&env,&count);
     node.env=env;node.env_count=count;
-    const char *image=GetProgramExecutableName();char *native_image=image ? realpath(image,NULL) : NULL;
-    char *native_entry=realpath(input,NULL),*executable=native_image ? node_launch_path(native_image) : NULL,*entry=native_entry ? node_launch_path(native_entry) : NULL;
+    const char *image=GetProgramExecutableName();char *native_image=image ? realpath(image,NULL) : NULL;int image_error=errno;
+    char *executable=native_image ? node_launch_path(native_image) : NULL,*entry=NULL;
+    qaplet_code path_code=QAPLET_OK;
+    if(!code){if(!executable)path_code=image_error==ENOMEM?QAPLET_MEMORY_LIMIT:QAPLET_MODULE_RESOLVE;else entry=node_entry_path(input,&path_code);code=path_code;}
     char *raw_arguments=NULL;qaplet_string *application=NULL;
-    if(!code && (!executable || !entry))code=errno==ENOMEM ? QAPLET_MEMORY_LIMIT : QAPLET_MODULE_RESOLVE;
+    if(path_code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT?"MEMORY_LIMIT (Node path preparation)":"Node path preparation failed");
     if(!code && config.argc>254)code=QAPLET_RESOURCE_LIMIT;
     if(!code){application=calloc(config.argc+2,sizeof(*application));if(!application)code=QAPLET_MEMORY_LIMIT;}
     if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
@@ -719,7 +760,7 @@ int main(int argc, char **argv) {
     if(!code)code=prepare_node_stdio(&host);
     if(!code)code=qaplet_create_m3(&node,&runtime,&diagnostic);
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
-    free(raw_arguments);free(application);free(native_image);free(native_entry);free(executable);free(entry);free(env);
+    free(raw_arguments);free(application);free(native_image);free(executable);free(entry);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
   }else code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
   free(arguments);
