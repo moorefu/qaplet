@@ -109,6 +109,17 @@
         "stdout": "empty",
         "stderr": "present"
       }
+    },
+    {
+      "id": "06-composite-signal-option",
+      "api": "AbortSignal.any / EventTarget signal option",
+      "option": "internal cancellation binding observes and follows composite; exact source reason",
+      "fixture": "../node-abort/composite-option.mjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

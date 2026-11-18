@@ -131,7 +131,7 @@ function append(data, record) {
 }
 function bindAbort(source, owner, registration) {
   const data=target(source), link={type:internalBinding,active:true,next:null,ticket:native(2,data.token),source:new WeakReference(source),owner:new WeakReference(owner),registration:new WeakReference(registration)};
-  try { append(data,link);apply(registryRegister,bindingRegistry,[owner,link,link]);return link; }
+  try { append(data,link);apply(registryRegister,bindingRegistry,[owner,link,link]);listenerChanged(source);return link; }
   catch(error){remove(data,link);throw error;}
 }
 function unlinkBinding(link) {
@@ -186,7 +186,7 @@ function refreshSignal(value) {
 function listenerChanged(value) {
   const data=signalAccess(value);if(!data)return;
   const records=native(1,target(value).token);let active=0,attribute=false;
-  for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || r.type!=='abort')continue;if(r.callback===data.attribute)attribute=true;else active++;}
+  for(let index=0;index<records.length;index++){const r=records[index];if(!r.active || (r.type!=='abort' && r.type!==internalBinding))continue;if(r.callback===data.attribute)attribute=true;else active++;}
   const observed=active+(attribute ? data.attributeWeight : 0)>0;
   if(observed && data.sources && !data.aborted){refreshSignal(value);if(!data.aborted)followComposite(value,data);}
   retainSignal(value,!!observed && !data.aborted && (data.timeout || !!data.sources?.length));
