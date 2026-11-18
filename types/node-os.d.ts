@@ -6,7 +6,7 @@ declare module "os" {
     type: () => string;
     release: () => string;
     endianness: () => string;
-    EOL: string;
+    readonly EOL: string;
     homedir: () => string;
     tmpdir: () => string;
   }
@@ -28,7 +28,7 @@ declare module "node:os" {
     type: () => string;
     release: () => string;
     endianness: () => string;
-    EOL: string;
+    readonly EOL: string;
     homedir: () => string;
     tmpdir: () => string;
   }

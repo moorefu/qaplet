@@ -39,7 +39,7 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
                                     ('fault','env-fault',True),('stop-first','env-fault',True)]:
         execute('07-c-'+mode,[*loader,output/('qaplet-node-process-fault.com' if controlled else 'qaplet-node-process.com'),'--'+mode,
             modules/('node-process-'+fixture+'.mjs')],controlled=controlled)
-    for case in ('identity','env','env-case','env-replacement'):
+    for case in ('identity','shape','env','env-case','env-replacement'):
         execute('07-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-process-'+case+'.mjs')])
     if report['host']['os']=='Windows':
         env=dict(os.environ,QAPLET_07_RAW_PATH='C:\\qaplet-07\\raw path')

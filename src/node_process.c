@@ -29,6 +29,7 @@ static JSValue os_fact(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   return JS_NewString(c,kind==2 ? (IsWindows() ? "Windows_NT" : facts.sysname) : facts.release);
 }
 static int property(JSContext *c,JSValueConst object,const char *name,JSValue value){return JS_IsException(value) ? -1 : JS_DefinePropertyValueStr(c,object,name,value,JS_PROP_C_W_E);}
+static int readonly_property(JSContext *c,JSValueConst object,const char *name,JSValue value){return JS_IsException(value) ? -1 : JS_DefinePropertyValueStr(c,object,name,value,JS_PROP_CONFIGURABLE|JS_PROP_ENUMERABLE);}
 static JSValue temporary_fallback(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;(void)argv;return qaplet_node_process_directory(c,2);
 }
@@ -59,17 +60,17 @@ qaplet_code qaplet_node_process_init(qaplet_runtime *r){
      property(c,versions,"quickjs",JS_NewString(c,QAPLET_ENGINE_COMMIT))<0 ||
      property(c,release,"name",JS_NewString(c,"qaplet"))<0)goto failed;
   if(property(c,process,"env",qaplet_node_process_environment(r))<0)goto failed;
-  if(property(c,process,"versions",JS_DupValue(c,versions))<0 || property(c,process,"release",JS_DupValue(c,release))<0 ||
-     property(c,process,"version",JS_NewString(c,"v" QAPLET_RUNTIME_VERSION))<0 ||
-     property(c,process,"pid",JS_NewInt64(c,getpid()))<0 || property(c,process,"platform",JS_NewString(c,platform()))<0 ||
-     property(c,process,"arch",JS_NewString(c,architecture()))<0)goto failed;
+  if(readonly_property(c,process,"versions",JS_DupValue(c,versions))<0 || readonly_property(c,process,"release",JS_DupValue(c,release))<0 ||
+     readonly_property(c,process,"version",JS_NewString(c,"v" QAPLET_RUNTIME_VERSION))<0 ||
+     readonly_property(c,process,"pid",JS_NewInt64(c,getpid()))<0 || readonly_property(c,process,"platform",JS_NewString(c,platform()))<0 ||
+     readonly_property(c,process,"arch",JS_NewString(c,architecture()))<0)goto failed;
   JS_FreeValue(c,versions);JS_FreeValue(c,release);
   if(property(c,process,"cwd",JS_NewCFunctionMagic(c,qaplet_node_process_cwd,"cwd",0,JS_CFUNC_generic_magic,0))<0 ||
      property(c,process,"chdir",JS_NewCFunctionMagic(c,qaplet_node_process_cwd,"chdir",1,JS_CFUNC_generic_magic,1))<0)return QAPLET_MEMORY_LIMIT;
   r->node_os_value=JS_NewObject(c);if(JS_IsException(r->node_os_value)){r->node_os_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
   const char *names[]={"platform","arch","type","release","endianness","homedir","tmpdir"};
   for(unsigned i=0;i<7;++i)if(property(c,r->node_os_value,names[i],i==6 && IsWindows() ? windows_tmpdir(r) : JS_NewCFunctionMagic(c,os_fact,names[i],0,JS_CFUNC_generic_magic,i))<0)return QAPLET_MEMORY_LIMIT;
-  if(property(c,r->node_os_value,"EOL",JS_NewString(c,IsWindows() ? "\r\n" : "\n"))<0)return QAPLET_MEMORY_LIMIT;
+  if(readonly_property(c,r->node_os_value,"EOL",JS_NewString(c,IsWindows() ? "\r\n" : "\n"))<0)return QAPLET_MEMORY_LIMIT;
   JSValue global=JS_GetGlobalObject(c);
   int result=property(c,global,"process",JS_DupValue(c,process));JS_FreeValue(c,global);
   return result<0 ? QAPLET_MEMORY_LIMIT : QAPLET_OK;

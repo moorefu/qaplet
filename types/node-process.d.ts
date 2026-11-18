@@ -2,12 +2,12 @@
 declare module "process" {
   import {EventEmitter} from "node:events";
   export interface Process extends EventEmitter {
-    pid: number;
-    platform: string;
-    arch: string;
-    version: string;
-    versions: Record<string, string>;
-    release: {name: string};
+    readonly pid: number;
+    readonly platform: string;
+    readonly arch: string;
+    readonly version: string;
+    readonly versions: Record<string, string>;
+    readonly release: {name: string};
     env: Record<string, string | undefined>;
     cwd: () => string;
     chdir: (directory: string) => void;
@@ -27,12 +27,12 @@ declare module "process" {
 declare module "node:process" {
   import {EventEmitter} from "node:events";
   export interface Process extends EventEmitter {
-    pid: number;
-    platform: string;
-    arch: string;
-    version: string;
-    versions: Record<string, string>;
-    release: {name: string};
+    readonly pid: number;
+    readonly platform: string;
+    readonly arch: string;
+    readonly version: string;
+    readonly versions: Record<string, string>;
+    readonly release: {name: string};
     env: Record<string, string | undefined>;
     cwd: () => string;
     chdir: (directory: string) => void;

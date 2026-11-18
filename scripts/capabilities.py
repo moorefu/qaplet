@@ -251,7 +251,7 @@ declare var __dirname: string;
             lines.append('declare module '+json.dumps(alias)+' {')
             if module=='process':lines.append('  import {EventEmitter} from "node:events";')
             lines.append('  export interface '+interface+(' extends EventEmitter' if module=='process' else '')+' {')
-            for e in entries:lines.append('    '+e['path']+': '+e['declaration']+';')
+            for e in entries:lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
             lines.append('  }')
             for e in entries:lines.append('  export const '+e['path']+': '+e['declaration']+';')
             lines+=['  const defaultExport: '+interface+';','  export default defaultExport;','}']

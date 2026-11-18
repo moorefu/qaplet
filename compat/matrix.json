@@ -604,6 +604,11 @@
       "id": "07-env-replacement",
       "source": "tests/fixtures/modules/node-process-env-replacement.mjs",
       "seam": "public CLI and identical fixed raw Oracle with explicit OS fallback difference"
+    },
+    {
+      "id": "07-shape",
+      "source": "tests/fixtures/modules/node-process-shape.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
     }
   ],
   "entries": [
@@ -1764,7 +1769,8 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -1789,7 +1795,8 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -1814,7 +1821,8 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -1839,7 +1847,8 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -1864,7 +1873,8 @@
       "callable": false,
       "declaration": "Record<string, string>",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -1889,7 +1899,8 @@
       "callable": false,
       "declaration": "{name: string}",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -2064,7 +2075,8 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-shape"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
