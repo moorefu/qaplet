@@ -74,7 +74,7 @@ struct qaplet_runtime {
   size_t keepalive_storage_size;
   int wake_fd[2], wake_pending, loop_closed;
   uint64_t native_handles, native_handles_peak, reactor_registrations, reactor_registrations_peak;
-  uint64_t native_uncertain_handles;
+  uint64_t native_uncertain_handles, native_reserved_handles;
   /* Shared auxiliary-thread capacity, including physical exit and requested
    * stacks. Process and future stdio helpers use this same instance ledger. */
   uint64_t helper_threads, helper_stack_bytes, helper_threads_peak, helper_stack_bytes_peak;

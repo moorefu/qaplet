@@ -22,4 +22,10 @@ if(process.platform==='win32'){
  error(()=>fs.readFileSync('temporary.tmp'),'ENOENT');
  fs.writeFileSync('hints.tmp','safe');error(()=>fs.openSync('hints.tmp',0x30|0x301),'EINVAL');same(fs.readFileSync('hints.tmp','utf8'),'safe');
  fs.writeFileSync('mapped-temp.tmp','seed');n=fs.openSync('mapped-temp.tmp',M|T|2);same(fs.writeSync(n,'X',0),1);fs.closeSync(n);error(()=>fs.readFileSync('mapped-temp.tmp'),'ENOENT');
+ for(const mapped of [0,M]){
+  fs.writeFileSync('multi-temporary.tmp','shared');
+  const a=fs.openSync('multi-temporary.tmp',mapped|T|2),b=fs.openSync('multi-temporary.tmp',mapped|T|2);
+  same(fs.readFileSync('multi-temporary.tmp','utf8'),'shared');fs.closeSync(a);
+  same(fs.readFileSync(b,'utf8'),'shared');fs.closeSync(b);error(()=>fs.readFileSync('multi-temporary.tmp'),'ENOENT');
+ }
 }

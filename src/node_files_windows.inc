@@ -9,6 +9,7 @@
 /* Exact locked thunks: files.h itself duplicates the SID authority tag. */
 extern bool32 GetFileInformationByHandle(int64_t,struct NtByHandleFileInformation *);
 extern bool32 SetFileTime(int64_t,const struct NtFileTime *,const struct NtFileTime *,const struct NtFileTime *);
+extern int64_t ReOpenFile(int64_t,uint32_t,uint32_t,uint32_t);
 #include "libc/nt/memory.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/process.h"
@@ -33,22 +34,27 @@ static int windows_extent(file_record *f,int64_t *size){
   *size=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
   f->directory=!!(info.dwFileAttributes&kNtFileAttributeDirectory);return 0;
 }
-/* Count actual handles at each returned API boundary. The one-call admission
- * immediately preceding CreateFileMapping is retired on refusal; an empty
- * file never retains a nonexistent section. Resize can reuse a successfully
- * closed old section's transient slot without overlapping section handles. */
+/* Reservations constrain admission but are not actual handles or peaks. */
+static void windows_handle_created(qaplet_runtime *r,file_record *f){
+  pthread_mutex_lock(&r->mutex);--r->native_reserved_handles;--f->reserved_handles;
+  ++r->native_handles;++f->held_handles;
+  if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;
+  pthread_mutex_unlock(&r->mutex);
+}
+/* Count successful native creations. An empty file never retains a section.
+ * Resize reuses a successfully closed section's reserved slot. */
 static int windows_section(qaplet_runtime *r,file_record *f,int64_t size,int admitted){
   if(!admitted){
     pthread_mutex_lock(&r->mutex);int room=qaplet_native_handles_room_locked(r,1);
-    if(room){++r->native_handles;++f->held_handles;}
+    if(room){++r->native_reserved_handles;++f->reserved_handles;}
     pthread_mutex_unlock(&r->mutex);if(!room)return -2;
   }
   uint32_t protection=(f->windows_flags&NODE_ACCESS)==NODE_RDONLY ? kNtPageReadonly : kNtPageReadwrite;
   f->section=CreateFileMapping(f->handle,NULL,protection,(uint64_t)size>>32,size,NULL);
   if(!f->section){
-    int error=windows_error();pthread_mutex_lock(&r->mutex);--r->native_handles;--f->held_handles;pthread_mutex_unlock(&r->mutex);errno=error;return -1;
+    int error=windows_error();pthread_mutex_lock(&r->mutex);--r->native_reserved_handles;--f->reserved_handles;pthread_mutex_unlock(&r->mutex);errno=error;return -1;
   }
-  pthread_mutex_lock(&r->mutex);if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;pthread_mutex_unlock(&r->mutex);
+  windows_handle_created(r,f);
   f->size=size;return 0;
 }
 static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,int *native){
@@ -63,7 +69,7 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
   if(bits&NODE_CREAT){disposition=bits&NODE_EXCL ? kNtCreateNew : bits&NODE_TRUNC ? kNtCreateAlways : kNtOpenAlways;}
   else disposition=kNtOpenExisting;
   if((bits&NODE_CREAT) && !(mode&0200))attributes|=kNtFileAttributeReadonly;
-  if(bits&NODE_TEMPORARY){access|=kNtDelete;attributes|=kNtFileFlagDeleteOnClose|kNtFileAttributeTemporary;}
+  if(bits&NODE_TEMPORARY){access|=kNtDelete;attributes|=kNtFileAttributeTemporary;}
   if(bits&NODE_SHORT_LIVED)attributes|=kNtFileAttributeTemporary;
   if(bits&NODE_SEQUENTIAL)attributes|=kNtFileFlagSequentialScan;
   if(bits&NODE_RANDOM)attributes|=kNtFileFlagRandomAccess;
@@ -72,8 +78,32 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
   /* NULL security attributes create a non-inheritable native handle. */
   f->handle=CreateFile(wide,access,kNtFileShareRead|kNtFileShareWrite|kNtFileShareDelete,NULL,disposition,attributes,0);
   if(f->handle==-1){if(GetLastError()==80 && (bits&NODE_CREAT) && !(bits&NODE_EXCL))errno=EISDIR;else windows_error();return -1;}
+  windows_handle_created(r,f);
   int64_t size;if(windows_extent(f,&size))return -1;
-  if((bits&NODE_FILEMAP) && !f->directory && size){int code=windows_section(r,f,size,0);if(code)return code;}
+  if(bits&NODE_TEMPORARY){
+    /* The second file handle was admitted before the initial CREATE/TRUNC.
+     * ReOpenFile retains object identity and native DELETE_ON_CLOSE semantics;
+     * plain disposition would make the name inaccessible too early. Attributes
+     * belong only to CreateFile, not ReOpenFile (official Win32 contract). */
+    int64_t reopened=ReOpenFile(f->handle,access,kNtFileShareRead|kNtFileShareWrite|kNtFileShareDelete,
+      (attributes&~(kNtFileAttributeNormal|kNtFileAttributeReadonly|kNtFileAttributeTemporary))|kNtFileFlagDeleteOnClose);
+    if(reopened==-1){windows_error();return -1;}
+    windows_handle_created(r,f);
+    /* Keep both identities until staging close physically succeeds. A failure
+     * retains the original handle as uncertain; close_record retires only the
+     * known reopened handle and never retries the uncertain original. */
+    if(!CloseHandle(f->handle)){
+      int error=windows_error();f->handle_uncertain=1;f->uncertain=1;f->section=reopened;
+      pthread_mutex_lock(&r->mutex);--r->native_handles;--f->held_handles;++r->native_uncertain_handles;
+      if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}
+      pthread_mutex_unlock(&r->mutex);errno=error;return -1;
+    }
+    f->handle=reopened;
+    pthread_mutex_lock(&r->mutex);--r->native_handles;--f->held_handles;
+    if((bits&NODE_FILEMAP) && !f->directory && size){++r->native_reserved_handles;++f->reserved_handles;}
+    pthread_mutex_unlock(&r->mutex);
+  }
+  if((bits&NODE_FILEMAP) && !f->directory && size){int code=windows_section(r,f,size,!!(bits&NODE_TEMPORARY));if(code)return code;}
   f->size=size;return 0;
 }
 /* A failed unmap is not a release. Its pointer and charged virtual bytes stay
@@ -108,7 +138,7 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
     int create=grow || !f->section,extra=create && !f->section;
     pthread_mutex_lock(&r->mutex);
     int room=charge<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes && (!extra || qaplet_native_handles_room_locked(r,1));
-    if(room){if(extra){++r->native_handles;++f->held_handles;}r->snapshot.native_current_bytes+=charge;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;}
+    if(room){if(extra){++r->native_reserved_handles;++f->reserved_handles;}r->snapshot.native_current_bytes+=charge;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;}
     pthread_mutex_unlock(&r->mutex);
     if(!room)return -2;
     f->view_bytes=charge;
@@ -123,6 +153,7 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
           pthread_mutex_unlock(&r->mutex);errno=error;goto failed_before_view;
         }
         f->section=0;
+        pthread_mutex_lock(&r->mutex);--r->native_handles;--f->held_handles;++r->native_reserved_handles;++f->reserved_handles;pthread_mutex_unlock(&r->mutex);
       }
       if(windows_section(r,f,grow ? at+length : f->size,1))goto failed_before_view;
     }

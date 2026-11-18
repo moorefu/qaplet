@@ -102,6 +102,10 @@ static int windows_lifetime(const char *fixture){
  path=leaf(fixture,"host-windows-growth.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==4);free(path);
  CHECK(o.handles[0]==baseline.native_handles+2&&o.handles[1]==baseline.native_handles+1&&o.handles[2]==baseline.native_handles+2&&o.handles[3]==baseline.native_handles);
  qaplet_snapshot state=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&state,NULL)&&state.lifecycle==QAPLET_OPEN&&!state.termination_reason);CHECK(!finish(r));
+ CHECK(!qaplet_create_m3(&c,&r,NULL));o=(observed){0};CHECK(!register_host(r,&o,0));baseline=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&baseline,NULL));
+ path=leaf(fixture,"host-windows-admission.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==6);free(path);
+ CHECK(o.handles[0]==baseline.native_handles+1&&o.handles[1]==baseline.native_handles&&o.handles[2]==baseline.native_handles+2&&o.handles[3]==baseline.native_handles&&o.handles[4]==baseline.native_handles+1&&o.handles[5]==baseline.native_handles);
+ qaplet_m3_snapshot final=QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&final,NULL)&&final.native_handles==baseline.native_handles&&final.native_handles_peak==baseline.native_handles+2);CHECK(!finish(r));
  return 0;
 }
 int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}

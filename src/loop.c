@@ -120,6 +120,8 @@ int qaplet_native_handles_room_locked(const qaplet_runtime *r,uint64_t needed) {
   uint64_t limit=r->m2_limits.native_handles;
   if(r->native_handles>limit)return 0;
   limit-=r->native_handles;
+  if(r->native_reserved_handles>limit)return 0;
+  limit-=r->native_reserved_handles;
   return r->native_uncertain_handles<=limit && needed<=limit-r->native_uncertain_handles;
 }
 static int socket_flags(int fd) {

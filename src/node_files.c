@@ -24,7 +24,7 @@ typedef struct file_record {
   struct file_record *next;
   int token,fd,uncertain,streaming;
   /* Extension handles never enter the CRT fd table or escape this owner. */
-  uint32_t windows_flags;int held_handles,directory,view_uncertain,section_uncertain,handle_uncertain;
+  uint32_t windows_flags;int held_handles,reserved_handles,directory,view_uncertain,section_uncertain,handle_uncertain;
   int64_t handle,section,cursor,size;
   void *view;size_t view_bytes;
 } file_record;
@@ -119,6 +119,7 @@ static int close_record(qaplet_runtime *r,file_record *f){
     f->held_handles=0;
   }else{int old=f->fd;f->fd=-1;if(close(old)){error=errno;++uncertain;}}
   pthread_mutex_lock(&r->mutex);r->native_handles-=held;
+  r->native_reserved_handles-=f->reserved_handles;f->reserved_handles=0;
   if(uncertain){f->uncertain=1;r->native_uncertain_handles+=uncertain;}
   if(error && !r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}
   pthread_mutex_unlock(&r->mutex);
@@ -148,7 +149,9 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!active(r))return JS_EXCEPTION;int native_flags;if(flags(c,argv[2],&native_flags))return JS_EXCEPTION;
     uint32_t extension=0,original=0;
     if(IsWindows() && JS_IsNumber(argv[2])){int32_t bits;if(JS_ToInt32(c,&bits,argv[2]))return JS_EXCEPTION;original=bits;extension=original&NODE_PUBLIC_WINDOWS;}
-    unsigned handles=1;
+    /* TEMPORARY commits deletion by reopening the same object. Admit its
+     * second real (transient) file handle before CREATE/TRUNC or deletion. */
+    unsigned handles=extension && (original&NODE_TEMPORARY) ? 2 : 1;
     uint32_t mode;if(JS_ToUint32(c,&mode,argv[3]))return JS_EXCEPTION;
     size_t n;const char *text=JS_ToCStringLen(c,&n,argv[1]);if(!text)return JS_EXCEPTION;
     if(n>r->node.limits.path_bytes){JS_FreeCString(c,text);return qaplet_node_limit_error(c);}
@@ -170,18 +173,21 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!active(r)){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return JS_EXCEPTION;}
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);
     if(!code && !qaplet_native_handles_room_locked(r,handles)){qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
-    if(!code){r->native_handles+=handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;
+    if(!code){r->native_reserved_handles+=handles;
       ++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;++s->count;}
     pthread_mutex_unlock(&r->mutex);
     if(code){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
-    *f=(file_record){.next=s->head,.token=token,.fd=-1,.handle=-1,.windows_flags=extension ? original : 0,.held_handles=handles};s->head=f;
+    *f=(file_record){.next=s->head,.token=token,.fd=-1,.handle=-1,.windows_flags=extension ? original : 0,.reserved_handles=handles};s->head=f;
     int native_error=1,raw,error;
     if(extension)raw=windows_open(r,f,physical,mode,&native_error);
-    else {raw=open_file(physical,native_flags|O_CLOEXEC,mode,JS_IsNumber(argv[2]),&native_error);f->fd=raw;}
+    else {raw=open_file(physical,native_flags|O_CLOEXEC,mode,JS_IsNumber(argv[2]),&native_error);f->fd=raw;
+      pthread_mutex_lock(&r->mutex);--r->native_reserved_handles;--f->reserved_handles;
+      if(raw>=0){++r->native_handles;f->held_handles=1;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
+      pthread_mutex_unlock(&r->mutex);}
     error=raw<0 ? errno : 0;
     struct stat status;f->streaming=!extension && raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(raw<0){if(extension)close_record(r,f);else{pthread_mutex_lock(&r->mutex);r->native_handles-=handles;pthread_mutex_unlock(&r->mutex);unlink_record(r,f);}return raw==-2 ? qaplet_node_limit_error(c) : os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
+    if(raw<0){if(extension)close_record(r,f);else unlink_record(r,f);return raw==-2 ? qaplet_node_limit_error(c) : os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
