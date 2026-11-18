@@ -134,6 +134,10 @@ int main(int argc,char **argv){
   exports[6].name="nativeStatus";exports[6].name_length=12;exports[6].kind=QAPLET_HOST_CONSTANT;exports[6].value.type=QAPLET_VALUE_DOUBLE;exports[6].value.number=ntstatus_memory ? -1073741801.0 : -1073741811.0;
   exports[7].name="stop";exports[7].name_length=4;exports[7].kind=QAPLET_HOST_FUNCTION;exports[7].function=stop;exports[7].userdata=&o;
   CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);
+  if(!strcmp(mode,"--notify")){
+    qaplet_host_notify hook=QAPLET_HOST_NOTIFY_INIT;hook.function=notify;hook.userdata=&o;
+    CHECK(qaplet_set_host_notify(o.runtime,&hook,NULL)==QAPLET_OK);
+  }
   char bytes[16];memset(bytes,'!',sizeof(bytes));qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;diagnostic.message=bytes;diagnostic.capacity=sizeof(bytes);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(o.runtime,fixture,strlen(fixture),&progress,&diagnostic);
   if(warning_copy && !code){
@@ -165,11 +169,8 @@ int main(int argc,char **argv){
 #ifdef PROCESS_FAULT
   fault=NULL;
 #endif
-  if(!strcmp(mode,"--notify")){
-    qaplet_host_notify hook=QAPLET_HOST_NOTIFY_INIT;hook.function=notify;hook.userdata=&o;
-    CHECK(qaplet_set_host_notify(o.runtime,&hook,NULL)==QAPLET_OK);
+  if(!strcmp(mode,"--notify"))
     CHECK(qaplet_post_event(o.runtime,0,0,NULL,0,NULL)==QAPLET_OK && o.notify_calls && !o.notify_bad);
-  }
   qaplet_runtime *first=o.runtime;
   if(isolation){
     CHECK(!copied(first,QAPLET_M3_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=kept"));
