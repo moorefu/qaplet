@@ -38,8 +38,9 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
 static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && f->fd>=0)return f;return NULL;}
 static int flags(JSContext *c,JSValueConst value,int *out){
-  if(JS_IsNumber(value)){double n;if(JS_ToFloat64(c,&n,value))return -1;if(n<INT_MIN||n>INT_MAX || (double)(int)n!=n){bad(c,"ERR_OUT_OF_RANGE",1);return -1;}*out=(int)n;return 0;}
-  if(!JS_IsString(value)){bad(c,"ERR_INVALID_ARG_TYPE",0);return -1;}
+  if(JS_IsNull(value)||JS_IsUndefined(value)){*out=O_RDONLY;return 0;}
+  if(JS_IsNumber(value)){double n;if(JS_ToFloat64(c,&n,value))return -1;if(n!=n||n<INT_MIN||n>INT_MAX || (double)(int)n!=n){bad(c,"ERR_OUT_OF_RANGE",1);return -1;}*out=(int)n;return 0;}
+  if(!JS_IsString(value)){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}
   size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,value);if(!text)return -1;
   if(memchr(text,0,bytes)){JS_FreeCString(c,text);bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}
   struct {const char *text;int flags;} known[]={
@@ -63,6 +64,16 @@ static int close_record(qaplet_runtime *r,file_record *f){int old=f->fd;f->fd=-1
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op==6){
+    if(!active(r))return JS_EXCEPTION;
+    JSValue units=JS_GetPropertyStr(c,argv[1],"length");uint32_t count;
+    if(JS_IsException(units)||JS_ToUint32(c,&count,units)){JS_FreeValue(c,units);return JS_EXCEPTION;}JS_FreeValue(c,units);
+    if(count>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+    size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
+    int valid=qaplet_utf8_valid(text,bytes)&&!memchr(text,0,bytes);JS_FreeCString(c,text);
+    if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+    return valid?JS_UNDEFINED:bad(c,"ERR_INVALID_ARG_VALUE",0);
+  }
   if(op==4){int result;if(flags(c,argv[1],&result))return JS_EXCEPTION;return JS_UNDEFINED;}
   if(op==0){
     if(!active(r))return JS_EXCEPTION;int native_flags;if(flags(c,argv[2],&native_flags))return JS_EXCEPTION;
@@ -114,14 +125,19 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;
     return JS_NewInt64(c,remaining);
   }
-  size_t offset,stale,element,backing;JSValue ab=JS_GetTypedArrayBuffer(c,argv[2],&offset,&stale,&element);if(JS_IsException(ab))return ab;
-  JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
-  if(JS_IsException(size)||JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,ab);JS_FreeValue(c,size);return JS_EXCEPTION;}JS_FreeValue(c,size);
   uint64_t start,length;int64_t position;
-  if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&position,argv[5]) : JS_ToInt64(c,&position,argv[5]))){JS_FreeValue(c,ab);return JS_EXCEPTION;}
-  unsigned char *data=JS_GetArrayBuffer(c,&backing,ab);
-  if(!data && JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
-  if((!data && backing)||offset>backing||actual<0 || (uint64_t)actual>backing-offset || start>(uint64_t)actual || length>(uint64_t)actual-start){JS_FreeValue(c,ab);return bad(c,"ERR_OUT_OF_RANGE",1);}
+  if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&position,argv[5]) : JS_ToInt64(c,&position,argv[5])))return JS_EXCEPTION;
+  size_t offset=0,stale,element,backing=0;JSValue ab=JS_UNDEFINED;unsigned char *data=NULL;
+  /* An empty write still validates the owned file/OS access mode. Detached
+   * zero-byte views need no backing pointer and cannot authorize any bytes. */
+  if(!JS_IsNull(argv[2]) || length){
+    ab=JS_GetTypedArrayBuffer(c,argv[2],&offset,&stale,&element);if(JS_IsException(ab))return ab;
+    JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
+    if(JS_IsException(size)||JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,ab);JS_FreeValue(c,size);return JS_EXCEPTION;}JS_FreeValue(c,size);
+    data=JS_GetArrayBuffer(c,&backing,ab);
+    if(!data && JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
+    if((!data && backing)||offset>backing||actual<0 || (uint64_t)actual>backing-offset || start>(uint64_t)actual || length>(uint64_t)actual-start){JS_FreeValue(c,ab);return bad(c,"ERR_OUT_OF_RANGE",1);}
+  }
   pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
   if(code){JS_FreeValue(c,ab);return qaplet_node_limit_error(c);}
   /* No application code runs while the borrowed backing is used. The owned JS

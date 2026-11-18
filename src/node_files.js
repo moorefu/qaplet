@@ -23,6 +23,10 @@
     let b,o,n;try{b=apply(tb,v,[]);o=apply(to,v,[]);n=apply(tl,v,[]);}catch(e){b=apply(db,v,[]);o=apply(doff,v,[]);n=apply(dl,v,[]);}
     return new U8(b,o,n);
   }
+  function viewSize(v){
+    if(!apply(isView,AB,[v]))type();
+    try{return apply(tl,v,[]);}catch(e){try{return apply(dl,v,[]);}catch(e){return 0;}}
+  }
   function filepath(v){
     if(typeof v==='string')return v;
     if(apply(isView,AB,[v]))type('ERR_QAPLET_UNSUPPORTED');
@@ -31,7 +35,8 @@
     try{href=apply(uh,v,[]);protocol=apply(up,v,[]);hostname=apply(un,v,[]);pathname=apply(uPath,v,[]);}catch(e){type();}
     return apply(fileURLToPath,undefined,[{__proto__:null,href,protocol,hostname,pathname}]);
   }
-  function location(v){const p=filepath(v);return [p,p===''?'':windows?apply(resolve,undefined,[p]):p[0]==='/'?p:apply(resolve,undefined,[])+'/'+p];}
+  function validated(v){const p=filepath(v);native(6,p);return p;}
+  function location(p){return [p,p===''?'':windows?apply(resolve,undefined,[p]):p[0]==='/'?p:apply(resolve,undefined,[])+'/'+p];}
   function options(v,defaults){
     if(v===undefined||v===null||typeof v==='function')return defaults;
     if(typeof v==='string')v={__proto__:null,...defaults,encoding:v};
@@ -39,8 +44,8 @@
     if(v.encoding!=='buffer'){const enc=v.encoding;if(enc && !apply(isEncoding,Buffer,[enc]))type('ERR_INVALID_ARG_VALUE');}
     return v;
   }
-  function mode(v){if(v===undefined)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
-  function openSync(p,flags='r',m=438){const loc=location(p);m=mode(m);return native(0,loc[1],flags,m,loc[0]);}
+  function mode(v){if(v===undefined||v===null)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
+  function openSync(p,flags='r',m=438){p=validated(p);native(4,flags);m=mode(m);const loc=location(p);return native(0,loc[1],flags,m,loc[0]);}
   function closeSync(n){native(3,fd(n));}
   function position(v,reading){
     if(v===undefined||v===null)return -1;
@@ -81,30 +86,29 @@
     if(typeof length!=='number')length=b.byteLength-offset;
     const publicLength=b.byteLength;
     if(typeof length!=='number'||!integer(length)||length<0||offset>publicLength||length>publicLength-offset)range();
-    const data=bytes(b);return native(2,fd(n),data,offset,length,position(at,false));
+    if(length===0&&offset>viewSize(b))range();
+    const data=length===0?null:bytes(b);return native(2,fd(n),data,offset,length,position(at,false));
   }
   function readFileSync(p,o){
     o=options(o,{__proto__:null,flag:'r'});
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
     const fast=o.encoding==='utf8'||o.encoding==='utf-8';
     const borrowed=typeof p==='number';let flag;
-    if(fast){flag=o.flag;native(4,flag===undefined?'r':flag);}
+    if(fast){if(!borrowed)p=validated(p);flag=o.flag;native(4,flag===undefined?'r':flag);}
     const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);
-    let failed=false;
     try{let total=0;const parts=[];let hint=native(5,n);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
       const out=parts.length===1?parts[0]:apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
-    }catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
+    }finally{if(!borrowed)closeSync(n);}
   }
   function writeFileSync(p,data,o){
     o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'w',flush:false});
     const flush=o.flush??false;if(typeof flush!=='boolean')type();if(flush)type('ERR_QAPLET_UNSUPPORTED');
     const flag=o.flag||'w';let b,m;
     const fast=typeof data==='string'&&(o.encoding==='utf8'||o.encoding==='utf-8');
-    if(fast){native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
+    if(fast){if(typeof p!=='number')p=validated(p);native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
     else if(typeof data==='string'){const enc=o.encoding||'utf8';if(apply(byteLength,Buffer,[data,enc])>maximum)limit();data=apply(from,Buffer,[data,enc]);b=data;}
-    else b=bytes(data);
-    if(size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,flag,fast?m:o.mode);
-    let failed=false;
+    else {if(viewSize(data)>maximum)limit();}
+    if(b!==undefined&&size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,flag,fast?m:o.mode);
     try{let offset=0;let length=fast?size(b):data.byteLength;
       while(length>0){
         if(length>maximum-offset)limit();
@@ -112,7 +116,7 @@
         if(!got)throw new Error('File write made no progress');offset+=got;length-=got;
       }
     }
-    catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
+    finally{if(!borrowed)closeSync(n);}
   }
   function appendFileSync(p,data,o){
     o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'a'});
