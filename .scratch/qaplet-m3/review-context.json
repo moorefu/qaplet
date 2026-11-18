@@ -309,6 +309,11 @@
       "kind": "report"
     },
     {
+      "path": ".scratch/qaplet-m3/review-07.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
       "path": ".scratch/qaplet-m3/validation-10.md",
       "audience": "aggregate",
       "kind": "report"
