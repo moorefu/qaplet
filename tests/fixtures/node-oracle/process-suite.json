@@ -92,7 +92,7 @@
         "C:\\qaplet07\\literal path",
         "quote\"double",
         "trailing\\",
-        "\u00fc\ud83d\ude00"
+        "ü😀"
       ]
     },
     {
@@ -286,6 +286,18 @@
           "marker": "QAPLET07_OS_FACTS "
         }
       ]
+    },
+    {
+      "id": "07-tmpdir",
+      "api": "os.tmpdir override precedence and normalization",
+      "option": "ordinary fixed Node behavior; no Qaplet resource limit",
+      "fixture": "../modules/node-os-tmpdir.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

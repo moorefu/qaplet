@@ -97,6 +97,8 @@ int main(int argc,char **argv){
   selected_status=(int32_t)(ntstatus_memory ? 0xc0000017u : 0xc000000du);
 #endif
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  int tmpdir_lower=!strcmp(mode,"--tmpdir-lower");
+  if(tmpdir_lower)c.limits.path_bytes=512;
   int warning_copy=!strcmp(mode,"--warning-copy-limit");
   if(warning_copy){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.operations=1;c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=128;}
   if(!strcmp(mode,"--limits")){c.limits.env_pairs=2;c.limits.env_bytes=16;}
@@ -118,21 +120,26 @@ int main(int argc,char **argv){
   CHECK(qaplet_create_m3_with_resources(&c,&listener_limits,&o.runtime,NULL,NULL)==QAPLET_OK);
   qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_node_resource_snapshot(o.runtime,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
+  if(tmpdir_lower){
+    qaplet_m3_snapshot limits=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_m3_snapshot(o.runtime,&limits,NULL)==QAPLET_OK);
+    CHECK(limits.limits.path_bytes==512 && limits.limits.env_bytes==1048576);
+  }
   if(!strcmp(mode,"--default-budgets")){
     qaplet_m3_snapshot defaults=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_m3_snapshot(o.runtime,&defaults,NULL)==QAPLET_OK);
     CHECK(defaults.limits.env_pairs==1024 && defaults.limits.env_bytes==1048576 && defaults.limits.path_bytes==32768 && defaults.base_limits.native_storage_bytes==16777216);
   }
   if(isolation){CHECK(!copied(o.runtime,QAPLET_M3_CWD,initial_cwd,sizeof(initial_cwd)));CHECK(!copied(o.runtime,QAPLET_M3_CURRENT_CWD,current_cwd,sizeof(current_cwd)));}
-  qaplet_host_export exports[8];for(unsigned i=0;i<8;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
+  qaplet_host_export exports[9];for(unsigned i=0;i<9;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
   const char *names[]={"observe","arm","unsafe"};qaplet_host_function functions[]={observe,arm,unsafe};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:process07";module.name_length=14;module.exports=exports;module.export_count=8;
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:process07";module.name_length=14;module.exports=exports;module.export_count=9;
   const char *constants[]={argv[0],argc==4 ? argv[3] : ""};
   for(unsigned i=0;i<2;++i){exports[i+3].name=i ? "launcher" : "self";exports[i+3].name_length=i ? 8 : 4;exports[i+3].kind=QAPLET_HOST_CONSTANT;
     exports[i+3].value.type=QAPLET_VALUE_STRING;exports[i+3].value.data=constants[i];exports[i+3].value.length=strlen(constants[i]);}
   exports[5].name="role";exports[5].name_length=4;exports[5].kind=QAPLET_HOST_CONSTANT;exports[5].value.type=QAPLET_VALUE_DOUBLE;exports[5].value.number=0;
   exports[6].name="nativeStatus";exports[6].name_length=12;exports[6].kind=QAPLET_HOST_CONSTANT;exports[6].value.type=QAPLET_VALUE_DOUBLE;exports[6].value.number=ntstatus_memory ? -1073741801.0 : -1073741811.0;
   exports[7].name="stop";exports[7].name_length=4;exports[7].kind=QAPLET_HOST_FUNCTION;exports[7].function=stop;exports[7].userdata=&o;
+  exports[8].name="pathBytes";exports[8].name_length=9;exports[8].kind=QAPLET_HOST_CONSTANT;exports[8].value.type=QAPLET_VALUE_DOUBLE;exports[8].value.number=tmpdir_lower ? 512 : 32768;
   CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);
   if(!strcmp(mode,"--notify")){
     qaplet_host_notify hook=QAPLET_HOST_NOTIFY_INIT;hook.function=notify;hook.userdata=&o;
@@ -171,6 +178,10 @@ int main(int argc,char **argv){
 #endif
   if(!strcmp(mode,"--notify"))
     CHECK(qaplet_wake(o.runtime,NULL)==QAPLET_OK && o.notify_calls && !o.notify_bad);
+  if(tmpdir_lower){
+    CHECK(qaplet_request_stop(o.runtime,NULL)==QAPLET_OK && qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK);
+    CHECK(s.lifecycle==QAPLET_STOPPED && s.termination_reason==QAPLET_EXECUTION_STOPPED);
+  }
   qaplet_runtime *first=o.runtime;
   if(isolation){
     CHECK(!copied(first,QAPLET_M3_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=kept"));
