@@ -1,4 +1,4 @@
-# 07 process view implementation (in progress)
+# 07 process view implementation history
 
 Ticket [07](issues/07-process-instance-view.md) remains `ready-for-agent` / `in_progress`. This working record is not acceptance or parent M3 completion. Dedicated branch `codex/qaplet-m3-07` began at `8551e92600ac1e297330ac8b94cdc366c73067cc`; accepted 06/main was merged at `515a129`, then accepted documentation through `18875d9` at `374ec317`. Unaccepted 09 input is absent. Main physical `.cache` and Ubuntu frozen SDK supply are retained; Windows consumes the supplied bytes. No Host/global environment/cwd/settings, CI, push, PR or worktree cleanup was performed.
 
@@ -27,6 +27,10 @@ The process object is a real EventEmitter instance, shared by global/default/CJS
 
 All paths are under main `out/qaplet-m3/`. Raw attempts with route/expectation failures are retained, including early wrong Node argv routing, Array iterator poisoning rejected by original Node, mutable-source refusal, worktree-to-main output refusal, diagnostic helper capture error, GBK diagnostic decode attempt, and wrong WSL distro invocation (`07-warning-supplier-wrong-distro`). Two early supplier invocations resolved branch refs to immutable SHAs in source-snapshot receipts; all subsequent suppliers use full SHA. Existing source snapshots are never edited.
 
-## Remaining closure
+## Final local closure
 
-Fresh UNC/C corrections and new current-view capability POD/HostNotify cases need a fixed supply, both-host actual execution and public lifecycle checks. Run complete current05/06/11 combination, physical TLS executor negative, old engine/loop profiles and source/recipe/raw equality. Finish unique validation07 aggregate/context and latest accepted-main merge. Formal five-platform, actual64K, soak/release and parent M3 completion remain unclaimed. Final fixed evidence will replace this in-progress checklist with exact scopes; historical receipts retain their original identities.
+The historical slices above retain their original scopes. Final product/test source 29a23112b4a2256acb4200bb076826c5a388374c includes accepted 05/06/09/11 and the current pinned storage-observer input. Accepted main documentation through cac92ede was merged afterward without recipe changes. [Final validation](validation-07.md) and its [machine index](validation-07.json) record the complete new union sweep and main out/qaplet-m3/07-final-inputs.json binds24 reports and 332 raw/Git/frozen recipe inputs.
+
+Process/OS ordinary21 and Buffer20 unchanged raw cases match locked Node on both hosts. Sealed C groups pass process25/28, Events28/29, Abort14/14, CJS4/4, Buffer1/1 and capabilities19/20. Existing engine 45/loop 68 pass with actual1000-cycle lifecycle each. Actual owned Windows C/D/drive/UNC/raw-env/profile contexts 9 pass. Preflight and7 capability contracts pass. Controlled allocator/GC/status/executor cases remain labelled, and the B20 Proxy diagnostic mismatch is separately preserved rather than counted as compatibility.
+
+Full07 implementation is ready for fresh independent reviews. Tracker remainsready-for-agent/in_progress pending parent acceptance. Five-platform, actual64K, full soak, release and parent M3 completion remain unclaimed. The worktree and all main outputs are retained for parent cleanup.
