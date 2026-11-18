@@ -64,7 +64,12 @@ static int close_record(qaplet_runtime *r,file_record *f){int old=f->fd;f->fd=-1
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
-  if(op==7)return JS_NewBool(c,JS_IsError(c,argv[1]));
+  if(op==7){
+    pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);
+    /* A latched allocation/core failure can never become the empty-view
+     * RangeError fallback, even if exception construction was interrupted. */
+    return JS_NewBool(c,!terminated && JS_IsError(c,argv[1]));
+  }
   if(op==6){
     if(!active(r))return JS_EXCEPTION;
     JSValue units=JS_GetPropertyStr(c,argv[1],"length");uint32_t count;
