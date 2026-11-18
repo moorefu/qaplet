@@ -60,6 +60,8 @@ def preflight(repo, receipt=None):
         result['embedded_path_url_source_consistency'] = 'pass'
         from node_url_inputs import check as url_inputs
         result['url_input_closure']=url_inputs(repo)
+    from embed_node_files import generate as files_source
+    files_source(check=True,root=repo)
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():
