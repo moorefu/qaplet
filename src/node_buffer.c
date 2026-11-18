@@ -91,6 +91,13 @@ static JSValue allocate(JSContext *c,JSValueConst self,int argc,JSValueConst *ar
 static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data){
   qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t requested;size_t length;
   if(!admission(c,r))return JS_EXCEPTION;
+  /* The captured getter performs the intrinsic ordinary-ArrayBuffer brand
+   * check. Resize also rejects a fixed receiver before numeric coercion;
+   * detached resizable buffers and transfers still coerce before detachment. */
+  JSValue resizable=JS_Call(c,data[1],self,0,NULL);
+  if(JS_IsException(resizable))return resizable;
+  int fixed=!JS_ToBool(c,resizable);JS_FreeValue(c,resizable);
+  if(!magic && fixed)return JS_ThrowTypeError(c,"ArrayBuffer is not resizable");
   /* Coercion may run arbitrary JS and change/detach the backing. Re-read it
    * only after conversion, then call the saved intrinsic with a primitive. */
   if(magic && (!argc || JS_IsUndefined(argv[0]))){
@@ -120,13 +127,17 @@ qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   r->node_buffer_initialized=1;
   JSValue proto=JS_GetPropertyStr(c,r->node_buffer_arraybuffer,"prototype");
   const char *names[]={"resize","transfer","transferToFixedLength"};
-  int failed=0;
+  JSPropertyDescriptor descriptor={0,JS_UNDEFINED,JS_UNDEFINED,JS_UNDEFINED};
+  JSAtom atom=JS_NewAtom(c,"resizable");
+  int failed=!atom || JS_GetOwnProperty(c,&descriptor,proto,atom)!=1;
+  JS_FreeAtom(c,atom);JS_FreeValue(c,descriptor.value);JS_FreeValue(c,descriptor.setter);
   for(int i=0;i<3 && !failed;++i){
     JSValue original=JS_GetPropertyStr(c,proto,names[i]);
-    JSValue wrapped=JS_NewCFunctionData(c,guard,1,i!=0,1,&original);JS_FreeValue(c,original);
+    JSValue data[]={original,descriptor.getter};
+    JSValue wrapped=JS_NewCFunctionData(c,guard,1,i!=0,2,data);JS_FreeValue(c,original);
     if(JS_IsException(wrapped) || JS_DefinePropertyValueStr(c,proto,names[i],wrapped,JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE)<0)failed=1;
   }
-  JS_FreeValue(c,proto);JS_FreeValue(c,global);
+  JS_FreeValue(c,descriptor.getter);JS_FreeValue(c,proto);JS_FreeValue(c,global);
   if(failed)return QAPLET_MEMORY_LIMIT;
   JSValue factory=JS_Eval(c,qaplet_node_buffer_js,sizeof(qaplet_node_buffer_js)-1,"<qaplet:node-buffer>",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
