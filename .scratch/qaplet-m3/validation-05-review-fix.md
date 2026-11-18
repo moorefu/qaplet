@@ -165,3 +165,19 @@ unsupported Oracle mismatches, unique context classifications and aggregate
 classification of this record. Own worktree and all outputs are retained for
 root cleanup; ticket remains ready-for-agent and pending independent re-review
 and integration. No CI, push or PR was run.
+
+## Integration acceptance
+
+After the handoff above, both fresh independent delta axes returned zero
+findings; see [the aggregate review](review-05.md). A fresh merger accepted
+`0204757e3fe3157f79525eb35a71d218f329b1a1` with no-fast-forward merge
+`eec8b230d44fcf89425e60afb1374a322e251d89`. Ticket 05 is now completed within
+its stated scope; its ready-for-agent triage label stays unchanged and 07 is
+unblocked. The supplier remains dbc7610, with all 188 recipe files byte-equal
+to the supplied recipe and immutable snapshot. Main's Ubuntu preflight and
+raw/source/recipe identity receipt are under
+`out/qaplet-m3/05-merge-dbc7610/{preflight.json,initial.json,final.json}`.
+No new full regression result or 06/11 combined-provider result is issued;
+parent/platform/64K/soak/release scope remains outstanding. Retained worktree
+output mappings remain in `out/qaplet-m3/05-worktree-retention.json`, separately
+from the old root check's `05-check-retention.json`.

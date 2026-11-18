@@ -62,7 +62,7 @@
 
 ## 当前 frontier
 
-初始frontier [01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)已于2026-11-18完成本票范围交付及初始审查修复，合入`9326cbe`；[04](issues/04-builtin-capability-discovery.md)及其独立修复已合入`23e3c46`，新配方供应的定向复验通过。当前未阻塞票为[05](issues/05-event-emitter.md)、[06](issues/06-event-target-abort.md)、[09](issues/09-buffer-text-backing.md)、[11](issues/11-cjs-cache-cycles.md)。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。正式平台/耐久/证据欠项保持[实施记录](implementation.md)的明确范围。
+初始frontier [01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)已于2026-11-18完成本票范围交付及初始审查修复，合入`9326cbe`；[04](issues/04-builtin-capability-discovery.md)及其独立修复已合入`23e3c46`，新配方供应的定向复验通过。[05](issues/05-event-emitter.md)及独立修复已合入`eec8b23`，本票完成并解锁[07](issues/07-process-instance-view.md)。当前未阻塞票为[06](issues/06-event-target-abort.md)、[07](issues/07-process-instance-view.md)、[09](issues/09-buffer-text-backing.md)、[11](issues/11-cjs-cache-cycles.md)。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。正式平台/耐久/证据欠项保持[实施记录](implementation.md)的明确范围。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 
