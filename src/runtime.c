@@ -5,6 +5,7 @@
 #include "node_resources.h"
 #include "node_buffer.h"
 #include "node_events.h"
+#include "node_process.h"
 #include "node_warnings.h"
 #include <stddef.h>
 #include <limits.h>
@@ -341,6 +342,7 @@ qaplet_code qaplet_node_init(qaplet_runtime *r) {
   return code;
 }
 void qaplet_node_dispose(qaplet_runtime *r) {
+  qaplet_node_process_view_dispose(r);
   if(r->node_env){
     for(size_t i=0;i<r->node.env_count;++i)qaplet_native_free(r,(void *)r->node_env[i].data,r->node_env[i].length+1);
     qaplet_native_free(r,r->node_env,r->node.env_count*sizeof(*r->node_env));r->node_env=NULL;
@@ -371,6 +373,8 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *r,qaplet_m3_string_kind kind,si
   if(!code)code=qaplet_owner(r);
   if(!code && !r->node_enabled)code=QAPLET_UNSUPPORTED;
   if(code)return qaplet_report(d,code);
+  if(kind==QAPLET_M3_CURRENT_ENV || kind==QAPLET_M3_CURRENT_CWD || kind==QAPLET_M3_CURRENT_DRIVE_CWD || kind==QAPLET_M3_ACTUAL_EXECUTABLE)
+    return qaplet_report(d,qaplet_node_process_read(r,kind,index,out));
   qaplet_string s={0};
   if(kind==QAPLET_M3_ARGV && index<r->initial_argc)s=r->initial_argv[index];
   else if(kind==QAPLET_M3_ENV && index<r->node.env_count)s=r->node_env[index];
@@ -444,6 +448,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
   runtime->node_events_value = JS_UNDEFINED;
+  runtime->node_process_value = runtime->node_os_value = runtime->node_warning_printer = runtime->node_os_error_proto = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
   if(resources)runtime->node_resource_limits=*resources;
@@ -508,6 +513,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code) code = qaplet_timers_init(runtime);
   if (!code && node) code = qaplet_node_events_init(runtime);
   if (!code && node) code = qaplet_node_init(runtime);
+  if (!code && node) code = qaplet_node_process_init(runtime);
   if (!code && node) code = qaplet_node_abort_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   runtime->node_factory = NULL;
@@ -657,6 +663,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_values_dispose(runtime);
     qaplet_node_buffer_dispose(runtime);
     qaplet_node_events_shutdown(runtime);
+    qaplet_node_process_release(runtime);
     qaplet_node_events_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);

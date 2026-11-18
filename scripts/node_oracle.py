@@ -398,6 +398,10 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     before = identity(local)
     # The raw fixture is copied without a wrapper or source transformation.
     argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
+    arguments=case.get("arguments",[])
+    if not isinstance(arguments,list) or any(not isinstance(value,str) for value in arguments):
+        raise ValueError("Fixture arguments must be an array of literal strings")
+    argv.extend(arguments)
     record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"), proc_root)
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
               "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}
@@ -446,6 +450,30 @@ def compare(case, left, right):
             else:
                 raise ValueError("Unknown stream comparison mode: " + str(mode))
         values.append(value)
+    for rule in case.get("stream_json",[]):
+        stream,marker=rule["stream"],rule["marker"]
+        if stream not in ("stdout","stderr") or not isinstance(marker,str) or not marker:
+            raise ValueError("Stream JSON requires a literal marker")
+        records=[]
+        for side,observed in (("oracle",left),("product",right)):
+            found=[]
+            for line in Path(observed["command"][stream+"_log"]).read_text(encoding='utf-8').splitlines():
+                if marker in line:
+                    try:found.append(json.loads(line.split(marker,1)[1]))
+                    except ValueError:pass
+            if len(found)!=1:differences.append(side+":"+stream+":json-marker")
+            records.append(found)
+        if records[0]!=records[1]:differences.append(stream+":marked-json-fields")
+    for rule in case.get("stream_orders",[]):
+        stream=rule["stream"];patterns=rule["patterns"]
+        if stream not in ("stdout","stderr") or not isinstance(patterns,list) or any(not isinstance(value,str) or not value for value in patterns):
+            raise ValueError("Stream order requires literal nonempty patterns")
+        for side,observed in (("oracle",left),("product",right)):
+            raw=Path(observed["command"][stream+"_log"]).read_bytes();last=-1
+            for pattern in patterns:
+                position=raw.find(pattern.encode('utf-8'),last+1)
+                if position<0:differences.append(side+":"+stream+":order");break
+                last=position
     for stream in ("stdout", "stderr"):
         if contract[stream] != "json":
             if values[0][stream] != values[1][stream]:
@@ -561,7 +589,8 @@ def differential(args, report):
         entry.update(platform=args.target, profile=lock["profile"], fixture=identity(fixture),
                      contract=case["contract"], normalizations=case.get("normalizations", []),
                      ranges=case.get("ranges", []), allowed=case.get("allowed", []),
-                     event_orders=case.get("event_orders", []))
+                     event_orders=case.get("event_orders", []), stream_orders=case.get("stream_orders", []),
+                     stream_json=case.get("stream_json", []))
         report["cases"].append(entry)
         directory = raw / case["id"]
         directory.mkdir()

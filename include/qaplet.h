@@ -409,12 +409,24 @@ qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *,qaplet_node_resou
  * later Node API/application completion tickets supply their actual contracts. */
 qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *,qaplet_m3_snapshot *,qaplet_diagnostic *);
 typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
-  QAPLET_M3_HOST_EXECUTABLE, QAPLET_M3_LAUNCHER } qaplet_m3_string_kind;
+  QAPLET_M3_HOST_EXECUTABLE, QAPLET_M3_LAUNCHER,
+  QAPLET_M3_CURRENT_ENV, QAPLET_M3_CURRENT_CWD, QAPLET_M3_CURRENT_DRIVE_CWD,
+  QAPLET_M3_ACTUAL_EXECUTABLE } qaplet_m3_string_kind;
 /* Owner-only copied UTF-8 string; result buffer/short-buffer rules as get_result.
- * The three scalar string kinds require index=0. No borrowed pointer escapes. */
+ * Initial ENV/ARGV/CWD and host/launcher descriptions remain creation snapshots.
+ * CURRENT_ENV enumerates the current native-backed environment as KEY=value;
+ * CURRENT_CWD requires index=0; CURRENT_DRIVE_CWD uses 0=A through 25=Z.
+ * ACTUAL_EXECUTABLE index=0 is the detected Host image, independent of supplied
+ * Host/launcher descriptions. It does not imply support for launching JS.
+ * They remain readable through CLOSED, before destroy. Replacing the public JS
+ * process.env property with a plain object does not replace native OS backing.
+ * No borrowed pointer escapes and these reads never enter JS. */
 qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *,qaplet_diagnostic *);
 /* Independent, copied JSON capability queries. Static supply requires no Runtime
  * and describes registration, API shape, Oracle profile and evidence status.
+ * Instance process_view reports current native environment/cwd quantities and
+ * effective limits without reading user JS properties. Public env replacement
+ * does not change that backing.
  * Instance data references the same matrix identity and reports actual mode,
  * configured standard streams, current attachment/native route and cleanup.
  * Instance stdio helper_retained remains true until physical join, including

@@ -90,7 +90,7 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 
 普通供应源 `f540927b176bb817d7a3f8bcbda8a8398c98d721`，配方 `652164d804a112626bde70cfb5fab4d99d44b63859cca76619b9f9ef6862c845`，SDK `9f609300438f72fc14f996d518b48c0d54c87b29ff690eba24983406ccbe0ee4`。244项输入在主raw/index/Git、候选、产品及冻结快照相同，724项冻结快照和2021个组合/最终定向证据身份已复核；主Ubuntu入口匹配配方预检通过。公开header仍为da16原字节，能力/类型、Abort及events嵌入生成一致；新收据位于 `out/qaplet-m3/06-merge-f540927/`。本次未重建或重复已有profile，旧da16组合与新f540定向执行各保留原身份。
 
-新f540的Linux/Windows各九项普通公开C和五项独立受控GC、普通固定Node各11项Abort/两项constructor、各七项额外GC探针及共享低额度用例通过；engine45有实际千次生命周期。da16的05/11组合、engine45/loop68、持有TLS执行者与unknown-fclose负测仍只证明各自原件：CLOSED不意味着执行者退出/join，cleanup-incomplete仍destroy BUSY。没有将控制GC或逻辑取消晋级为普通平台支持/物理清理成功。
+新f540的Linux/Windows各九项普通公开C和五项独立受控GC、普通固定Node各11项Abort/两项constructor、各七项额外GC探针及共享低额度用例通过；engine45有实际千次生命周期。da16的05/11组合、engine 45/loop 68、持有TLS执行者与unknown-fclose负测仍只证明各自原件：CLOSED不意味着执行者退出/join，cleanup-incomplete仍destroy BUSY。没有将控制GC或逻辑取消晋级为普通平台支持/物理清理成功。
 
 当前frontier为07、09，两票继续in_progress；07只合入自身需要的具体eager constructor-value前置接缝，全process实例视图尚未接收，09引擎/backing输入未进入本合并。08仍等待07，10仍等待09，12虽满足11仍等待08。父M3、正式多平台、实际64K、耐久与发布门禁未完成，父规格/设计原字节保持；未运行CI、推送、PR或工作树清理。
 
@@ -119,10 +119,11 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 
 首次主集成版本化QuickJS storage-observer：canonical v3锁SHA `c58b87d1a1e79c0a226236ab1618058d8f8a0a35ae293eacccdcbd54cf8f4080`，input_id `1fb84fe2700ecd0c97403a71bde8d0a7ce20e30458975b28963652deab1ead3a`。沿用已核对物理cache，不更改/重取引擎；旧source锁、transfer-zero失败probe、selected/pinned和受控/普通输入晋级历史全部保留。
 
-新037c22c实际双宿主各20公开文件、九份逐字原件、相同封存包外C及冻结七项合同通过。native/resource/engine源自7a之后未改变，05/06/11及engine45/loop68保留7a实际组合范围与两个宿主各实际千次生命周期，不称为新037执行。旧d957 unexplained loop失败、e53错误backing期望及所有producer/routing失败仍保留原身份。
+新037c22c实际双宿主各20公开文件、九份逐字原件、相同封存包外C及冻结七项合同通过。native/resource/engine源自7a之后未改变，05/06/11及engine 45/loop 68保留7a实际组合范围与两个宿主各实际千次生命周期，不称为新037执行。旧d957 unexplained loop失败、e53错误backing期望及所有producer/routing失败仍保留原身份。
 
 当前frontier为07＋10；07完整process仍独立in_progress且未接收，10 numeric尚未实现；08等07，12等08＋11。central review-context只保留唯一路径的持久Git规范及aggregate叙述分类，2628项短期file-backed raw/旧axis入口从central移除；不可变out packet/index/context及所有原件未修改/删除。无正式M3/Cross/Full/64K/release或平台全扫声明；未运行CI、push、PR或清理工作树。
 
+2026-11-18: Ticket 07 implementation handed off for fresh independent review; local source 29a2311 and recipe 9f452e9c combine accepted 05/06/09/11. [Validation07](validation-07.md) / [machine index](validation-07.json) bind complete both-host supplied-byte checks, real Windows contexts and engine 45/loop 68 lifecycle. Real default warning printer consumes one listener; runtime caps remain unchanged. Mainout07-final-inputs.json retains all 24 report identities and 332 raw/Git/frozen inputs. Formal gates/release remain unclaimed; status is ready-for-agent/in_progress pending acceptance.
 ## 10 numeric implemented pending independent review
 
 2026-11-18：独立产品7975a1e完成62项数值方法/Uint及BigUint别名，沿用真实共享backing；actual two-host29公开parity文件、九份09原件、capabilities/冻结七合同及相同封存包外C通过。292配方/786冻结快照/214 SDK组件逐字复核，5069条数值字面量观察加形状/别名/intrinsics断言；默认NaN写入修复后，八条sign/payload roundtrip差异独立标为observed x86_64 profile，能力保持partial，等待独立Spec判断。见[10验证聚合](validation-10.md)。Status保留ready-for-agent，execution为implemented_pending_review；父规格、07全process、未运行平台/64K/耐久/发布门禁未晋级。root将生成新鲜两轴packet后独立审查，未运行CI/push/PR或清理工作树。

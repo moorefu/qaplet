@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"node events line %d: %s\n",__LINE__,#x);return 1;}} while(0)
-typedef struct {unsigned checks,marks;} observation;
+typedef struct {unsigned checks,marks;uint64_t baseline;} observation;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;observation *o=opaque;qaplet_node_resource_snapshot s=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
@@ -13,7 +13,7 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
   qaplet_resource_snapshot native=QAPLET_RESOURCE_SNAPSHOT_INIT;
   if(argc!=1 || argv[0].type!=QAPLET_VALUE_DOUBLE || qaplet_get_node_resource_snapshot(r,&s,NULL) ||
      qaplet_get_snapshot(r,&core,NULL) || core.lifecycle!=QAPLET_OPEN || core.termination_reason ||
-     s.listeners_current!=(uint64_t)argv[0].number || s.listeners_current>s.listeners_peak ||
+     s.listeners_current!=o->baseline+(uint64_t)argv[0].number || s.listeners_current>s.listeners_peak ||
      qaplet_get_m2_snapshot(r,&limits,NULL) || qaplet_get_resource_snapshot(r,&native,NULL) ||
      native.operation_data_bytes>limits.m2_limits.operation_data_bytes ||
      native.operation_data_bytes_peak>limits.m2_limits.operation_data_bytes)return QAPLET_HOST_ERROR;
@@ -29,7 +29,7 @@ static int run_case(const char *mode,const char *file){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;
   c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits l=QAPLET_NODE_RESOURCE_LIMITS_INIT;
-  if(!strcmp(mode,"--limits")){l.listeners_per_object=2;l.listeners=3;}
+  if(!strcmp(mode,"--limits")){l.listeners_per_object=2;l.listeners=3+1; /* Three guest registrations plus the real process printer. */}
   int warning_native=!strcmp(mode,"--warning-native") || !strcmp(mode,"--warning-data");
   int warning_handles=!strcmp(mode,"--warning-handles"),warning_operation=!strcmp(mode,"--warning-operation"),warning_busy=!strcmp(mode,"--warning-busy");
   if(warning_handles){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.native_handles=3;}
@@ -54,10 +54,13 @@ static int run_case(const char *mode,const char *file){
     CHECK(qaplet_stdio_get(r,warning_operation ? 1 : 2,&endpoint,&info,NULL)==QAPLET_OK);
     CHECK(qaplet_io_write(r,&endpoint,warning_operation ? "X" : "W",1,&held,NULL)==QAPLET_OK);
   }
-  observation o={0};qaplet_host_export exports[3]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
+  observation o={.baseline=baseline.listeners_current};qaplet_host_export exports[4]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
   const char *names[]={"check","stop","mark"};qaplet_host_function functions[]={observe,stop,mark};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=3;
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=4;
+  exports[3].name="baseline";exports[3].name_length=8;exports[3].kind=QAPLET_HOST_CONSTANT;exports[3].value.type=QAPLET_VALUE_DOUBLE;exports[3].value.number=o.baseline;
   CHECK(qaplet_register_host_module(r,&module,NULL)==QAPLET_OK);
   qaplet_progress p=QAPLET_PROGRESS_INIT;
   qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);

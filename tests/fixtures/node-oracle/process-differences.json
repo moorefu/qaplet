@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "07-warning-proxy-safety",
+      "api": "process default warning printer",
+      "option": "B20 safe diagnostics; ordinary user listener still receives original value",
+      "fixture": "../modules/node-process-warning-proxy.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "known_difference": "B20 forbids user getter/Proxy/toString diagnostics. Original Node invokes the Proxy getter and throws; Qaplet default printer ignores non-branded Errors safely. Both invoke the actual prepended user listener with the original argument."
+    }
+  ]
+}

@@ -14,11 +14,27 @@ static int path_budget(const char *fixture){
   char cwd[4096];CHECK(getcwd(cwd,sizeof(cwd)));
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;
   c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
-  c.base.cwd=cwd;c.base.cwd_length=strlen(cwd);c.limits.path_bytes=strlen(cwd);
+  c.base.cwd=cwd;c.base.cwd_length=strlen(cwd);
   qaplet_runtime *r=NULL;qaplet_progress p=QAPLET_PROGRESS_INIT;
   qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
-  char *path=malloc(strlen(cwd)+2);CHECK(path);memset(path,'x',strlen(cwd)+1);path[strlen(cwd)+1]=0;
+  /* The current view also owns the actual image and applicable drive paths.
+   * Admit those public factory inputs before testing an over-limit entry. */
+  size_t limit=strlen(cwd);
+  const qaplet_m3_string_kind kinds[]={QAPLET_M3_ACTUAL_EXECUTABLE,QAPLET_M3_CURRENT_CWD};
+  for(unsigned i=0;i<sizeof(kinds)/sizeof(kinds[0]);++i){
+    qaplet_result value=QAPLET_RESULT_INIT;
+    CHECK(qaplet_get_m3_string(r,kinds[i],0,&value,NULL)==QAPLET_BUFFER_TOO_SMALL && value.length);
+    if(value.length>limit)limit=value.length;
+  }
+  for(unsigned i=0;i<26;++i){
+    qaplet_result value=QAPLET_RESULT_INIT;qaplet_code code=qaplet_get_m3_string(r,QAPLET_M3_CURRENT_DRIVE_CWD,i,&value,NULL);
+    CHECK(code==QAPLET_INVALID_ARGUMENT || (code==QAPLET_BUFFER_TOO_SMALL && value.length));
+    if(code==QAPLET_BUFFER_TOO_SMALL && value.length>limit)limit=value.length;
+  }
+  CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_quiesce(r,100,&d,NULL)==QAPLET_OK && qaplet_destroy(r,NULL)==QAPLET_OK);
+  r=NULL;c.limits.path_bytes=limit;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
+  char *path=malloc(limit+2);CHECK(path);memset(path,'x',limit+1);path[limit+1]=0;
   CHECK(qaplet_run_entry(r,path,strlen(path),&p,NULL)==QAPLET_RESOURCE_LIMIT);free(path);
   qaplet_m3_snapshot s=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_m3_snapshot(r,&s,NULL)==QAPLET_OK && s.application==QAPLET_APP_NOT_STARTED && s.lifecycle==QAPLET_OPEN);
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_quiesce(r,100,&d,NULL)==QAPLET_OK && qaplet_destroy(r,NULL)==QAPLET_OK);

@@ -3,6 +3,7 @@
 #include "node_buffer.h"
 #include "capabilities_generated.h"
 #include "node_events.h"
+#include "node_process.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -54,6 +55,15 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
       (unsigned long long)r->cjs_resolver_bytes,(unsigned long long)r->cjs_resolver_bytes_peak);
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
+  if(!code && r->node_enabled){
+    /* Replace the final object brace, retaining the existing resolver object. */
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"process_view\":{\"native_env_pairs\":%llu,\"native_env_bytes\":%llu,\"env_pairs_limit\":%llu,\"env_bytes_limit\":%llu,\"path_bytes_limit\":%llu,\"cwd_bytes\":%llu,\"drive_paths\":%llu,\"public_env_replacement_changes_native_backing\":false,\"last_os_release_query\":{\"observed\":%s,\"domain\":\"%s\",\"status\":%d,\"failed\":%s}}}",
+      (unsigned long long)r->node_view_env_pairs,(unsigned long long)r->node_view_env_bytes,
+      (unsigned long long)r->node.limits.env_pairs,(unsigned long long)r->node.limits.env_bytes,(unsigned long long)r->node.limits.path_bytes,
+      (unsigned long long)r->node_view_cwd_bytes,(unsigned long long)r->node_view_drive_paths,
+      r->node_os_release_queried ? "true" : "false",r->node_os_release_queried ? "ntstatus" : "none",r->node_os_release_status,r->node_os_release_queried && r->node_os_release_status<0 ? "true" : "false");
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
   pthread_mutex_unlock(&r->mutex);
   return code ? qaplet_report(d,code) : copy_json(out,bytes,used,d);
 }
@@ -101,6 +111,8 @@ failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_exports(r);
   JSContext *context=r->context;
+  if(!strcmp(name,"node:process"))return qaplet_node_process_value(r);
+  if(!strcmp(name,"node:os"))return qaplet_node_os_value(r);
   if(!strcmp(name,"node:events"))return qaplet_node_events_value(r);
   if(strcmp(name,"node:module"))return JS_EXCEPTION;
   if(!JS_IsUndefined(r->node_module_value))return JS_DupValue(context,r->node_module_value);
@@ -123,6 +135,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:process") || !strcmp(name,"node:os"))return qaplet_node_process_load(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_load(r,name);
   if(!strcmp(name,"node:events"))return qaplet_node_events_load(r);
   if(strcmp(name,"node:module"))return NULL;

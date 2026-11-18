@@ -252,8 +252,8 @@
     {
       "id": "node:os",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "os"
     },
     {
       "id": "node:path",
@@ -282,8 +282,8 @@
     {
       "id": "node:process",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "process"
     },
     {
       "id": "node:punycode",
@@ -684,6 +684,176 @@
       "id": "11-root-metadata",
       "source": "tests/fixtures/modules/cjs-root.cjs",
       "seam": "controlled owned POSIX root namespace; public CLI and unchanged Node Oracle fixture"
+    },
+    {
+      "id": "07-identity",
+      "source": "tests/fixtures/modules/node-process-identity.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-env",
+      "source": "tests/fixtures/modules/node-process-env.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-cwd",
+      "source": "tests/fixtures/modules/node-process-cwd.mjs",
+      "seam": "public CLI, actual owned OS directories and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-env-replacement",
+      "source": "tests/fixtures/modules/node-process-env-replacement.mjs",
+      "seam": "public CLI and identical fixed raw Oracle with explicit OS fallback difference"
+    },
+    {
+      "id": "07-shape",
+      "source": "tests/fixtures/modules/node-process-shape.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-argv",
+      "source": "tests/fixtures/modules/node-process-argv.mjs",
+      "seam": "public CLI literal arguments and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-warning",
+      "source": "tests/fixtures/modules/node-process-warning.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; actual default listener and deferred warning fields"
+    },
+    {
+      "id": "07-warning-removal",
+      "source": "tests/fixtures/modules/node-process-warning-removal.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; removal before owner dispatch suppresses physical output"
+    },
+    {
+      "id": "07-warning-manual",
+      "source": "tests/fixtures/modules/node-process-warning-manual.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; actual default printer removal and re-registration"
+    },
+    {
+      "id": "07-warning-values",
+      "source": "tests/fixtures/modules/node-process-warning-values.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; non-Error values do not stringify"
+    },
+    {
+      "id": "07-warning-reentrant",
+      "source": "tests/fixtures/modules/node-process-warning-reentrant.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; deferred nested warning queue and re-added default printer"
+    },
+    {
+      "id": "07-warning-proxy",
+      "source": "tests/fixtures/modules/node-process-warning-proxy.mjs",
+      "seam": "public CLI and fixed Oracle with explicit B20 diagnostic safety difference; both deliver the original argument to a prepended observer"
+    },
+    {
+      "id": "07-default-budgets",
+      "source": "tests/fixtures/modules/node-process-default-budgets.mjs",
+      "seam": "sealed public SDK C; exact default pair/byte/path caps and ordinary reuse"
+    },
+    {
+      "id": "07-listener-one",
+      "source": "tests/fixtures/modules/node-process-listener-one.mjs",
+      "seam": "sealed public SDK C; real process printer occupies the single global listener capacity"
+    },
+    {
+      "id": "07-warning-ignore",
+      "source": "tests/fixtures/modules/node-process-warning-ignore.mjs",
+      "seam": "sealed public SDK C; stderr IGNORE still delivers actual warning event"
+    },
+    {
+      "id": "07-isolation",
+      "source": "tests/fixtures/modules/node-process-isolation.mjs",
+      "seam": "sealed public SDK C; two live Runtimes, explicit argv and unchanged Host cwd/environment"
+    },
+    {
+      "id": "07-snapshot",
+      "source": "tests/fixtures/modules/node-process-snapshot.mjs",
+      "seam": "sealed public SDK C and actual direct child; accepted explicit current view and legacy default initial snapshot"
+    },
+    {
+      "id": "07-env-order",
+      "source": "tests/fixtures/modules/node-process-env-order.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; native Windows ordinal order versus POSIX/replaced object insertion order"
+    },
+    {
+      "id": "07-cwd-unc",
+      "source": "tests/fixtures/modules/node-process-cwd-unc.mjs",
+      "seam": "actual accessible owned localhost UNC directory and fixed raw Oracle; no share/service creation"
+    },
+    {
+      "id": "07-notify",
+      "source": "tests/fixtures/modules/node-process-notify.mjs",
+      "seam": "controlled public HostNotify reentry rejection and any-thread allocation-free current-view capabilities"
+    },
+    {
+      "id": "07-cwd-os-limit",
+      "source": "tests/fixtures/modules/node-process-cwd-os-limit.mjs",
+      "seam": "actual lower native filename component limit; same raw Node class/code/errno/syscall/path/dest and unchanged current cwd"
+    },
+    {
+      "id": "07-home-empty",
+      "source": "tests/fixtures/modules/node-process-home-empty.mjs",
+      "seam": "fixed raw Oracle distinguishes Windows SystemError from POSIX empty current home"
+    },
+    {
+      "id": "07-facade",
+      "source": "tests/fixtures/modules/node-process-facade.mjs",
+      "seam": "first dynamic native ESM facade captures current mutable properties; later replacements preserve named exports"
+    },
+    {
+      "id": "07-facade-cjs",
+      "source": "tests/fixtures/modules/node-process-facade.cjs",
+      "seam": "actual CJS first require shares global object before native-only dynamic ESM import"
+    },
+    {
+      "id": "07-empty-env",
+      "source": "tests/fixtures/modules/node-process-empty-env.mjs",
+      "seam": "same raw fixed Oracle; empty native environment enumeration and deletion reuse"
+    },
+    {
+      "id": "07-warning-print-order",
+      "source": "tests/fixtures/modules/node-process-warning-print-order.mjs",
+      "seam": "unchanged fixed raw Oracle; physical print order checked separately from actual warning callback order"
+    },
+    {
+      "id": "07-warning-prepend-order",
+      "source": "tests/fixtures/modules/node-process-warning-prepend-order.mjs",
+      "seam": "unchanged fixed raw Oracle; physical print order checked separately from actual warning callback order"
+    },
+    {
+      "id": "07-warning-copy-limit",
+      "source": "tests/fixtures/modules/node-process-warning-copy-limit.mjs",
+      "seam": "sealed public C; one operation and low data reject a new manual print before cancelling the older warning; actual IO retirement then owner event proves reuse"
+    },
+    {
+      "id": "07-warning-copy-retirement",
+      "source": "tests/native/sdk_node_warning_retirement.c",
+      "seam": "separately controlled TLS executor exit with one operation/helper; queued copy and original payload remain distinct through cancel/CLOSED/actual join"
+    },
+    {
+      "id": "07-safe-diagnostics",
+      "source": "tests/fixtures/modules/node-process-safe-error.mjs",
+      "seam": "sealed public C; ordinary virtual-env SystemError does not invent raw OS error, then Proxy diagnostic has no getter/toString execution"
+    },
+    {
+      "id": "07-os-facts",
+      "source": "tests/fixtures/modules/node-process-os-facts.mjs",
+      "seam": "same raw fixed Oracle; actual OS values compared through bounded exception channel, including real Windows kernel build"
+    },
+    {
+      "id": "07-native-status",
+      "source": "tests/fixtures/modules/node-process-os-native-error.mjs",
+      "seam": "separately controlled Windows native provider; exact NTSTATUS in operation record/error info, primary NONE/0 and ordinary reuse"
+    },
+    {
+      "id": "07-native-status-no-memory",
+      "source": "tests/fixtures/modules/node-process-os-native-memory.mjs",
+      "seam": "separately controlled stack-output STATUS_NO_MEMORY is ordinary; it is not an engine/SDK allocator refusal"
+    },
+    {
+      "id": "07-stop-coercion",
+      "source": "tests/fixtures/modules/node-process-stop-coercion.mjs",
+      "seam": "ordinary public Host stop during mandatory env coercion, no allocation refusal; current native-view query retains pre-stop sideeffect and rejects late target admission"
     },
     {
       "id": "09-construction",
@@ -1265,7 +1435,7 @@
         "05-sdk-listeners",
         "05-warning-retirement"
       ],
-      "difference": "Declared EventEmitter subset only; every accepted registration shares immutable object/instance hard caps. Managed configured-stderr warnings; separate native/engine accounting; no async resource, captureRejections true or events.on async iterator.",
+      "difference": "Declared EventEmitter subset only; every accepted registration shares immutable object/instance hard caps. Managed configured-stderr warnings; separate native/engine accounting; no async resource, captureRejections true or events.on async iterator. The real process default warning printer consumes one shared registration; warning events and configured physical stderr are separate responsibilities.",
       "evidence": []
     },
     {
@@ -2151,6 +2321,613 @@
         "11-close-uncertain-quota"
       ],
       "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-default",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Process",
+      "cases": [
+        "07-identity",
+        "07-warning",
+        "07-warning-removal",
+        "07-warning-manual",
+        "07-warning-values",
+        "07-warning-reentrant",
+        "07-warning-proxy",
+        "07-listener-one",
+        "07-warning-ignore",
+        "07-isolation",
+        "07-snapshot",
+        "07-notify",
+        "07-facade",
+        "07-facade-cjs",
+        "07-warning-print-order",
+        "07-warning-prepend-order",
+        "07-warning-copy-limit",
+        "07-warning-copy-retirement",
+        "07-safe-diagnostics"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Real process warning printer is an ordinary charged listener (one initial registration); stderr IGNORE suppresses only physical output. B20 safe bounded diagnostics do not invoke getters, Proxy traps or toString: unlike observed Node, a Proxy warning argument is ignored by the default printer, while actual user listeners still receive the original value. Physical output remains an owned managed IO operation until retirement.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-pid",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "pid",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-platform",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "platform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-arch",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "arch",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-version",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "version",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-versions",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "versions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, string>",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-release",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "release",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "{name: string}",
+      "cases": [
+        "07-identity",
+        "07-shape"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-default",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "OS",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-platform",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "platform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity",
+        "07-os-facts"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-arch",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "arch",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity",
+        "07-os-facts"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-type",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "type",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity",
+        "07-os-facts"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-release",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "release",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity",
+        "07-os-facts",
+        "07-native-status",
+        "07-native-status-no-memory"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Windows reads actual major/minor/build from borrowed system RtlGetVersion, rather than the shortened compatibility uname release. Provider NTSTATUS failures are ordinary SystemErrors with exact native domain/status in info and the last-query instance POD record. STATUS_NO_MEMORY from this stack-output API alone does not latch core allocation failure.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-endianness",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "endianness",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity",
+        "07-os-facts"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-EOL",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "EOL",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity",
+        "07-shape",
+        "07-os-facts"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-env",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "env",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, string | undefined>",
+      "cases": [
+        "07-env",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot",
+        "07-env-order",
+        "07-facade",
+        "07-facade-cjs",
+        "07-empty-env",
+        "07-safe-diagnostics",
+        "07-stop-coercion"
+      ],
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback. Whole public env replacement is distinct from native backing. Future child defaults must read actual public env at owner acceptance; the internal current native context can be copied with owned storage. Native Windows keys enumerate in case-insensitive OS ordinal order, retaining first spelling; POSIX native and whole ordinary object replacement retain their respective insertion order.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-homedir",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "homedir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-env",
+        "07-home-empty",
+        "07-safe-diagnostics"
+      ],
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback. Empty USERPROFILE throws a safe native branded SystemError with actual Windows ENOENT fields; POSIX empty HOME remains an empty override.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-tmpdir",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "tmpdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-env",
+        "07-env-replacement"
+      ],
+      "difference": "Windows tmpdir reads the actual public env object, including semantic getters and nonstring replacement values; POSIX retains native backing like Node. When both Windows SystemRoot and windir are absent Qaplet uses actual GetWindowsDirectory, while the fixed Oracle returns undefined\\temp. UTF-8 path cap applies.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-cwd",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "cwd",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-cwd",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot",
+        "07-cwd-unc",
+        "07-cwd-os-limit"
+      ],
+      "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. Actual owned localhost D$ UNC absolute/relative/share-root context is exercised on Windows; initial module/base UNC constraints remain the legacy contract. Other UNC hosts/platforms remain untested.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-chdir",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "chdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(directory: string) => void",
+      "cases": [
+        "07-cwd",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot",
+        "07-cwd-unc",
+        "07-cwd-os-limit"
+      ],
+      "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. Actual owned localhost D$ UNC absolute/relative/share-root context is exercised on Windows; initial module/base UNC constraints remain the legacy contract. Other UNC hosts/platforms remain untested.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-argv",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "argv",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "array",
+      "callable": false,
+      "declaration": "string[]",
+      "cases": [
+        "07-argv",
+        "07-facade",
+        "07-facade-cjs"
+      ],
+      "difference": "CLI supplies its actual launcher and canonical entry; SDK argv is explicit. execPath is the detected actual Host image, independent of optional supplied descriptions, and does not imply an arbitrary SDK Host can launch JS.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-execPath",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "execPath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-argv"
+      ],
+      "difference": "CLI supplies its actual launcher and canonical entry; SDK argv is explicit. execPath is the detected actual Host image, independent of optional supplied descriptions, and does not imply an arbitrary SDK Host can launch JS.",
+      "evidence": []
+    },
+    {
+      "id": "global-process",
+      "module": "global",
+      "dimension": "export",
+      "path": "process",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:process\").Process",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Same actual per-Runtime process object as the default native builtin; only declared methods and fields exist.",
       "evidence": []
     },
     {

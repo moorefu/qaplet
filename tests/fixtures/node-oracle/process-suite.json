@@ -1,0 +1,303 @@
+{
+  "cases": [
+    {
+      "id": "07-identity",
+      "api": "process/OS current instance identity",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-identity.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-shape",
+      "api": "process/OS current instance shape",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-shape.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-env",
+      "api": "process/OS current instance env",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-env.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-env-case",
+      "api": "process/OS current instance env-case",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-env-case.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-env-replacement",
+      "api": "process/OS current instance env-replacement",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-env-replacement.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-cwd",
+      "api": "process/OS current instance cwd",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-cwd.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "inputs": [
+        "07-cwd-one/child/keep.mjs",
+        "07-cwd-two/keep.mjs"
+      ]
+    },
+    {
+      "id": "07-argv",
+      "api": "process/OS current instance argv",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-argv.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "arguments": [
+        "arg one",
+        "C:\\qaplet07\\literal path",
+        "quote\"double",
+        "trailing\\",
+        "ü😀"
+      ]
+    },
+    {
+      "id": "07-warning",
+      "api": "process/OS current instance warning",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-warning.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "07-warning-removal",
+      "api": "process/OS current instance warning-removal",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-warning-removal.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-warning-manual",
+      "api": "process/OS current instance warning-manual",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-warning-manual.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "07-warning-values",
+      "api": "process/OS current instance warning-values",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-warning-values.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "07-warning-reentrant",
+      "api": "process/OS current instance warning-reentrant",
+      "option": "actual public CLI; same unchanged raw fixture and fixed profile",
+      "fixture": "../modules/node-process-warning-reentrant.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    },
+    {
+      "id": "07-env-order",
+      "api": "process.env enumeration order",
+      "option": "native Windows ordinal ordering and ordinary object replacement insertion ordering",
+      "fixture": "../modules/node-process-env-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-cwd-os-limit",
+      "api": "process.chdir actual OS lower path limit",
+      "option": "error fields and ordinary current cwd reuse; no 32KiB precheck shortcut",
+      "fixture": "../modules/node-process-cwd-os-limit.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-home-empty",
+      "api": "process/OS 07-home-empty",
+      "option": "fixed raw Oracle distinguishes Windows SystemError from POSIX empty current home",
+      "fixture": "../modules/node-process-home-empty.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-facade",
+      "api": "process/OS 07-facade",
+      "option": "first dynamic native ESM facade captures current mutable properties; later replacements preserve named exports",
+      "fixture": "../modules/node-process-facade.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-facade-cjs",
+      "api": "process/OS 07-facade-cjs",
+      "option": "actual CJS first require shares global object before native-only dynamic ESM import",
+      "fixture": "../modules/node-process-facade.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-empty-env",
+      "api": "process/OS 07-empty-env",
+      "option": "same raw fixed Oracle; empty native environment enumeration and deletion reuse",
+      "fixture": "../modules/node-process-empty-env.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-warning-print-order",
+      "api": "process warning actual printer call order",
+      "option": "manual output precedes the pending uncalled default warning printer; actual event callbacks preserved",
+      "fixture": "../modules/node-process-warning-print-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "stream_orders": [
+        {
+          "stream": "stderr",
+          "patterns": [
+            "Error: qaplet07 manual first",
+            "MaxListenersExceededWarning:"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "07-warning-prepend-order",
+      "api": "process warning actual printer call order",
+      "option": "manual output precedes the pending uncalled default warning printer; actual event callbacks preserved",
+      "fixture": "../modules/node-process-warning-prepend-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "stream_orders": [
+        {
+          "stream": "stderr",
+          "patterns": [
+            "Error: qaplet07 prepended manual",
+            "MaxListenersExceededWarning:"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "07-os-facts",
+      "api": "actual OS identity facts",
+      "option": "compare platform/arch/type/release/endianness/EOL; existing exception output avoids future APIs",
+      "fixture": "../modules/node-process-os-facts.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "stream_json": [
+        {
+          "stream": "stderr",
+          "marker": "QAPLET07_OS_FACTS "
+        }
+      ]
+    },
+    {
+      "id": "07-tmpdir",
+      "api": "os.tmpdir override precedence and normalization",
+      "option": "ordinary fixed Node behavior; no Qaplet resource limit",
+      "fixture": "../modules/node-os-tmpdir.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

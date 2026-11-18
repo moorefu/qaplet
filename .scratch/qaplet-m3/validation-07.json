@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "report_kind": "qaplet-ticket07-local-validation-index",
+  "status": "pass",
+  "execution_state": "implemented-awaiting-independent-review",
+  "scope": "ticket07-local-vertical-validation-on-accepted05-06-09-11-union",
+  "product_source": "29a23112b4a2256acb4200bb076826c5a388374c",
+  "recipe_sha256": "9f452e9c52d51854c170e7db1cf8ec2c2f84636c4809693b11fdc8b1d6d6ea66",
+  "sdk_sha256": "840499cd7e6b2289e88c125c0c210ccca459666849426fb7c4005c646054105c",
+  "complete_receipt": {
+    "path": "out/qaplet-m3/07-final-inputs.json",
+    "sha256": "b7c723094fe0a3c1e374c9d7325c73db0ff1951a1257d1681e49ab833ae715a5",
+    "size_bytes": 86784
+  },
+  "reports": [
+    {
+      "kind": "Ubuntu-fixed-supplier",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-sdk-final-29a2311\\sdk-build.json",
+        "sha256": "031013cf8aaec29bec73329fcbe4f38ca06adaff4ba2b39775573ae646c7d317",
+        "size_bytes": 1090583
+      },
+      "status": "pass",
+      "case_count": 0
+    },
+    {
+      "kind": "Ubuntu-fixed-workflow",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-sdk-final-29a2311\\workflow.json",
+        "sha256": "83b3bb9647d14106c569eb127dfc64ed36f569ead311f7532e31d16d64b33a0f",
+        "size_bytes": 162359
+      },
+      "status": "pass",
+      "case_count": null
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-process-c-29a2311\\report.json",
+        "sha256": "be209b59811afb949f8aee5b7502b054efebf4a03d81cca983e931b91ed1f556",
+        "size_bytes": 1133766
+      },
+      "status": "pass",
+      "case_count": 25
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-process-windows-29a2311\\report.json",
+        "sha256": "7c3cdfb1258d9c8fd4efe762332669ce4314aaa2abd3dd6549228d0ef4535d13",
+        "size_bytes": 169608
+      },
+      "status": "pass",
+      "case_count": 28
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-events-c-29a2311\\report.json",
+        "sha256": "b499bdcd1186a0f37958582ccd60efe345144a1f0c0facfd2ff12af0ce76f224",
+        "size_bytes": 1027692
+      },
+      "status": "pass",
+      "case_count": 28
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-events-windows-29a2311\\report.json",
+        "sha256": "98ec7b04466412063019b82a201d55706df2ec83fa3cbc90d07dac8a06dad5d1",
+        "size_bytes": 148522
+      },
+      "status": "pass",
+      "case_count": 29
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-abort-c-29a2311\\report.json",
+        "sha256": "570eca564cccf4d722d52bb255fad41633835ad525e303452590a8e481a6639e",
+        "size_bytes": 982900
+      },
+      "status": "pass",
+      "case_count": 14
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-abort-windows-29a2311\\report.json",
+        "sha256": "578a6966789281f7588d32cfc9577d096cca146d18e6f6ae762760b019d0fbba",
+        "size_bytes": 118644
+      },
+      "status": "pass",
+      "case_count": 14
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-cjs-c-29a2311\\report.json",
+        "sha256": "2cd379294bc55290b99af49e6c1db9e9d05c7b732a067da7abe12f8dd771e8cf",
+        "size_bytes": 1000288
+      },
+      "status": "pass",
+      "case_count": 4
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-cjs-windows-29a2311\\report.json",
+        "sha256": "7f7b6d377edba8b6ec14deb0be0bb1c04f90d42e456fc141425ac51d1efb01b6",
+        "size_bytes": 88145
+      },
+      "status": "pass",
+      "case_count": 4
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-buffer-c-29a2311\\report.json",
+        "sha256": "3a6961275dad2030f0908d017884a5d6fe2f277b2e1fb90c2adbc976473530e6",
+        "size_bytes": 907424
+      },
+      "status": "pass",
+      "case_count": 1
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-buffer-windows-29a2311\\report.json",
+        "sha256": "f6c11ac5827084d0a9b635d09f85d920ead409a437fc014b9872b6d0b430d4a1",
+        "size_bytes": 82919
+      },
+      "status": "pass",
+      "case_count": 1
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-capabilities-c-29a2311\\report.json",
+        "sha256": "d13ed8f5b7d2f371db56e95d54eaef5217adec39e95b8cb37825a077525b0d5b",
+        "size_bytes": 1272446
+      },
+      "status": "pass",
+      "case_count": 19
+    },
+    {
+      "kind": "mixed-ordinary-and-explicitly-controlled-public-C",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-capabilities-windows-29a2311\\report.json",
+        "sha256": "cc9128de283ab55935da0e78d7d88676a1de7322fd0c876f2c16ada7c77bdcf0",
+        "size_bytes": 299533
+      },
+      "status": "pass",
+      "case_count": 20
+    },
+    {
+      "kind": "ordinary-locked-Node-differential",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-oracle-linux-process-suite-29a2311\\report.json",
+        "sha256": "a046ca93405e4792fc79dae4d8f925f6332f25ab772625762671cd762b98cbd4",
+        "size_bytes": 195179
+      },
+      "status": "pass",
+      "case_count": 21
+    },
+    {
+      "kind": "ordinary-locked-Node-Buffer-differential",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-buffer-oracle-linux-29a2311\\report.json",
+        "sha256": "f99aa95600c9e6d1e6ad6228b40f134b49e30743004fddf4c9251e3f9407f70a",
+        "size_bytes": 61653
+      },
+      "status": "pass",
+      "case_count": 20
+    },
+    {
+      "kind": "declared-B20-diagnostic-safety-difference",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-oracle-linux-process-differences-29a2311\\report.json",
+        "sha256": "6037ea1cee1aa228747386a7e6e22781348483cc10069fa7ae2ddb5d06e58850",
+        "size_bytes": 14933
+      },
+      "status": "mismatch",
+      "case_count": 1
+    },
+    {
+      "kind": "ordinary-locked-Node-differential",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-oracle-windows-process-suite-29a2311\\report.json",
+        "sha256": "4daad6c64868617b354516e3b7279a48bdaf8b3d2e38f180b8a2b7c21cd21b42",
+        "size_bytes": 204741
+      },
+      "status": "pass",
+      "case_count": 21
+    },
+    {
+      "kind": "ordinary-locked-Node-Buffer-differential",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-buffer-oracle-windows-29a2311\\report.json",
+        "sha256": "ca7eac901bc0259234cc45bb328b5734a2f77751f40003e1d05e03f702ae76cb",
+        "size_bytes": 59739
+      },
+      "status": "pass",
+      "case_count": 20
+    },
+    {
+      "kind": "declared-B20-diagnostic-safety-difference",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-oracle-windows-process-differences-29a2311\\report.json",
+        "sha256": "9ad1d30be50c5fdd04d7041f8c7a10e3369debd6e1975ec0f906c065efef437c",
+        "size_bytes": 15848
+      },
+      "status": "mismatch",
+      "case_count": 1
+    },
+    {
+      "kind": "existing-local-profile",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-final-engine-29a2311\\local-check.json",
+        "sha256": "4cc85f160194537e19cd84724c67b6df485a1715de8b9795ed40df976ce8dad5",
+        "size_bytes": 17379
+      },
+      "status": "pass",
+      "case_count": null
+    },
+    {
+      "kind": "existing-local-profile",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-final-loop-29a2311\\local-check.json",
+        "sha256": "c897b87060c5e4044bcc33a60ac894b7e91c6e4587f36de866eb8a39c6747108",
+        "size_bytes": 23605
+      },
+      "status": "pass",
+      "case_count": null
+    },
+    {
+      "kind": "actual-Windows-owned-C-D-UNC-raw-env-OS-fallback",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-real-contexts-29a2311\\report.json",
+        "sha256": "84ed9928b70902568e8095d16b7ebc3d94c085d459647918a0fc573d5f19cb02",
+        "size_bytes": 19780
+      },
+      "status": "pass",
+      "case_count": 9
+    },
+    {
+      "kind": "preflight-and-seven-capability-contracts",
+      "identity": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\07-pure-closure-29a2311\\report.json",
+        "sha256": "cedbe7b9fcd2c9a74459e1a8a181e7dff3e235f63738ade3ba2e135e2d52e8f2",
+        "size_bytes": 1441
+      },
+      "status": "pass",
+      "case_count": 2
+    }
+  ],
+  "known_differences": [
+    "B20 diagnostic printer does not invoke user Proxy/getter/toString; original Node Proxy warning trap/throw differs, never counted as matched.",
+    "Windows tmpdir with both public SystemRoot and windir absent uses actual GetWindowsDirectory plus temp per B10; pinned Node returns undefined\\temp."
+  ],
+  "not_run": [
+    "macOS",
+    "FreeBSD",
+    "Linux ARM64",
+    "actual64KiB-page execution",
+    "formal five-platform aggregate",
+    "full soak",
+    "release gates"
+  ],
+  "formal_M3_platform_gate": false,
+  "release_ready": false
+}
