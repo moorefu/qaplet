@@ -2,6 +2,19 @@
 #ifndef QAPLET_NODE_PROCESS_H
 #define QAPLET_NODE_PROCESS_H
 #include "runtime_internal.h"
+/* Owner-only current native context. One accounted allocation owns all copied
+ * strings. A caller accepting an operation keeps this snapshot until retirement.
+ * Public env replacement is deliberately separate from native environment state. */
+typedef struct qaplet_process_context {
+  size_t allocation_bytes,env_count;
+  char *cwd,*drive_cwd[26];
+  qaplet_string *env;
+} qaplet_process_context;
+qaplet_code qaplet_node_process_capture(qaplet_runtime *,qaplet_process_context **);
+void qaplet_node_process_capture_release(qaplet_runtime *,qaplet_process_context *);
+/* Semantic owner access; may call an application getter. Never use for diagnostics
+ * or while holding the Runtime mutex. Returned value is an owned duplicate. */
+JSValue qaplet_node_process_public_environment(qaplet_runtime *);
 qaplet_code qaplet_node_process_init(qaplet_runtime *);
 void qaplet_node_process_release(qaplet_runtime *);
 JSValue qaplet_node_process_value(qaplet_runtime *);

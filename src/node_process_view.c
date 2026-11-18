@@ -362,3 +362,23 @@ JSValue qaplet_node_process_directory(JSContext *c,int home){
   if(!room(r,n+6))return qaplet_node_limit_error(c);char *path=qaplet_native_alloc(r,n+6);if(!path)return JS_EXCEPTION;
   memcpy(path,value,n);memcpy(path+n,"\\temp",6);JSValue result=JS_NewString(c,path);qaplet_native_free(r,path,n+6);return result;
 }
+
+qaplet_code qaplet_node_process_capture(qaplet_runtime *r,qaplet_process_context **out){
+  *out=NULL;process_view *v=r->node_process_state;if(!v)return QAPLET_BAD_STATE;
+  size_t bytes=sizeof(qaplet_process_context)+v->count*sizeof(qaplet_string),strings=strlen(v->cwd)+1;
+  for(unsigned i=0;i<26;++i)if(v->drives[i])strings+=strlen(v->drives[i])+1;
+  if(v->bytes>SIZE_MAX-strings || bytes>SIZE_MAX-strings-v->bytes)return QAPLET_RESOURCE_LIMIT;
+  bytes+=strings+v->bytes;if(!room(r,bytes))return QAPLET_RESOURCE_LIMIT;
+  qaplet_process_context *copy=qaplet_native_alloc(r,bytes);if(!copy)return QAPLET_MEMORY_LIMIT;
+  memset(copy,0,sizeof(*copy));copy->allocation_bytes=bytes;copy->env_count=v->count;
+  copy->env=(qaplet_string *)(copy+1);char *at=(char *)(copy->env+v->count);size_t length=strlen(v->cwd)+1;
+  copy->cwd=at;memcpy(at,v->cwd,length);at+=length;
+  for(unsigned i=0;i<26;++i)if(v->drives[i]){length=strlen(v->drives[i])+1;copy->drive_cwd[i]=at;memcpy(at,v->drives[i],length);at+=length;}
+  size_t i=0;for(environment_entry *e=v->env;e;e=e->next,++i){
+    length=e->key_length+e->value_length+1;copy->env[i]=(qaplet_string){at,length};
+    memcpy(at,e->text,e->key_length);at[e->key_length]='=';memcpy(at+e->key_length+1,e->text+e->key_length+1,e->value_length+1);at+=length+1;
+  }
+  *out=copy;return QAPLET_OK;
+}
+void qaplet_node_process_capture_release(qaplet_runtime *r,qaplet_process_context *copy){if(copy)qaplet_native_free(r,copy,copy->allocation_bytes);}
+JSValue qaplet_node_process_public_environment(qaplet_runtime *r){return JS_GetPropertyStr(r->context,r->node_process_value,"env");}

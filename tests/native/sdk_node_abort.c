@@ -5,12 +5,12 @@
 #include <string.h>
 #include <pthread.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"Node Abort public C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {pthread_t owner;unsigned calls,holds,stops,unexpected;unsigned release_at;qaplet_timer held;} observation;
+typedef struct {pthread_t owner;unsigned calls,holds,stops,unexpected;unsigned release_at;uint64_t baseline;qaplet_timer held;} observation;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque) {
   (void)call;observation *o=opaque;qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
   if(!pthread_equal(o->owner,pthread_self()) || (argc!=1 && argc!=2) || argv[0].type!=QAPLET_VALUE_DOUBLE ||
      qaplet_get_node_resource_snapshot(r,&resources,NULL)!=QAPLET_OK || qaplet_get_snapshot(r,&core,NULL)!=QAPLET_OK ||
-     resources.listeners_current!=(uint64_t)argv[0].number || core.lifecycle!=QAPLET_OPEN || core.termination_reason){
+     resources.listeners_current!=o->baseline+(uint64_t)argv[0].number || core.lifecycle!=QAPLET_OPEN || core.termination_reason){
     fprintf(stderr,"Node Abort observation: listeners=%llu expected=%g lifecycle=%u reason=%u\n",(unsigned long long)resources.listeners_current,argc ? argv[0].number : -1,core.lifecycle,core.termination_reason);return QAPLET_HOST_ERROR;
   }
   if(argc==2){qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;if(argv[1].type!=QAPLET_VALUE_DOUBLE || qaplet_get_timer_snapshot(r,&timers,NULL)!=QAPLET_OK || timers.current!=(uint64_t)argv[1].number || timers.referenced!=1)return QAPLET_HOST_ERROR;}
@@ -42,11 +42,12 @@ int main(int argc,char **argv) {
   if(timeout)config.native.limits.timers=2;
   if(retention)config.native.limits.timers=8;
   if(failed)config.base.limits.engine_heap_bytes=4194304;
-  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.listeners_per_object=retention ? 8 : 2;limits.listeners=retention ? 16 : 3;
+  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.listeners_per_object=retention ? 8 : 2;limits.listeners=(retention ? 16 : 3)+1; /* Existing guest allowance plus the process printer. */
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&config,&limits,&r,NULL,NULL)==QAPLET_OK);
+  qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
   qaplet_runtime *second=NULL;if(defaults)CHECK(qaplet_create_m3_with_resources(&config,&limits,&second,NULL,NULL)==QAPLET_OK);
-  observation second_observed={.owner=pthread_self(),.held=QAPLET_TIMER_INIT};
-  observation observed={.owner=pthread_self(),.release_at=timeout ? 4 : retention ? 1 : 0,.held=QAPLET_TIMER_INIT};
+  observation second_observed={.owner=pthread_self(),.baseline=baseline.listeners_current,.held=QAPLET_TIMER_INIT};
+  observation observed={.owner=pthread_self(),.baseline=baseline.listeners_current,.release_at=timeout ? 4 : retention ? 1 : 0,.held=QAPLET_TIMER_INIT};
   qaplet_host_export functions[4]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
   const char *names[]={"check","stop","unexpected"};qaplet_host_function callbacks[]={observe,stop,unexpected};
   for(unsigned i=0;i<3;i++){functions[i].name=names[i];functions[i].name_length=strlen(names[i]);functions[i].kind=QAPLET_HOST_FUNCTION;functions[i].function=callbacks[i];functions[i].userdata=&observed;}
@@ -73,9 +74,9 @@ int main(int argc,char **argv) {
   qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK);
   /* IDLE is a drive result, not application finalization. Live registrations
    * stay charged until the explicit close barrier in finish(). */
-  if(!closing)CHECK(resources.listeners_current==(signal || retention ? 1u : mixed ? 3u : 0u));
-  if(signal || defaults || exception)CHECK(resources.listeners_peak>=2 && resources.listeners_peak<=3);
-  else if(!closing && !stopping && !failed && !retention && !defaults && !exception)CHECK(resources.listeners_peak==3);
+  if(!closing)CHECK(resources.listeners_current==((stopping || failed) ? 0 : baseline.listeners_current+(signal || retention ? 1u : mixed ? 3u : 0u)));
+  if(signal || defaults || exception)CHECK(resources.listeners_peak>=baseline.listeners_current+2 && resources.listeners_peak<=baseline.listeners_current+3);
+  else if(!closing && !stopping && !failed && !retention && !defaults && !exception)CHECK(resources.listeners_peak==baseline.listeners_current+3);
   if(defaults){
     qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
     code=qaplet_run_entry(second,argv[1],strlen(argv[1]),&p,&diagnostic);if(code)fprintf(stderr,"Node Abort second entry code=%u %s\n",code,message);CHECK(code==QAPLET_OK);
