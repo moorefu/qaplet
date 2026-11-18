@@ -450,6 +450,16 @@ def compare(case, left, right):
             else:
                 raise ValueError("Unknown stream comparison mode: " + str(mode))
         values.append(value)
+    for rule in case.get("stream_orders",[]):
+        stream=rule["stream"];patterns=rule["patterns"]
+        if stream not in ("stdout","stderr") or not isinstance(patterns,list) or any(not isinstance(value,str) or not value for value in patterns):
+            raise ValueError("Stream order requires literal nonempty patterns")
+        for side,observed in (("oracle",left),("product",right)):
+            raw=Path(observed["command"][stream+"_log"]).read_bytes();last=-1
+            for pattern in patterns:
+                position=raw.find(pattern.encode('utf-8'),last+1)
+                if position<0:differences.append(side+":"+stream+":order");break
+                last=position
     for stream in ("stdout", "stderr"):
         if contract[stream] != "json":
             if values[0][stream] != values[1][stream]:

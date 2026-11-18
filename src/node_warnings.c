@@ -31,6 +31,24 @@ static void release_queued_data(qaplet_runtime *r,size_t bytes){
 static int room(qaplet_runtime *r,size_t bytes){
   pthread_mutex_lock(&r->mutex);int enough=bytes<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;pthread_mutex_unlock(&r->mutex);return enough;
 }
+/* A manual printer call can precede a previously queued warning event.
+ * Its output belongs before that uncalled printer, even if the first warning
+ * already pre-admitted IO. Copy before cancelling; IO retains its old payload
+ * until physical retirement, while the new copy is separately charged. */
+static qaplet_code defer_uncalled_printer(qaplet_runtime *r){
+  warning_record *w=r->node_warnings;while(w && (!w->active || w->print_requested))w=w->next;
+  if(!w)return QAPLET_OK;
+  if(!room(r,w->bytes))return QAPLET_RESOURCE_LIMIT;
+  pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_data_reserve_locked(r,w->bytes);pthread_mutex_unlock(&r->mutex);
+  if(code)return code;
+  unsigned char *copy=qaplet_native_alloc(r,w->bytes);
+  if(!copy){release_queued_data(r,w->bytes);return QAPLET_MEMORY_LIMIT;}
+  memcpy(copy,w->borrowed_text,w->bytes);
+  r->bridge_active=1;code=qaplet_io_cancel(r,&w->operation,NULL);
+  if(!code)code=qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;
+  if(code){qaplet_native_free(r,copy,w->bytes);release_queued_data(r,w->bytes);return code;}
+  w->active=0;w->operation=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;w->text=w->borrowed_text=copy;return QAPLET_OK;
+}
 static qaplet_code queue_text(qaplet_runtime *r,JSValueConst warning,const unsigned char *text,size_t bytes,int event){
   if(bytes>r->node_resource_limits.text_bytes || bytes>r->m2_limits.io_block_bytes || bytes>r->m2_limits.operation_data_bytes || bytes>SIZE_MAX-sizeof(warning_record))return QAPLET_RESOURCE_LIMIT;
   int printer=event ? qaplet_node_events_has_listener(r,r->node_process_value,"warning",r->node_warning_printer) : 1;
@@ -54,7 +72,19 @@ static qaplet_code queue_text(qaplet_runtime *r,JSValueConst warning,const unsig
     code=submit_warning(r,w);
     if(code && code!=QAPLET_BUSY){JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,bytes);qaplet_native_free(r,w,sizeof(*w));release_queued_data(r,bytes);return code;}
   }
-  warning_record *tail=r->node_warnings_tail;if(tail)tail->next=w;else r->node_warnings=w;r->node_warnings_tail=w;return QAPLET_OK;
+  if(!event){
+    code=defer_uncalled_printer(r);
+    if(code){JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,bytes);qaplet_native_free(r,w,sizeof(*w));release_queued_data(r,bytes);return code;}
+    /* Printed records preserve actual printer call order. Undelivered events
+     * stay FIFO in the remaining suffix; none is delivered by a manual call. */
+    warning_record *before=NULL,*after=r->node_warnings;
+    while(after && after->print_requested){before=after;after=after->next;}
+    w->next=after;if(before)before->next=w;else r->node_warnings=w;
+    if(!after)r->node_warnings_tail=w;
+  }else{
+    warning_record *tail=r->node_warnings_tail;if(tail)tail->next=w;else r->node_warnings=w;r->node_warnings_tail=w;
+  }
+  return QAPLET_OK;
 }
 static qaplet_code queue_warning(qaplet_runtime *r,JSValueConst warning,const char *name,const char *message,int event){
   size_t a=strlen(name),b=strlen(message);uint64_t cap=r->node_resource_limits.text_bytes;

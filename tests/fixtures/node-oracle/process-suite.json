@@ -226,6 +226,48 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "07-warning-print-order",
+      "api": "process warning actual printer call order",
+      "option": "manual output precedes the pending uncalled default warning printer; actual event callbacks preserved",
+      "fixture": "../modules/node-process-warning-print-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "stream_orders": [
+        {
+          "stream": "stderr",
+          "patterns": [
+            "Error: qaplet07 manual first",
+            "MaxListenersExceededWarning:"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "07-warning-prepend-order",
+      "api": "process warning actual printer call order",
+      "option": "manual output precedes the pending uncalled default warning printer; actual event callbacks preserved",
+      "fixture": "../modules/node-process-warning-prepend-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "stream_orders": [
+        {
+          "stream": "stderr",
+          "patterns": [
+            "Error: qaplet07 prepended manual",
+            "MaxListenersExceededWarning:"
+          ]
+        }
+      ]
     }
   ]
 }

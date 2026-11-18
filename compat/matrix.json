@@ -809,6 +809,16 @@
       "id": "07-empty-env",
       "source": "tests/fixtures/modules/node-process-empty-env.mjs",
       "seam": "same raw fixed Oracle; empty native environment enumeration and deletion reuse"
+    },
+    {
+      "id": "07-warning-print-order",
+      "source": "tests/fixtures/modules/node-process-warning-print-order.mjs",
+      "seam": "unchanged fixed raw Oracle; physical print order checked separately from actual warning callback order"
+    },
+    {
+      "id": "07-warning-prepend-order",
+      "source": "tests/fixtures/modules/node-process-warning-prepend-order.mjs",
+      "seam": "unchanged fixed raw Oracle; physical print order checked separately from actual warning callback order"
     }
   ],
   "entries": [
@@ -2176,7 +2186,9 @@
         "07-snapshot",
         "07-notify",
         "07-facade",
-        "07-facade-cjs"
+        "07-facade-cjs",
+        "07-warning-print-order",
+        "07-warning-prepend-order"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Real process warning printer is an ordinary charged listener (one initial registration); stderr IGNORE suppresses only physical output. B20 safe bounded diagnostics do not invoke getters, Proxy traps or toString: unlike observed Node, a Proxy warning argument is ignored by the default printer, while actual user listeners still receive the original value. Physical output remains an owned managed IO operation until retirement.",
       "evidence": []
