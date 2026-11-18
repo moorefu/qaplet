@@ -89,7 +89,7 @@ static int copied(qaplet_runtime *r,qaplet_m3_string_kind kind,char *buffer,size
 int main(int argc,char **argv){
   if(argc==4 && !strcmp(argv[1],"--snapshot-child")){
     char actual[32769],expected[32769];const char *value=getenv("QAPLET_07_INITIAL");
-    return getcwd(actual,sizeof(actual)) && realpath(argv[2],expected) && !strcmp(actual,expected) && value && !strcmp(value,argv[3]) ? 37 : 41;
+    return getcwd(actual,sizeof(actual)) && realpath(argv[2],expected) && !strcmp(actual,expected) && value && !strcmp(value,argv[3]) ? 0 : 41;
   }
   CHECK(argc==3 || argc==4);const char *mode=argv[1],*fixture=argv[2];observation o={0};
   int ntstatus_memory=!strcmp(mode,"--ntstatus-memory");o.ntstatus=ntstatus_memory || !strcmp(mode,"--ntstatus");
