@@ -38,3 +38,5 @@
 2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
 
 2026-11-19：最终候选9da0b67经完整独立两轴审查后仍待修复，见[12审查聚合](../review-12.md)。Standards为四项规范Node环境清理/记录缺口及source-close计量重复；Spec为BOM package元数据、未知ESM扩展执行以及所提供材料缺少实际原版配置/失败mutation参考。原报告/探针保持不变，本票仍in_progress，交由fresh修复者后对新head完整复审，不以原有通过成绩接收当前候选。
+
+2026-11-19：51801acf修复候选已作完整fresh双轴复审，见[修复复审聚合](../review-12-fix.md)。原BOM/任意扩展正文/实际Oracle探针缺口已解决；Spec仍发现已识别未提供的ESM格式应报ERR_QAPLET_UNSUPPORTED而非未知扩展，Standards提出source/native-handle准入重复的P3判断项。继续交fresh修复者收口，本票仍in_progress、未接收，既有原件保持各自scope。
