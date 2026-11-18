@@ -45,3 +45,5 @@
 2026-11-19：fresh修复分支完成第一轮完整两轴发现的实现与实跑闭环，最终产品／fixture／recipe源fb6df11，最新集成23e7d83已UNION合入。四变量环境、source-close计量接缝、single-BOM原始预算、canonical ESM扩展与actual Node配置／失败mutation均留有红→绿及当前同字节证据，详见[12第一轮审查修复交付](../12-review-fixes.md)。CLI两宿主各41、包外C Linux30／Windows28、实际OS Linux8／Windows2、完整SDK Linux235／Windows234＋optional symlink privilege blocked；原失败／受控差异与未跑平台保持各自范围。Status ready-for-agent、Execution in_progress，等待root新head完整复审与合并验收。
 
 2026-11-19：第二轮完整复审两项 finding 在fresh独立分支完成实现、受控因果检查及新普通供应，见[12第二轮修复交付](../12-deferred-admission-fixes.md)。已识别 deferred ESM 格式与真正 unknown extension 分开；四处 source admission 共用 typed pending→actual/abort 接缝，public POD／OS failure 负例保留 old red／new green。Status ready-for-agent、Execution in_progress，仍待root独立审计、完整fresh双轴复审与合并验收；父要求及历史scope不改。
+
+2026-11-19：accepted26主集成230022已机械并入本票，组合源44c9085新普通SDK及12／26交汇真实消费完成，见[组合验证](../12-combined-validation.md)。两票hooks/catalog保留、共享pending容量只一份；matrix cap196608和全部case IDs保留，展示重复文字压缩至实际196112。12仍ready-for-agent／in_progress，等待root基于accepted26后的完整第三轮fresh双轴及合并验收；9394及旧26供应不改签。
