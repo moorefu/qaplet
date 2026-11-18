@@ -1,5 +1,7 @@
 # M3 实施记录
 
+已接收07原实施及tmpdir修复两个本次工作树已清理：删除前核对精确路径、干净状态、主祖先、忽略范围，并原字节保存112项输出/助手脚本，删除后再次核对SHA及分支。映射及实际回执为 `out/qaplet-m3/07-worktree-cleanup-retention.json`、`07-tmpdir-fix-worktree-cleanup-retention.json`、`07-worktree-cleanup.json`。旧脚本存于原工作树.cache的部分也完整保留为证据，不静默丢弃；主供应/raw/packet和分支未改写，活动08未动。
+
 07已以c8dab572合入并在63d0c390完成所有匹配检查，本票completed；01–07及09–11为已接收声明范围。当前领取08，由fresh实施者在独立分支推进双平台Path与WHATWG URL；候选输入必须正式选择/审计，已有35项可行性与70＋48项原版探索不当作产品通过。12继续等待08＋11，父M3与正式门禁未完成。
 
 07最终独立tmpdir修复及实际07＋09＋10组合7e1供给经fresh两轴零发现，以c8dab572无快进合入；原POSIX路径预算P2关闭，本票声明范围completed，见[07最终复审](review-07.md)及[合入验收](validation-07-merge.md)。根合入348配方/853快照/10661身份/291 SDK成员与主Ubuntu预检、process/events/Buffer嵌入、能力/类型生成及七项合同通过。根07/10聚合与父规格/设计原字节保持；旧618失败仍失败，逻辑关闭/owner交付/实际退出join/物理静默分离，NaN sign/payload仍为10已知partial。当前frontier仅08，12仍等待08＋11；没有签发正式M3/多平台/64K/耐久/发布门禁，未清理活动工作树。
