@@ -392,6 +392,15 @@
     {
       "path": ".scratch/qaplet-m3/review-26-fix.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-platform.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/design.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }
