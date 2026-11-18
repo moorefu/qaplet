@@ -8,7 +8,7 @@
   const Buffer=buffers.Buffer, from=Buffer.from, alloc=Buffer.alloc, concat=Buffer.concat, stringify=Buffer.prototype.toString, byteLength=Buffer.byteLength, isEncoding=Buffer.isEncoding;
   const resolve=path.resolve, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
-  const integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
+  const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
@@ -26,6 +26,7 @@
   function type(code='ERR_INVALID_ARG_TYPE'){const e=new TypeError('Invalid file argument');e.code=code;throw e;}
   function range(){const e=new RangeError('File argument out of range');e.code='ERR_OUT_OF_RANGE';throw e;}
   function limit(){const e=new RangeError('File data limit');e.code='ERR_QAPLET_LIMIT';throw e;}
+  function fileDescriptor(n){return typeof n==='number'&&integer(n)&&n>=-2147483648&&n<=2147483647;}
   function fd(n){if(typeof n!=='number')type();if(!integer(n)||n<0||n>2147483647)range();return n;}
   function count(n,max){if(typeof n!=='number')type();if(!integer(n)||n<0||n>max)range();return n;}
   function encoding(n){if(n===undefined||n===null)return 'utf8';if(typeof n!=='string'||!apply(isEncoding,Buffer,[n]))type('ERR_INVALID_ARG_VALUE');return n;}
@@ -58,10 +59,10 @@
   function mode(v){if(v===undefined||v===null)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
   function openSync(p,flags='r',m=438){p=validated(p);native(4,flags);m=mode(m);const loc=location(p);return native(0,loc[1],flags,m,loc[0]);}
   function closeSync(n){native(3,fd(n));}
-  function position(v,reading){
+  function position(v,reading,length=0){
     if(v===undefined||v===null)return -1;
     if(!reading)return typeof v==='number'&&integer(v)&&v>=-9223372036854775808&&v<9223372036854775808?v:-1;
-    if(typeof v==='bigint'){if(v< -1n||v>9223372036854775807n)range();return v;}
+    if(typeof v==='bigint'){if(v< -1n||v>9223372036854775807n||(length>0&&v>9223372036854775807n-bigint(length)))range();return v;}
     if(typeof v!=='number')type();if(!safe(v)||v< -1)range();return v;
   }
   function readSync(n,b,offset,length,at){
@@ -73,7 +74,7 @@
       at=o.position;if(at===undefined)at=null;
     }
     offset=offset===undefined?0:count(offset,9007199254740991);length|=0;
-    at=position(at,true);if(length===0)return 0;
+    at=position(at,true,length);if(length===0)return 0;
     if(b.byteLength===0)type('ERR_INVALID_ARG_VALUE');
     const publicLength=b.byteLength;
     if(length<0||length>publicLength-offset)range();
@@ -104,9 +105,9 @@
     o=options(o,{__proto__:null,flag:'r'});
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
     const fast=o.encoding==='utf8'||o.encoding==='utf-8';
-    const borrowed=typeof p==='number';let flag;
+    const borrowed=fileDescriptor(p);let flag;
     if(fast){if(!borrowed)p=validated(p);flag=o.flag;native(4,flag===undefined?'r':flag);}
-    const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);
+    const n=borrowed?(fast?p:fd(p)):openSync(p,fast?flag:o.flag);
     try{let total=0;const parts=[];let hint=native(5,n,fast);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
       const out=parts.length===1?parts[0]:apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
     }finally{if(!borrowed)closeSync(n);}
@@ -116,10 +117,10 @@
     const flush=o.flush??false;if(typeof flush!=='boolean')type();if(flush)type('ERR_QAPLET_UNSUPPORTED');
     const flag=o.flag||'w';let b,m;
     const fast=typeof data==='string'&&(o.encoding==='utf8'||o.encoding==='utf-8');
-    if(fast){if(typeof p!=='number')p=validated(p);native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
+    if(fast){if(!fileDescriptor(p))p=validated(p);native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
     else if(typeof data==='string'){const enc=o.encoding||'utf8';if(apply(byteLength,Buffer,[data,enc])>maximum)limit();data=apply(from,Buffer,[data,enc]);b=data;}
     else {if(viewSize(data)>maximum)limit();}
-    if(b!==undefined&&size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,flag,fast?m:o.mode);
+    if(b!==undefined&&size(b)>maximum)limit();const borrowed=fileDescriptor(p);const n=borrowed?p:openSync(p,flag,fast?m:o.mode);
     try{let offset=0;let length=fast?size(b):data.byteLength;
       while(length>0){
         if(length>maximum-offset)limit();
@@ -131,7 +132,7 @@
   }
   function appendFileSync(p,data,o){
     o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'a'});
-    const copy={__proto__:null,...o};if(!copy.flag||typeof p==='number')copy.flag='a';writeFileSync(p,data,copy);
+    const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
