@@ -15,7 +15,7 @@
     },
     {
       "path": "patches/0003-array-buffer-storage-observer.patch",
-      "sha256": "42201f20eab240890c3415c2c8c5af0222b5b11cbf9613532cb376a8fbaabce4",
+      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
       "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
       "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
     }

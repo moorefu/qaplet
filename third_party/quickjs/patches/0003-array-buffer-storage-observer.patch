@@ -112,7 +112,27 @@
  }
  
  static BOOL array_buffer_is_resizable(const JSArrayBuffer *abuf)
-@@ -60931,6 +61001,16 @@
+@@ -60879,7 +60949,18 @@
+         res = js_array_buffer_constructor2(ctx, JS_UNDEFINED, 0, pmax_len, JS_CLASS_ARRAY_BUFFER);
+         if (JS_IsException(res))
+             return res;
+-        JS_DetachArrayBuffer(ctx, this_val);
++        /* The new empty buffer owns a real allocation too. Preserve managed
++           responsibility when the result is retained, without retiring its
++           metadata while the old storage is physically freed. */
++        {
++            JSArrayBuffer *new_abuf = js_get_array_buffer(ctx, res);
++            new_abuf->storage_observer = abuf->storage_observer;
++            new_abuf->storage_opaque = abuf->storage_opaque;
++            abuf->storage_observer = NULL;
++            abuf->storage_opaque = NULL;
++            JS_DetachArrayBuffer(ctx, this_val);
++            js_array_buffer_storage_changed(ctx, new_abuf);
++        }
+     } else {
+         uint64_t old_len;
+         
+@@ -60931,6 +61012,16 @@
              if (JS_IsException(res))
                  return res;
          }
@@ -129,7 +149,7 @@
          /* neuter the backing buffer */
          abuf->data = NULL;
          abuf->byte_length = 0;
-@@ -60985,6 +61065,7 @@
+@@ -60985,6 +61076,7 @@
              memset(&data[abuf->byte_length], 0, len - abuf->byte_length);
          abuf->byte_length = len;
          abuf->data = data;
