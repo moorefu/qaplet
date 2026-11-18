@@ -52,6 +52,10 @@ struct qaplet_runtime {
   qaplet_node_resource_snapshot node_resources;
   JSValue node_buffer_exports, node_buffer_arraybuffer;
   int node_buffer_initialized;
+  void *node_files_state;
+  JSValue node_files_value;
+  int node_os_file_error;
+  uint64_t node_files_current,node_files_peak;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
   qaplet_string *node_env;
@@ -70,7 +74,8 @@ struct qaplet_runtime {
   size_t keepalive_storage_size;
   int wake_fd[2], wake_pending, loop_closed;
   uint64_t native_handles, native_handles_peak, reactor_registrations, reactor_registrations_peak;
-  uint64_t native_uncertain_handles;
+  /* Reserved capacity participates in admission, never actual HANDLE metrics. */
+  uint64_t native_uncertain_handles, native_reserved_handles;
   /* Shared auxiliary-thread capacity, including physical exit and requested
    * stacks. Process and future stdio helpers use this same instance ledger. */
   uint64_t helper_threads, helper_stack_bytes, helper_threads_peak, helper_stack_bytes_peak;

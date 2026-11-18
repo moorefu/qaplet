@@ -421,6 +421,31 @@
       "path": ".scratch/qaplet-m3/review-26-admission.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-implementation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-platform-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-windows-flags.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-admission-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
