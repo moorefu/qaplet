@@ -104,7 +104,7 @@ struct qaplet_runtime {
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
-  JSValue node_module_value, node_events_value, node_process_value, node_os_value;
+  JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
   JSValue module_exception;
@@ -123,7 +123,7 @@ struct qaplet_runtime {
   int event_handler_ready, event_accepting;
   unsigned ready_cursor, completion_cursor;
   void *node_emitters;
-  void *node_warnings, *node_warnings_tail;
+  void *node_warnings, *node_warnings_tail, *node_warning_delivery;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

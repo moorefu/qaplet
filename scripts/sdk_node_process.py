@@ -32,7 +32,7 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
             'stdin':identity(here/'stdin.bin'),'stdout_log':str(here/'stdout.log'),'stderr_log':str(here/'stderr.log'),'stdio':'actual regular files','timeout_seconds':args.timeout}
         c_host=name.startswith('07-c-');passed=code==expected and not timed and not err and (out.endswith(b'quiescent destruction: pass\n') if c_host else not out)
         report['commands'].append(command);report['cases'].append({'case_id':name,'required':True,'status':'pass' if passed else 'fail','commands':[command],
-            'controlled_environment_allocation':controlled,'platform_scope':report['host']['os'],'fixture':identity(argv[-1]),
+            'controlled_environment_allocation':controlled,'platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
             'actual':{'exit_code':code,'stdout':out.decode('utf-8',errors='replace'),'stderr':err.decode('utf-8',errors='replace')},
             'native_cleanup_complete':passed if c_host else None})
     for mode,fixture,controlled in [('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),

@@ -2,6 +2,7 @@
 #define _COSMO_SOURCE 1
 #include "node_process.h"
 #include "node_events.h"
+#include "node_warnings.h"
 #include "node_resources.h"
 #include "node_process_source.h"
 #include "version_generated.h"
@@ -54,6 +55,7 @@ qaplet_code qaplet_node_process_init(qaplet_runtime *r){
   JSContext *c=r->context;JSValue ctor=qaplet_node_events_value(r);
   r->node_process_value=JS_CallConstructor(c,ctor,0,NULL);JS_FreeValue(c,ctor);
   if(JS_IsException(r->node_process_value)){r->node_process_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
+  if((code=qaplet_node_warnings_init(r)))return code;
   JSValue process=r->node_process_value,versions=JS_NewObject(c),release=JS_NewObject(c);
   if(JS_IsException(versions) || JS_IsException(release))goto failed;
   if(property(c,versions,"qaplet",JS_NewString(c,QAPLET_RUNTIME_VERSION))<0 ||
@@ -84,6 +86,7 @@ failed:
   JS_FreeValue(c,versions);JS_FreeValue(c,release);return QAPLET_MEMORY_LIMIT;
 }
 void qaplet_node_process_release(qaplet_runtime *r){
+  JS_FreeValue(r->context,r->node_warning_printer);r->node_warning_printer=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_process_value);r->node_process_value=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_os_value);r->node_os_value=JS_UNDEFINED;
 }

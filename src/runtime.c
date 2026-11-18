@@ -400,7 +400,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
   runtime->node_events_value = JS_UNDEFINED;
-  runtime->node_process_value = runtime->node_os_value = JS_UNDEFINED;
+  runtime->node_process_value = runtime->node_os_value = runtime->node_warning_printer = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
   if(resources)runtime->node_resource_limits=*resources;

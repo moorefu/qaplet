@@ -309,7 +309,18 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
   uint64_t io_budget=runtime->m2_limits.pump_io_bytes;
   code=qaplet_node_warnings_checkpoint(runtime);
   if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,0);return qaplet_report_result(runtime,diagnostic,code);}
-  unsigned progressed = runtime->m2_enabled ? qaplet_io_pump(runtime,&io_budget) : 0;
+  unsigned progressed=0;
+  if(qaplet_node_warnings_ready(runtime)){
+    if(!runtime->execution_active){
+      qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);
+      if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;
+    }else{pthread_mutex_lock(&runtime->mutex);runtime->snapshot.phase=QAPLET_PHASE_RUNNING;pthread_mutex_unlock(&runtime->mutex);}
+    unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
+    deliveries+=claimed;progressed|=claimed;
+    if(!code)code=qaplet_node_warnings_checkpoint(runtime);
+    if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,progressed);return qaplet_report_result(runtime,diagnostic,code);}
+  }
+  if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,&io_budget);
   /* One driver slice is an immediate round. Registrations during this slice
    * remain live but cannot be claimed until a later slice. */
   uint64_t immediate_cutoff = runtime->timer_sequence;
