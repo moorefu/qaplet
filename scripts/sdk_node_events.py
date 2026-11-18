@@ -52,6 +52,8 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
         controlled=True,check=lambda out,err:out.startswith(b'controlled warning helper exit:') and out.endswith(b'pass\n') and err.count(b'MaxListenersExceededWarning')==1)
     for case in ('order','removal','remove-all-reentry','remove-all-three','once','once-notifications','meta','error','max','intrinsics','construction','shape'):
         execute('05-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-events-'+case+'.mjs')])
+    for case in ('cjs-first','esm-first'):
+        execute('05-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-events-'+case+'.cjs')])
     execute('05-cli-warning',[*loader,cli,'run','--compat=node',modules/'node-events-warning.mjs'],
         check=lambda out,err:not out and err.count(b'MaxListenersExceededWarning')==1)
     execute('05-cli-missing-export',[*loader,cli,'run','--compat=node',modules/'node-events-missing.mjs'],1,

@@ -4,6 +4,7 @@
 #include "node_warnings.h"
 #include "node_events_source.h"
 #include <string.h>
+#include <math.h>
 typedef struct emitter {
   struct emitter *next,*previous;
   qaplet_runtime *runtime;
@@ -85,35 +86,58 @@ static JSValue node_error(JSContext *c,JSValueConst self,int argc,JSValueConst *
   if(!JS_IsUndefined(argv[1]) && JS_DefinePropertyValueStr(c,value,"code",JS_DupValue(c,argv[1]),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return value;
 }
+static JSValue default_limit(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(!argc)return JS_NewFloat64(c,qaplet_node_warning_default_get(r));
+  double value=0;int kind=0;
+  if(!JS_IsNumber(argv[0]))kind=1;
+  else if(JS_ToFloat64(c,&value,argv[0]))return JS_EXCEPTION;
+  else if(isnan(value) || value<0)kind=2;
+  if(kind){
+    JSValue args[]={JS_NewInt32(c,kind),JS_NewString(c,kind==1 ? "ERR_INVALID_ARG_TYPE" : "ERR_OUT_OF_RANGE"),JS_NewString(c,kind==1 ? "The maximum must be a number" : "The maximum is out of range")};
+    if(JS_IsException(args[1]) || JS_IsException(args[2])){JS_FreeValue(c,args[1]);JS_FreeValue(c,args[2]);return JS_EXCEPTION;}
+    JSValue error=node_error(c,JS_UNDEFINED,3,args);for(unsigned i=0;i<3;i++)JS_FreeValue(c,args[i]);return JS_IsException(error) ? error : JS_Throw(c,error);
+  }
+  qaplet_node_warning_default_set(r,value);return JS_UNDEFINED;
+}
 void qaplet_node_events_shutdown(qaplet_runtime *r){
   /* Freeing a state can finalize other emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */
   for(;;){emitter *e=r->node_emitters;while(e && JS_IsUndefined(e->state))e=e->next;if(!e)break;
     JSValue state=e->state;e->state=JS_UNDEFINED;retire_all(e);JS_FreeValue(r->context,state);}
 }
-static int initialize_events(JSContext *c,JSModuleDef *module){
+qaplet_code qaplet_node_events_init(qaplet_runtime *r){
+  JSContext *c=r->context;
+  pthread_once(&once,allocate_class);
+  if(!JS_IsRegisteredClass(r->engine,holder_class)){
+    JSClassDef definition={"EventEmitterState",.finalizer=holder_finalizer,.gc_mark=holder_mark};
+    if(JS_NewClass(r->engine,holder_class,&definition)<0)return QAPLET_MEMORY_LIMIT;
+  }
   JSValue factory=JS_Eval(c,node_events_source,sizeof(node_events_source)-1,"node:events",JS_EVAL_TYPE_GLOBAL);
-  if(JS_IsException(factory))return -1;
+  if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   JSValue args[]={JS_NewCFunction(c,make_holder,"",1),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,0),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,1),
     JS_NewCFunctionMagic(c,holder_action,"",1,JS_CFUNC_generic_magic,2),JS_NewCFunction(c,emit_warning,"",3),
-    make_error_test(c),JS_NewCFunction(c,node_error,"",3)};
+    make_error_test(c),JS_NewCFunction(c,node_error,"",3),JS_NewCFunction(c,default_limit,"",0)};
   JSValue constructor=JS_UNDEFINED;
-  for(unsigned i=0;i<7;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
-  constructor=JS_Call(c,factory,JS_UNDEFINED,7,args);
+  for(unsigned i=0;i<8;++i)if(JS_IsException(args[i])){constructor=JS_EXCEPTION;goto end;}
+  constructor=JS_Call(c,factory,JS_UNDEFINED,8,args);
 end:
-  JS_FreeValue(c,factory);for(unsigned i=0;i<7;++i)JS_FreeValue(c,args[i]);
-  if(JS_IsException(constructor))return -1;
+  JS_FreeValue(c,factory);for(unsigned i=0;i<8;++i)JS_FreeValue(c,args[i]);
+  if(JS_IsException(constructor))return QAPLET_MEMORY_LIMIT;
+  r->node_events_value=constructor;return QAPLET_OK;
+}
+JSValue qaplet_node_events_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_events_value);}
+void qaplet_node_events_release(qaplet_runtime *r){
+  JS_FreeValue(r->context,r->node_events_value);r->node_events_value=JS_UNDEFINED;
+}
+static int initialize_events(JSContext *c,JSModuleDef *module){
+  qaplet_runtime *r=JS_GetContextOpaque(c);JSValue constructor=qaplet_node_events_value(r);
   if(JS_SetModuleExport(c,module,"EventEmitter",JS_DupValue(c,constructor))<0){JS_FreeValue(c,constructor);return -1;}
   return JS_SetModuleExport(c,module,"default",constructor);
 }
 JSModuleDef *qaplet_node_events_load(qaplet_runtime *r){
-  pthread_once(&once,allocate_class);
-  if(!JS_IsRegisteredClass(r->engine,holder_class)){
-    JSClassDef definition={"EventEmitterState",.finalizer=holder_finalizer,.gc_mark=holder_mark};
-    if(JS_NewClass(r->engine,holder_class,&definition)<0)return NULL;
-  }
   JSModuleDef *module=JS_NewCModule(r->context,"node:events",initialize_events);
   if(!module || JS_AddModuleExport(r->context,module,"default")<0 || JS_AddModuleExport(r->context,module,"EventEmitter")<0)return NULL;
   return module;

@@ -394,6 +394,8 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->wake_fd[0] = runtime->wake_fd[1] = -1;
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
+  runtime->node_events_value = JS_UNDEFINED;
+  runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
   if(resources)runtime->node_resource_limits=*resources;
   runtime->node_resources=(qaplet_node_resource_snapshot)QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
@@ -454,6 +456,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code) code = qaplet_loop_init(runtime);
   if (!code) code = qaplet_process_init(runtime);
   if (!code) code = qaplet_timers_init(runtime);
+  if (!code && node) code = qaplet_node_events_init(runtime);
   if (!code && node) code = qaplet_node_init(runtime);
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
@@ -601,6 +604,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     qaplet_node_events_shutdown(runtime);
+    qaplet_node_events_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     qaplet_cjs_dispose(runtime);

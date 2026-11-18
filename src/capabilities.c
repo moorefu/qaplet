@@ -99,6 +99,7 @@ failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   JSContext *context=r->context;
+  if(!strcmp(name,"node:events"))return qaplet_node_events_value(r);
   if(strcmp(name,"node:module"))return JS_EXCEPTION;
   if(!JS_IsUndefined(r->node_module_value))return JS_DupValue(context,r->node_module_value);
   JSValue object=JS_NewObject(context);if(JS_IsException(object))return object;

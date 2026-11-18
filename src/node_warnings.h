@@ -8,6 +8,9 @@
  * Borrowed intrinsic warning is retained after successful queue admission.
  * Call before accepting the listener when a deterministic precheck may reject.
  * The caller supplies safe text, never a user-coercible error description. */
+/* Owner-only behavior default, independent of immutable hard capacities. */
+double qaplet_node_warning_default_get(qaplet_runtime *);
+void qaplet_node_warning_default_set(qaplet_runtime *,double);
 qaplet_code qaplet_node_warning(qaplet_runtime *,JSValueConst,const char *,const char *);
 qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *);
 int qaplet_node_warnings_pending(qaplet_runtime *);
