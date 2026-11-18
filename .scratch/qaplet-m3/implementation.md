@@ -1,5 +1,7 @@
 # M3 实施记录
 
+14有限互操作参考/来源已在票据Comments登记，84个原版driver及822项封存输入明确区分语法清单、root strictness和未验证lexer候选。实际固定Node使用merve1.2.2；静态TLA图判定与不drain jobs的私有接缝仍待实施。14保持not_started/等待12，没有Qaplet互操作通过声明。
+
 13有限条件/包配置缓存参考已在票据Comments登记：最终88次原版常规文件stdio运行、7132项自有文件和22项引用封存，语法重试/语义固定/缺目标修复分层。研究主源码有不可变快照及历史映射，不用正常后续文档/实现变化改写旧原件。13仍not_started并等待12，无产品成绩。
 
 16有限接缝/原版参考及后续v2所有权澄清已在票据Comments登记；两端各40个CJS/ESM因果模式是原版参考，不是QapletnextTick成绩。本次交付检查点与根Promise/累计账本保留独立，实际退出/join和native静默仍独立。16继续not_started/等待12，产品与锁未改。
