@@ -74,7 +74,7 @@ static int metadata_budget(const char *fixture){
 static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;(void)argc;(void)argv;(void)opaque;return qaplet_request_stop(r,NULL);
 }
-static int stopped_conversion(const char *fixture){
+static int stopped_conversion(const char *fixture,const char *leaf){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
   observations o={0};qaplet_host_export exports[2]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
@@ -84,7 +84,7 @@ static int stopped_conversion(const char *fixture){
   CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
   char *path=malloc(strlen(fixture)+32);CHECK(path);strcpy(path,fixture);
   char *slash=strrchr(path,'/'),*back=strrchr(path,'\\');if(back && (!slash || back>slash))slash=back;
-  strcpy(slash ? slash+1 : path,"stop-coercion.mjs");
+  strcpy(slash ? slash+1 : path,leaf);
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,path,strlen(path),&p,NULL);
   while(!code && p.phase==QAPLET_PHASE_PENDING)code=qaplet_pump(r,&p,NULL);
   qaplet_node_resource_snapshot b=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
@@ -105,6 +105,6 @@ int main(int argc,char **argv){
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&p,NULL);
   while(!code && p.phase==QAPLET_PHASE_PENDING)code=qaplet_pump(r,&p,NULL);
   CHECK(code==QAPLET_OK && p.phase==QAPLET_PHASE_DONE && o.checks>=20 && !o.failed);
-  CHECK(!finish(r));CHECK(!terminal(argv[1],0) && !terminal(argv[1],1) && !metadata_budget(argv[1]) && !stopped_conversion(argv[1]));
+  CHECK(!finish(r));CHECK(!terminal(argv[1],0) && !terminal(argv[1],1) && !metadata_budget(argv[1]) && !stopped_conversion(argv[1],"stop-coercion.mjs") && !stopped_conversion(argv[1],"numeric-stop-coercion.mjs"));
   puts("Buffer public C: physical backing, aliases, transfer, resize, shared growth, reusable precheck, permanent heap failure, stop and CLOSED retirement: pass");return 0;
 }
