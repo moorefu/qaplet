@@ -5,7 +5,7 @@
 **Blocked by:** [08 Path 与 WHATWG URL](08-path-whatwg-url.md)、[09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q24、Q29、Q31
 **User stories:** US-085、US-088、US-089、US-091、US-092、US-094、US-095
@@ -49,3 +49,5 @@
 2026-11-19：fresh准入修复以f5d39f4冻结，匹配普通SDK02及公开CLI／包外C、原P1精确断言、低额度／readonly错误字段和旧native故障目录均完成定向验证；过程失败和拒绝的reopen方案保留原scope。见[aggregate准入修复记录](../validation-26-admission-fix.md)及主out/qaplet-m3/26-admission-fix/evidence-index.json。Status仍ready-for-agent、Execution仍in_progress，待fresh完整独立两轴与fresh merger，不自行接收；父规格／设计及正式未跑门禁不变。
 
 2026-11-19：新候选d4a75bb（产品f5d39f4）完整44提交/72变更文件独立两轴复审均零发现；原OPEN准入P1和命名P3关闭，见[admission完整复审聚合](../review-26-admission.md)。公开CLI及包外C保持Q5/Q47/Q53，实际计量与预留容量、未知清理/BUSY及实际退出屏障分别留证。待fresh merger完成根合入核对，本票仍in_progress；旧成绩/失败/缺失临时路径观察不重签。
+
+2026-11-19：fresh merger将完整候选d4a75bb以be09b92无快进合入，声明范围的逻辑fd／同步文件／预算／错误首因／实际退役接收为completed，Status保留ready-for-agent。完整44提交／72文件的Standards与Spec均零发现，根515配方raw/Git/候选/产品/冻结、1035冻结源、348SDK、376ZIP及11,033当前索引成员重核通过；主Ubuntu预检、生成一致性及七合同通过，见[26根合入验收](../validation-26-merge.md)。26单独不解锁后票，仍待16；12继续in_progress，父M3／正式平台／实际64K／耐久／发布门禁未完成。原失败、历史持有执行者和348缺失原tmp路径UNKNOWN保持原身份，不把进程退出或目录缺失签发为Runtime清理。

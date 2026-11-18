@@ -1,5 +1,7 @@
 # M3 实施记录
 
+2026-11-19：26完整候选 `d4a75bbabc6e7a64527a61e8337957afaf7d7d00` 经fresh完整Standards 0／Spec 0，以 `be09b92aadfe7362e7a394bcf833853965a3bfd8` 无快进合入；仅journal/context机械冲突，完整候选journal、根最终审查原字节及96项唯一分类保留。本票声明范围completed，Status继续ready-for-agent，见[26根合入验收](validation-26-merge.md)。主515项raw/Git/候选/产品/冻结recipe、1035冻结源、348SDK／376ZIP与11,033当前层原件重核通过；14份父spec/design/ADR保持679规划原字节。普通Ubuntu主入口预检、context、嵌入/能力类型及七合同通过；无新供应或runtime重跑，旧执行保持原身份。仅新node-files文档checkout的27个CRLF留preimage后机械转LF，初次错误receipt预检原失败独立保留。01–11及26已接收；12仍in_progress，26单独不解锁任何后票，仍需16。共享native_reserved_handles是26已审容量接缝，未合入12产品；预留不计实际handle peak，未知view/section/file责任继续保留BUSY。348原tmp路径缺失原因UNKNOWN、历史持有执行者仅原身份，父M3／五原生／实际64K／耐久／严格证据／旧M2／发布欠项不晋级。未运行CI、push、PR或清理任何工作树。
+
 2026-11-18：08最终候选866c6e1经fresh完整Standards 0／Spec 0复审，从干净8f9ab84以004525c7无快进合入。主457项raw/index/Git/候选/95产品/冻结recipe、966快照、329分发/300 SDK及13,332索引引用重核通过，根最终审查聚合与规划/ADR原字节保留；Ubuntu主入口预检、Path/URL/Buffer/events/process嵌入、URL闭包、能力/类型、SDK包及七合同通过。见[08根合入验收](validation-08-merge.md)。08声明范围completed，Status仍ready-for-agent；01–11已接收各自范围，当前frontier为12＋26，两票尚未领取。实际供应95aca89、SDK配方bcc7be4a与旧e916运行保持各自身份，未重建或重签执行。CLOSED、owner交付、实际退出/join和native quiescence分离；原held-TLS负测、旧失败及NaN partial保留。父M3/五平台/64K/耐久/严格证据/旧M2/发布欠项继续未完成，未运行CI/push/PR或清理任何工作树。
 
 14有限互操作参考/来源已在票据Comments登记，84个原版driver及822项封存输入明确区分语法清单、root strictness和未验证lexer候选。实际固定Node使用merve1.2.2；静态TLA图判定与不drain jobs的私有接缝仍待实施。14保持not_started/等待12，没有Qaplet互操作通过声明。

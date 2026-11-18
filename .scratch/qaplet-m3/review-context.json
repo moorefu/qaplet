@@ -446,6 +446,11 @@
       "path": ".scratch/qaplet-m3/validation-26-admission-fix.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
