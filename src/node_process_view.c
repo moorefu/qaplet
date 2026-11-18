@@ -456,7 +456,7 @@ JSValue qaplet_node_process_directory(JSContext *c,int home){
   if(home)return value ? (strlen(value)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,value)) : home_fallback(c,r);
   if(!value || !*value)value=lookup(r,"TMP");
   if(!IsWindows() && (!value || !*value))value=lookup(r,"TEMP");
-  if(value && *value){size_t n=strlen(value);if(n>(IsWindows() ? 3u : 1u) && (value[n-1]=='/' || (IsWindows() && value[n-1]=='\\')))--n;return JS_NewStringLen(c,value,n);}
+  if(value && *value){size_t n=strlen(value);if(n>(IsWindows() ? 3u : 1u) && (value[n-1]=='/' || (IsWindows() && value[n-1]=='\\')))--n;return n>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewStringLen(c,value,n);}
   if(!IsWindows())return JS_NewString(c,"/tmp");
   value=lookup(r,"SystemRoot");if(!value || !*value)value=lookup(r,"windir");
   char native[98305];
