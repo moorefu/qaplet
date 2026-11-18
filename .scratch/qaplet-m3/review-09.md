@@ -19,3 +19,11 @@ Standards：零发现，前次ADR0012问题关闭，方法、选项、只读属�
 实际组合供应配方275项、冻结快照764项和根复核2344项证据身份一致；两平台各15个冻结fixture、五个逐字节原审查fixture、同字节包外Buffer C、05/06/11组合及其独立受控所有权负测通过，engine45/loop68各实际完成千次生命周期。全部保持7a供应身份，不能外推为后续fill修复成绩。原d957首次loop失败仍原因未知；一次探索使用尚未提供的console和另一处own-length预期错误均保持fixture问题，没有计为产品缺陷。
 
 由新的独立实施者修复真实ToNumber拒绝通道，补BigInt及返回BigInt对象的公开正负闭环、失败不写入/回收责任，固定新普通供应后再次复审；保留所有既有原件，不扩大不相关API或重写父合同。
+
+## BigInt窄修复复审
+
+固定机械并集base `2f50c31b1cd9439d28f15f5ebca52f23586b96bc`、交接 `4113039ac33bba9f37689a25eb9b4a0ede742c61`，普通供应 `da31d6adf3c242117cdb3b7e4f08d810b36adc61`。新的两轴packet重新生成、验证后并行派发，仅附各轴最新有效报告；全部有效报告返回后记录如下，原件 `out/qaplet-m3/reviews/09-bigint-da31d6a/`。
+
+Standards零发现，ADR0012保持关闭；Spec关闭非空BigInt转换问题，但再确认一个默认空区间P2：`Buffer.alloc(0).fill(1n)`在原版Node抛无code的普通TypeError，产品因默认参数抹去omitted-offset区别而提前返回。显式`.fill(value,0)`、`.fill(value,0,0)`和`Buffer.alloc(0,value)`在原版会跳过转换，因此不能无条件把转换移到所有空区间返回之前。新同字节公开fixture固定Node退出0、供应APE退出1，见 `spec-probes/fill-bigint-empty-report.json`。
+
+da31的两平台16项冻结文件、六个逐字节原审查文件、同字节包外C与展开后backing回收/可恢复验证通过；根复核276配方、766快照及2686项索引身份。仅五项配方与7a不同，原生/resource/engine/POD字节不变，旧7a广泛组合回归继续保持旧范围。两次C参数路由拒绝都发生在编译前，第三次正确调用成功，全部原件保留。后续由新的独立实施者按实际固定Node fill的参数分支收口默认/显式offset、empty-range及错误优先序，并补公开矩阵；09继续未接收，10不解锁。
