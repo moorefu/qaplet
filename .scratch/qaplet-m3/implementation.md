@@ -1,5 +1,7 @@
 # M3 实施记录
 
+08进行期间完成12/26有限前置探索并在各票Comments登记原件：12的候选ESM语法探针解决临时注册污染，但CJS真实体界限和typed retry仍待实施；26的既有资源接缝及双宿主20组原版观察已留证。两票仍not_started/保持原依赖，无产品、输入锁或平台通过晋级；仅为后续fresh实施者提供可复核输入。
+
 已接收07原实施及tmpdir修复两个本次工作树已清理：删除前核对精确路径、干净状态、主祖先、忽略范围，并原字节保存112项输出/助手脚本，删除后再次核对SHA及分支。映射及实际回执为 `out/qaplet-m3/07-worktree-cleanup-retention.json`、`07-tmpdir-fix-worktree-cleanup-retention.json`、`07-worktree-cleanup.json`。旧脚本存于原工作树.cache的部分也完整保留为证据，不静默丢弃；主供应/raw/packet和分支未改写，活动08未动。
 
 07已以c8dab572合入并在63d0c390完成所有匹配检查，本票completed；01–07及09–11为已接收声明范围。当前领取08，由fresh实施者在独立分支推进双平台Path与WHATWG URL；候选输入必须正式选择/审计，已有35项可行性与70＋48项原版探索不当作产品通过。12继续等待08＋11，父M3与正式门禁未完成。

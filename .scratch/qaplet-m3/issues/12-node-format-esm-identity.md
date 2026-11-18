@@ -31,4 +31,6 @@
 
 ## Comments
 
+2026-11-18：依赖未解锁，仍not_started。新增有限受控探索原件在 `out/qaplet-m3/12-parser-boundary-exploration/evidence-index.json`（SHA256 `823074290b74717065d0121792c78156c8ea760805b5ce3199e93c9880dc940f`）：仅跳过resolve仍残留旧模块身份；不注册并立即销毁的候选语法接缝在128次同URL修复循环中无临时注册/loader/体副作用，但不是选定输入或本票通过。精确CJS体 `}); mark(15); (function(){` 被文本wrapper策略接受，而固定Node公开compileFunction及实际CJS加载均SyntaxError/无副作用；实施须解决真实函数体语法界限及不依赖可变JS字段/消息的typed retry/诊断来源，不能以Function构造器、伪loader、第二应用Context或执行后重试替代。私有引擎探针与原版公开参考分别留证，canonical引擎/锁/产品未改。
+
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
