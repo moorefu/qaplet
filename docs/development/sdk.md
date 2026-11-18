@@ -337,6 +337,13 @@ URLs. Native Windows drives are uppercase in URLs, with path case supplied by
 OS realpath rather than global lowercasing. Only regular source files are read;
 nonblocking open avoids waiting on a FIFO before rejecting it.
 
+The separate Node CJS exact-file route applies the same nonblocking regular-file
+admission. Relative require syntax is `.`/`..` or a `./`/`../` prefix, also accepting
+native backslash separators on Windows; `.hidden.cjs` and `...cjs` are bare
+requests and do not fall back to sibling files. Package resolution stays outside
+this route. A first-resolution `realpath` ENOMEM is an allocation refusal and
+permanently latches MEMORY_LIMIT even when JavaScript catches the thrown error.
+
 Module names reject NUL, including computed dynamic names at the engine's narrow
 module-name conversion boundary. Ordinary bridge strings retain embedded NUL.
 Query/fragment, nonempty authority, extra leading URL slashes, encoded NUL or

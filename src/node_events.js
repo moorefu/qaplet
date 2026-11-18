@@ -63,7 +63,10 @@
     if (data.events.newListener) self.emit('newListener', event, listener.listener || listener);
     reserve(holder);
     try {
-      const listeners = data.events[event] || [];
+      const existing = data.events[event];
+      // Node stores a lone listener separately. Growing it creates a new array,
+      // leaving an in-progress remove-all traversal on its original records.
+      const listeners = existing && existing.length === 1 ? existing.slice() : existing || [];
       let warned = false;
       const max = data.maximum === undefined ? defaultLimit() : data.maximum;
       if (max > 0 && listeners.length + 1 > max && !listeners.warned) {
@@ -110,10 +113,18 @@
     for (let i = listeners.length - 1; i >= 0; --i) {
       if (listeners[i] === listener || listeners[i].listener === listener) {
         const removed = listeners[i];
-        listeners.splice(i, 1);retire(holder);
-        if (!listeners.length) delete data.events[event];
-        else if (listeners.length === 1) delete listeners.warned;
-        if (data.events.removeListener) this.emit('removeListener', event, removed.listener || removed);
+        // Node unwraps its singleton representation, but array removal reports
+        // the requested callback (which may be the actual once wrapper).
+        const notification = listeners.length === 1 ? removed.listener || removed : listener;
+        // Keep the final record in the detached array: remove-all may still be
+        // traversing it while a notification removes this last registration.
+        if (listeners.length === 1) delete data.events[event];
+        else {
+          listeners.splice(i, 1);
+          if (listeners.length === 1) delete listeners.warned;
+        }
+        retire(holder);
+        if (data.events.removeListener) this.emit('removeListener', event, notification);
         break;
       }
     }

@@ -9,9 +9,14 @@ typedef struct {unsigned checks,marks;} observation;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;observation *o=opaque;qaplet_node_resource_snapshot s=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
+  qaplet_m2_snapshot limits=QAPLET_M2_SNAPSHOT_INIT;
+  qaplet_resource_snapshot native=QAPLET_RESOURCE_SNAPSHOT_INIT;
   if(argc!=1 || argv[0].type!=QAPLET_VALUE_DOUBLE || qaplet_get_node_resource_snapshot(r,&s,NULL) ||
      qaplet_get_snapshot(r,&core,NULL) || core.lifecycle!=QAPLET_OPEN || core.termination_reason ||
-     s.listeners_current!=(uint64_t)argv[0].number || s.listeners_current>s.listeners_peak)return QAPLET_HOST_ERROR;
+     s.listeners_current!=(uint64_t)argv[0].number || s.listeners_current>s.listeners_peak ||
+     qaplet_get_m2_snapshot(r,&limits,NULL) || qaplet_get_resource_snapshot(r,&native,NULL) ||
+     native.operation_data_bytes>limits.m2_limits.operation_data_bytes ||
+     native.operation_data_bytes_peak>limits.m2_limits.operation_data_bytes)return QAPLET_HOST_ERROR;
   ++o->checks;return QAPLET_OK;
 }
 static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
@@ -25,7 +30,7 @@ static int run_case(const char *mode,const char *file){
   c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits l=QAPLET_NODE_RESOURCE_LIMITS_INIT;
   if(!strcmp(mode,"--limits")){l.listeners_per_object=2;l.listeners=3;}
-  int warning_native=!strcmp(mode,"--warning-native");
+  int warning_native=!strcmp(mode,"--warning-native") || !strcmp(mode,"--warning-data");
   int warning_handles=!strcmp(mode,"--warning-handles"),warning_operation=!strcmp(mode,"--warning-operation"),warning_busy=!strcmp(mode,"--warning-busy");
   if(warning_handles){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.native_handles=3;}
   if(warning_operation || warning_busy){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.operations=1;if(warning_operation)c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;}
@@ -77,7 +82,7 @@ static int run_case(const char *mode,const char *file){
     if(warning_native){
       unsigned i;for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_UNSETTLED_ENTRY)break;}CHECK(i<4096);
       CHECK(qaplet_post_event(r,0,0,NULL,0,NULL)==QAPLET_OK);
-      for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_IDLE)break;}CHECK(i<4096 && o.checks==2);
+      for(i=0;i<4096;++i){CHECK(qaplet_run_once(r,10,&d,NULL)==QAPLET_OK);if(d.reason==QAPLET_DRIVE_IDLE)break;}CHECK(i<4096 && o.checks==(!strcmp(mode,"--warning-data") ? 3 : 2));
     }
     CHECK(qaplet_run(r,&d,NULL)==QAPLET_OK);
   }

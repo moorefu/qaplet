@@ -196,6 +196,56 @@
     {
       "path": ".scratch/qaplet-m3/validation-06.md",
       "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-05.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05-review-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-final.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/11-implementation-audit.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-review-fixes.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": "docs/development/node-oracle.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-proc-observation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-merge.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-06.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/07-process-instance-view.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }

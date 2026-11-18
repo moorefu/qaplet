@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_abort.h"
+#include "cjs.h"
 #include "node_resources.h"
 #include "node_events.h"
 #include "node_warnings.h"
@@ -135,16 +136,25 @@ qaplet_lifecycle qaplet_get_lifecycle(qaplet_runtime *runtime) {
   pthread_mutex_unlock(&runtime->mutex);
   return lifecycle;
 }
-qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
-  if (r->operations_current>=r->m2_limits.operations || bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
+qaplet_code qaplet_operation_data_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
     return QAPLET_RESOURCE_LIMIT;
-  ++r->operations_current; r->operation_data_current+=bytes;
-  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  r->operation_data_current+=bytes;
   if (r->operation_data_current>r->operation_data_peak) r->operation_data_peak=r->operation_data_current;
   return QAPLET_OK;
 }
+void qaplet_operation_data_retire_locked(qaplet_runtime *r,size_t bytes) {
+  r->operation_data_current-=bytes;
+}
+qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (r->operations_current>=r->m2_limits.operations)return QAPLET_RESOURCE_LIMIT;
+  qaplet_code code=qaplet_operation_data_reserve_locked(r,bytes);if(code)return code;
+  ++r->operations_current;
+  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  return QAPLET_OK;
+}
 void qaplet_operation_retire_locked(qaplet_runtime *r,size_t bytes) {
-  --r->operations_current; r->operation_data_current-=bytes;
+  --r->operations_current; qaplet_operation_data_retire_locked(r,bytes);
 }
 
 qaplet_code qaplet_query_abi(qaplet_abi *output) {
@@ -426,6 +436,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   const JSMallocFunctions allocator = {engine_malloc, engine_free, engine_realloc, engine_usable_size};
   runtime->engine = JS_NewRuntime2(&allocator, runtime);
   if (runtime->engine) {
+    JS_SetRuntimeOpaque(runtime->engine,runtime);
     JS_SetMaxStackSize(runtime->engine, (size_t)limits.engine_stack_bytes);
     runtime->context = JS_NewContext(runtime->engine);
   }
@@ -437,6 +448,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
     return qaplet_report(diagnostic, QAPLET_MEMORY_LIMIT);
   }
   qaplet_execution_init(runtime);
+  runtime->node_module_value=JS_UNDEFINED;
   runtime->event_handler = JS_UNDEFINED;
   JS_SetContextOpaque(runtime->context, runtime);
   code = qaplet_modules_init(runtime, config);
@@ -480,9 +492,13 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
     qaplet_events_dispose(runtime);
     qaplet_modules_dispose(runtime);
     qaplet_execution_dispose(runtime);
+    qaplet_cjs_release(runtime);
+    JS_FreeValue(runtime->context,runtime->node_module_value);
+    runtime->node_module_value=JS_UNDEFINED;
     qaplet_runtime_snapshot_dispose(runtime);
     qaplet_node_dispose(runtime);
     discard_unpublished_engine(runtime);
+    qaplet_cjs_dispose(runtime);
     if (runtime->m2_enabled) pthread_cond_destroy(&runtime->native_condition);
     pthread_mutex_destroy(&runtime->mutex);
     free(runtime);
@@ -582,12 +598,16 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_process_close(runtime);
     qaplet_events_dispose(runtime);
     qaplet_execution_dispose(runtime);
+    qaplet_cjs_release(runtime);
+    JS_FreeValue(runtime->context,runtime->node_module_value);
+    runtime->node_module_value=JS_UNDEFINED;
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     qaplet_node_events_shutdown(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     qaplet_node_abort_dispose(runtime);
+    qaplet_cjs_dispose(runtime);
     /* Function descriptors/code/userdata remain reachable through engine close. */
     qaplet_host_dispose(runtime);
     runtime->context = NULL;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "runtime_internal.h"
+#include "cjs.h"
 #include <ctype.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -517,6 +518,10 @@ void qaplet_modules_dispose(qaplet_runtime *runtime) {
     JS_FreeValue(runtime->context, entry->compiled);
     JS_FreeValue(runtime->context, entry->failure);
     free(entry->source);
+    pthread_mutex_lock(&runtime->mutex);
+    --runtime->snapshot.module_count;
+    runtime->snapshot.source_cache_bytes-=entry->source_length;
+    pthread_mutex_unlock(&runtime->mutex);
     qaplet_native_free(runtime, entry->url, strlen(entry->url) + 1);
     qaplet_native_free(runtime, entry, sizeof(*entry));
   }
@@ -528,9 +533,6 @@ void qaplet_modules_dispose(qaplet_runtime *runtime) {
   }
   /* The immutable factory cwd snapshot belongs to the handle, like the limits.
    * Keep it in the CLOSED native baseline and release it with destroy. */
-  pthread_mutex_lock(&runtime->mutex);
-  runtime->snapshot.module_count = runtime->snapshot.source_cache_bytes = 0;
-  pthread_mutex_unlock(&runtime->mutex);
 }
 
 void qaplet_modules_complete(qaplet_runtime *runtime) {
@@ -589,6 +591,24 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
      * now belongs to the one accepted application, including its failures. */
     pthread_mutex_lock(&runtime->mutex);runtime->node.application=QAPLET_APP_RUNNING;pthread_mutex_unlock(&runtime->mutex);
     qaplet_driver_set(runtime,1);
+  }
+  if(runtime->node_enabled && qaplet_cjs_path(path,length)){
+    code=qaplet_execution_begin(runtime,&budget);
+    if(code)return entry_failure(runtime,code,diagnostic);
+    runtime->module_execution=1;
+    runtime->active_module=NULL;
+    JSValue value=qaplet_cjs_entry(runtime,path,length);
+    code=qaplet_execution_check(runtime);
+    if(JS_IsException(value)){
+      JSValue error=JS_GetException(runtime->context);
+      if(!code){code=qaplet_module_exception_code(runtime,error);qaplet_capture_exception(runtime,error);}
+      JS_FreeValue(runtime->context,error);
+    }
+    JS_FreeValue(runtime->context,value);
+    runtime->execution_code=code;
+    code=qaplet_execution_checkpoint(runtime,progress,1);
+    qaplet_driver_set(runtime,0);
+    return qaplet_report_result(runtime,diagnostic,code);
   }
   char *copy = qaplet_native_alloc(runtime, length + 1);
   if (!copy) return entry_failure(runtime,QAPLET_MEMORY_LIMIT,diagnostic);

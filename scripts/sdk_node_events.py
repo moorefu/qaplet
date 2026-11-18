@@ -40,17 +40,17 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
             'controlled_helper_exit_fixture':controlled,'platform_scope':report['host']['os'],
             'actual':{'exit_code':code,'stdout':stdout.decode('utf-8',errors='replace'),'stderr':stderr.decode('utf-8',errors='replace')},
             'expected':{'exit_code':expected},'native_cleanup_complete':passed if name.startswith('05-c-') or controlled else None})
-    c_cases=[('limits','limits'),('default','default-limits'),('stop','stop'),('failed','failed'),('gc','gc'),
-             ('warning-native','warning-native'),('warning-operation','warning-room'),('warning-busy','warning-busy')]
+    c_cases=[('limits','limits'),('default','default-limits'),('stop','stop'),('failed','failed'),('gc','gc'),('remove-all','remove-all-accounting'),
+             ('warning-native','warning-native'),('warning-data','warning-data'),('warning-operation','warning-room'),('warning-busy','warning-busy')]
     if report['host']['os']=='Windows':c_cases.append(('warning-handles','warning-room'))
     for mode,file in c_cases:
         execute('05-c-'+mode,[*loader,output/'qaplet-node-events.com','--'+mode,modules/('node-events-'+file+'.mjs')],
             check=lambda out,err,mode=mode:out.endswith(b'quiescent destruction: pass\n') and
-                (b'MaxListenersExceededWarning' in err and b'node events line' not in err if mode in ('warning-native','warning-busy') else not err))
+                (b'MaxListenersExceededWarning' in err and b'node events line' not in err if mode in ('warning-native','warning-data','warning-busy') else not err))
         report['cases'][-1]['controlled_engine_fixture']=mode in ('failed','gc')
     execute('05-controlled-warning-retirement',[*loader,output/'qaplet-warning-retirement.com',modules/'node-events-warning.mjs'],
         controlled=True,check=lambda out,err:out.startswith(b'controlled warning helper exit:') and out.endswith(b'pass\n') and err.count(b'MaxListenersExceededWarning')==1)
-    for case in ('order','removal','once','meta','error','max','intrinsics','construction','shape'):
+    for case in ('order','removal','remove-all-reentry','remove-all-three','once','once-notifications','meta','error','max','intrinsics','construction','shape'):
         execute('05-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-events-'+case+'.mjs')])
     execute('05-cli-warning',[*loader,cli,'run','--compat=node',modules/'node-events-warning.mjs'],
         check=lambda out,err:not out and err.count(b'MaxListenersExceededWarning')==1)

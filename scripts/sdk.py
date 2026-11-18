@@ -34,6 +34,9 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 HOST_UNITS = (
     ("tests/native/sdk_node_abort_gc.c", "host-node-abort-gc.c", None, None),
     ("tests/native/sdk_node_abort.c", "host-node-abort.c", None, None),
+    ("tests/native/sdk_m3_cjs_close_faults.c", "m3-cjs-close-faults.c", None, None),
+    ("tests/native/sdk_m3_cjs_faults.c", "m3-cjs-faults.c", None, None),
+    ("tests/native/sdk_m3_cjs.c", "host-m3-cjs.c", "m3-cjs.o", "host-m3-cjs-compile"),
     ("tests/native/sdk_node_events.c", "host-node-events.c", None, None),
     ("tests/native/sdk_node_warning_retirement.c", "node-warning-retirement.c", None, None),
     ("tests/native/sdk_node_resources.c", "host-node-resources.c", None, None),
@@ -108,11 +111,13 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts")
 RECIPE += ("src/node_resources.c", "src/node_resources.h")
 RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h")
 RECIPE += ("scripts/sdk_node_events.py",)
+RECIPE += ("scripts/sdk_cjs.py",)
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
@@ -262,6 +267,7 @@ HOST_CASES = (
     ("m2-runtime", ["--m2-runtime"], "M2 runtime: explicit empty instance; idle drive; CLOSED/native quiescent; destroy: pass\n"),
     ("m3-runtime", ["--m3-runtime", "{modules}/node-minimal.mjs"], "M3 explicit mode, one start, same-application drive, eval rejection and close: pass\n"),
     ("m3-capabilities", ["--m3-capabilities", "{modules}/node-builtin-discovery.mjs"], "M3 copied static/instance capabilities and truthful Node module discovery: pass\n"),
+    ("m3-cjs", ["--m3-cjs", "{modules}/cjs-entry.cjs"], "M3 CJS: wrapper, real repair/retry, cache ownership, finite limits, stop/deadline and close: pass\n"),
     ("close-states", ["--close-states"], "close states: normal/error/PENDING/STOP_REQUESTED/STOPPED/FAILED; reentry; raw cleanup; retained handle: pass\n"),
     ("close-concurrent", ["--close-concurrent"], "close concurrent: producer overlap observed; post/snapshot/stop stable; CLOSED calls drained before destroy: pass\n"),
     ("close-competition", ["--close-competition"], "close competition: actual allocation refusal and worker stop in both recorded orders; first cause survives close: pass\n"),
@@ -487,8 +493,10 @@ def package_consume(args, report, directory):
         report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
                       reason='Both sealed SDK C creation examples compiled outside the checkout and executed; full package/native catalogs remain separate')
         return
-    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume"):
-        if args.operation == "node-abort-consume":
+    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume", "cjs-consume"):
+        if args.operation == "cjs-consume":
+            from sdk_cjs import compile_consumers, run_supplied
+        elif args.operation == "node-abort-consume":
             from sdk_node_abort import compile_consumers, run_supplied
         elif args.operation == "node-events-consume":
             from sdk_node_events import compile_consumers, run_supplied
@@ -505,7 +513,9 @@ def package_consume(args, report, directory):
         compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        if args.operation in ("cli-consume", "capabilities-consume", "node-events-consume"):
+        if args.operation == "cjs-consume":
+            run_supplied(args,report,directory,output,loader,external / "sdk/modules")
+        elif args.operation in ("cli-consume", "capabilities-consume", "node-events-consume"):
             run_supplied(args,report,directory,output,loader,supplied / "qaplet.com",external / "sdk/modules")
         else:run_supplied(args,report,directory,output,loader)
         check_package(producer,external,check_archive=False)
@@ -1016,6 +1026,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-module.d.ts", distribution / "types/node-module.d.ts")
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
+    shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
@@ -1047,7 +1058,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_events.c", ROOT / "src/node_warnings.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_events.c", ROOT / "src/node_warnings.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
@@ -1277,7 +1288,7 @@ def consume(args, report, directory):
 def main():
     cache = Path(workspace(ROOT)["cache_root"])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume", "matrix"))
+    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume", "cjs-consume", "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
@@ -1307,7 +1318,7 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume") else [])],
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-events-consume", "cjs-consume") else [])],
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
@@ -1325,7 +1336,7 @@ def main():
             from sdk_matrix import matrix
             matrix(args, report, directory)
         else:
-            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume,"node-resources-consume":package_consume,"node-abort-consume":package_consume,"node-events-consume":package_consume}[args.operation](args, report, directory)
+            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume,"node-resources-consume":package_consume,"node-abort-consume":package_consume,"node-events-consume":package_consume,"cjs-consume":package_consume}[args.operation](args, report, directory)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

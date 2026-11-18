@@ -9,6 +9,7 @@ typedef union qaplet_allocation qaplet_allocation;
 typedef struct qaplet_rejection qaplet_rejection;
 typedef struct qaplet_module qaplet_module;
 typedef struct qaplet_module_alias qaplet_module_alias;
+typedef struct qaplet_cjs_state qaplet_cjs_state;
 typedef struct qaplet_host_record qaplet_host_record;
 typedef struct qaplet_process_pool qaplet_process_pool;
 typedef struct qaplet_io_pool qaplet_io_pool;
@@ -99,6 +100,11 @@ struct qaplet_runtime {
   size_t initial_argc;
   qaplet_module *modules, *active_module;
   qaplet_module_alias *module_aliases;
+  qaplet_cjs_state *cjs;
+  /* POD query mirrors: never dereference the owner-only CJS state in queries. */
+  uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
+  uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
+  JSValue node_module_value;
   JSValue module_exception;
   qaplet_code module_exception_code;
   int module_execution;
@@ -122,6 +128,9 @@ qaplet_code qaplet_check_structure(const void *, size_t);
  * Physical use and pending owner handoff both precede retirement. */
 qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *, size_t);
 void qaplet_operation_retire_locked(qaplet_runtime *, size_t);
+/* Queued IO owns data before it acquires an execution slot. */
+qaplet_code qaplet_operation_data_reserve_locked(qaplet_runtime *, size_t);
+void qaplet_operation_data_retire_locked(qaplet_runtime *, size_t);
 /* Acceptance mutex held after publication; factory setup is unpublished.
  * A failed close cannot return possibly still-owned native-handle capacity. */
 int qaplet_native_handles_room_locked(const qaplet_runtime *,uint64_t needed);
@@ -147,6 +156,7 @@ void qaplet_node_dispose(qaplet_runtime *);
 const char *qaplet_node_builtin(const char *,size_t,int *);
 qaplet_code qaplet_node_register_builtins(qaplet_runtime *);
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *,const char *);
+JSValue qaplet_node_builtin_value(qaplet_runtime *,const char *);
 /* Owner only. Application finalization retires managed native work without
  * changing the independent core lifecycle or discarding physical ownership. */
 void qaplet_application_shutdown(qaplet_runtime *);

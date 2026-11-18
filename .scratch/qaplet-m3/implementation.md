@@ -45,3 +45,27 @@
 该提交只交付真实公共配置/复制查询和私有共同账本，05 仍 in_progress；非零监听行为及警告、06 的 Abort 组合、09 的实际 backing、11 的 CJS 全票验收均未因此完成。已共享的独立 POD 布局冻结，后续 resolver current/peak 使用实例 JSON 的既有缓冲查询接缝，保留 ABI。06/11 已在隔离分支使用精确 e7 输入，05 继续 EventEmitter 纵向实现。
 
 11 的候选 `3b49aac` 已完成组件交接，初次独立两轴审查仍发现 FIFO 打开、Oracle regular-file 输出监督、ENOMEM 首因和请求分类问题，见[聚合记录](review-11.md)。根集成暂不接收本票，由新的独立修复实施者收口；已有组件执行成绩保持原源码范围。05 同期确认低 Windows native-handle 容量下警告可能无法启动必要 helper，正在自己的新固定供应中修正，016 原件继续保留。
+
+05 的句柄额度修复固定为 `6d885a8`，Ubuntu/Windows 同字节消费及原版 Oracle 对照已完成，完整本地检查也通过；首次独立两轴审查又复现队列 aggregate operation-data 额度和 remove-all 通知重入问题，见[05 审查聚合](review-05.md)。本票仍待新实施者修复和复审，07 未因此解锁。06 已交接自己的普通双平台 CLI/C 与受控 GC 原件，尚待根审查及共享警告修复整合。09 从当前已验共享容量接缝开始实施，保留自身 backing 所有权责任。
+
+11 的首轮修复供应为 `addd5d9`，其 delta Spec 复审关闭四项原问题；Standards 复审关闭 FIFO 问题，又发现无法观察 POSIX 后代时把 unknown 当成无后代的工具监督错误。根继续交给新的独立实施者处理该窄边界，详见同一[11 聚合记录](review-11.md)；本票尚未签发根验收。
+
+06 的首次两轴已收齐，Spec 复现 signal-option composite 未跟随和独立 timeout 保留被误清两项问题；Standards 无规范违反，另有可选跨语言操作命名建议，见[06 审查聚合](review-06.md)。由新的独立实施者修复，不将旧组件通过晋级为合入。07 从已验 05 进入实施，先提供自身 process 事件基座所需的具体共享 EventEmitter constructor-value 接缝，并与 06 修复者共享独立稳定提交；实际组合供应仍待验证。
+
+## 05 EventEmitter 已交付，07 解锁
+
+2026-11-18，最终交接 `0204757e3fe3157f79525eb35a71d218f329b1a1` 经独立两轴 delta 复审均零发现，由新鲜 merger 以 `eec8b230d44fcf89425e60afb1374a322e251d89` 无快进合入。原警告队列 operation-data 额度、remove-all 通知重入、once 通知身份与可选重复提交判断已收口；[复审聚合](review-05.md)和[最终定向验收](validation-05-review-fix.md)保留各自原件。实际供应源码 `dbc761063f3eeca9eaca28a73b18805756e2a82c`，配方 `a31ecf82fa80847727e4cdad1c49637b8dc3ac53c1b4201d75fdf6e63741b600`，SDK `8b7315a2c78ca2240a579c7001c511ab56d667877380ad0a438d377a6f75ac53`；188 个配方文件的主工作区 raw/Git、候选、产品和供应快照字节一致。生成能力表与嵌入 events 源保持相同输入，未手工拼接生成头。
+
+Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公共 fixture 各12项匹配，另各两项已声明未支持差异仍保留 mismatch；最终 engine45、loop68、TTY37 通过。持有 TLS 执行者的受控负测继续观察 CLOSED 时保留数据/操作/helper、零等待 quiesce timeout 和 destroy BUSY，只有实际退出/join 后才签发退役。Ubuntu 主入口的本次预检及源/配方/摘要复核位于 `out/qaplet-m3/05-merge-dbc7610/{preflight.json,initial.json,final.json}`；未重复已有完整/定向回归，也不将旧 6d 的513项完整检查重标为 dbc 成绩。
+
+合入没有产品冲突；审查上下文按唯一路径保留主文档/聚合报告和候选验收记录，全部报告继续归入 aggregate。父规格和设计保持原字节，03/04 历史原件范围不变；原05工作树输出的7737文件/800095401字节已保存并由 `out/qaplet-m3/05-worktree-retention.json` 映射，旧根完整检查26个文件另由 `05-check-retention.json` 映射，工作树清理留待根复核。
+
+05 在本票范围 completed，07 直接前置完成；当前 frontier 为06、07、09、11。已合入的 known-plus-uncertain native-handle helper属于05自身资源责任，尚未合入06全票、11全票或09引擎输入；06 shared default 与 CJS constructor-value 组合仍待后续固定输入整合验收。父M3、正式多平台、实际64K、耐久和发布门禁继续未完成，未运行CI、推送或PR。
+
+## 11 已审组件合入，组合验收保留
+
+2026-11-18，最终交接 `50eb59299ce7fa10427356aa3e36eaabca73f00f` 经独立两轴 delta 复审均零新发现，以 `cada15a34d79676f533865eda04c1b5dd5dd0c04` 无快进合入。本票 completed 仅指已审 CJS 组件、资源/首因/关闭责任及监督修复；[组件合入记录](validation-11-merge.md)和[审查聚合](review-11.md)保存范围。主工作区新配方207项 raw/Git相同，相对05供应新增19/改变9项，相对11供应新增36/改变11项，无删除；精确delta及188/171项原供应审计见 `out/qaplet-m3/11-merge-50eb592/source-inventory.json`。
+
+机械合并保留05队列数据额度/owned IO/真实events ESM及共享known-plus-uncertain handle helper，并加入11独立CJS owner/cache/metadata/close状态和真实node:module值；能力/类型/source catalog并集由实际matrix重新生成。Ubuntu主入口先发现受控fixture缺显式encoding，`1d793cc`仅补UTF-8后通过，失败及新成功原件分开保留；没有SDK重建、组合执行声明或旧供应重签。原供应 `dbc7610` 与 `addd5d9` 的执行成绩及cleanup-incomplete/destroy BUSY负测保持原身份。
+
+当前frontier为06/07/09；12的11前置满足但仍等待08。06 shared default、CJS constructor-value与实际05/06/11组合必须由新实施者实现、独立审查、固定新普通供应并复验。此合并未加入06源码或09引擎输入，父规格/设计原字节、05完成状态与其审查聚合保留；未运行CI、推送、PR、全量重复回归或清理其他工作树。

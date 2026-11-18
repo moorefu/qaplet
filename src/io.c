@@ -779,7 +779,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   else if(e->writing!=writing || e->ended || e->finishing)code=QAPLET_BAD_STATE;
   else if(e->pending)code=QAPLET_BUSY;
   else if(IsWindows() && e->terminal && writing && !qaplet_utf8_valid(input,n))code=QAPLET_INVALID_UTF8;
-  else if(r->operations_current>=r->m2_limits.operations || n>r->m2_limits.operation_data_bytes-r->operation_data_current)code=QAPLET_RESOURCE_LIMIT;
+  else if(r->operations_current>=r->m2_limits.operations || (!owned && n>r->m2_limits.operation_data_bytes-r->operation_data_current))code=QAPLET_RESOURCE_LIMIT;
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
   size_t additional=owned ? 0 : n;
   if(!code && (metadata>SIZE_MAX-additional || !fits(r,metadata+additional)))code=QAPLET_RESOURCE_LIMIT;
@@ -793,7 +793,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   else for(;index<r->m2_limits.operations;++index)if(!p->operations[index].active && p->operations[index].generation!=UINT64_MAX){o=&p->operations[index];break;}
   if(!code && !o)code=QAPLET_RESOURCE_LIMIT;
   int reserved=0;
-  if(!code){code=qaplet_operation_reserve_locked(r,n);reserved=!code;}
+  if(!code){code=qaplet_operation_reserve_locked(r,owned ? 0 : n);reserved=!code;}
   if(!code){
     uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
     if(IsWindows() || e->regular){
@@ -811,7 +811,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
     }
     if(!code){o->active=1;o->handoff=1;e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
   }
-  if(code && reserved)qaplet_operation_retire_locked(r,n);
+  if(code && reserved)qaplet_operation_retire_locked(r,owned ? 0 : n);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);if(code && !owned)qaplet_native_free(r,data,n);return qaplet_report(d,code);
 }
 qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,0,0,o,d);}

@@ -215,6 +215,30 @@ def outputs(matrix, raw):
         result['types/node-events.d.ts']='\n'.join(events)+'\n'
     from node_abort_types import DECLARATIONS as abort_declarations
     result['types/node-abort.d.ts']=abort_declarations
+    if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
+        result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; explicit .cjs files only.
+// No package resolver, ESM bridge or Module constructor is declared.
+interface QapletCommonJSModule {
+  exports: unknown;
+  id?: string;
+  filename?: string;
+  path?: string;
+  loaded?: boolean;
+  parent?: QapletCommonJSModule | null;
+  children?: QapletCommonJSModule[];
+  require?: (specifier: string) => unknown;
+}
+interface QapletCommonJSRequire {
+  (specifier: string): unknown;
+  cache: Record<string, QapletCommonJSModule | undefined>;
+  main: QapletCommonJSModule;
+}
+declare var require: QapletCommonJSRequire;
+declare var module: QapletCommonJSModule;
+declare var exports: unknown;
+declare var __filename: string;
+declare var __dirname: string;
+'''
     return result
 
 

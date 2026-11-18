@@ -3,6 +3,7 @@
 """Explicit, test-only acquisition and same-byte fixture differential runner."""
 import argparse
 import copy
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -167,20 +168,73 @@ def normalize(value, rules, observation):
     return result
 
 
-def supervised(argv, directory, timeout, environment, max_output_bytes):
+def posix_group_live(group, proc_root=Path('/proc')):
+    """Observe live members without signalling guessed PIDs; Linux only."""
+    count = 0
+    try:
+        if not (proc_root / 'self/stat').is_file():
+            return None
+        # scandir reports enumeration failures; glob may silently skip them.
+        with os.scandir(proc_root) as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    fields = (Path(entry.path) / 'stat').read_text(encoding='utf-8').rpartition(')')[2].split()
+                    if int(fields[2]) == group and fields[0] not in ('Z','X'):
+                        count += 1
+                except FileNotFoundError:
+                    pass  # An exiting process can disappear during observation.
+    except (OSError,ValueError,IndexError):
+        return None
+    return count
+
+
+def retain_prefixes(pending, paths, budget):
+    observed = {name:path.stat().st_size if path.exists() else 0 for name,path in pending.items()}
+    remaining = budget
+    for name,path in pending.items():
+        if not path.exists():
+            continue
+        with path.open('rb') as source, paths[name].open('wb') as target:
+            while remaining:
+                block = source.read(min(65536,remaining))
+                if not block:
+                    break
+                target.write(block)
+                remaining -= len(block)
+        # Windows Job accounting can precede final kernel handle disposal.
+        # Observe release of this exact owned capture under a finite deadline.
+        release_deadline = time.monotonic()+3
+        while True:
+            try:
+                path.unlink()
+                break
+            except PermissionError:
+                if os.name != 'nt' or time.monotonic() >= release_deadline:
+                    raise
+                time.sleep(.01)
+    return observed
+
+
+def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc')):
     started = now()
     record = {"argv": argv, "cwd": str(directory), "started_at": started, "exit_code": None,
               "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
               "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
-    input_path = directory / "stdin.bin"
+    capture = directory.parent / (directory.name + "-capture")
+    capture.mkdir()
+    input_path = capture / "stdin.bin"
     input_path.write_bytes(b"")
-    record["stdio"] = {"stdin": "empty regular file", "stdout": "pipe", "stderr": "pipe"}
+    if stdio not in ("pipes", "regular-files"):
+        raise ValueError("Unknown explicit stdio profile")
+    regular = stdio == "regular-files"
+    record["stdio"] = {"stdin": "empty regular file", "stdout": "regular file" if regular else "pipe", "stderr": "regular file" if regular else "pipe"}
     record["stdin"] = identity(input_path)
-    paths = {stream: directory / (stream + ".log") for stream in ("stdout", "stderr")}
+    paths = {stream: capture / (stream + ".log") for stream in ("stdout", "stderr")}
     for stream, path in paths.items():
         path.touch()
         record[stream + "_log"] = str(path)
-    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     limit = threading.Event()
     mutex = threading.Lock()
     size = 0
@@ -194,39 +248,86 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
                     size += min(len(block), remaining)
                     if len(block) > remaining:
                         limit.set()
-    def kill(proc):
-        if os.name == "nt":
-            subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=5)
-            if proc.poll() is None:
-                proc.kill()
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    # Writable captures are temporary, never the immutable reported logs.
+    # Their size is a polling kill threshold, not an OS disk quota. Only retained
+    # prefixes share the strict combined budget; copying never reads an entire
+    # oversized file into memory or hashes its discarded tail.
+    pending = {name: path.with_suffix('.pending') for name,path in paths.items()}
+    proc = None
+    readers = []
     try:
-        with input_path.open("rb") as input_stream, subprocess.Popen(argv, cwd=directory, env=environment,
-                              stdin=input_stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as proc:
+        with ExitStack() as opened:
+            input_stream = opened.enter_context(input_path.open('rb'))
+            outputs = {name:opened.enter_context(path.open('wb')) for name,path in pending.items()} if regular else {}
+            if os.name == 'nt':
+                from oracle_windows_process import OwnedProcess
+                proc = OwnedProcess(argv, directory, environment, input_stream, outputs)
+                done = proc.done
+            else:
+                if not hasattr(os, 'WNOWAIT') or not hasattr(os, 'waitid'):
+                    raise OSError('Safe unreaped process-group supervision unavailable')
+                proc = subprocess.Popen(argv,cwd=directory,env=environment,stdin=input_stream,
+                    stdout=outputs.get('stdout',subprocess.PIPE),stderr=outputs.get('stderr',subprocess.PIPE),start_new_session=True)
+                # Keep the leader waitable until its group is retired. Reaping
+                # first permits its numeric group ID to be reused by outsiders.
+                done = lambda: os.waitid(os.P_PID,proc.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is not None
             record["pid"] = proc.pid
             readers = [threading.Thread(target=collect, args=(getattr(proc, name), path), daemon=True)
-                       for name, path in paths.items()]
+                       for name, path in pending.items()] if not regular else []
             for reader in readers:
                 reader.start()
             deadline = time.monotonic() + timeout
-            while proc.poll() is None and not limit.wait(.01):
+            while not limit.is_set():
+                if done():
+                    remaining_processes = proc.live_descendants() if os.name=='nt' else posix_group_live(proc.pid, proc_root)
+                    if remaining_processes is None:
+                        record['supervisor_reason'] = 'descendant_observation_unavailable'
+                        break
+                    if remaining_processes == 0:
+                        break
+                if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
+                    limit.set()
+                    break
                 if time.monotonic() >= deadline:
                     record.update(timed_out=True, supervisor_reason="timeout")
                     break
+                limit.wait(.01)
             if limit.is_set():
                 record["supervisor_reason"] = "output_limit"
-            if record["supervisor_reason"]:
-                kill(proc)
+            if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
+                record["supervisor_reason"] = "output_limit"
+            # Always retire the fence, including after a successful leader exit:
+            # inherited writers must stop before observations can be finalized.
+            if os.name == 'nt':
+                record['supervisor_cleanup'] = proc.retire()
+                if not record['supervisor_cleanup']['complete']:
+                    record['supervisor_reason'] = 'incomplete_supervisor_cleanup'
+                elif record['supervisor_cleanup']['retained_processes_before_cleanup'] and not record['supervisor_reason']:
+                    record['supervisor_reason'] = 'retained_output_process'
+            else:
+                retained = posix_group_live(proc.pid, proc_root)
+                os.killpg(proc.pid, signal.SIGKILL)
+                record['supervisor_cleanup'] = {'scope':'owned POSIX process group',
+                    'group_sigkill_sent':True, 'escaped_sessions_claimed':False,
+                    'retained_processes_before_cleanup':retained,'descendants_reaped_by_runner':False}
+                deadline = time.monotonic()+3
+                while posix_group_live(proc.pid, proc_root) not in (0,None) and time.monotonic()<deadline:
+                    time.sleep(.01)
+                live = posix_group_live(proc.pid, proc_root)
+                record['supervisor_cleanup']['live_group_members_after'] = live
+                record['supervisor_cleanup']['complete'] = None if live is None else live == 0
+                if retained is None or live is None:
+                    if not record['supervisor_reason']:
+                        record['supervisor_reason'] = 'descendant_observation_unavailable'
+                elif live > 0:
+                    record['supervisor_reason'] = 'incomplete_supervisor_cleanup'
+                elif retained > 0 and not record['supervisor_reason']:
+                    record['supervisor_reason'] = 'retained_output_process'
             record["exit_code"] = proc.wait(timeout=5)
             for reader in readers:
                 reader.join(timeout=1)
             if any(reader.is_alive() for reader in readers):
                 record["supervisor_reason"] = "retained_output_pipe"
-                kill(proc)
                 for reader in readers:
                     reader.join(timeout=1)
             if limit.is_set():
@@ -234,23 +335,75 @@ def supervised(argv, directory, timeout, environment, max_output_bytes):
     except (OSError, subprocess.SubprocessError) as error:
         record["supervisor_reason"] = "spawn_or_supervisor_failure"
         record["error"] = str(error)
+    finally:
+        if proc is not None:
+            if os.name == 'nt':
+                try:
+                    if 'supervisor_cleanup' not in record:
+                        record['supervisor_cleanup'] = proc.retire()
+                finally:
+                    proc.close()
+            elif 'supervisor_cleanup' not in record:
+                try:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait(timeout=5)
+    try:
+        observed = retain_prefixes(pending, paths, max_output_bytes)
+        total = sum(observed.values())
+        if total > max_output_bytes:
+            record['supervisor_reason'] = 'output_limit'
+        record['capture'] = {'retained_budget_bytes':max_output_bytes,
+            'observed_temporary_bytes':observed,'observed_overshoot_bytes':max(0,total-max_output_bytes),
+            'truncated':total>max_output_bytes or limit.is_set(),
+            'temporary_write_limit':'polling kill threshold; no OS disk quota' if regular else 'bounded pipe reader',
+            'copy_block_bytes':65536}
+    except OSError as error:
+        record.update(supervisor_reason='capture_finalize_failure',error=str(error))
     record["finished_at"] = now()
     record["logs"] = {name: identity(path) for name, path in paths.items()}
     return record
 
 
-def observe(argv, fixture, case, directory, timeout, environment, max_output_bytes):
+def observe(argv, fixture, case, directory, timeout, environment, max_output_bytes, proc_root=Path('/proc')):
     directory.mkdir()
     local = directory / fixture.name
     if fixture.name in ("stdout.log", "stderr.log", "stdin.bin"):
         raise ValueError("Fixture basename collides with a raw stream log")
+    inputs = {}
+    destinations = {fixture.name, "stdout.log", "stderr.log", "stdin.bin"}
+    # Companions are explicit original bytes relative to the entry's source
+    # directory. Outputs in `files` remain observations, never input copying.
+    for relative in case.get("inputs", []):
+        if not isinstance(relative, str):
+            raise ValueError("Companion input must be a relative filename")
+        parts = Path(relative)
+        if (not relative or parts.is_absolute() or
+                ".." in parts.parts or "\\" in relative or ":" in relative or parts.as_posix() != relative or
+                relative in destinations):
+            raise ValueError("Companion input must be a unique contained relative file")
+        original = (fixture.parent / relative).resolve()
+        target = (directory / relative).resolve()
+        if not original.is_relative_to(fixture.parent) or not target.is_relative_to(directory):
+            raise ValueError("Companion input escapes its fixture or case root")
+        if not original.is_file():
+            raise ValueError("Missing companion input: " + relative)
+        destinations.add(relative)
+        inputs[relative] = {"source": identity(original)}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(original.read_bytes())
+        inputs[relative]["before"] = identity(target)
     local.write_bytes(fixture.read_bytes())
     before = identity(local)
     # The raw fixture is copied without a wrapper or source transformation.
     argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
-    record = supervised(argv, directory, timeout, environment, max_output_bytes)
+    record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"), proc_root)
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
-              "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}}
+              "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}
+    for relative, item in inputs.items():
+        path = directory / relative
+        item["after"] = identity(path) if path.is_file() else {"exists": False}
     if record["supervisor_reason"] or record["exit_code"] is None:
         result["status"] = "run_failed"
     for relative in case.get("files", []):
@@ -264,6 +417,11 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
 def compare(case, left, right):
     contract = case["contract"]
     differences = []
+    for relative in case.get("inputs", []):
+        inputs = [side["inputs"][relative] for side in (left, right)]
+        hashes = {item[stage]["sha256"] for item in inputs for stage in ("source", "before")}
+        if len(hashes) != 1:
+            differences.append("input:" + relative)
     for side, observed in (("oracle", left), ("product", right)):
         if observed["command"]["exit_code"] != contract["exit_code"]:
             differences.append(side + ":exit_code")
@@ -329,6 +487,12 @@ def compare(case, left, right):
 
 
 def differential(args, report):
+    if args.controlled_proc_root and (not args.controlled_probe or os.name == 'nt'):
+        raise ValueError('--controlled-proc-root requires a POSIX controlled runner probe')
+    proc_root = args.controlled_proc_root or Path('/proc')
+    if args.controlled_proc_root:
+        report['controlled_process_observation'] = {'proc_root':str(proc_root.resolve()),
+            'scope':'controlled observation source; not host /proc or product platform coverage'}
     lock = load(LOCK)
     suite = load(args.suite)
     cases = suite["cases"]
@@ -340,6 +504,10 @@ def differential(args, report):
                   profile=lock["profile"], flags=lock["flags"], target=args.target,
                   scope="controlled-runner-probe" if args.controlled_probe else "public-cli-differential",
                   product_pagesize_claim="none; Oracle host facts do not establish product 64K coverage")
+    report['supervisor_inputs'] = [identity(Path(__file__))]
+    if os.name == 'nt':
+        report['supervisor_inputs'].extend(identity(ROOT/'scripts'/name)
+            for name in ('oracle_windows_process.py','svc_job_windows.py'))
     environment = dict(os.environ)
     removed = [key for key in ("NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_ICU_DATA") if key in environment]
     for key in removed:
@@ -397,8 +565,8 @@ def differential(args, report):
         report["cases"].append(entry)
         directory = raw / case["id"]
         directory.mkdir()
-        entry["oracle"] = observe([str(oracle), *lock["flags"], "{fixture}"], fixture, case, directory / "oracle", args.timeout, environment, args.max_output_bytes) if oracle else {"status": "not_run", "error": oracle_error}
-        entry["product"] = observe(product_command, fixture, case, directory / "product", args.timeout, environment, args.max_output_bytes) if product_command else {"status": "not_run", "error": "No product command supplied"}
+        entry["oracle"] = observe([str(oracle), *lock["flags"], "{fixture}"], fixture, case, directory / "oracle", args.timeout, environment, args.max_output_bytes, proc_root) if oracle else {"status": "not_run", "error": oracle_error}
+        entry["product"] = observe(product_command, fixture, case, directory / "product", args.timeout, environment, args.max_output_bytes, proc_root) if product_command else {"status": "not_run", "error": "No product command supplied"}
         statuses = [entry[side]["status"] for side in ("oracle", "product")]
         if "not_run" in statuses:
             entry["status"] = "not_run"
@@ -435,6 +603,7 @@ def parser():
     run.add_argument("--timeout", type=float, default=30)
     run.add_argument("--max-output-bytes", type=int, default=8 * 1024 * 1024, help="Combined raw stdout/stderr budget per execution")
     run.add_argument("--controlled-probe", action="store_true", help="Separate runner-boundary probe, never product support evidence")
+    run.add_argument("--controlled-proc-root", type=Path, help="POSIX controlled probe only: substitute the process observation filesystem")
     return result
 
 
