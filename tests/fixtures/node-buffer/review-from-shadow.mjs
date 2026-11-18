@@ -1,0 +1,1 @@
+const a=new Uint8Array([1,2]);Object.defineProperty(a,'length',{value:1});let error;try{Buffer.from(a);}catch(e){error=e;}if(!(error instanceof RangeError))throw new Error('typed source copy boundary');

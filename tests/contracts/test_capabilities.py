@@ -125,6 +125,25 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, 'Missing export rejection admitted as verified support')
         self.assertIn('Absent capability cannot be verified support', result.stderr)
 
+    def test_codec_method_option_and_label_contract_cannot_drift(self):
+        for selector in ('TextEncoder.prototype.encode', 'TextEncoder.prototype.encodeInto',
+                         'TextDecoder.prototype.decode', 'TextDecoder.constructor.fatal',
+                         'TextDecoder.constructor.ignoreBOM', 'TextDecoder.prototype.decode.stream',
+                         'TextDecoder.labels.utf-8', 'TextDecoder.labels.utf-16le'):
+            with self.subTest(selector=selector):
+                root,matrix=self.copied_source()
+                matrix['entries']=[e for e in matrix['entries'] if e['path']!=selector]
+                (root/'compat/matrix.json').write_text(json.dumps(matrix),encoding='utf-8')
+                result=subprocess.run([sys.executable,'-B',str(root/'scripts/capabilities.py')],capture_output=True,text=True,timeout=20)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('codec method/option/label',result.stderr)
+        root,matrix=self.copied_source()
+        source=root/'src/node_buffer.js'
+        source.write_text(source.read_text(encoding='utf-8').replace("'unicode20utf8',",''),encoding='utf-8')
+        result=subprocess.run([sys.executable,'-B',str(root/'scripts/capabilities.py')],capture_output=True,text=True,timeout=20)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('runtime label/profile mismatch',result.stderr)
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

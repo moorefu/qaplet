@@ -118,6 +118,12 @@
       if(value[toPrimitive])return Buffer.from(value[toPrimitive]('string'),encoding,length);
       throw type('from input');
     }
+    // Match the pinned Oracle's default 64KiB pool copy branch without pooling:
+    // TypedArray.set checks intrinsic source bounds, ignoring a shadowed length.
+    // At/above half that pool (or NaN), its constructor copies the typed source.
+    if(typeof n==='number' && !(n<=0) && apply(tag,value,[])!==undefined){
+      const result=fresh(limit(n<32768 ? trunc(n) : len(value)));apply(set,result,[value]);return result;
+    }
     if(n===Infinity)throw new RangeError('Invalid typed array length');
     if(typeof n!=='number' || !isFinite(n) || n<=0)return fresh(0);
     const result=fresh(limit(trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
@@ -136,11 +142,11 @@
     if(apply(isView,AB,[value]))return value.byteLength;
     throw type('byteLength input');
   };
-  Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');let sum=0;
+  Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');if(list.length===0)return fresh(0);let sum=0;
     for(const v of list){if(!isU8(v))throw type('list item');sum+=len(v);}
     const out=fresh(total===undefined ? limit(sum) : size(total));let cursor=0;
     for(const v of list){const count=min(len(v),len(out)-cursor);if(count<=0)break;apply(set,out,[new U8(backing(v),offset(v),count),cursor]);cursor+=count;}return out;};
-  Buffer.prototype.subarray=function(start,end) {return Buffer.from(backing(this),offset(this)+normalize(start,len(this)),max(0,normalize(end===undefined ? len(this) : end,len(this))-normalize(start,len(this))));};
+  Buffer.prototype.subarray=function(start,end) {const n=len(this),from=normalize(start,n),to=normalize(end===undefined ? n : end,n);return Buffer.from(backing(this),offset(this)+from,max(0,to-from));};
   function normalize(i,n) {i=trunc(+i)||0;return i<0 ? max(n+i,0) : min(i,n);}
   Buffer.prototype.slice=Buffer.prototype.subarray;
   function uint(value,name,max){if(typeof value!=='number')throw type(name);if(!isInteger(value)||value<0||value>max)throw range(name);return value;}
@@ -237,7 +243,7 @@
       if(c>=0xd800&&c<=0xdbff)state.high=c;else if(c>=0xdc00&&c<=0xdfff)fail();else text+=fromCode(c);
     };
     for(let i=0;i<len(input);i++){if(state.byte===undefined)state.byte=input[i];else{unit(state.byte|(input[i]<<8));state.byte=undefined;}}
-    if(final){if(state.high!==undefined){fail();state.high=undefined;}if(state.byte!==undefined){fail();state.byte=undefined;}}
+    if(final){if(state.high!==undefined || state.byte!==undefined)fail();state.high=state.byte=undefined;}
     return text;
   }
   class TextDecoder {
@@ -249,7 +255,7 @@
     get fatal(){return decoderState(this).fatal;}
     get ignoreBOM(){return decoderState(this).ignoreBOM;}
     decode(input=undefined,options={}){
-      const state=decoderState(this);if(options===null)options={};if(typeof options!=='object')throw type('options');
+      const state=decoderState(this);if(options===null)options={};if(typeof options!=='object'&&typeof options!=='function')throw type('options');
       const stream=!!options.stream,data=input===undefined?new U8(0):bytes(input);
       try{
         let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.fatal):utf16(data,state.pending,!stream,state.fatal);

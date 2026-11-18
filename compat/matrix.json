@@ -734,6 +734,36 @@
       "id": "09-copy-edges",
       "source": "tests/fixtures/node-buffer/copy-edges.mjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-review-subarray",
+      "source": "tests/fixtures/node-buffer/review-subarray.mjs",
+      "seam": "public-file-cli"
+    },
+    {
+      "id": "09-review-utf16",
+      "source": "tests/fixtures/node-buffer/review-utf16.mjs",
+      "seam": "public-file-cli"
+    },
+    {
+      "id": "09-review-concat",
+      "source": "tests/fixtures/node-buffer/review-concat.mjs",
+      "seam": "public-file-cli"
+    },
+    {
+      "id": "09-review-from-shadow",
+      "source": "tests/fixtures/node-buffer/review-from-shadow.mjs",
+      "seam": "public-file-cli"
+    },
+    {
+      "id": "09-review-decoder-options",
+      "source": "tests/fixtures/node-buffer/review-decoder-options.mjs",
+      "seam": "public-file-cli"
+    },
+    {
+      "id": "09-review-edges",
+      "source": "tests/fixtures/node-buffer/review-edges.mjs",
+      "seam": "public-file-cli"
     }
   ],
   "entries": [
@@ -2625,6 +2655,214 @@
         "09-buffer-public-c"
       ],
       "difference": "Single Buffer 8MiB and managed backing16MiB intersect64MiB engineheap. Actual retained allocator payload charged once through all aliases; SAB owns its actual preallocated maximum; physical free restores capacity. Precheck rejects only the operation; actual engine/SDK allocation refusal permanently latches first cause. Unrun platforms remain not_run. New/copy buffers use unpooled storage; slab offsets and slab transfer restrictions are not replicated. TextEncoder output is Uint8Array and shares backing/heap caps, not the single Buffer cap. Known backing-record native metadata is checked atomically before acceptance; budget refusal is recoverable.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextEncoder-prototype-encode",
+      "module": "global",
+      "dimension": "method",
+      "path": "TextEncoder.prototype.encode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(input?: string) => Uint8Array",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextEncoder-prototype-encodeInto",
+      "module": "global",
+      "dimension": "method",
+      "path": "TextEncoder.prototype.encodeInto",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(input: string, destination: Uint8Array) => { read: number; written: number }",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-prototype-decode",
+      "module": "global",
+      "dimension": "method",
+      "path": "TextDecoder.prototype.decode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(input?: ArrayBufferLike | ArrayBufferView, options?: QapletTextDecodeOptions | Function | null) => string",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-constructor-fatal",
+      "module": "global",
+      "dimension": "option",
+      "path": "TextDecoder.constructor.fatal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-constructor-ignoreBOM",
+      "module": "global",
+      "dimension": "option",
+      "path": "TextDecoder.constructor.ignoreBOM",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-prototype-decode-stream",
+      "module": "global",
+      "dimension": "option",
+      "path": "TextDecoder.prototype.decode.stream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-labels-utf-8",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextDecoder.labels.utf-8",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "\"utf8\" | \"utf-8\" | \"unicode-1-1-utf-8\" | \"unicode11utf8\" | \"unicode20utf8\" | \"x-unicode20utf8\"",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-labels-utf-16le",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextDecoder.labels.utf-16le",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "\"utf-16le\" | \"utf-16\" | \"unicode\" | \"unicodefeff\" | \"ucs-2\" | \"csunicode\" | \"iso-10646-ucs-2\"",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
     }
   ],

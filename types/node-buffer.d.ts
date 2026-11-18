@@ -23,15 +23,21 @@ interface QapletBufferConstructor {
   concat: (list: readonly Uint8Array[], totalLength?: number) => QapletBuffer;
 }
 declare var Buffer: QapletBufferConstructor;
+type QapletTextDecoderLabel = "utf8" | "utf-8" | "unicode-1-1-utf-8" | "unicode11utf8" | "unicode20utf8" | "x-unicode20utf8" | "utf-16le" | "utf-16" | "unicode" | "unicodefeff" | "ucs-2" | "csunicode" | "iso-10646-ucs-2";
+interface QapletTextDecoderOptions {
+  fatal?: boolean;
+  ignoreBOM?: boolean;
+}
+interface QapletTextDecodeOptions { stream?: boolean; }
 declare class TextEncoder {
   readonly encoding: "utf-8";
-  encode(input?: string): Uint8Array;
-  encodeInto(input: string, destination: Uint8Array): { read: number; written: number };
+  encode: (input?: string) => Uint8Array;
+  encodeInto: (input: string, destination: Uint8Array) => { read: number; written: number };
 }
 declare class TextDecoder {
-  constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean } | null);
+  constructor(label?: QapletTextDecoderLabel | string, options?: QapletTextDecoderOptions | null);
   readonly encoding: "utf-8" | "utf-16le"; readonly fatal: boolean; readonly ignoreBOM: boolean;
-  decode(input?: ArrayBufferLike | ArrayBufferView, options?: { stream?: boolean } | null): string;
+  decode: (input?: ArrayBufferLike | ArrayBufferView, options?: QapletTextDecodeOptions | Function | null) => string;
 }
 declare module "buffer" {
   export const Buffer: QapletBufferConstructor;

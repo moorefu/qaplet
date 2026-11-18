@@ -23,6 +23,36 @@ IMPLEMENTED={('node:buffer','Buffer'):('function','QapletBufferConstructor'),
              ('global','TextEncoder'):('function','typeof TextEncoder'),
              ('global','TextDecoder'):('function','typeof TextDecoder')}
 IMPLEMENTED.update({('node:buffer','Buffer.'+name):('function',decl) for name,decl in METHODS.items()})
+CODEC_METHODS={
+    'TextEncoder.prototype.encode':'(input?: string) => Uint8Array',
+    'TextEncoder.prototype.encodeInto':'(input: string, destination: Uint8Array) => { read: number; written: number }',
+    'TextDecoder.prototype.decode':'(input?: ArrayBufferLike | ArrayBufferView, options?: QapletTextDecodeOptions | Function | null) => string',
+}
+CODEC_OPTIONS={
+    'TextDecoder.constructor.fatal':'boolean',
+    'TextDecoder.constructor.ignoreBOM':'boolean',
+    'TextDecoder.prototype.decode.stream':'boolean',
+}
+CODEC_LABELS={
+    'utf-8':['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'],
+    'utf-16le':['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'],
+}
+IMPLEMENTED.update({('global',path):('function',decl) for path,decl in CODEC_METHODS.items()})
+IMPLEMENTED.update({('global',path):('profile',decl) for path,decl in CODEC_OPTIONS.items()})
+IMPLEMENTED.update({('global','TextDecoder.labels.'+encoding):('profile',' | '.join('"'+label+'"' for label in labels)) for encoding,labels in CODEC_LABELS.items()})
+
+def validate_codec_profiles(matrix,root):
+    # Validate the actual runtime's selected labels, not just a second types map.
+    import ast,re
+    source=(root/'src/node_buffer.js').read_text(encoding='utf-8')
+    actual={encoding:ast.literal_eval(labels) for labels,encoding in re.findall(r"includes,(\[[^\n]+?\]),\[label\]\)\)return '(utf-8|utf-16le)'",source)}
+    if actual!=CODEC_LABELS:
+        raise ValueError('TextDecoder runtime label/profile mismatch')
+    expected={('method',p) for p in CODEC_METHODS}|{('option',p) for p in CODEC_OPTIONS}|{('profile','TextDecoder.labels.'+e) for e in CODEC_LABELS}
+    found={(e['dimension'],e['path']) for e in matrix['entries'] if e['module']=='global'}
+    if not expected<=found:
+        raise ValueError('Missing codec method/option/label capability')
+
 def declarations(matrix):
     lines=['// Generated from compat/matrix.json by scripts/capabilities.py.',
            '// Node mode only. Numeric Buffer APIs belong to a later provider increment.',
@@ -38,14 +68,25 @@ def declarations(matrix):
     for e in entries:
         if e['path'].startswith('Buffer.') and '.prototype.' not in e['path']:
             lines.append('  '+e['path'].split('.')[-1]+': '+e['declaration']+';')
+    codec={e['path']:e for e in matrix['entries'] if e['module']=='global'}
+    option=lambda path:codec[path]['declaration']
+    labels=[e['declaration'] for p,e in codec.items() if p.startswith('TextDecoder.labels.')]
     lines+=['}', 'declare var Buffer: QapletBufferConstructor;',
-            'declare class TextEncoder {', '  readonly encoding: "utf-8";',
-            '  encode(input?: string): Uint8Array;',
-            '  encodeInto(input: string, destination: Uint8Array): { read: number; written: number };', '}',
-            'declare class TextDecoder {',
-            '  constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean } | null);',
-            '  readonly encoding: "utf-8" | "utf-16le"; readonly fatal: boolean; readonly ignoreBOM: boolean;',
-            '  decode(input?: ArrayBufferLike | ArrayBufferView, options?: { stream?: boolean } | null): string;', '}']
+            'type QapletTextDecoderLabel = '+' | '.join(labels)+';',
+            'interface QapletTextDecoderOptions {']
+    for name in ('fatal','ignoreBOM'):
+        lines.append('  '+name+'?: '+option('TextDecoder.constructor.'+name)+';')
+    lines+=['}', 'interface QapletTextDecodeOptions { stream?: '+option('TextDecoder.prototype.decode.stream')+'; }']
+    for name in ('TextEncoder','TextDecoder'):
+        lines.append('declare class '+name+' {')
+        if name=='TextDecoder':
+            lines+=['  constructor(label?: QapletTextDecoderLabel | string, options?: QapletTextDecoderOptions | null);',
+                    '  readonly encoding: "utf-8" | "utf-16le"; readonly fatal: boolean; readonly ignoreBOM: boolean;']
+        else:lines.append('  readonly encoding: "utf-8";')
+        for path,e in codec.items():
+            if path.startswith(name+'.prototype.') and e['dimension']=='method':
+                lines.append('  '+path.split('.')[-1]+': '+e['declaration']+';')
+        lines.append('}')
     for alias in ('buffer','node:buffer'):
         lines+=['declare module "'+alias+'" {','  export const Buffer: QapletBufferConstructor;',
                 '  const defaultExport: { Buffer: QapletBufferConstructor };','  export default defaultExport;','}']

@@ -80,7 +80,8 @@ def validate(matrix, root=ROOT):
         if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
-    from node_buffer_types import IMPLEMENTED as buffer_implemented
+    from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
+    validate_codec_profiles(matrix,root)
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean')}
