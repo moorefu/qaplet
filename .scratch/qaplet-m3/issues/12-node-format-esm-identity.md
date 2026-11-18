@@ -36,3 +36,5 @@
 2026-11-18：依赖未解锁，仍not_started。新增有限受控探索原件在 `out/qaplet-m3/12-parser-boundary-exploration/evidence-index.json`（SHA256 `823074290b74717065d0121792c78156c8ea760805b5ce3199e93c9880dc940f`）：仅跳过resolve仍残留旧模块身份；不注册并立即销毁的候选语法接缝在128次同URL修复循环中无临时注册/loader/体副作用，但不是选定输入或本票通过。精确CJS体 `}); mark(15); (function(){` 被文本wrapper策略接受，而固定Node公开compileFunction及实际CJS加载均SyntaxError/无副作用；实施须解决真实函数体语法界限及不依赖可变JS字段/消息的typed retry/诊断来源，不能以Function构造器、伪loader、第二应用Context或执行后重试替代。私有引擎探针与原版公开参考分别留证，canonical引擎/锁/产品未改。
 
 2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
+
+2026-11-19：最终候选9da0b67经完整独立两轴审查后仍待修复，见[12审查聚合](../review-12.md)。Standards为四项规范Node环境清理/记录缺口及source-close计量重复；Spec为BOM package元数据、未知ESM扩展执行以及所提供材料缺少实际原版配置/失败mutation参考。原报告/探针保持不变，本票仍in_progress，交由fresh修复者后对新head完整复审，不以原有通过成绩接收当前候选。

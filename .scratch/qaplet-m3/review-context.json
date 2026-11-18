@@ -416,6 +416,11 @@
       "path": ".scratch/qaplet-m3/validation-26-platform-fix.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
