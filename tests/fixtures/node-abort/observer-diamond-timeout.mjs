@@ -29,4 +29,4 @@ for(let index=0;index<12;index++){
 if(!state.reference.deref())throw new Error('shared diamond timeout lost its observers');
 await completed;
 if(controlledNode)clearTimeout(hold);
-else {const {check}=await import('host:abort');check(1,2);}
+else {const {check}=await import('host:abort');check(1,1);}

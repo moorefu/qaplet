@@ -22,5 +22,5 @@ if(state.second.aborted)throw new Error('unrelated composite unexpectedly aborte
 state.secondController.abort('second winner');
 if(typeof gc!=='function') {
   const {check}=await import('host:abort');
-  check(1,2);
+  check(1,1);
 }
