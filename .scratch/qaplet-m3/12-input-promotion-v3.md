@@ -1,6 +1,7 @@
-# 12 Node candidate storage v3 selected 记录
+# 12 Node candidate storage v3 输入晋级记录
 
-当前仅 selected_pending_validation，不是普通产品／平台验收或已接收输入。v2 的固定提交
+下述 selected 供应和定向验证通过后，canonical 仅将 state 晋级 pinned；这不是 main 已接收
+或普通产品／完整平台验收。v2 的固定提交
 `7ad118d7acd8cfe7f0d972f36270346c3b3afde0`、缓存、供应与原来的红／绿记录保持原值。
 原 v2 source lock 保存于 `third_party/quickjs/history/source-before-m3-node-candidates.lock.json`。
 
@@ -14,7 +15,8 @@ patched source inventory `808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff209
 
 候选 `toolchains/m3-12-node-candidates-v3.lock.json` input_id
 `ec399c55a061f9ec09b18a8bc682f38ebb77b6fcb054cc634c82eacb000dc0a5`。
-canonical 当前同为 selected，未提前 pin；普通 producer 必须拒绝 selected。
+该候选仍保留 selected；canonical 现在 pinned，input_id 保持相同。历史 selected producer
+报告不改写为 ordinary；新的普通 producer 仍须从精确新提交匹配供应。
 
 已定位的 v2 问题是 rejection_tracker 在已知 native quota 不足时申请24B记录，未尝试 calloc
 即升级 MEMORY_LIMIT。完整受控 trace 与 root 重核在主 `out/qaplet-m3/12-native-quota-exploration/`
@@ -43,5 +45,17 @@ SDK `c94f00cbc41a66f1bb817a26dbe85728ab2c4a8d5417a4897daa7cd244c7962e`。
 `e4f86a9790db6f0edd659910ac717b35ee9bd4c1a43f3a5c8e138793ad1ed18e`；
 root `out/12-v3-regression-root-verification.json` 重核2783唯一文件通过。该记录只覆盖
 精确53cf源码／282cdbfd输入；后续 typed URL guard 和格式警告变更不继承其源码验收。
-还需这些新源码的 matching controlled 供应和定向验证后才可 pin，之后另行 ordinary
-matching supply。URL边界 GC 仅是临时对象实际退役改进，不替代候选存储修复。
+这些新源码已由精确 `1d95ae86d019f5a352528e28f50f9edb06375e01` matching controlled
+供应单独验证：主工作区 `out/qaplet-m3/12-v3-controlled-sdk-1d95ae8/`，recipe
+`41b341d56505ce96b695d2010693a945a44308cb3d0383b05cc9dba70630e6b0`，SDK
+`04d3293d1ef53f04f7a6e054369962a4d40c9efa711ce0f4cabf9e9258bcedd5`。
+`12-v3-final-controlled-cli-{linux,windows}` 各25/25；`12-v3-final-controlled-c-linux`
+28/28、Windows26/26。公开 C 覆盖实际持有 Buffer 的捕获／未处理配对、实际 malloc／calloc
+拒绝、原生路径分配失败、stop／pending close、warning admission／无 JS 清理／独立持有
+executor 的 CLOSED、BUSY、实际释放，以及 POSIX 满／断管的停止、期限和首因诊断。
+FILE／Windows canonical close 的 unknown ownership 负向保持持有责任，不宣称 quiescent。
+
+真实 OS 为 Linux6/6、Windows junction2/2；Windows 文件 symlink 权限不足仍 not_run。
+controlled loader href 原型改写配对保留 Qaplet exit0／Node exit1 原件，并单列差异；不计
+普通 parity。完整新普通供应、普通定向和旧模式回归继续另行记录。URL边界 GC 仅是临时
+对象实际退役改进，不替代候选存储修复。
