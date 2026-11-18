@@ -8,6 +8,9 @@ assert(d.decode(new Uint8Array([0xf0,0x9f]),{stream:true})===''&&d.decode(new Ui
 assert(d.decode(new Uint8Array([0xe2,0x82]),{stream:true})===''&&d.decode()==='�','final truncation');
 let error;try{new TextDecoder('utf8',{fatal:true}).decode(new Uint8Array([255]));}catch(e){error=e;}
 assert(error instanceof TypeError&&error.code==='ERR_ENCODING_INVALID_ENCODED_DATA','fatal');
+const fatalStream=new TextDecoder('utf8',{fatal:true});fatalStream.decode(new Uint8Array([0xf0]),{stream:true});
+try{fatalStream.decode(new Uint8Array([255]),{stream:true});}catch(e){error=e;}
+assert(error.code==='ERR_ENCODING_INVALID_ENCODED_DATA'&&fatalStream.decode(new Uint8Array([65]))==='A','fatal stream resets');
 const u=new TextDecoder('utf-16le');
 assert(u.decode(new Uint8Array([0xff,0xfe,0x3d]),{stream:true})===''&&u.decode(new Uint8Array([0xd8,0,0xde]))==='😀','chunked UTF16');
 assert(u.decode(new Uint8Array([0,0xd8,65,0]))==='�A','invalid UTF16');

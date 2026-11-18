@@ -5,7 +5,10 @@ let b=Buffer.alloc(8),initial=check();assert(initial>=8&&initial<=16,'actual ret
 let raw=b.buffer,sibling=new Uint8Array(raw),narrow=b.subarray(1,2);b=null;
 check(initial);refused(()=>Buffer.alloc(9));
 raw=null;sibling=null;check(initial);narrow=null;check(0);
-raw=new ArrayBuffer(16);b=Buffer.from(raw,2,4);check(16);b=null;check(16);
+raw=new ArrayBuffer(16);b=Buffer.from(raw,2,4);check(16);
+b.fill('é');assert(b.toString('hex')==='c3a9c3a9','fill full backing quota');check(16);
+b.set([1,2,3,4]);b.fill(b.subarray(1,3));assert(b.join(',')==='2,3,2,3','overlap pattern');check(16);
+b=null;check(16);
 refused(()=>Buffer.alloc(1));raw=null;check(0);
 raw=Buffer.alloc(8).buffer;initial=check();raw=raw.transfer(4);check(initial);
 assert(raw.byteLength===4,'transfer length');raw.transfer(0);check(0);raw=null;

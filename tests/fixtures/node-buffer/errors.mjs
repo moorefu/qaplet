@@ -10,5 +10,7 @@ error(()=>Buffer.alloc(2).copy(Buffer.alloc(2),0,3),RangeError,'ERR_OUT_OF_RANGE
 error(()=>Buffer.alloc(2).fill(Buffer.alloc(0)),TypeError,'ERR_INVALID_ARG_VALUE');
 error(()=>Buffer.from('x','wrong'),TypeError,'ERR_UNKNOWN_ENCODING');
 error(()=>new TextDecoder('utf16le'),RangeError,'ERR_ENCODING_NOT_SUPPORTED');
+error(()=>Buffer.alloc(2).fill('x',0,0,'wrong'),TypeError,'ERR_UNKNOWN_ENCODING');
 assert(Buffer.from({length:'2',0:1,1:2}).length===0,'non-numeric array length');
 assert(new TextDecoder('utf8',null).decode(undefined,null)==='','null decoder options');
+assert(Buffer.alloc(0,'x','wrong').length===0,'zero alloc ignores fill');

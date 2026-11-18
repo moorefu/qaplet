@@ -39,7 +39,7 @@
    * emits only complete UTF-8/UTF-16 code units within the caller's capacity. */
   function encode(s,enc,out,at=0,capacity=Infinity) {
     let written=0,read=0;
-    const emit=v=>{if(out)out[at+written]=v;written++;};
+    const emit=v=>{if(out){if(typeof out==='function')out(written,v);else out[at+written]=v;}written++;};
     if(enc==='hex'){
       for(let i=0;i+1<s.length && written<capacity;i+=2){const a=hex(cc(s,i)),b=hex(cc(s,i+1));if(a<0||b<0)break;emit((a<<4)|b);read=i+2;}
     }else if(enc==='base64'||enc==='base64url'){
@@ -97,7 +97,7 @@
   function Buffer(value, encoding, length) {return typeof value==='number' ? Buffer.alloc(value) : Buffer.from(value,encoding,length);}
   setProto(Buffer.prototype,U8.prototype);
   define(Buffer.prototype,'constructor',{value:Buffer,writable:true,configurable:true});
-  Buffer.alloc=function(n,fill=0,encoding) {const v=fresh(size(n));if(fill!==0)v.fill(fill,0,len(v),encoding);return v;};
+  Buffer.alloc=function(n,fill=0,encoding) {const v=fresh(size(n));if(fill!==0&&len(v))v.fill(fill,0,len(v),encoding);return v;};
   Buffer.allocUnsafe=function(n) {return fresh(size(n));};
   Buffer.from=function(value,encoding,length) {
     if(typeof value==='string')return fromText(value,encoding);
@@ -145,15 +145,22 @@
   };
   Buffer.prototype.fill=function(value,start=0,end=len(this),enc) {
     if(typeof start==='string'){enc=start;start=0;end=len(this);}else if(typeof end==='string'){enc=end;end=len(this);}
+    if(typeof value==='string')enc=encoding(enc);
     uint(start,'offset',4294967296);uint(end,'end',len(this));
     if(end<=start)return this;
-    let pattern;
-    if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else pattern=fromText(value,e);}
+    let pattern,encoded,patternLength=0;
+    if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else{encoded=e;patternLength=encode(value,e).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}}
     else if(value instanceof U8)pattern=value;
     else value=toNumber(value)&255;
-    if(pattern){const n=len(pattern);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
-      /* Snapshot a pattern sharing this storage before writes can overwrite it. */
-      const bytes=new U8(n);apply(set,bytes,[pattern]);for(let i=start;i<end;i++)this[i]=bytes[(i-start)%n];
+    if(pattern || encoded){
+      const n=min(pattern ? len(pattern) : patternLength,end-start);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
+      /* The first complete target prefix is the stable pattern. TypedArray.set
+       * supplies memmove semantics for an overlapping input, without another
+       * backing allocation or a quota bypass through untracked scratch bytes. */
+      if(pattern)apply(set,this,[new U8(backing(pattern),offset(pattern),n),start]);
+      else encode(value,encoded,(i,byte)=>{if(i<n)this[start+i]=byte;});
+      let written=n;
+      while(written<end-start){const count=min(written,end-start-written);apply(set,this,[new U8(backing(this),offset(this)+start,count),start+written]);written+=count;}
     }else for(let i=start;i<end;i++)this[i]=value;
     return this;
   };
@@ -227,7 +234,8 @@
         let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.fatal):utf16(data,state.pending,!stream,state.fatal);
         if(!state.bom && text.length){state.bom=true;if(!state.ignoreBOM&&cc(text,0)===0xfeff)text=text.slice(1);}
         return text;
-      }finally{if(!stream){state.pending={};state.bom=false;}}
+      }catch(error){state.pending={};state.bom=false;throw error;}
+      finally{if(!stream){state.pending={};state.bom=false;}}
     }
   }
   globalThis.Buffer=Buffer;

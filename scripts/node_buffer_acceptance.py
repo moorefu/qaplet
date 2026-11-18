@@ -35,6 +35,8 @@ def main():
     p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--loader',type=Path)
     p.add_argument('--case',action='append')
     p.add_argument('--controlled-candidate',action='store_true')
+    p.add_argument('--consumer-artifact',type=Path)
+    p.add_argument('--consumer-fixture',type=Path)
     a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
     report={'scope':'09-controlled-selected-input-public-file-fixtures' if a.controlled_candidate else '09-ordinary-public-file-fixtures',
             'controlled_probe':a.controlled_candidate,'consumer_source':identity(Path(__file__)),'host':platform.platform(),
@@ -48,6 +50,13 @@ def main():
         passed=x['exit_code']==y['exit_code']==0 and not x['timed_out'] and not y['timed_out']
         passed=passed and x['stdout']['sha256']==y['stdout']['sha256'] and x['stderr']['size_bytes']==y['stderr']['size_bytes']==0
         report['cases'].append({'id':'09-'+name,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
+    if a.consumer_artifact:
+        if not a.consumer_fixture:raise ValueError('Explicit supplied C consumer fixture required')
+        command=run([*([a.loader] if a.loader else []),a.consumer_artifact,a.consumer_fixture],a.output_dir,'public-c')
+        stdout=Path(command['stdout']['path']).read_bytes()
+        passed=command['exit_code']==0 and not command['timed_out'] and command['stderr']['size_bytes']==0 and stdout.endswith(b'retirement: pass\n')
+        report['cases'].append({'id':'09-buffer-public-c','artifact':identity(a.consumer_artifact),'fixture':identity(a.consumer_fixture),
+            'product':command,'status':'pass' if passed else 'fail'})
     report['status']='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail'
     (a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n')
     print(report['status']);return 0 if report['status']=='pass' else 1
