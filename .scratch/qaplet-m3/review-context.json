@@ -398,6 +398,10 @@
       "path": ".scratch/qaplet-m3/12-input-promotion-v3.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-fix.md",
+      "audience": "aggregate"
     }
   ]
 }
