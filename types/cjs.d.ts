@@ -1,4 +1,4 @@
-// Generated from compat/matrix.json; explicit .cjs files only.
+// Generated from compat/matrix.json; Node-selected CommonJS files.
 // No package resolver, ESM bridge or Module constructor is declared.
 interface QapletCommonJSModule {
   exports: unknown;

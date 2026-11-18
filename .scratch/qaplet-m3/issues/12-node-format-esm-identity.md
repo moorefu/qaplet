@@ -38,3 +38,4 @@
 2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
 
 2026-11-19：最终候选9da0b67经完整独立两轴审查后仍待修复，见[12审查聚合](../review-12.md)。Standards为四项规范Node环境清理/记录缺口及source-close计量重复；Spec为BOM package元数据、未知ESM扩展执行以及所提供材料缺少实际原版配置/失败mutation参考。原报告/探针保持不变，本票仍in_progress，交由fresh修复者后对新head完整复审，不以原有通过成绩接收当前候选。
+2026-11-19：完整声明范围实现已交付 root 独立审查，Status 仍 ready-for-agent、Execution 仍 in_progress。最终普通产品／夹具源 `6d6bd8f30b8a888dbe025bbf5112a9d61489ccf0` 的 Ubuntu matching SDK 供应、两宿主 CLI 各25项、包外 C Linux28／Windows26、实际 OS Linux6／Windowsjunction2 均通过；完整 SDK 目录 Linux235通过，Windows234通过及1个optional文件symlink权限blocked。v3输入晋级、受控差异、历史红色和消费者修正的实际范围见 [12验证聚合](../12-validation.md) 与其neutral索引；不表示已通过独立review或未运行平台。Requirements前缀及验收条款保持原文，勾选／接收由root后续记录。

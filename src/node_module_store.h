@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef QAPLET_NODE_MODULE_STORE_H
+#define QAPLET_NODE_MODULE_STORE_H
+#include "runtime_internal.h"
+typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT } qaplet_node_format;
+/* Immutable accepted/absent configuration snapshots outlive CJS entries;
+ * typeless_warning is separate once-per-scope delivery state.
+ * Invalid JSON and OS errors do not publish a snapshot. All returned storage
+ * remains private to the Runtime; later package resolution shares this owner. */
+typedef struct qaplet_package_snapshot {
+  struct qaplet_package_snapshot *next;
+  size_t storage_size, source_length;
+  const char *path, *source;
+  qaplet_node_format format;
+  int present;
+  int typeless_warning;
+} qaplet_package_snapshot;
+const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *,const char *);
+qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
+JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);
+char *qaplet_node_url_path(qaplet_runtime *,const char *);
+void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
+/* Native-ledger-owned physical pathname; ordinary filesystem errors are returned in
+ * os_error. Resource/termination failures return a typed code with exception. */
+qaplet_code qaplet_node_realpath(qaplet_runtime *,const char *,char **,int *);
+void qaplet_node_realpath_release(qaplet_runtime *,char *);
+void qaplet_node_package_release(qaplet_runtime *);
+JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
+JSValue qaplet_node_filename(qaplet_runtime *,const char *);
+int qaplet_node_select_format(qaplet_runtime *,const char *,const char *,size_t,qaplet_node_format *,JSValue *);
+/* Typed selection result: preserve the pending compile exception; CJS must
+ * publish its provisional cache entry before synchronous warning listeners. */
+enum {QAPLET_NODE_CJS_SYNTAX_WARNING=-2};
+int qaplet_node_cjs_syntax_warning(qaplet_runtime *);
+/* Consumes already reserved raw source bytes on every return path. */
+JSValue qaplet_node_esm_entry(qaplet_runtime *,const char *,char *,size_t);
+#endif

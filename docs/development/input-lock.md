@@ -46,6 +46,15 @@ ArrayBuffer 存储观察 patch。开发输入的新 patchset 为
 
 ## 字段与独立身份
 
+M3 12 增加精确 FunctionBody／syntax-only 编译与 opt-in Node job 策略的第四项 overlay。
+patchset `9642bed4d1e04835fcfa59aa620b25915da299f1ab104b63f32628d8d826605a` 使用新缓存，
+旧三项 overlay 与 Bellard Commit 保持原值。v1 rejection 红与 v2 exact 输入回归、候选晋级
+和普通供应的范围见 [12 输入记录](../../.scratch/qaplet-m3/12-input-promotion.md)。
+
+12 后续新增第五项 Node Promise candidate storage overlay，另立 selected 输入与独立
+`282cdbfd305c8112` 缓存；v2 缓存、固定 Git 供应和原件保持原值。候选 probe 不自动晋级为
+普通供应，其 first-cause 配额修正与晋级范围另见 [12 v3 输入记录](../../.scratch/qaplet-m3/12-input-promotion-v3.md)。
+
 | 字段 | 合同 |
 | --- | --- |
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |

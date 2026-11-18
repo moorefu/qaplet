@@ -232,7 +232,7 @@ def outputs(matrix, raw):
     from node_abort_types import DECLARATIONS as abort_declarations
     result['types/node-abort.d.ts']=abort_declarations
     if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
-        result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; explicit .cjs files only.
+        result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
 // No package resolver, ESM bridge or Module constructor is declared.
 interface QapletCommonJSModule {
   exports: unknown;
@@ -254,6 +254,15 @@ declare var module: QapletCommonJSModule;
 declare var exports: unknown;
 declare var __filename: string;
 declare var __dirname: string;
+'''
+    if any(e['id']=='12-node-file-formats' and e['status']!='unsupported' for e in matrix['entries']):
+        result['types/node-format.d.ts']='''// Generated from compat/matrix.json; Node file ESM metadata.
+interface ImportMeta {
+  url: string;
+  main: boolean;
+  filename: string;
+  dirname: string;
+}
 '''
     for module,interface in (('process','Process'),('os','OS')):
         if not any(b['id']=='node:'+module and b['registered'] for b in matrix['builtins']):continue
