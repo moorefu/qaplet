@@ -48,7 +48,13 @@ static JSValue windows_tmpdir(qaplet_runtime *r){
   JSValue args[]={JS_DupValue(c,r->node_process_value),JS_NewCFunction(c,temporary_fallback,"",0),JS_NewCFunction(c,bounded_path,"",1)};
   JSValue result=JS_EXCEPTION;
   if(!JS_IsException(args[1]) && !JS_IsException(args[2]))result=JS_Call(c,factory,JS_UNDEFINED,3,args);
-  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);return result;
+  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);
+  if(JS_IsException(result))return result;
+  JSValue method=JS_GetPropertyUint32(c,result,0);r->node_os_error_proto=JS_GetPropertyUint32(c,result,1);JS_FreeValue(c,result);
+  if(JS_IsException(r->node_os_error_proto)){r->node_os_error_proto=JS_UNDEFINED;JS_FreeValue(c,method);return JS_EXCEPTION;}
+  JSValue exemplar=JS_NewError(c);
+  if(JS_IsException(exemplar)){JS_FreeValue(c,method);return JS_EXCEPTION;}
+  r->node_os_error_class=JS_GetClassID(exemplar);JS_FreeValue(c,exemplar);return method;
 }
 qaplet_code qaplet_node_process_init(qaplet_runtime *r){
   qaplet_code code=qaplet_node_process_view_init(r);if(code)return code;
@@ -86,6 +92,7 @@ failed:
   JS_FreeValue(c,versions);JS_FreeValue(c,release);return QAPLET_MEMORY_LIMIT;
 }
 void qaplet_node_process_release(qaplet_runtime *r){
+  JS_FreeValue(r->context,r->node_os_error_proto);r->node_os_error_proto=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_warning_printer);r->node_warning_printer=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_process_value);r->node_process_value=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_os_value);r->node_os_value=JS_UNDEFINED;

@@ -92,7 +92,7 @@
         "C:\\qaplet07\\literal path",
         "quote\"double",
         "trailing\\",
-        "ü😀"
+        "眉馃榾"
       ]
     },
     {
@@ -153,6 +153,78 @@
         "exit_code": 0,
         "stdout": "empty",
         "stderr": "present"
+      }
+    },
+    {
+      "id": "07-env-order",
+      "api": "process.env enumeration order",
+      "option": "native Windows ordinal ordering and ordinary object replacement insertion ordering",
+      "fixture": "../modules/node-process-env-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-cwd-os-limit",
+      "api": "process.chdir actual OS lower path limit",
+      "option": "error fields and ordinary current cwd reuse; no 32KiB precheck shortcut",
+      "fixture": "../modules/node-process-cwd-os-limit.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-home-empty",
+      "api": "process/OS 07-home-empty",
+      "option": "fixed raw Oracle distinguishes Windows SystemError from POSIX empty current home",
+      "fixture": "../modules/node-process-home-empty.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-facade",
+      "api": "process/OS 07-facade",
+      "option": "first dynamic native ESM facade captures current mutable properties; later replacements preserve named exports",
+      "fixture": "../modules/node-process-facade.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-facade-cjs",
+      "api": "process/OS 07-facade-cjs",
+      "option": "actual CJS first require shares global object before native-only dynamic ESM import",
+      "fixture": "../modules/node-process-facade.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "07-empty-env",
+      "api": "process/OS 07-empty-env",
+      "option": "same raw fixed Oracle; empty native environment enumeration and deletion reuse",
+      "fixture": "../modules/node-process-empty-env.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
       }
     }
   ]

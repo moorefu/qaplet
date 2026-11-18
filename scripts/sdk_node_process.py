@@ -32,14 +32,14 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
             'stdin':identity(here/'stdin.bin'),'stdout_log':str(here/'stdout.log'),'stderr_log':str(here/'stderr.log'),'stdio':'actual regular files','timeout_seconds':args.timeout}
         c_host=name.startswith('07-c-');passed=code==expected and not timed and not err and (out.endswith(b'quiescent destruction: pass\n') if c_host else not out)
         report['commands'].append(command);report['cases'].append({'case_id':name,'required':True,'status':'pass' if passed else 'fail','commands':[command],
-            'controlled_environment_allocation':controlled,'platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
+            'controlled_environment_allocation':controlled,'controlled_notify_reentry':name=='07-c-notify','platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
             'actual':{'exit_code':code,'stdout':out.decode('utf-8',errors='replace'),'stderr':err.decode('utf-8',errors='replace')},
             'native_cleanup_complete':passed if c_host else None})
-    for mode,fixture,controlled in [('default-budgets','default-budgets',False),('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
+    for mode,fixture,controlled in [('notify','notify',False),('default-budgets','default-budgets',False),('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
                                     ('fault','env-fault',True),('stop-first','env-fault',True)]:
         execute('07-c-'+mode,[*loader,output/('qaplet-node-process-fault.com' if controlled else 'qaplet-node-process.com'),'--'+mode,
             modules/('node-process-'+fixture+'.mjs'),*([loader[0]] if mode=='snapshot' and loader else [])],controlled=controlled)
-    for case in ('identity','shape','env','env-case','env-replacement'):
+    for case in ('identity','shape','env','env-case','env-order','env-replacement','cwd-os-limit','home-empty','empty-env','facade'):
         execute('07-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-process-'+case+'.mjs')])
     execute('07-cli-argv',[*loader,cli,'run','--compat=node',modules/'node-process-argv.mjs','--',
         'arg one','C:\\qaplet07\\literal path','quote"double','trailing\\','ü😀'])

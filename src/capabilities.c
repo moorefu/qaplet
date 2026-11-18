@@ -54,6 +54,14 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
       (unsigned long long)r->cjs_resolver_bytes,(unsigned long long)r->cjs_resolver_bytes_peak);
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
+  if(!code && r->node_enabled){
+    /* Replace the final object brace, retaining the existing resolver object. */
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"process_view\":{\"native_env_pairs\":%llu,\"native_env_bytes\":%llu,\"env_pairs_limit\":%llu,\"env_bytes_limit\":%llu,\"path_bytes_limit\":%llu,\"cwd_bytes\":%llu,\"drive_paths\":%llu,\"public_env_replacement_changes_native_backing\":false}}",
+      (unsigned long long)r->node_view_env_pairs,(unsigned long long)r->node_view_env_bytes,
+      (unsigned long long)r->node.limits.env_pairs,(unsigned long long)r->node.limits.env_bytes,(unsigned long long)r->node.limits.path_bytes,
+      (unsigned long long)r->node_view_cwd_bytes,(unsigned long long)r->node_view_drive_paths);
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
   pthread_mutex_unlock(&r->mutex);
   return code ? qaplet_report(d,code) : copy_json(out,bytes,used,d);
 }

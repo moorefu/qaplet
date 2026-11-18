@@ -424,6 +424,9 @@ typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
 qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *,qaplet_diagnostic *);
 /* Independent, copied JSON capability queries. Static supply requires no Runtime
  * and describes registration, API shape, Oracle profile and evidence status.
+ * Instance process_view reports current native environment/cwd quantities and
+ * effective limits without reading user JS properties. Public env replacement
+ * does not change that backing.
  * Instance data references the same matrix identity and reports actual mode,
  * configured standard streams, current attachment/native route and cleanup.
  * Instance stdio helper_retained remains true until physical join, including

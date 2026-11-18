@@ -40,8 +40,8 @@ static uint32_t point(const unsigned char **text){
 static int utf16_point(char16_t *out,uint32_t p){
   if(p<65536){out[0]=p;return 1;}p-=65536;out[0]=0xd800+(p>>10);out[1]=0xdc00+(p&1023);return 2;
 }
-static int key_equal(const char *first,const char *second){
-  if(!IsWindows())return !strcmp(first,second);
+static int key_compare(const char *first,const char *second){
+  if(!IsWindows())return strcmp(first,second);
 #ifdef __x86_64__
   /* Windows ordinal case folding uses the OS uppercase table, independent of
    * locale and without normalization or multi-character expansions.
@@ -49,18 +49,19 @@ static int key_equal(const char *first,const char *second){
   const unsigned char *a=(const unsigned char *)first,*b=(const unsigned char *)second;
   while(*a && *b){
     char16_t x[2],y[2];int nx=utf16_point(x,point(&a)),ny=utf16_point(y,point(&b));
-    if(compare_ordinal(x,nx,y,ny,1)!=2)return 0;
+    int compared=compare_ordinal(x,nx,y,ny,1);if(compared!=2)return compared==1 ? -1 : 1;
   }
-  return !*a && !*b;
+  return *a ? 1 : *b ? -1 : 0;
 #else
-  return 0;
+  return strcmp(first,second);
 #endif
 }
+static int key_equal(const char *first,const char *second){return !key_compare(first,second);}
 
 typedef struct environment_entry {
   struct environment_entry *next;
   size_t size,key_length,value_length;
-  char text[]; /* key NUL value NUL; first spelling and insertion order survive replacement. */
+  char text[]; /* key NUL value NUL; first spelling survives replacement; Windows uses OS ordinal key order. */
 } environment_entry;
 typedef struct process_view {
   environment_entry *env,*tail;
@@ -106,7 +107,14 @@ static qaplet_code put(qaplet_runtime *r,const char *key,const char *value){
     entry->size=size;entry->key_length=a;
     memcpy(entry->text,old ? old->text : key,a+1);
     if(old){entry->next=old->next;*link=entry;if(v->tail==old)v->tail=entry;}
-    else {if(v->tail)v->tail->next=entry;else v->env=entry;v->tail=entry;++v->count;}
+    else {
+      if(IsWindows()){
+        environment_entry **position=&v->env;
+        while(*position && key_compare((*position)->text,key)<0)position=&(*position)->next;
+        entry->next=*position;*position=entry;if(!entry->next)v->tail=entry;
+      }else{entry->next=NULL;if(v->tail)v->tail->next=entry;else v->env=entry;v->tail=entry;}
+      ++v->count;
+    }
   }
   memcpy(entry->text+a+1,value,b+1);entry->value_length=b;
   v->bytes=v->bytes-before+a+b+2;
@@ -254,7 +262,7 @@ static JSValue cwd_error(JSContext *c,int error,const char *destination){
   if(JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return JS_Throw(c,value);
 }
-/* The pinned POSIX realpath boundary does not resolve UNC. These read-only
+/* The pinned POSIX realpath boundary changes Windows errors and rejects UNC. These read-only
  * Windows APIs operate on the already instance-anchored absolute path. They
  * acquire no handle and never alter Host cwd or hidden per-drive variables. */
 static int windows_directory_error(uint32_t error){
@@ -265,7 +273,7 @@ static int windows_directory_error(uint32_t error){
     default:return EIO;
   }
 }
-static qaplet_code windows_unc_resolve(qaplet_runtime *r,const char *path,char *canonical,size_t capacity,int *error){
+static qaplet_code windows_path_resolve(qaplet_runtime *r,const char *path,char *canonical,size_t capacity,int *error){
   *error=0;size_t bytes=2*32768*sizeof(char16_t);
   if(strlen(path)>=32768){*error=ENAMETOOLONG;return QAPLET_OK;}
   if(!room(r,bytes))return QAPLET_RESOURCE_LIMIT;
@@ -274,13 +282,31 @@ static qaplet_code windows_unc_resolve(qaplet_runtime *r,const char *path,char *
   if(!n)*error=windows_directory_error(GetLastError());
   else if(n>=32768)*error=ENAMETOOLONG;
   else{
-    uint32_t attributes=GetFileAttributes(output);
-    if(attributes==UINT32_MAX)*error=windows_directory_error(GetLastError());
-    else if(!(attributes&16))*error=ENOTDIR;
+    if(n>=8 && output[0]==92 && output[1]==92 && output[2]=='?' && output[3]==92 && output[4]=='U' && output[5]=='N' && output[6]=='C' && output[7]==92){
+      memmove(output+2,output+8,(n-8+1)*sizeof(char16_t));output[0]=output[1]=92;n-=6;
+    }else if(n>=6 && output[0]==92 && output[1]==92 && output[2]=='?' && output[3]==92 && output[5]==':'){
+      memmove(output,output+4,(n-4+1)*sizeof(char16_t));n-=4;
+    }
+    int unc=output[0]==92 && output[1]==92;size_t prefix=unc ? 8 : 4,skip=unc ? 2 : 0;
+    size_t physical=n+prefix-skip;
+    if(physical+3>32768)*error=ENAMETOOLONG;
     else{
-      tprecode16to8(canonical,capacity,output);size_t length=strlen(canonical);
-      /* Node cwd omits the trailing separator at a UNC share root. */
-      if(length && canonical[length-1]=='\\')canonical[length-1]=0;
+      static const char16_t extended[]={92,92,'?',92,'U','N','C',92};
+      memcpy(input,extended,prefix*sizeof(char16_t));memcpy(input+prefix,output+skip,(n-skip+1)*sizeof(char16_t));
+      uint32_t attributes=GetFileAttributes(input);
+      if(attributes!=UINT32_MAX && (attributes&16) && (attributes&1024)){
+        /* A reparse point's own attributes do not prove its target directory
+         * exists. Extended spelling preserves this traversal through the link. */
+        input[physical]=92;input[physical+1]='.';input[physical+2]=0;attributes=GetFileAttributes(input);
+      }
+      if(attributes==UINT32_MAX)*error=windows_directory_error(GetLastError());
+      else if(!(attributes&16))*error=ENOTDIR;
+      else{
+        if(output[1]==':' && output[0]>='a' && output[0]<='z')output[0]-='a'-'A';
+        tprecode16to8(canonical,capacity,output);size_t length=strlen(canonical);
+        /* Node cwd omits a trailing separator except at an ordinary drive root. */
+        if(length>3 && canonical[length-1]==92)canonical[length-1]=0;
+      }
     }
   }
   qaplet_native_free(r,input,bytes);return QAPLET_OK;
@@ -317,17 +343,10 @@ JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueC
   char *joined=qaplet_native_alloc(r,joined_size),*canonical=NULL;JSValue result=JS_UNDEFINED;
   if(!joined){JS_FreeCString(c,input);return JS_EXCEPTION;}
   if(prefix)memcpy(joined,base,prefix);size_t cursor=prefix;if(separator)joined[cursor++]=IsWindows() ? '\\' : '/';memcpy(joined+cursor,tail,n+1);
-  if(IsWindows()){
-    /* The public view uses Windows spelling; the pinned native path resolver
-     * consumes Cosmopolitan's absolute /D/... spelling. No host chdir occurs. */
-    int volume=drive_index(joined);
-    if(volume>=0 && (joined[2]=='/' || joined[2]=='\\')){joined[0]='/';joined[1]='A'+volume;joined[2]='/';}
-    for(char *p=joined;*p;++p)if(*p=='\\')*p='/';
-  }
   canonical=qaplet_native_alloc(r,canonical_size);
   if(!canonical){result=JS_EXCEPTION;goto end;}
-  if(IsWindows() && joined[0]=='/' && joined[1]=='/'){
-    int error=0;qaplet_code resolved=windows_unc_resolve(r,joined,canonical,canonical_size,&error);
+  if(IsWindows()){
+    int error=0;qaplet_code resolved=windows_path_resolve(r,joined,canonical,canonical_size,&error);
     if(resolved){result=resolved==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_EXCEPTION;goto end;}
     if(error){result=cwd_error(c,error,input);goto end;}
   }else{
@@ -388,10 +407,27 @@ static JSValue temporary_os_fallback(JSContext *c,qaplet_runtime *r){
   char *path=qaplet_native_alloc(r,length+6);if(!path)return JS_EXCEPTION;
   memcpy(path,native,length);memcpy(path+length,"\\temp",6);JSValue result=JS_NewString(c,path);qaplet_native_free(r,path,length+6);return result;
 }
+static JSValue empty_windows_home(JSContext *c,qaplet_runtime *r){
+  /* Native branded Error creation uses the eager intrinsic prototype directly.
+   * No mutable constructor, inherited setter or prototype traversal runs here. */
+  JSValue error=JS_NewObjectProtoClass(c,r->node_os_error_proto,r->node_os_error_class),info=JS_NewObject(c);
+  if(JS_IsException(error) || JS_IsException(info)){JS_FreeValue(c,error);JS_FreeValue(c,info);return JS_EXCEPTION;}
+  const char *names[]={"name","message","code","syscall"};
+  const char *values[]={"SystemError","A system error occurred: uv_os_homedir returned ENOENT","ERR_SYSTEM_ERROR","uv_os_homedir"};
+  for(unsigned i=0;i<4;++i){JSValue text=JS_NewString(c,values[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,error,names[i],text,i==1 ? JS_PROP_CONFIGURABLE|JS_PROP_WRITABLE : JS_PROP_C_W_E)<0)goto failed;}
+  const char *info_names[]={"code","message","syscall"},*info_values[]={"ENOENT","no such file or directory","uv_os_homedir"};
+  for(unsigned i=0;i<3;++i){JSValue text=JS_NewString(c,info_values[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,info,info_names[i],text,JS_PROP_C_W_E)<0)goto failed;}
+  if(JS_DefinePropertyValueStr(c,info,"errno",JS_NewInt32(c,-4058),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,error,"errno",JS_NewInt32(c,-4058),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,error,"info",JS_DupValue(c,info),JS_PROP_C_W_E)<0)goto failed;
+  JS_FreeValue(c,info);return JS_Throw(c,error);
+failed:JS_FreeValue(c,error);JS_FreeValue(c,info);return JS_EXCEPTION;
+}
 JSValue qaplet_node_process_directory(JSContext *c,int home){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   if(home==2)return temporary_os_fallback(c,r);
   const char *value=lookup(r,home ? (IsWindows() ? "USERPROFILE" : "HOME") : IsWindows() ? "TEMP" : "TMPDIR");
+  if(home && IsWindows() && value && !*value)return empty_windows_home(c,r);
   if(home)return value ? (strlen(value)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,value)) : home_fallback(c,r);
   if(!value || !*value)value=lookup(r,"TMP");
   if(!IsWindows() && (!value || !*value))value=lookup(r,"TEMP");

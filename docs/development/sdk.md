@@ -736,3 +736,56 @@ TTY consumer。`python scripts/sdk_tty.py run --producer FILE --build-report FIL
 --artifact-dir DIR --report FILE` 在 Windows 消费相同 APE 字节。报告保存完整模式原件、
 原生 Console/controller 操作、真正 join/取消/关闭事实及故障配方；真实 PTY/ConPTY
 仅是 Host 验证设施。当前本地与 deferred Cross/Full 范围见票 18 实施记录。
+
+
+### Current instance process view (M3 ticket07)
+
+Node-mode `node:process` and the global process share one real EventEmitter-backed
+object. Its env and cwd mutations belong to that Runtime. The old
+`qaplet:runtime` frozen argv/cwd and `qaplet:process` default launch environment,
+initial cwd and explicit-path interpretation remain creation snapshots. Explicit
+accepted child options are copied before later caller/view mutations.
+
+`qaplet_get_m3_string` appends CURRENT_ENV, CURRENT_CWD,
+CURRENT_DRIVE_CWD (A=0 through Z=25), and ACTUAL_EXECUTABLE queries. They copy
+native backing, enter no JS, are owner-only, reject Host callback reentry as
+BUSY, and remain readable through CLOSED before destroy. Initial enum values
+retain their snapshot meaning. Native backing is distinct from replacing the
+public `process.env` property with an ordinary JS object. Instance capability
+JSON reports native current counts and effective env/path limits without
+inspecting that public property; it is an allocation-free, any-thread copied
+query, with HostNotify reentry still BUSY.
+
+CLI node argv includes the actual launcher and canonical entry. Embedding SDK
+argv is explicitly supplied and mutable process.argv is separate from the
+frozen legacy array. execPath detects the actual Host image; a supplied Host or
+launcher description does not override it, and the image does not imply support
+for launching JS. Versions identify Qaplet and the actual pinned QuickJS commit,
+without Node/V8/addon ABI fields.
+
+Windows environment keys use ordinal Unicode case comparison. CLI capture reads
+raw Windows environment/argument strings instead of Cosmopolitan path rewriting.
+Directory overrides use the current view: homedir and POSIX tmpdir use native
+backing; Windows tmpdir reads actual public env properties, including replacement
+objects. Missing home uses the real OS profile, independent of inherited home
+variables. Missing Windows SystemRoot and windir uses GetWindowsDirectory plus
+temp; observed original Node instead returns `undefined\temp` in that exact
+case. Env pair/byte and path defaults are1024 /1MiB /32KiB, with all owned Native
+storage inside the existing16MiB total. Deterministic refusal is an ordinary
+ERR_QAPLET_LIMIT; real allocation failure retains the first core cause.
+
+The actual default process warning printer consumes one shared and per-process
+listener registration. Default hard limits remain256 per object and4096 total;
+warning thresholds remain separate. stderr IGNORE suppresses physical output
+while actual observers still receive deferred warning events. Removing the
+printer suppresses its output. Diagnostics copy safe branded Error data without
+getters, Proxy traps or toString (B20), unlike the observed Node Proxy printer
+behavior. JS user listeners still receive the original warning argument.
+Managed warning output retains data/operation/helper ownership until the actual
+physical completion/join barrier; CLOSED alone does not prove retirement.
+
+`sdk.py node-process-consume` extracts a sealed SDK outside both source trees and
+compiles only public headers/archive. It distinguishes ordinary env/cwd/argv,
+limits, safe errors and actual child snapshots from controlled allocation and
+HostNotify reentry cases. Platform receipts and known differences are recorded
+separately; the process view does not add future exit/nextTick/stdio methods.

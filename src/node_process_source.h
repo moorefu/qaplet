@@ -3,7 +3,8 @@ static const char node_process_source[] =
   "(function(process, fallback, bounded) {\n"
   "  'use strict';\n"
   "  const apply=Reflect.apply, slice=String.prototype.slice;\n"
-  "  return function tmpdir() {\n"
+  "  class SystemError extends Error {}\n"
+  "  function tmpdir() {\n"
   "    let path=process.env.TEMP || process.env.TMP;\n"
   "    if(!path) {\n"
   "      const root=process.env.SystemRoot || process.env.windir;\n"
@@ -12,5 +13,6 @@ static const char node_process_source[] =
   "    if(path.length>1 && path[path.length-1]==='\\\\' && path[path.length-2]!==':')\n"
   "      path=apply(slice,path,[0,-1]);\n"
   "    return bounded(path);\n"
-  "  };\n"
+  "  }\n"
+  "  return [tmpdir,SystemError.prototype];\n"
   "})\n";

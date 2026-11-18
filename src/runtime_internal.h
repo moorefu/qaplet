@@ -86,7 +86,7 @@ struct qaplet_runtime {
   unsigned char *result_data;
   JSValue string_char_code_at;
   JSValue typed_array_byte_length;
-  JSClassID uint8_array_class, array_buffer_class;
+  JSClassID uint8_array_class, array_buffer_class, node_os_error_class;
   JSAtom diagnostic_message_atom;
   char safe_diagnostic[1024];
   size_t safe_diagnostic_length;
@@ -104,7 +104,7 @@ struct qaplet_runtime {
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
-  JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer;
+  JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer, node_os_error_proto;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
   JSValue module_exception;
