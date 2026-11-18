@@ -198,8 +198,13 @@ static void profile_retire(qaplet_runtime *r,int64_t handle,int library){
 }
 static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
   size_t capacity=IsWindows() ? 98305 : r->node.limits.path_bytes+1;
-  if(!room(r,capacity))return qaplet_node_limit_error(c);
-  char *buffer=qaplet_native_alloc(r,capacity);if(!buffer)return JS_EXCEPTION;
+  pthread_mutex_lock(&r->mutex);
+  int fits=capacity<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes && (!IsWindows() || qaplet_native_handles_room_locked(r,2));
+  if(fits && IsWindows()){r->native_handles+=2;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
+  pthread_mutex_unlock(&r->mutex);
+  if(!fits)return qaplet_node_limit_error(c);
+  char *buffer=qaplet_native_alloc(r,capacity);
+  if(!buffer){if(IsWindows()){pthread_mutex_lock(&r->mutex);r->native_handles-=2;pthread_mutex_unlock(&r->mutex);}return JS_EXCEPTION;}
   JSValue result=JS_UNDEFINED;
   if(IsWindows()){
 #ifdef __x86_64__
@@ -207,10 +212,6 @@ static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
      * Shell Known Folder environment expansion, this query reads the token's
      * real profile even when the Host inherited a synthetic USERPROFILE.
      * https://learn.microsoft.com/windows/win32/api/userenv/nf-userenv-getuserprofiledirectoryw */
-    pthread_mutex_lock(&r->mutex);int fits=qaplet_native_handles_room_locked(r,2);
-    if(fits){r->native_handles+=2;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
-    pthread_mutex_unlock(&r->mutex);
-    if(!fits){qaplet_native_free(r,buffer,capacity);return qaplet_node_limit_error(c);}
     char16_t system[32768],wide[32768];uint32_t n=GetSystemDirectory(system,32768);
     int64_t library=0,token=0;uint32_t error=0;int success=0;
     if(n && n<32768-12){
