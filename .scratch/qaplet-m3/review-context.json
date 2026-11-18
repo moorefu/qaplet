@@ -416,6 +416,11 @@
       "path": ".scratch/qaplet-m3/review-12-fix.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-admission.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

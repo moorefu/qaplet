@@ -40,3 +40,5 @@
 2026-11-18：活动实施的额外原版重载参考完成：两宿主各48＋25＋2用例，涵盖公开byteLength getter／参数校验顺序、零字节短路、位置重载、UTF8快路与append选项复制；负数-2位置的已有游标行为有实际平台区别。原始命令／文件副作用／stderr／回收及原包身份保存在 `out/qaplet-m3/26-overload-reference/evidence-index.json`（SHA256 `cdaee6d06af456d8bcb07cde386cae673d75691b4f6692fe39e1dc4ef0d1c20f`），根重核171原件＋报告＋4原包／执行文件身份。公开Function.toString仅为实现参考，不是私有binding或行为断言；该调查不等于Qaplet执行或验收，不改变本票范围与状态。
 
 2026-11-19：新候选d9a6cb0经第四轮完整独立复审，仍需修复，见[Windows flags复审聚合](../review-26-windows-flags.md)。Standards为fault harness数字协议命名的P3判断项；Spec为非空FILEMAP|TEMPORARY在section额度预检拒绝后删除已有文件的P1准入顺序问题，包外公开C已在隔离fixture重现。当前scope未接收，原SDK02/探针和物理观察不改写；交fresh修复者后对新head匹配供应及完整复审。
+
+2026-11-19：新候选d4a75bb（产品f5d39f4）完整44提交/72变更文件独立两轴复审均零发现；原OPEN准入P1和命名P3关闭，见[admission完整复审聚合](../review-26-admission.md)。公开CLI及包外C保持Q5/Q47/Q53，实际计量与预留容量、未知清理/BUSY及实际退出屏障分别留证。待fresh merger完成根合入核对，本票仍in_progress；旧成绩/失败/缺失临时路径观察不重签。
