@@ -2,6 +2,8 @@
 #define _COSMO_SOURCE 1
 #include "node_process.h"
 #include "node_events.h"
+#include "node_resources.h"
+#include "node_process_source.h"
 #include "version_generated.h"
 #include <string.h>
 #include <unistd.h>
@@ -27,6 +29,25 @@ static JSValue os_fact(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   return JS_NewString(c,kind==2 ? (IsWindows() ? "Windows_NT" : facts.sysname) : facts.release);
 }
 static int property(JSContext *c,JSValueConst object,const char *name,JSValue value){return JS_IsException(value) ? -1 : JS_DefinePropertyValueStr(c,object,name,value,JS_PROP_C_W_E);}
+static JSValue temporary_fallback(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;(void)argc;(void)argv;return qaplet_node_process_directory(c,2);
+}
+static JSValue bounded_path(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;if(!argc)return JS_UNDEFINED;
+  if(JS_IsString(argv[0])){
+    size_t bytes=0;const char *text=JS_ToCStringLen(c,&bytes,argv[0]);if(!text)return JS_EXCEPTION;JS_FreeCString(c,text);
+    qaplet_runtime *r=JS_GetContextOpaque(c);if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+  }
+  return JS_DupValue(c,argv[0]);
+}
+static JSValue windows_tmpdir(qaplet_runtime *r){
+  JSContext *c=r->context;JSValue factory=JS_Eval(c,node_process_source,sizeof(node_process_source)-1,"node:os",JS_EVAL_TYPE_GLOBAL);
+  if(JS_IsException(factory))return factory;
+  JSValue args[]={JS_DupValue(c,r->node_process_value),JS_NewCFunction(c,temporary_fallback,"",0),JS_NewCFunction(c,bounded_path,"",1)};
+  JSValue result=JS_EXCEPTION;
+  if(!JS_IsException(args[1]) && !JS_IsException(args[2]))result=JS_Call(c,factory,JS_UNDEFINED,3,args);
+  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);return result;
+}
 qaplet_code qaplet_node_process_init(qaplet_runtime *r){
   qaplet_code code=qaplet_node_process_view_init(r);if(code)return code;
   JSContext *c=r->context;JSValue ctor=qaplet_node_events_value(r);
@@ -47,7 +68,7 @@ qaplet_code qaplet_node_process_init(qaplet_runtime *r){
      property(c,process,"chdir",JS_NewCFunctionMagic(c,qaplet_node_process_cwd,"chdir",1,JS_CFUNC_generic_magic,1))<0)return QAPLET_MEMORY_LIMIT;
   r->node_os_value=JS_NewObject(c);if(JS_IsException(r->node_os_value)){r->node_os_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
   const char *names[]={"platform","arch","type","release","endianness","homedir","tmpdir"};
-  for(unsigned i=0;i<7;++i)if(property(c,r->node_os_value,names[i],JS_NewCFunctionMagic(c,os_fact,names[i],0,JS_CFUNC_generic_magic,i))<0)return QAPLET_MEMORY_LIMIT;
+  for(unsigned i=0;i<7;++i)if(property(c,r->node_os_value,names[i],i==6 && IsWindows() ? windows_tmpdir(r) : JS_NewCFunctionMagic(c,os_fact,names[i],0,JS_CFUNC_generic_magic,i))<0)return QAPLET_MEMORY_LIMIT;
   if(property(c,r->node_os_value,"EOL",JS_NewString(c,IsWindows() ? "\r\n" : "\n"))<0)return QAPLET_MEMORY_LIMIT;
   JSValue global=JS_GetGlobalObject(c);
   int result=property(c,global,"process",JS_DupValue(c,process));JS_FreeValue(c,global);

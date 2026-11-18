@@ -326,10 +326,19 @@ static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
   }
   qaplet_native_free(r,buffer,capacity);return result;
 }
+static JSValue temporary_os_fallback(JSContext *c,qaplet_runtime *r){
+  char native[98305];char16_t wide[32768];uint32_t n=GetWindowsDirectory(wide,32768);
+  if(!n || n>=32768)return JS_ThrowInternalError(c,"OS temporary directory lookup failed");
+  tprecode16to8(native,sizeof(native),wide);size_t length=strlen(native);
+  if(length>r->node.limits.path_bytes || r->node.limits.path_bytes-length<5 || !room(r,length+6))return qaplet_node_limit_error(c);
+  char *path=qaplet_native_alloc(r,length+6);if(!path)return JS_EXCEPTION;
+  memcpy(path,native,length);memcpy(path+length,"\\temp",6);JSValue result=JS_NewString(c,path);qaplet_native_free(r,path,length+6);return result;
+}
 JSValue qaplet_node_process_directory(JSContext *c,int home){
   qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(home==2)return temporary_os_fallback(c,r);
   const char *value=lookup(r,home ? (IsWindows() ? "USERPROFILE" : "HOME") : IsWindows() ? "TEMP" : "TMPDIR");
-  if(home)return value ? JS_NewString(c,value) : home_fallback(c,r);
+  if(home)return value ? (strlen(value)>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_NewString(c,value)) : home_fallback(c,r);
   if(!value || !*value)value=lookup(r,"TMP");
   if(!IsWindows() && (!value || !*value))value=lookup(r,"TEMP");
   if(value && *value){size_t n=strlen(value);if(n>(IsWindows() ? 3u : 1u) && (value[n-1]=='/' || (IsWindows() && value[n-1]=='\\')))--n;return JS_NewStringLen(c,value,n);}

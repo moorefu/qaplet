@@ -599,6 +599,11 @@
       "id": "07-cwd",
       "source": "tests/fixtures/modules/node-process-cwd.mjs",
       "seam": "public CLI, actual owned OS directories and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-env-replacement",
+      "source": "tests/fixtures/modules/node-process-env-replacement.mjs",
+      "seam": "public CLI and identical fixed raw Oracle with explicit OS fallback difference"
     }
   ],
   "entries": [
@@ -2134,9 +2139,10 @@
       "callable": true,
       "declaration": "() => string",
       "cases": [
-        "07-env"
+        "07-env",
+        "07-env-replacement"
       ],
-      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
+      "difference": "Windows tmpdir reads the actual public env object, including semantic getters and nonstring replacement values; POSIX retains native backing like Node. When both Windows SystemRoot and windir are absent Qaplet uses actual GetWindowsDirectory, while the fixed Oracle returns undefined\\temp. UTF-8 path cap applies.",
       "evidence": []
     },
     {
