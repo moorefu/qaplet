@@ -72,8 +72,8 @@
         "stderr": "empty"
       },
       "inputs": [
-        "07-cwd-one/child/keep.txt",
-        "07-cwd-two/keep.txt"
+        "07-cwd-one/child/keep.mjs",
+        "07-cwd-two/keep.mjs"
       ]
     },
     {
