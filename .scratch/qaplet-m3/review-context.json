@@ -393,6 +393,11 @@
       "path": ".scratch/qaplet-m3/validation-26-implementation.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
