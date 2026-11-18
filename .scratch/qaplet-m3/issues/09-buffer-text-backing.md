@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** implemented_pending_review；声明子集、真实 backing 与匹配源码的本地公开闭环已完成，待独立审查；正式 M3/平台/64K 门禁保持后续范围。
+**Execution state:** completed；本票声明的 Buffer 构造/文本/共享 backing、版本化引擎输入、预算/错误/实际退役及匹配源码定向验收、最终独立两轴复审和根合入完成；numeric 票10及正式 M3/平台/64K 门禁保持后续范围。
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q15、Q21、Q29、Q36
 **User stories:** US-057、US-058、US-060、US-061、US-062
@@ -44,3 +44,5 @@
 2026-11-18: Fresh final source9e7cb30 repairs the residual default-empty fill P2 using the actual pinned Node argument flow and a public overload/coercion/view matrix. Final ordinary Ubuntu supply, both-host19 frozen Buffer fixtures, seven exact reviewer originals plus original317-byte tracer, unchanged sealed public C source with actual empty-owner baseline/unwind/recovery checks, and frozen consistency/contracts pass. See [fill default repair validation](../validation-09-fill-defaults.md). Initial e53 C failure was a fixture expectation that omitted live empty-receiver backing; its minimal public proof and failed report remain retained, and the corrected fixture was frozen/re-supplied. Native/resource/engine/input/POD source bytes remain unchanged; prior broad7a results and unexplained d957 failure retain their scopes. Latest main46a1638 is incorporated. Status stays ready-for-agent and execution state implemented_pending_review; independent root re-review/acceptance remains pending and the inherited review-context manifest still needs fresh root preparation.
 
 2026-11-18: Fresh source037c22c repairs the remaining fill encoding-argument P2 after reading pinned Node's JavaScript `_fill` and native Fill/ParseEncoding. Encoding normalization/shortcuts retain the original native argument semantics; boxed/custom/function encodings use native UTF-8 fallback unless JS selects a numeric shortcut. New ordinary Ubuntu supply, both-host20 frozen public fixtures/nine exact originals, unchanged sealed public C source/backing fixture and frozen consistency/seven capability contracts pass. See [encoding argument repair validation](../validation-09-encoding-argument.md). All280 recipe/772 snapshot bytes are verified; production changes are JS/embed only. Initial main-cwd six-test checks and out-only index corrections retain their exact scope. Prior failures and broad profiles remain scoped to their sources. Latest main da3d1fc is incorporated; Status remains ready-for-agent and execution state implemented_pending_review, awaiting root's fresh separate-axis packets/re-review/acceptance.
+
+2026-11-18：最终两轴有效复审均零新发现，候选4e0a1a0以557ee3d无快进合入。280项配方在主raw/index/Git、候选、产品037c22c和冻结供应逐字相同，772项冻结快照复核通过；首次接收版本化storage-observer及其pinned输入。见[根合入验收](../validation-09-merge.md)。本票范围completed，Status仍ready-for-agent；10解锁，07仍独立进行，08等待07、12等待08＋11。旧供应结果/失败、受控与普通证据均保留原身份。
