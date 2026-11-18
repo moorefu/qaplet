@@ -1323,7 +1323,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "09-construction"
+        "09-buffer-public-c"
       ],
       "difference": "Numeric Buffer methods remain absent until ticket10.",
       "evidence": []

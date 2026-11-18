@@ -5,7 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"Buffer public C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {unsigned checks,failed;} observations;
+typedef struct {unsigned checks,failed;uint64_t last;} observations;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   observations *o=opaque;qaplet_node_resource_snapshot s=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;++o->checks;
@@ -13,6 +13,7 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
      qaplet_get_snapshot(r,&core,NULL) || (argc && s.backing_current_bytes!=(uint64_t)argv[0].number) ||
      core.termination_reason || core.lifecycle!=QAPLET_OPEN)o->failed=1;
   if(o->failed)return QAPLET_HOST_ERROR;
+  o->last=s.backing_current_bytes;
   qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_DOUBLE;value.number=s.backing_current_bytes;
   return qaplet_host_set_result(r,call,&value,NULL);
 }
@@ -49,6 +50,7 @@ static int terminal(const char *fixture,int oom){
 }
 static int native_failure(const char *fixture){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=c.native.limits.process_data_bytes=1;
   qaplet_runtime *r=NULL;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK);
   c.base.limits.native_storage_bytes=s.native_current_bytes+8192;CHECK(!finish(r));
@@ -64,6 +66,27 @@ static int native_failure(const char *fixture){
   CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK && s.termination_reason==QAPLET_MEMORY_LIMIT);
   CHECK(!finish(r));free(path);return 0;
 }
+static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  (void)call;(void)argc;(void)argv;(void)opaque;return qaplet_request_stop(r,NULL);
+}
+static int stopped_conversion(const char *fixture){
+  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
+  observations o={0};qaplet_host_export exports[2]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  exports[0].name="check";exports[0].name_length=5;exports[0].kind=QAPLET_HOST_FUNCTION;exports[0].function=observe;exports[0].userdata=&o;
+  exports[1].name="stop";exports[1].name_length=4;exports[1].kind=QAPLET_HOST_FUNCTION;exports[1].function=stop;
+  qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:backing";m.name_length=12;m.exports=exports;m.export_count=2;
+  CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
+  char *path=malloc(strlen(fixture)+32);CHECK(path);strcpy(path,fixture);
+  char *slash=strrchr(path,'/'),*back=strrchr(path,'\\');if(back && (!slash || back>slash))slash=back;
+  strcpy(slash ? slash+1 : path,"stop-coercion.mjs");
+  qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,path,strlen(path),&p,NULL);
+  while(!code && p.phase==QAPLET_PHASE_PENDING)code=qaplet_pump(r,&p,NULL);
+  qaplet_node_resource_snapshot b=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  CHECK(code==QAPLET_EXECUTION_STOPPED && o.checks==1 && !o.failed && o.last>0);
+  CHECK(qaplet_get_node_resource_snapshot(r,&b,NULL)==QAPLET_OK && b.backing_current_bytes==o.last);
+  CHECK(!finish(r));free(path);return 0;
+}
 int main(int argc,char **argv){
   CHECK(argc==2);
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
@@ -76,6 +99,6 @@ int main(int argc,char **argv){
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,argv[1],strlen(argv[1]),&p,NULL);
   while(!code && p.phase==QAPLET_PHASE_PENDING)code=qaplet_pump(r,&p,NULL);
   CHECK(code==QAPLET_OK && p.phase==QAPLET_PHASE_DONE && o.checks>=20 && !o.failed);
-  CHECK(!finish(r));CHECK(!terminal(argv[1],0) && !terminal(argv[1],1) && !native_failure(argv[1]));
+  CHECK(!finish(r));CHECK(!terminal(argv[1],0) && !terminal(argv[1],1) && !native_failure(argv[1]) && !stopped_conversion(argv[1]));
   puts("Buffer public C: physical backing, aliases, transfer, resize, shared growth, reusable precheck, permanent heap failure, stop and CLOSED retirement: pass");return 0;
 }

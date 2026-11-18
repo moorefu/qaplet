@@ -5,6 +5,10 @@
 #include <string.h>
 
 typedef struct {qaplet_runtime *runtime;size_t capacity;} backing_record;
+static int admission(JSContext *c,qaplet_runtime *r){
+  if(!qaplet_execution_check(r))return 1;
+  JS_ThrowInternalError(c,"Runtime execution has terminated");return 0;
+}
 static void changed(JSRuntime *engine,void *opaque,size_t capacity){
   (void)engine;backing_record *record=opaque;qaplet_runtime *r=record->runtime;
   pthread_mutex_lock(&r->mutex);
@@ -23,6 +27,7 @@ static JSValue unsupported(JSContext *c){
 }
 static JSValue adopt(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);size_t length;
+  if(!admission(c,r))return JS_EXCEPTION;
   void *data=JS_GetArrayBuffer(c,&length,argv[0]);if(!data)return JS_EXCEPTION;
   qaplet_code code=qaplet_engine_backing(r,data,0,1);
   if(code==QAPLET_UNSUPPORTED){
@@ -45,7 +50,9 @@ static JSValue adopt(JSContext *c,JSValueConst self,int argc,JSValueConst *argv)
 }
 static JSValue allocate(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t length;
+  if(!admission(c,r))return JS_EXCEPTION;
   if(JS_ToIndex(c,&length,argv[0]))return JS_EXCEPTION;
+  if(!admission(c,r))return JS_EXCEPTION;
   if(length>r->node_resource_limits.buffer_bytes)return qaplet_node_limit_error(c);
   uint64_t storage=JS_ArrayBufferStorageAllocationSize(length);
   pthread_mutex_lock(&r->mutex);
@@ -59,11 +66,13 @@ static JSValue allocate(JSContext *c,JSValueConst self,int argc,JSValueConst *ar
 }
 static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data){
   qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t requested;size_t length;
+  if(!admission(c,r))return JS_EXCEPTION;
   /* Coercion may run arbitrary JS and change/detach the backing. Re-read it
    * only after conversion, then call the saved intrinsic with a primitive. */
   if(magic && (!argc || JS_IsUndefined(argv[0]))){
     if(!JS_GetArrayBuffer(c,&length,self))return JS_EXCEPTION;requested=length;
   }else if(JS_ToIndex(c,&requested,argc ? argv[0] : JS_UNDEFINED))return JS_EXCEPTION;
+  if(!admission(c,r))return JS_EXCEPTION;
   void *pointer=JS_GetArrayBuffer(c,&length,self);if(!pointer)return JS_EXCEPTION;
   qaplet_code code=qaplet_engine_backing(r,pointer,requested ? requested : 1,0);
   if(code==QAPLET_UNSUPPORTED){

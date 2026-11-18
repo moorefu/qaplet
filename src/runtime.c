@@ -110,9 +110,9 @@ static size_t engine_usable_size(const void *pointer) {
   return pointer ? ((const allocation *)pointer - 1)->record.size : 0;
 }
 
-/* An exact member lookup proves allocation ownership before adoption. The
- * role remains in the authoritative allocation record through realloc and
- * transfer; no wrapper object, weak key or pointer tombstone owns the charge. */
+/* Exact adoption of Runtime-owned storage (currently shared buffer data).
+ * Ordinary ArrayBuffer data uses inner engine arena suballocations and is
+ * observed at that engine boundary instead; never infer it from a range. */
 qaplet_code qaplet_engine_backing(qaplet_runtime *r,void *data,size_t required,int adopt){
   qaplet_code code=QAPLET_UNSUPPORTED;
   pthread_mutex_lock(&r->mutex);

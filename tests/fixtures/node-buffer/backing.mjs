@@ -1,5 +1,7 @@
 import { check } from 'host:backing';
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+assert(typeof Buffer.prototype.readUInt8==='undefined','future numeric API absent');
+let missing;try{Buffer.alloc(1).readUInt8(0);}catch(e){missing=e;}assert(missing instanceof TypeError&&missing.code===undefined,'natural missing numeric method');check(0);
 const refused=fn=>{let e;try{fn();}catch(x){e=x;}assert(e instanceof RangeError && e.code==='ERR_QAPLET_LIMIT','limit error');};
 let b=Buffer.alloc(8),initial=check();assert(initial>=8&&initial<=16,'actual retained capacity');check(initial);
 let raw=b.buffer,sibling=new Uint8Array(raw),narrow=b.subarray(1,2);b=null;
