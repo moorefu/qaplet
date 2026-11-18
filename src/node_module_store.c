@@ -14,13 +14,14 @@
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   static const char factory_source[]=
     "(function(url){const U=url.URL,f=url.fileURLToPath,p=url.pathToFileURL,"
-    "a=Reflect.apply,d=Object.getOwnPropertyDescriptors(U.prototype),"
+    "a=Reflect.apply,d=Object.getOwnPropertyDescriptors(U.prototype),code=String.prototype.charCodeAt,"
     "create=Object.create,define=Object.defineProperty,idx=String.prototype.indexOf,slice=String.prototype.slice,keys=['href','protocol','hostname','pathname'];"
     "return function(input,base,native){const u=native?p(input):new U(input,base),"
     "href=a(d.href.get,u,[]),o=create(null);"
     "for(let i=0;i<4;i++){const k=keys[i];define(o,k,{__proto__:null,value:a(d[k].get,u,[])});}"
+    "let invalid=false;for(let i=0;i<o.pathname.length;i++)if(o.pathname[i]==='%'){const x=a(code,o.pathname,[i+1])|32,y=a(code,o.pathname,[i+2])|32;if(x===50&&y===102||x===53&&y===99)invalid=true;}"
     "const suffix=a(d.search.get,u,[])+a(d.hash.get,u,[]);"
-    "return {__proto__:null,href,protocol:o.protocol,path:o.protocol==='file:'?f(o):undefined,suffix};};})";
+    "return {__proto__:null,href,protocol:o.protocol,invalid,path:o.protocol==='file:'&&!invalid?f(o):undefined,suffix};};})";
   JSContext *c=r->context;JSValue factory=JS_Eval(c,factory_source,sizeof(factory_source)-1,"qaplet:module-url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   r->node_module_url_service=JS_Call(c,factory,JS_UNDEFINED,1,&r->node_url_value);JS_FreeValue(c,factory);
@@ -40,7 +41,11 @@ static int reject(qaplet_runtime *r,qaplet_code code,const char *error_code,int 
   JSContext *c=r->context;
   if(type)JS_ThrowTypeError(c,"Invalid module request");
   else if(code==QAPLET_RESOURCE_LIMIT)JS_ThrowRangeError(c,"Module resource limit");
-  else JS_ThrowInternalError(c,"Package configuration unavailable");
+  else {
+    JSValue error=JS_NewError(c);
+    if(!JS_IsException(error))JS_DefinePropertyValueStr(c,error,"message",JS_NewString(c,"Package configuration unavailable"),JS_PROP_C_W_E);
+    JS_Throw(c,error);
+  }
   JSValue error=JS_GetException(c);
   if(error_code)JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,error_code),JS_PROP_C_W_E);
   JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,error);r->module_exception_code=code;

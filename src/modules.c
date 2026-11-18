@@ -28,6 +28,7 @@ struct qaplet_module_alias {
   qaplet_module *module;
   qaplet_module_alias *next;
 };
+static int module_room(qaplet_runtime *,size_t);
 
 /* Registry/identity storage is SDK storage. Retained source bytes have their
  * separate cache ledger. Every retained engine value is an owned reference. */
@@ -64,6 +65,7 @@ void qaplet_native_free(qaplet_runtime *runtime, void *value, size_t size) {
 
 static char *native_string(qaplet_runtime *runtime, const char *value) {
   size_t size = strlen(value) + 1;
+  if(runtime->node_enabled && runtime->execution_active && !module_room(runtime,size))return NULL;
   char *copy = qaplet_native_alloc(runtime, size);
   if (copy) memcpy(copy, value, size);
   return copy;
@@ -106,6 +108,7 @@ static int hex(unsigned char value) {
 static char *url_path(qaplet_runtime *runtime, const char *url) {
   if (strncmp(url, "file:///", 8) || url[8] == '/' || (!runtime->node_enabled && (strchr(url, '?') || strchr(url, '#')))) return NULL;
   size_t length = runtime->node_enabled ? strcspn(url+7,"?#") : strlen(url + 7);
+  if(runtime->node_enabled && !module_room(runtime,length+1))return NULL;
   char *path = qaplet_native_alloc(runtime, length + 1);
   if (!path) return NULL;
   size_t output = 0;
@@ -141,6 +144,7 @@ static char *path_url(qaplet_runtime *runtime, const char *path) {
   size_t length = strlen(path);
   if (length > (SIZE_MAX - 10) / 3) return NULL;
   size_t capacity = length * 3 + 10;
+  if(runtime->node_enabled && !module_room(runtime,capacity))return NULL;
   char *url = qaplet_native_alloc(runtime, capacity);
   if (!url) return NULL;
   memcpy(url, "file://", 7);
@@ -170,6 +174,7 @@ static char *absolute_path(qaplet_runtime *runtime, const char *base, const char
   size_t base_length = strlen(base), name_length = strlen(name);
   if (base_length > SIZE_MAX - name_length - 2) return NULL;
   size_t capacity = base_length + name_length + 2;
+  if(runtime->node_enabled && !module_room(runtime,capacity))return NULL;
   char *joined = qaplet_native_alloc(runtime, capacity);
   if (!joined) return NULL;
   if (name[0] == '/') memcpy(joined, name, name_length + 1);
@@ -201,13 +206,23 @@ static int module_room(qaplet_runtime *r,size_t bytes) {
   if(!ok)module_throw(r,QAPLET_RESOURCE_LIMIT);return ok;
 }
 static qaplet_module *node_file_error(qaplet_runtime *r,qaplet_code code,const char *name,int type) {
-  if(type)JS_ThrowTypeError(r->context,"Invalid ESM request");else JS_ThrowInternalError(r->context,"ESM request failed");
-  JSValue error=JS_GetException(r->context);
-  /* Node's resolver uses ordinary Error for filesystem finalization. */
-  if(!type){JSValue ordinary=JS_NewError(r->context);JS_FreeValue(r->context,error);error=ordinary;}
+  JSValue error;
+  if(type){JS_ThrowTypeError(r->context,"Invalid ESM request");error=JS_GetException(r->context);}
+  else {error=JS_NewError(r->context);if(!JS_IsException(error))JS_DefinePropertyValueStr(r->context,error,"message",JS_NewString(r->context,"ESM request failed"),JS_PROP_C_W_E);}
   JS_DefinePropertyValueStr(r->context,error,"code",JS_NewString(r->context,name),JS_PROP_C_W_E);
   JS_FreeValue(r->context,r->module_exception);r->module_exception=JS_DupValue(r->context,error);r->module_exception_code=code;
   JS_Throw(r->context,error);return NULL;
+}
+static void node_open_error(qaplet_runtime *r,const char *url,int error) {
+  const char *code=error==EACCES ? "EACCES" : error==ENOENT ? "ENOENT" : error==EISDIR ? "EISDIR" : "EIO";
+  JSContext *c=r->context;JSValue value=JS_NewError(c);
+  JS_DefinePropertyValueStr(c,value,"message",JS_NewString(c,"Cannot open module source"),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"code",JS_NewString(c,code),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,IsWindows() && error==ENOENT ? -4058 : -error),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,"open"),JS_PROP_C_W_E);
+  char *path=url_path(r,url);
+  if(path){JS_DefinePropertyValueStr(c,value,"path",qaplet_node_filename(r,path),JS_PROP_C_W_E);qaplet_native_free(r,path,strlen(path)+1);}
+  JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,value);r->module_exception_code=QAPLET_MODULE_LOAD;JS_Throw(c,value);
 }
 static char *node_property_string(qaplet_runtime *r,JSValueConst object,const char *key) {
   JSValue value=JS_GetPropertyStr(r->context,object,key);size_t length;
@@ -235,25 +250,35 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     }
     normalized=qaplet_node_module_url(r,name,base,0);
   }
-  if(JS_IsException(normalized))goto done;
+  if(JS_IsException(normalized)) {
+    JSValue error=JS_GetException(c);JS_FreeValue(c,r->module_exception);
+    r->module_exception=JS_DupValue(c,error);r->module_exception_code=QAPLET_MODULE_RESOLVE;JS_Throw(c,error);goto done;
+  }
   JSValue protocol=JS_GetPropertyStr(c,normalized,"protocol");const char *scheme=JS_ToCString(c,protocol);
   int local=scheme && !strcmp(scheme,"file:");if(scheme)JS_FreeCString(c,scheme);JS_FreeValue(c,protocol);
   if(!local){node_file_error(r,QAPLET_UNSUPPORTED,"ERR_UNSUPPORTED_ESM_URL_SCHEME",0);goto done;}
+  JSValue invalid=JS_GetPropertyStr(c,normalized,"invalid");int invalid_path=JS_ToBool(c,invalid);JS_FreeValue(c,invalid);
+  if(invalid_path){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
   request=node_property_string(r,normalized,"href");path=node_property_string(r,normalized,"path");suffix=node_property_string(r,normalized,"suffix");
   if(!request || !path || !suffix)goto done;
-  if(strlen(request)>r->node.limits.path_bytes || strlen(path)>r->node.limits.path_bytes){module_throw(r,QAPLET_RESOURCE_LIMIT);goto done;}
+  if(strlen(path)>r->node.limits.path_bytes){module_throw(r,QAPLET_RESOURCE_LIMIT);goto done;}
   if(IsWindows() && isalpha((unsigned char)path[0]) && path[1]==':') {
     char drive=path[0];path[0]='/';path[1]=toupper((unsigned char)drive);for(size_t i=2;path[i];++i)if(path[i]=='\\')path[i]='/';
   }
   for(qaplet_module_alias *a=r->module_aliases;a;a=a->next)if(!strcmp(a->url,request)){entry=a->module;goto done;}
   real=realpath(path,NULL);
-  if(!real){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);goto done;}
+  if(!real){
+    if(errno==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);module_throw(r,QAPLET_MEMORY_LIMIT);}
+    else node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);
+    goto done;
+  }
+  if(strlen(real)>r->node.limits.path_bytes){module_throw(r,QAPLET_RESOURCE_LIMIT);goto done;}
   struct stat status;
   if(stat(real,&status)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);goto done;}
   if(S_ISDIR(status.st_mode)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_UNSUPPORTED_DIR_IMPORT",0);goto done;}
   char *canonical=path_url(r,real);if(!canonical)goto done;
   size_t canonical_length=strlen(canonical),suffix_length=strlen(suffix),bytes=canonical_length+suffix_length+1;
-  if(bytes-1>r->node.limits.path_bytes || !module_room(r,bytes)){qaplet_native_free(r,canonical,canonical_length+1);goto done;}
+  if(!module_room(r,bytes)){qaplet_native_free(r,canonical,canonical_length+1);goto done;}
   url=qaplet_native_alloc(r,bytes);if(url){memcpy(url,canonical,canonical_length);memcpy(url+canonical_length,suffix,suffix_length+1);}
   qaplet_native_free(r,canonical,canonical_length+1);if(!url)goto done;
   entry=find_module(r,url);
@@ -283,7 +308,6 @@ done:
 static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const char *name, int root) {
   char *path = NULL, *directory = NULL;
   qaplet_code code = QAPLET_MODULE_RESOLVE;
-  if(runtime->node_enabled && strlen(name)>runtime->node.limits.path_bytes){module_throw(runtime,QAPLET_RESOURCE_LIMIT);return NULL;}
   if(runtime->node_enabled && !root){
     int registered=0;const char *canonical=qaplet_node_builtin(name,strlen(name),&registered);
     if(canonical || !strncmp(name,"node:",5)){
@@ -442,7 +466,7 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     qaplet_native_free(runtime,path,strlen(path)+1);
     struct stat status;
-    if(fd<0){if(runtime->node_enabled){pthread_mutex_lock(&runtime->mutex);--runtime->native_handles;pthread_mutex_unlock(&runtime->mutex);}module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
+    if(fd<0){int error=errno;if(runtime->node_enabled){pthread_mutex_lock(&runtime->mutex);--runtime->native_handles;pthread_mutex_unlock(&runtime->mutex);node_open_error(runtime,entry->url,error);}else module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     if(fstat(fd,&status) || !S_ISREG(status.st_mode) || status.st_size<0) {
       module_close_source(runtime,fd,NULL);module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;
     }
@@ -747,10 +771,10 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
      * now belongs to the one accepted application, including its failures. */
     pthread_mutex_lock(&runtime->mutex);runtime->node.application=QAPLET_APP_RUNNING;pthread_mutex_unlock(&runtime->mutex);
     qaplet_driver_set(runtime,1);
-  }
-  if(runtime->node_enabled && !(length>=4 && !memcmp(path+length-4,".mjs",4))){
     code=qaplet_execution_begin(runtime,&budget);
     if(code)return entry_failure(runtime,code,diagnostic);
+  }
+  if(runtime->node_enabled && !(length>=4 && !memcmp(path+length-4,".mjs",4))){
     runtime->module_execution=1;
     runtime->active_module=NULL;
     JSValue value=qaplet_cjs_entry(runtime,path,length);
@@ -768,6 +792,7 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
     qaplet_driver_set(runtime,0);
     return qaplet_report_result(runtime,diagnostic,code);
   }
+  if(runtime->node_enabled && !module_room(runtime,length+1))return entry_failure(runtime,QAPLET_RESOURCE_LIMIT,diagnostic);
   char *copy = qaplet_native_alloc(runtime, length + 1);
   if (!copy) return entry_failure(runtime,QAPLET_MEMORY_LIMIT,diagnostic);
   memcpy(copy, path, length);
@@ -796,7 +821,7 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
     }
     if (native) qaplet_native_free(runtime, native, strlen(native) + 1);
   }
-  code = qaplet_execution_begin(runtime, &budget);
+  code = runtime->node_enabled ? qaplet_execution_check(runtime) : qaplet_execution_begin(runtime, &budget);
   if (code) return entry_failure(runtime,code,diagnostic);
   runtime->module_execution = 1;
   runtime->active_module = entry;

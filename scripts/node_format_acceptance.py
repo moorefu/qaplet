@@ -16,19 +16,20 @@ def main():
     parser.add_argument('--loader', type=Path)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--case', action='append')
+    parser.add_argument('--controlled-candidate', action='store_true')
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=False)
     for key in ('NODE_OPTIONS', 'NODE_PATH'):
         os.environ.pop(key, None)
-    report = {'scope': 'node-format-public-files', 'runner': identity(Path(__file__)),
+    report = {'scope': 'node-format-controlled-candidate-public-files' if args.controlled_candidate else 'node-format-public-files', 'controlled_probe': args.controlled_candidate, 'runner': identity(Path(__file__)),
               'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
               'oracle_flags': FLAGS, 'cases': []}
-    for name in args.case or ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs']:
+    for name in args.case or ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs','handled-evaluation.mjs','unhandled-evaluation.mjs','resolution-errors.mjs','captured-url-service.mjs','long-query.mjs','body-boundary-observer.cjs']:
         fixture = ROOT / 'tests/fixtures/node-format' / name
         product = run([*([args.loader] if args.loader else []), args.artifact,
                        'run', '--compat=node', fixture], args.output_dir, name.replace('/','-') + '-product')
         oracle = run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle')
-        rejected = name in ('body-boundary.cjs','bom-shebang.cjs','bom-shebang.js')
+        rejected = name in ('body-boundary.cjs','bom-shebang.cjs','bom-shebang.js','unhandled-evaluation.mjs')
         passed = all(not item['timed_out'] and not item['stdout']['size_bytes'] and
                      (item['exit_code'] != 0 if rejected else item['exit_code'] == 0 and
                       not item['stderr']['size_bytes']) for item in (product, oracle))

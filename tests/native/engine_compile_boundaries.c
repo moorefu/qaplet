@@ -20,7 +20,7 @@ int main(void) {
   JS_SetNodeModulePolicy(context,1);
   const char *const names[]={"exports","require","module","__filename","__dirname"};
   const char *bad[]={"}); globalThis.escaped = true; (function(){", "const require = 1;", "export const value = 1;", "await 1;", "return )", "'use strict'; with({}){}"};
-  const char *good[]={"return 42;", "const value = 1; return value;", "'use strict'; return this;", "return new.target;", "var require; return arguments.length;", "// comment", "/* } */ return 42;"};
+  const char *good[]={"function nested(){return Error;} return nested;", "return ()=>globalThis;", "return class Example {method(){return Object;}};", "return 42;", "const value = 1; return value;", "'use strict'; return this;", "return new.target;", "var require; return arguments.length;", "// comment", "/* } */ return 42;"};
   for(unsigned cycle=0;cycle<128;++cycle) {
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);++i) {
       JSCompileOutcome outcome;

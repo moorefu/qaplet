@@ -1124,6 +1124,166 @@
       "id": "08-c-gc",
       "source": "tests/native/sdk_node_path_url.c",
       "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
+    },
+    {
+      "id": "12-plain",
+      "source": "tests/fixtures/node-format/plain.js",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-lexical",
+      "source": "tests/fixtures/node-format/lexical.js",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-runtime-once",
+      "source": "tests/fixtures/node-format/runtime-once.cjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-type-module",
+      "source": "tests/fixtures/node-format/type-module/entry.js",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-type-commonjs",
+      "source": "tests/fixtures/node-format/type-commonjs/entry.js",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-body-boundary",
+      "source": "tests/fixtures/node-format/body-boundary.cjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-identity",
+      "source": "tests/fixtures/node-format/identity.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-dynamic",
+      "source": "tests/fixtures/node-format/dynamic.cjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-resolution-errors",
+      "source": "tests/fixtures/node-format/resolution-errors.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-handled-evaluation",
+      "source": "tests/fixtures/node-format/handled-evaluation.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-unhandled-evaluation",
+      "source": "tests/fixtures/node-format/unhandled-evaluation.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-source-utf8",
+      "source": "tests/fixtures/node-format/source-utf8.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-bom-shebang",
+      "source": "tests/fixtures/node-format/bom-shebang.mjs",
+      "seam": "identical assertion-only public file CLI and fixed Node Oracle"
+    },
+    {
+      "id": "12-c-metadata",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; metadata"
+    },
+    {
+      "id": "12-c-package-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; package-count"
+    },
+    {
+      "id": "12-c-package-json",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; package-json"
+    },
+    {
+      "id": "12-c-package-bytes",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; package-bytes"
+    },
+    {
+      "id": "12-c-native-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; native-byte"
+    },
+    {
+      "id": "12-c-source-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; source-byte"
+    },
+    {
+      "id": "12-c-source-cache",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; source-cache"
+    },
+    {
+      "id": "12-c-module-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; module-count"
+    },
+    {
+      "id": "12-c-resolver-count",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; resolver-count"
+    },
+    {
+      "id": "12-c-resolver-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; resolver-byte"
+    },
+    {
+      "id": "12-c-pending",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; pending"
+    },
+    {
+      "id": "12-c-stop",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed package-only public C header/archive; stop"
+    },
+    {
+      "id": "12-body-boundary-observer",
+      "source": "tests/fixtures/node-format/body-boundary-observer.cjs",
+      "seam": "identical assertion-only public CLI and fixed Node; exact CJS grammar and no sibling effect"
+    },
+    {
+      "id": "12-long-query",
+      "source": "tests/fixtures/node-format/long-query.mjs",
+      "seam": "identical assertion-only public CLI and fixed Node; query bytes independent of native path cap"
+    },
+    {
+      "id": "12-captured-url-service",
+      "source": "tests/fixtures/node-format/captured-url-service.mjs",
+      "seam": "identical public application intrinsic mutations; captured loader services"
+    },
+    {
+      "id": "12-c-allocation-calloc",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "separately controlled real allocator refusal during accepted module operation"
+    },
+    {
+      "id": "12-c-allocation-realpath",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "separately controlled named realpath ENOMEM; public first-cause observation"
+    },
+    {
+      "id": "12-c-close-source",
+      "source": "tests/native/sdk_node_format_close_faults.c",
+      "seam": "separately controlled physically retained source FILE; CLOSED does not establish quiescence"
+    },
+    {
+      "id": "12-c-close-package",
+      "source": "tests/native/sdk_node_format_close_faults.c",
+      "seam": "separately controlled physically retained package FILE; no uncertainty reset"
     }
   ],
   "entries": [
@@ -2377,7 +2537,7 @@
       "id": "node-cjs-explicit-files",
       "module": "node:module",
       "dimension": "profile",
-      "path": "explicit .cjs entry / exact relative .cjs require",
+      "path": "Node-selected CJS entry / exact relative .cjs and .js require",
       "modes": [
         "node"
       ],
@@ -2399,7 +2559,7 @@
         "11-retry",
         "11-root-metadata"
       ],
-      "difference": "Explicit .cjs files only in this increment. No extension inference, directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS node:module exposes the two actual provider members on a plain object; Oracle Module is a constructor. Buffer require() uses its concrete shared provider object, with bare-cache interception and node: prefix bypass.",
+      "difference": "Node .cjs, package commonjs .js and typeless syntax-selected CJS use the exact FunctionBody compiler. No extension/directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS execution and immutable package metadata have separate owners.",
       "evidence": []
     },
     {
@@ -8107,6 +8267,110 @@
         "08-windows-current"
       ],
       "difference": "Explicit style is distinct from the actual host/current instance cwd. Runtime nullish selection and semantic getter order follow the fixed Oracle. Existing Windows C/D/root-relative/localhost UNC are a separate actual-host case; lexical UNC alone proves no OS access.",
+      "evidence": []
+    },
+    {
+      "id": "12-node-file-formats",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "mjs/cjs/package type/typeless js selection",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-plain",
+        "12-lexical",
+        "12-runtime-once",
+        "12-type-module",
+        "12-type-commonjs",
+        "12-body-boundary",
+        "12-body-boundary-observer"
+      ],
+      "difference": "Runtime exceptions never select a second format. CJS compile errors permit syntax-only ESM selection only on typed syntax rejection; compiler resource failure never falls back. No custom loader, conditions or preserve-symlinks profile.",
+      "evidence": []
+    },
+    {
+      "id": "12-esm-url-identity",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "realpath complete file URL / dynamic import / TLA / import.meta",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-identity",
+        "12-dynamic",
+        "12-resolution-errors",
+        "12-handled-evaluation",
+        "12-unhandled-evaluation",
+        "12-long-query",
+        "12-captured-url-service"
+      ],
+      "difference": "Exact relative/absolute file requests retain nonempty query and fragment identity after realpath. Parse/load failures can retry; accepted link/evaluation jobs remain sticky. User rejection reporting remains enabled; only an engine-owned synchronous runner promise is internally consumed.",
+      "evidence": []
+    },
+    {
+      "id": "12-source-and-metadata",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "Node source decoding / bounded immutable package metadata",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "12-source-utf8",
+        "12-bom-shebang",
+        "12-c-metadata",
+        "12-c-package-count",
+        "12-c-package-json",
+        "12-c-package-bytes",
+        "12-c-native-byte",
+        "12-c-source-byte",
+        "12-c-source-cache",
+        "12-c-module-count",
+        "12-c-resolver-count",
+        "12-c-resolver-byte",
+        "12-c-pending",
+        "12-c-stop",
+        "12-c-allocation-calloc",
+        "12-c-allocation-realpath",
+        "12-c-close-source",
+        "12-c-close-package"
+      ],
+      "difference": "Node maximal-subpart UTF-8 replacement is separate from strict paths. Present and absent package configuration pathnames are fixed and counted in scope/byte/native quotas. Invalid JSON is retryable. Fixed metadata and ESM identities are never evicted to admit new ones. Export/import/main package resolution and JSON/interop remain separate later increments.",
       "evidence": []
     }
   ],
