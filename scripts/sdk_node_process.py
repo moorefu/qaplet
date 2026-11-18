@@ -9,15 +9,16 @@ from foundation import now
 import ape_helpers
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
-    for name,controlled in [('qaplet-node-process',False),('qaplet-node-process-fault',True)]:
+    for name,source,wrapper in [('qaplet-node-process','host-node-process.c',''),('qaplet-node-process-fault','host-node-process.c','calloc'),('qaplet-process-warning-copy-retirement','node-warning-retirement.c','pthread_create')]:
+        controlled=wrapper=='calloc'
         here=work/name;(here/'tmp').mkdir(parents=True)
         env=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
-        report.setdefault('process_view_consumers',[]).append({'source':identity(sdk/'host-node-process.c'),'archive':identity(sdk/'lib/libqaplet.a'),
+        report.setdefault('process_view_consumers',[]).append({'source':identity(sdk/source),'archive':identity(sdk/'lib/libqaplet.a'),
             'include_directories':[str(sdk/'include')],'private_headers':False,'controlled_environment_allocation':controlled})
         run(report,directory,name+'-compile',[tree/'bin/cosmocc','-Os','-D_GNU_SOURCE',*(['-DPROCESS_FAULT'] if controlled else []),
-            '-I'+str(sdk/'include'),'-c',sdk/'host-node-process.c','-o',here/'host.o'],args.compile_timeout,here,env)
+            '-I'+str(sdk/'include'),'-c',sdk/source,'-o',here/'host.o'],args.compile_timeout,here,env)
         link_portable(args,report,directory,tree,helpers,name,[here/'host.o',sdk/'lib/libqaplet.a'],here/(name+'.com'),here,env,
-            libraries=(*(['-Wl,--wrap=calloc'] if controlled else []),'-lm','-lpthread'))
+            libraries=(*(['-Wl,--wrap='+wrapper] if wrapper else []),'-lm','-lpthread'))
         publish_ape(here,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
         report['artifacts'].append(audit(args,report,directory,tree,name,output))
 
@@ -30,15 +31,16 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
         out=(here/'stdout.log').read_bytes();err=(here/'stderr.log').read_bytes()
         command={'argv':list(map(str,argv)),'cwd':str(here),'exit_code':code,'timed_out':timed,'started_at':started,'finished_at':now(),
             'stdin':identity(here/'stdin.bin'),'stdout_log':str(here/'stdout.log'),'stderr_log':str(here/'stderr.log'),'stdio':'actual regular files','timeout_seconds':args.timeout}
-        c_host=name.startswith('07-c-');passed=code==expected and not timed and not err and (out.endswith(b'quiescent destruction: pass\n') if c_host else not out)
+        c_host=name.startswith('07-c-') or name=='07-controlled-warning-copy-retirement';stderr_ok=(err.count(b'MaxListenersExceededWarning')==1 and err.count(b'Error: qaplet07 printer reuse')==1) if name=='07-c-warning-copy-limit' else not err;passed=code==expected and not timed and stderr_ok and (out.endswith(b'quiescent destruction: pass\n') if c_host else not out)
         report['commands'].append(command);report['cases'].append({'case_id':name,'required':True,'status':'pass' if passed else 'fail','commands':[command],
-            'controlled_environment_allocation':controlled,'controlled_notify_reentry':name=='07-c-notify','platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
+            'controlled_environment_allocation':controlled,'controlled_helper_exit_fixture':name=='07-controlled-warning-copy-retirement','controlled_notify_reentry':name=='07-c-notify','platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
             'actual':{'exit_code':code,'stdout':out.decode('utf-8',errors='replace'),'stderr':err.decode('utf-8',errors='replace')},
             'native_cleanup_complete':passed if c_host else None})
-    for mode,fixture,controlled in [('notify','notify',False),('default-budgets','default-budgets',False),('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
+    for mode,fixture,controlled in [('warning-copy-limit','warning-copy-limit',False),('notify','notify',False),('default-budgets','default-budgets',False),('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
                                     ('fault','env-fault',True),('stop-first','env-fault',True)]:
         execute('07-c-'+mode,[*loader,output/('qaplet-node-process-fault.com' if controlled else 'qaplet-node-process.com'),'--'+mode,
             modules/('node-process-'+fixture+'.mjs'),*([loader[0]] if mode=='snapshot' and loader else [])],controlled=controlled)
+    execute('07-controlled-warning-copy-retirement',[*loader,output/'qaplet-process-warning-copy-retirement.com',modules/'node-process-warning-print-order.mjs','--queued-copy'])
     for case in ('identity','shape','env','env-case','env-order','env-replacement','cwd-os-limit','home-empty','empty-env','facade'):
         execute('07-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-process-'+case+'.mjs')])
     execute('07-cli-argv',[*loader,cli,'run','--compat=node',modules/'node-process-argv.mjs','--',

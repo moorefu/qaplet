@@ -26,10 +26,12 @@ extern uint32_t GetFileAttributes(const char16_t *);
 #ifdef __x86_64__
 static pthread_once_t comparison_once=PTHREAD_ONCE_INIT;
 static int32_t (__msabi *compare_ordinal)(const char16_t *,int32_t,const char16_t *,int32_t,bool32);
+static bool32 (__msabi *volume_information)(const char16_t *,char16_t *,uint32_t,uint32_t *,uint32_t *,uint32_t *,char16_t *,uint32_t);
 static void comparison_init(void){
   /* Borrow the permanently loaded system module; no DLL reference is acquired. */
   intptr_t module=GetModuleHandleW(u"kernel32.dll");
-  if(module)compare_ordinal=(void *)GetProcAddress(module,"CompareStringOrdinal");
+  if(module){compare_ordinal=(void *)GetProcAddress(module,"CompareStringOrdinal");
+    volume_information=(void *)GetProcAddress(module,"GetVolumeInformationW");}
 }
 #endif
 static uint32_t point(const unsigned char **text){
@@ -177,7 +179,7 @@ static int env_prevent_extensions(JSContext *c,JSValueConst self){(void)c;(void)
 static JSClassExoticMethods env_exotic={.get_own_property=env_get,.get_own_property_names=env_keys,.delete_property=env_delete,.define_own_property=env_define,.set_property=env_set,.prevent_extensions=env_prevent_extensions};
 qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
 #ifdef __x86_64__
-  if(IsWindows()){pthread_once(&comparison_once,comparison_init);if(!compare_ordinal)return QAPLET_UNSUPPORTED;}
+  if(IsWindows()){pthread_once(&comparison_once,comparison_init);if(!compare_ordinal || !volume_information)return QAPLET_UNSUPPORTED;}
 #endif
   if(!room(r,sizeof(process_view)))return QAPLET_RESOURCE_LIMIT;
   process_view *v=qaplet_native_alloc(r,sizeof(*v));if(!v)return QAPLET_MEMORY_LIMIT;r->node_process_state=v;
@@ -288,6 +290,21 @@ static qaplet_code windows_path_resolve(qaplet_runtime *r,const char *path,char 
       memmove(output,output+4,(n-4+1)*sizeof(char16_t));n-=4;
     }
     int unc=output[0]==92 && output[1]==92;size_t prefix=unc ? 8 : 4,skip=unc ? 2 : 0;
+#ifdef __x86_64__
+    /* Attributes alone can report PATH_NOT_FOUND for a component longer than
+     * the actual filesystem permits. Read that volume's finite maximum; do
+     * not replace the real limit with a guessed MAX_PATH or fixed255. */
+    size_t root=2;
+    if(unc){while(root<n && output[root]!=92)++root;if(root<n)++root;while(root<n && output[root]!=92)++root;}
+    if(root>32766){*error=ENAMETOOLONG;qaplet_native_free(r,input,bytes);return QAPLET_OK;}
+    memcpy(input,output,root*sizeof(char16_t));input[root]=92;input[root+1]=0;
+    uint32_t maximum=0;
+    int queried=volume_information(input,NULL,0,NULL,&maximum,NULL,NULL,0);
+    if(queried && maximum){
+      for(size_t at=root;at<n;){while(at<n && output[at]==92)++at;size_t begin=at;while(at<n && output[at]!=92)++at;if(at-begin>maximum){*error=ENAMETOOLONG;break;}}
+    }else if(!queried){uint32_t failure=GetLastError();if(failure==8 || failure==14)*error=ENOMEM;}
+    if(*error){qaplet_native_free(r,input,bytes);return QAPLET_OK;}
+#endif
     size_t physical=n+prefix-skip;
     if(physical+3>32768)*error=ENAMETOOLONG;
     else{
@@ -442,7 +459,9 @@ JSValue qaplet_node_process_directory(JSContext *c,int home){
 }
 
 qaplet_code qaplet_node_process_capture(qaplet_runtime *r,qaplet_process_context **out){
-  *out=NULL;process_view *v=r->node_process_state;if(!v)return QAPLET_BAD_STATE;
+  if(!r || !out)return QAPLET_INVALID_ARGUMENT;*out=NULL;
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_BAD_STATE;
+  process_view *v=r->node_process_state;if(!v)return QAPLET_BAD_STATE;
   size_t bytes=sizeof(qaplet_process_context)+v->count*sizeof(qaplet_string),strings=strlen(v->cwd)+1;
   for(unsigned i=0;i<26;++i)if(v->drives[i])strings+=strlen(v->drives[i])+1;
   if(v->bytes>SIZE_MAX-strings || bytes>SIZE_MAX-strings-v->bytes)return QAPLET_RESOURCE_LIMIT;

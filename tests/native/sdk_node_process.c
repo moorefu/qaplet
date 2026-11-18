@@ -75,6 +75,8 @@ int main(int argc,char **argv){
   }
   CHECK(argc==3 || argc==4);const char *mode=argv[1],*fixture=argv[2];observation o={0};
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  int warning_copy=!strcmp(mode,"--warning-copy-limit");
+  if(warning_copy){c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;c.native.limits.operations=1;c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=128;}
   if(!strcmp(mode,"--limits")){c.limits.env_pairs=2;c.limits.env_bytes=16;}
   if(!strcmp(mode,"--native")){
     c.base.limits.native_storage_bytes=32768;c.base.limits.event_queue_slots=1;c.base.limits.event_payload_bytes=1;
@@ -109,7 +111,15 @@ int main(int argc,char **argv){
   CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);
   char bytes[16];memset(bytes,'!',sizeof(bytes));qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;diagnostic.message=bytes;diagnostic.capacity=sizeof(bytes);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(o.runtime,fixture,strlen(fixture),&progress,&diagnostic);
-  if(snapshot && !code){qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run(o.runtime,&drive,&diagnostic);}
+  if(warning_copy && !code){
+    qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;qaplet_resource_snapshot resources=QAPLET_RESOURCE_SNAPSHOT_INIT;unsigned i;
+    for(i=0;i<4096;++i){code=qaplet_run_once(o.runtime,10,&drive,&diagnostic);if(code)break;
+      CHECK(qaplet_get_resource_snapshot(o.runtime,&resources,NULL)==QAPLET_OK && resources.operation_data_bytes_peak<=128);
+      if(drive.reason==QAPLET_DRIVE_UNSETTLED_ENTRY && !resources.operations && !resources.operation_data_bytes && !resources.helper_threads)break;}
+    CHECK(!code && i<4096 && qaplet_post_event(o.runtime,0,0,NULL,0,NULL)==QAPLET_OK);
+    code=qaplet_run(o.runtime,&drive,&diagnostic);
+  }
+  else if(snapshot && !code){qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run(o.runtime,&drive,&diagnostic);}
   else for(unsigned i=0;!code && progress.phase==QAPLET_PHASE_PENDING && i<100;++i)code=qaplet_pump(o.runtime,&progress,&diagnostic);
   qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK);
   if(!strcmp(mode,"--fault") || o.stop_first){

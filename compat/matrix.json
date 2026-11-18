@@ -819,6 +819,16 @@
       "id": "07-warning-prepend-order",
       "source": "tests/fixtures/modules/node-process-warning-prepend-order.mjs",
       "seam": "unchanged fixed raw Oracle; physical print order checked separately from actual warning callback order"
+    },
+    {
+      "id": "07-warning-copy-limit",
+      "source": "tests/fixtures/modules/node-process-warning-copy-limit.mjs",
+      "seam": "sealed public C; one operation and low data reject a new manual print before cancelling the older warning; actual IO retirement then owner event proves reuse"
+    },
+    {
+      "id": "07-warning-copy-retirement",
+      "source": "tests/native/sdk_node_warning_retirement.c",
+      "seam": "separately controlled TLS executor exit with one operation/helper; queued copy and original payload remain distinct through cancel/CLOSED/actual join"
     }
   ],
   "entries": [
@@ -2188,7 +2198,9 @@
         "07-facade",
         "07-facade-cjs",
         "07-warning-print-order",
-        "07-warning-prepend-order"
+        "07-warning-prepend-order",
+        "07-warning-copy-limit",
+        "07-warning-copy-retirement"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Real process warning printer is an ordinary charged listener (one initial registration); stderr IGNORE suppresses only physical output. B20 safe bounded diagnostics do not invoke getters, Proxy traps or toString: unlike observed Node, a Proxy warning argument is ignored by the default printer, while actual user listeners still receive the original value. Physical output remains an owned managed IO operation until retirement.",
       "evidence": []
