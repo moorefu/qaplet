@@ -3310,7 +3310,7 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
     }
     return out;
   }
-  function pathToFileURL(filepath,options=undefined){
+  function pathToFileURL(filepath,options){
     if(typeof filepath!=='string')throw error('ERR_INVALID_ARG_TYPE');
     const windows=options?.windows ?? isWindows;
     const isUNC=windows && apply(startsWith,filepath,['\\\\']);

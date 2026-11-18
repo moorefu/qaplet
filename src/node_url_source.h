@@ -3312,7 +3312,7 @@ static const char node_url_source[] =
   "    }\n"
   "    return out;\n"
   "  }\n"
-  "  function pathToFileURL(filepath,options=undefined){\n"
+  "  function pathToFileURL(filepath,options){\n"
   "    if(typeof filepath!=='string')throw error('ERR_INVALID_ARG_TYPE');\n"
   "    const windows=options?.windows ?? isWindows;\n"
   "    const isUNC=windows && apply(startsWith,filepath,['\\\\\\\\']);\n"
