@@ -1,6 +1,7 @@
 // Known engine representation difference, explicitly outside parity fixtures.
-// Fixed QuickJS normalizes Number NaN payload/sign. Numeric writes emit the
-// ordinary positive quiet NaN. Original Node retains the Number NaN bits.
+// Observed on Linux/Windows x86_64: the selected QuickJS NaN-boxing normalizes
+// Number NaN payload/sign; numeric writes emit positive quiet NaN. Original
+// Node retains these Number NaN bits. Other architectures remain unrun.
 const oracle=typeof process==='object'&&typeof process.versions?.node==='string';
 const cases=[
   ['FloatLE','0100c07f','0100c07f','0000c07f'],

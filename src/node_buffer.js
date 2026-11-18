@@ -343,8 +343,8 @@
   }
   function writeFloat(buf,value,start,count,little){
     value=+value;numericBounds(buf,start,count);
-    // QuickJS canonicalizes Number NaN to a negative NaN. Node's ordinary
-    // Number NaN writes the positive quiet representation; emit it directly.
+    // The selected x86 NaN-boxing representation canonicalizes Number NaN
+    // negatively. Emit Node's ordinary positive quiet NaN representation.
     if(isNaN(value))for(let i=0;i<count;i++){
       const shift=little?i:count-1-i,word=count===4?0x7fc00000:shift<4?0:0x7ff80000;
       buf[start+i]=(word>>>((shift%4)*8))&255;

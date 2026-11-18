@@ -4702,7 +4702,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4734,7 +4734,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4766,7 +4766,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4798,7 +4798,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4830,7 +4830,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4862,7 +4862,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4894,7 +4894,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     },
     {
@@ -4926,7 +4926,7 @@
         "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
-      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. QuickJS Number NaN payload/sign is canonicalized; writes use positive quiet NaN. NaN payload/sign roundtrip differs from Oracle.",
+      "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
       "evidence": []
     }
   ],
