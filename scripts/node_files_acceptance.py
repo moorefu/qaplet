@@ -5,19 +5,22 @@ import argparse,hashlib,json,os,platform,shutil,subprocess,time,tempfile,stat
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
+ORACLE_ENVIRONMENT=('NODE_OPTIONS','NODE_PATH','NODE_EXTRA_CA_CERTS','NODE_ICU_DATA')
 def identity(p):
  p=Path(p).resolve();data=p.read_bytes();return {'path':str(p),'size_bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
 def run(cmd,directory,label,cwd):
  directory.mkdir(parents=True,exist_ok=True);streams=[directory/(label+'.'+k) for k in ('stdin','stdout','stderr')];streams[0].write_bytes(b'')
- env=dict(os.environ);env.pop('NODE_OPTIONS',None);env.pop('NODE_PATH',None);start=time.monotonic()
+ env=dict(os.environ)
+ for name in ORACLE_ENVIRONMENT:env.pop(name,None)
+ start=time.monotonic()
  with streams[0].open('rb') as inp,streams[1].open('wb') as out,streams[2].open('wb') as err:
   try:r=subprocess.run(list(map(str,cmd)),cwd=cwd,env=env,stdin=inp,stdout=out,stderr=err,timeout=30);code=r.returncode;expired=False
   except subprocess.TimeoutExpired:code=None;expired=True
- return {'argv':list(map(str,cmd)),'cwd':str(cwd),'exit_code':code,'timed_out':expired,'reaped':True,'duration_seconds':time.monotonic()-start,**{k:identity(p) for k,p in zip(('stdin','stdout','stderr'),streams)}}
+ return {'argv':list(map(str,cmd)),'cwd':str(cwd),'exit_code':code,'timed_out':expired,'reaped':True,'duration_seconds':time.monotonic()-start,'ambient_removed':list(ORACLE_ENVIRONMENT),**{k:identity(p) for k,p in zip(('stdin','stdout','stderr'),streams)}}
 def main():
  p=argparse.ArgumentParser();p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--case',action='append');p.add_argument('--product-only',action='store_true');p.add_argument('--temp-root',type=Path);a=p.parse_args()
  a.output_dir=a.output_dir.resolve();a.output_dir.mkdir(parents=True,exist_ok=False)
- report={'schema':'qaplet.m3.files.public.v1','scope':'ordinary-product-logical-fd-isolation' if a.product_only else 'ordinary-public-file-differential','runner':identity(__file__),'host':{'os':platform.system(),'platform':platform.platform(),'uid':os.getuid() if hasattr(os,'getuid') else None},'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
+ report={'schema':'qaplet.m3.files.public.v1','scope':'ordinary-product-logical-fd-isolation' if a.product_only else 'ordinary-public-file-differential','runner':identity(__file__),'host':{'os':platform.system(),'platform':platform.platform(),'uid':os.getuid() if hasattr(os,'getuid') else None},'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,'ambient_removed':list(ORACLE_ENVIRONMENT),'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
  for name in a.case or ['basic','options']:
   fixture=(ROOT/'tests/fixtures/node-fs'/(name+'.mjs')).resolve();row={'id':'26-'+name,'fixture':identity(fixture)}
   for target,cmd in [('product',[*([a.loader] if a.loader else []),a.artifact,'run','--compat=node',fixture]),*([] if a.product_only else [('oracle',[a.oracle,*FLAGS,fixture])])]:

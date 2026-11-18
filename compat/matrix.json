@@ -1149,6 +1149,16 @@
       "id": "26-product-isolation",
       "source": "tests/fixtures/node-fs/product-isolation.mjs",
       "seam": "Deliberate logical-fd isolation and eager pristine dependency capture; no Node parity claim"
+    },
+    {
+      "id": "26-numeric-flags",
+      "source": "tests/fixtures/node-fs/numeric-flags.mjs",
+      "seam": "Identical public CLI/fixed original Node basic numeric flag modes and whole-file options"
+    },
+    {
+      "id": "26-numeric-extensions-negative",
+      "source": "tests/fixtures/node-fs/product-numeric-extensions.mjs",
+      "seam": "Product-only Windows extension refusal, not support"
     }
   ],
   "entries": [
@@ -8157,9 +8167,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "26-numeric-flags"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8187,7 +8198,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8215,7 +8226,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8243,7 +8254,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8269,9 +8280,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "26-numeric-flags"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8297,9 +8309,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "26-numeric-flags"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8325,9 +8338,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "26-numeric-flags"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8355,7 +8369,107 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-openSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "openSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-readFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "readFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-writeFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "writeFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-appendFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "appendFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
       "evidence": []
     }
   ],

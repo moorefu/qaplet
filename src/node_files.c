@@ -8,6 +8,10 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
+/* Locked Cosmopolitan dispatch ABIs. Used only to avoid its extra policy
+ * refusing read-only truncation; Windows dispatch still owns its fd table. */
+extern int sys_openat(int,const char *,int,unsigned);
+extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
 typedef struct file_record {struct file_record *next;int token,fd,uncertain,streaming;} file_record;
 typedef struct {file_record *head;uint64_t count;} node_files;
@@ -37,9 +41,45 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
 static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && f->fd>=0)return f;return NULL;}
+/* Windows values are from the fixed original Node v24.21.0 fs.constants
+ * and deps/uv/include/uv/win.h, not Cosmopolitan's O_* namespace. */
+static int numeric_flags(JSContext *c,int value,int *out){
+  if(!IsWindows()){*out=value;return 0;}
+  enum {NODE_ACCESS=3,NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024};
+  /* Meaningful Windows extension modes have no declared implementation here.
+   * Node/libuv ignores other bits; never forward them into Cosmo's namespace.
+   * Invalid access wins over extension bits in libuv's native open switch. */
+  const uint32_t extensions=0x3e001070u;
+  uint32_t bits=(uint32_t)value;
+  if((bits&NODE_ACCESS)!=NODE_ACCESS && (bits&extensions)){bad(c,"ERR_QAPLET_UNSUPPORTED",0);return -1;}
+  int native=bits&NODE_ACCESS;
+  if(bits&NODE_APPEND)native|=O_APPEND;
+  if(bits&NODE_CREAT)native|=O_CREAT;
+  if(bits&NODE_TRUNC)native|=O_TRUNC;
+  if(bits&NODE_EXCL)native|=O_EXCL;
+  *out=native;return 0;
+}
+static int open_file(const char *path,int flags,unsigned mode,int numeric,int *native_error){
+  *native_error=1;
+  if(numeric && IsWindows()){
+    /* libuv uses TRUNCATE_EXISTING without Cosmo's CREATE_ALWAYS fallback.
+     * Windows rejects that disposition. This is an adapter refusal, not an
+     * observed OS error; all ordinary admission has already completed. */
+    if((flags&O_ACCMODE)==O_ACCMODE || ((flags&O_TRUNC)&&!(flags&O_CREAT))){*native_error=0;errno=EINVAL;return -1;}
+    if(!(flags&O_CREAT))flags&=~O_EXCL;
+    /* Node RDONLY|APPEND grants READ_DATA plus APPEND_DATA. Cosmo's RDWR
+     * with O_APPEND requests the same append-only write permission. */
+    if((flags&O_ACCMODE)==O_RDONLY && (flags&O_APPEND))flags=(flags&~O_ACCMODE)|O_RDWR;
+    if((flags&O_ACCMODE)==O_RDONLY && (flags&O_TRUNC))return sys_open_nt(AT_FDCWD,path,flags,mode);
+  }
+  /* The Linux kernel accepts O_RDONLY|O_TRUNC, keeping the returned fd
+   * read-only. Avoid Cosmo's additional EINVAL policy without an RW reopen. */
+  if(numeric && IsLinux() && (flags&O_ACCMODE)==O_RDONLY && (flags&O_TRUNC))return sys_openat(AT_FDCWD,path,flags,mode);
+  return open(path,flags,mode);
+}
 static int flags(JSContext *c,JSValueConst value,int *out){
   if(JS_IsNull(value)||JS_IsUndefined(value)){*out=O_RDONLY;return 0;}
-  if(JS_IsNumber(value)){double n;if(JS_ToFloat64(c,&n,value))return -1;if(n!=n||n<INT_MIN||n>INT_MAX || (double)(int)n!=n){bad(c,"ERR_OUT_OF_RANGE",1);return -1;}*out=(int)n;return 0;}
+  if(JS_IsNumber(value)){double n;if(JS_ToFloat64(c,&n,value))return -1;if(n!=n||n<INT_MIN||n>INT_MAX || (double)(int)n!=n){bad(c,"ERR_OUT_OF_RANGE",1);return -1;}return numeric_flags(c,(int)n,out);}
   if(!JS_IsString(value)){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}
   size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,value);if(!text)return -1;
   if(memchr(text,0,bytes)){JS_FreeCString(c,text);bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}
@@ -108,10 +148,10 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
       ++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;++s->count;}
     pthread_mutex_unlock(&r->mutex);
     if(code){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
-    int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;
+    int native_error;int raw=open_file(physical,native_flags|O_CLOEXEC,mode,JS_IsNumber(argv[2]),&native_error),error=raw<0 ? errno : 0;
     struct stat status;int streaming=raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw<0){--r->native_handles;--r->node_files_current;--s->count;}pthread_mutex_unlock(&r->mutex);
-    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],1);}
+    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
     *f=(file_record){s->head,token,raw,0,streaming};s->head=f;
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
