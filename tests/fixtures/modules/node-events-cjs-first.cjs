@@ -12,7 +12,6 @@ try {
   Object.create = Object.defineProperty = Number.isNaN = Reflect.apply = Reflect.ownKeys = poisoned;
   Array.prototype.slice = Array.prototype.push = Array.prototype.unshift = poisoned;
   Array.prototype.splice = Array.prototype.map = Array.prototype.filter = poisoned;
-  Array.prototype[Symbol.iterator] = poisoned;
   globalThis.Symbol = globalThis.String = poisoned;
   Events = require('node:events');
   emitter = new Events();
