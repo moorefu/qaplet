@@ -1,6 +1,6 @@
 # M3 实施记录
 
-07最终独立tmpdir修复及实际07＋09＋10组合7e1供给通过，两轴fresh复审均零发现，原POSIX路径预算P2关闭。候选67a7f03待新鲜merger合入，见[07最终复审](review-07.md)；348配方/853快照/10661身份已复核，旧618失败仍失败，逻辑关闭/owner交付/实际退出join/物理静默分离。合入检查通过后才记录07completed并领取08。
+07最终独立tmpdir修复及实际07＋09＋10组合7e1供给经fresh两轴零发现，以c8dab572无快进合入；原POSIX路径预算P2关闭，本票声明范围completed，见[07最终复审](review-07.md)及[合入验收](validation-07-merge.md)。根合入348配方/853快照/10661身份/291 SDK成员与主Ubuntu预检、process/events/Buffer嵌入、能力/类型生成及七项合同通过。根07/10聚合与父规格/设计原字节保持；旧618失败仍失败，逻辑关闭/owner交付/实际退出join/物理静默分离，NaN sign/payload仍为10已知partial。当前frontier仅08，12仍等待08＋11；没有签发正式M3/多平台/64K/耐久/发布门禁，未清理活动工作树。
 
 10已通过合入检查并以a3e7a3e记录本票completed。其本次实施工作树已在精确绝对路径、干净状态、主集成祖先和忽略文件范围复核后清理；仅有可再生Python字节码缓存，没有工作树out证据需迁移。分支babf5b4和全部主供给/索引/raw/packet保持，实际回执 `out/qaplet-m3/10-worktree-cleanup.json` 及preconditions留证；活动07及独立修复工作树未动。07实际组合7e1供给继续验证，08仍待07。
 

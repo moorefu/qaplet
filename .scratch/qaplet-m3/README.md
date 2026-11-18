@@ -64,7 +64,7 @@
 
 初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。
 
-当前frontier为[07](issues/07-process-instance-view.md)。10数值接口已完成独立Standards/Spec零发现审查及根合入，在本票声明范围completed；NaN sign/payload差异保持精确partial/not_run记录，不声称Oracle字节一致。07完整process实例视图仍独立in_progress，尚未接收；08等待07，12虽已满足11仍等待08。其余票按表列直接前置推进，父M3与正式平台/耐久/严格证据/64K/发布门禁保持未完成。
+当前frontier仅为[08](issues/08-path-whatwg-url.md)。07完整process实例视图及OS身份经最终独立Standards/Spec零发现复审，以c8dab572无快进合入，本票声明范围completed，见[07合入验收](validation-07-merge.md)。10数值接口保持已接收completed；NaN sign/payload差异仍为精确partial/not_run，不声称Oracle字节一致。12虽已满足11仍等待08，直接依赖仍为08＋11。其余票按表列直接前置推进，父M3与正式平台/耐久/严格证据/64K/发布门禁保持未完成。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 
