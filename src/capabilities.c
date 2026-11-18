@@ -66,6 +66,13 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
       r->node_os_release_queried ? "true" : "false",r->node_os_release_queried ? "ntstatus" : "none",r->node_os_release_status,r->node_os_release_queried && r->node_os_release_status<0 ? "true" : "false");
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
+  if(!code && r->node_enabled){
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"synchronous_files\":{\"managed_current\":%llu,\"managed_peak\":%llu,\"managed_limit\":%llu,\"whole_file_bytes_limit\":%llu,\"owner_blocking\":true,\"last_native_error\":{\"domain\":\"%s\",\"value\":%d}}}",
+      (unsigned long long)r->node_files_current,(unsigned long long)r->node_files_peak,
+      (unsigned long long)r->node_resource_limits.file_descriptors,(unsigned long long)r->node_resource_limits.whole_file_bytes,
+      r->node_os_file_error ? "errno" : "none",r->node_os_file_error);
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
   pthread_mutex_unlock(&r->mutex);
   return code ? qaplet_report(d,code) : copy_json(out,bytes,used,d);
 }

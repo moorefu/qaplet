@@ -55,16 +55,18 @@
   function readFileSync(p,o){
     o=options(o);const enc=o.encoding;if(enc!==undefined&&enc!==null)encoding(enc);
     const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,o.flag??'r');
+    let failed=false;
     try{let total=0;const parts=[];for(;;){const chunk=apply(alloc,Buffer,[min(65536,maximum-total||1)]);const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
       const out=apply(concat,Buffer,[parts,total]);return enc===undefined||enc===null?out:apply(stringify,out,[enc]);
-    }finally{if(!borrowed)closeSync(n);}
+    }catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
   function writeWhole(p,data,o,append){
     o=options(o);const enc=encoding(o.encoding);let b;
     if(typeof data==='string'){if(apply(byteLength,Buffer,[data,enc])>maximum)limit();b=apply(from,Buffer,[data,enc]);}else b=bytes(data);
     if(size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,o.flag??(append?'a':'w'),o.mode);
+    let failed=false;
     try{let offset=0;while(offset<size(b)){const got=native(2,n,b,offset,min(65536,size(b)-offset),-1);if(!got)throw new Error('File write made no progress');offset+=got;}}
-    finally{if(!borrowed)closeSync(n);}
+    catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
   function writeFileSync(p,data,o){writeWhole(p,data,o,false);}
   function appendFileSync(p,data,o){writeWhole(p,data,o,true);}

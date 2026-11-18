@@ -33,6 +33,7 @@ from workflow_support import guard_evidence_outputs, workspace, write_evidence_r
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
+    ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
     ("tests/native/sdk_node_path_url_gc.c", "host-node-path-url-gc.c", None, None),
     ("tests/native/sdk_node_process.c", "host-node-process.c", None, None),

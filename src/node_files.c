@@ -51,7 +51,7 @@ static int flags(JSContext *c,JSValueConst value,int *out){
   int found=0;for(size_t i=0;i<sizeof(known)/sizeof(*known);++i)if(!strcmp(text,known[i].text)){*out=known[i].flags;found=1;break;}
   JS_FreeCString(c,text);if(!found){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}return 0;
 }
-static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;qaplet_native_free(r,f,sizeof(*f));}
+static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
 static int close_record(qaplet_runtime *r,file_record *f){int old=f->fd;f->fd=-1;f->token=0;int result=close(old),error=result ? errno : 0;
@@ -88,7 +88,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw>=0){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}pthread_mutex_unlock(&r->mutex);
     if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",argv[4]);}
-    *f=(file_record){s->head,token,raw,0};s->head=f;++s->count;
+    *f=(file_record){s->head,token,raw,0};s->head=f;++s->count;pthread_mutex_lock(&r->mutex);++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;pthread_mutex_unlock(&r->mutex);
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;

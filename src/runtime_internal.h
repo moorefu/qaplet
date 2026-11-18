@@ -55,6 +55,7 @@ struct qaplet_runtime {
   void *node_files_state;
   JSValue node_files_value;
   int node_os_file_error;
+  uint64_t node_files_current,node_files_peak;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
   qaplet_string *node_env;
