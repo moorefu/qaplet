@@ -45,3 +45,5 @@
 2026-11-19: Both initial Spec P2 findings were repaired on a fresh isolated branch. New Ubuntu supply and direct Linux/Windows CLI/C execution are retained in out/qaplet-m3/26-review-fix/evidence-index.json; the aggregate execution narrative is [validation-26-review-fix.md](../validation-26-review-fix.md). Status remains ready-for-agent and Execution remains in_progress pending fresh independent review and acceptance. Original reports and all earlier scope remain unchanged.
 
 2026-11-19：fresh Windows公开flags及私有dispatcher命名实现、实际section/view预算与退役修复已冻结为9bf6f9b，匹配SDK02与Linux/Windows公开CLI、包外C及独立OS/fault定向检查完成；完整命令/身份/原始失败/实际清理范围见[aggregate执行记录](../validation-26-windows-flags.md)。旧SDK01及旧审查材料保持原scope，票据需求正文未改；Status仍ready-for-agent、Execution仍in_progress，等待fresh完整两轴与fresh merger，未自行接收或清理。
+
+2026-11-19：fresh准入修复以f5d39f4冻结，匹配普通SDK02及公开CLI／包外C、原P1精确断言、低额度／readonly错误字段和旧native故障目录均完成定向验证；过程失败和拒绝的reopen方案保留原scope。见[aggregate准入修复记录](../validation-26-admission-fix.md)及主out/qaplet-m3/26-admission-fix/evidence-index.json。Status仍ready-for-agent、Execution仍in_progress，待fresh完整独立两轴与fresh merger，不自行接收；父规格／设计及正式未跑门禁不变。
