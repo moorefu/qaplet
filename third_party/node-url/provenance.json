@@ -1,0 +1,52 @@
+{
+  "tr46-generateMappingTable.js": {
+    "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateMappingTable.js",
+    "sha256": "fcbf0daede9610e3cb93ab6e02692b80ef0f1ef48a0f7a6cba18d67aeb69742e",
+    "bytes": 1728
+  },
+  "tr46-generateRegexes.js": {
+    "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateRegexes.js",
+    "sha256": "d7aab7d8dad32d2056a9e494b555c37d017b4c71c7160b223535769414c9e816",
+    "bytes": 5026
+  },
+  "Unicode17-IdnaMappingTable.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/idna/IdnaMappingTable.txt",
+    "sha256": "87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382",
+    "bytes": 787378
+  },
+  "Unicode17-DerivedJoiningType.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt",
+    "sha256": "f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d",
+    "bytes": 40635
+  },
+  "Unicode17-DerivedCombiningClass.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedCombiningClass.txt",
+    "sha256": "191463abfbd202703c6fd6776a92a23ac44ec65e0476a7f95aa91ca492cef29b",
+    "bytes": 182705
+  },
+  "Unicode17-DerivedGeneralCategory.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+    "sha256": "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e",
+    "bytes": 277514
+  },
+  "Unicode17-DerivedBidiClass.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedBidiClass.txt",
+    "sha256": "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
+    "bytes": 173433
+  },
+  "Unicode17-ReadMe.txt": {
+    "url": "https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt",
+    "sha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+    "bytes": 740
+  },
+  "Unicode-license-current.txt": {
+    "url": "https://www.unicode.org/license.txt",
+    "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+    "bytes": 1995
+  },
+  "Unicode-terms-current.html": {
+    "url": "https://www.unicode.org/copyright.html",
+    "sha256": "9f83fb0a046180c87d22c2678e79300475125611ac8dfc2da303db6c6b347251",
+    "bytes": 17115
+  }
+}

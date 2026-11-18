@@ -1,0 +1,47 @@
+// Generated from compat/matrix.json; selected WHATWG URL surface.
+declare module "node:url" {
+  export interface URL {
+    href: string;
+    readonly origin: string;
+    protocol: string;
+    username: string;
+    password: string;
+    host: string;
+    hostname: string;
+    port: string;
+    pathname: string;
+    search: string;
+    hash: string;
+    readonly searchParams: URLSearchParams;
+    toString: () => string;
+    toJSON: () => string;
+  }
+  export interface URLSearchParams extends Iterable<[string, string]> {
+    readonly size: number;
+    append: (name: string, value: string) => void;
+    delete: (name: string, value?: string) => void;
+    get: (name: string) => string | null;
+    getAll: (name: string) => string[];
+    has: (name: string, value?: string) => boolean;
+    set: (name: string, value: string) => void;
+    sort: () => void;
+    toString: () => string;
+    entries: () => IterableIterator<[string, string]>;
+    keys: () => IterableIterator<string>;
+    values: () => IterableIterator<string>;
+    forEach: (callback: (value: string, key: string, parent: URLSearchParams) => void, thisArg?: unknown) => void;
+    [Symbol.iterator]: () => IterableIterator<[string, string]>;
+  }
+  export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }
+  export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }
+  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; }
+  export const URL: URLConstructor;
+  export const URLSearchParams: URLSearchParamsConstructor;
+  export const fileURLToPath: (url: string | URL, options?: { windows?: boolean }) => string;
+  export const pathToFileURL: (path: string, options?: { windows?: boolean }) => URL;
+  const _default: URLModule;
+  export default _default;
+}
+declare module "url" { export * from "node:url"; export { default } from "node:url"; }
+declare var URL: import("node:url").URLConstructor;
+declare var URLSearchParams: import("node:url").URLSearchParamsConstructor;

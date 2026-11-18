@@ -84,7 +84,7 @@
     assign(state,{need,value,seen,low,high});return out;
   }
   function decode(bytes,enc,start=0,end=len(bytes)) {
-    if(enc==='utf8')return utf8(bytes,start,end,{});
+    if(enc==='utf8')return utf8(bytes,start,end,{__proto__:null});
     let text='';
     if(enc==='hex'){for(let i=start;i<end;i++)text+='0123456789abcdef'[bytes[i]>>4]+'0123456789abcdef'[bytes[i]&15];}
     else if(enc==='base64'||enc==='base64url'){
@@ -413,22 +413,27 @@
     return text;
   }
   class TextDecoder {
-    constructor(label='utf-8',options={}){
-      if(options===null)options={};if(typeof options!=='object')throw type('options');
-      apply(wmSet,codecStates,[this,{encoding:decoderLabel(label),fatal:!!options.fatal,ignoreBOM:!!options.ignoreBOM,pending:{},bom:false}]);
+    constructor(label='utf-8',options={__proto__:null}){
+      if(options===null)options={__proto__:null};if(typeof options!=='object')throw type('options');
+      const encoding=decoderLabel(label),fatal=!!options.fatal,ignoreBOM=!!options.ignoreBOM;
+      /* The fixed Oracle reads these public getters again, in this order.
+       * Its UTF-8 decoder uses the second values; queried flags and UTF-16LE
+       * decoding retain the first values. Preserve throws and volatile inputs. */
+      const decoderIgnoreBOM=!!options.ignoreBOM,decoderFatal=!!options.fatal;
+      apply(wmSet,codecStates,[this,{encoding,fatal,ignoreBOM,decoderFatal:encoding==='utf-8'?decoderFatal:fatal,decoderIgnoreBOM:encoding==='utf-8'?decoderIgnoreBOM:ignoreBOM,pending:{__proto__:null},bom:false}]);
     }
     get encoding(){return decoderState(this).encoding;}
     get fatal(){return decoderState(this).fatal;}
     get ignoreBOM(){return decoderState(this).ignoreBOM;}
-    decode(input=undefined,options={}){
-      const state=decoderState(this);if(options===null)options={};if(typeof options!=='object'&&typeof options!=='function')throw type('options');
+    decode(input=undefined,options={__proto__:null}){
+      const state=decoderState(this);if(options===null)options={__proto__:null};if(typeof options!=='object'&&typeof options!=='function')throw type('options');
       const stream=!!options.stream,data=input===undefined?new U8(0):bytes(input);
       try{
-        let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.fatal):utf16(data,state.pending,!stream,state.fatal);
-        if(!state.bom && text.length){state.bom=true;if(!state.ignoreBOM&&cc(text,0)===0xfeff)text=apply(stringSlice,text,[1]);}
+        let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.decoderFatal):utf16(data,state.pending,!stream,state.decoderFatal);
+        if(!state.bom && text.length){state.bom=true;if(!state.decoderIgnoreBOM&&cc(text,0)===0xfeff)text=apply(stringSlice,text,[1]);}
         return text;
-      }catch(error){state.pending={};state.bom=false;throw error;}
-      finally{if(!stream){state.pending={};state.bom=false;}}
+      }catch(error){state.pending={__proto__:null};state.bom=false;throw error;}
+      finally{if(!stream){state.pending={__proto__:null};state.bom=false;}}
     }
   }
   globalThis.Buffer=Buffer;
