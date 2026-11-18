@@ -18,6 +18,8 @@ class CapabilitySourceContract(unittest.TestCase):
         matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
         files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
+                 'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py',
+                 'src/node_buffer.js', 'src/node_buffer_js.h',
                  *(case['source'] for case in matrix['cases'])]
         for name in set(files):
             target = root / name
@@ -123,12 +125,35 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, 'Missing export rejection admitted as verified support')
         self.assertIn('Absent capability cannot be verified support', result.stderr)
 
+    def test_codec_method_option_and_label_contract_cannot_drift(self):
+        for selector in ('TextEncoder.prototype.encode', 'TextEncoder.prototype.encodeInto',
+                         'TextDecoder.prototype.decode', 'TextDecoder.constructor.fatal',
+                         'TextDecoder.constructor.ignoreBOM', 'TextDecoder.prototype.decode.stream',
+                         'TextDecoder.labels.utf-8', 'TextDecoder.labels.utf-16le',
+                         'TextEncoder.prototype.encoding', 'TextDecoder.prototype.encoding',
+                         'TextDecoder.prototype.fatal', 'TextDecoder.prototype.ignoreBOM'):
+            with self.subTest(selector=selector):
+                root,matrix=self.copied_source()
+                matrix['entries']=[e for e in matrix['entries'] if e['path']!=selector]
+                (root/'compat/matrix.json').write_text(json.dumps(matrix),encoding='utf-8')
+                result=subprocess.run([sys.executable,'-B',str(root/'scripts/capabilities.py')],capture_output=True,text=True,timeout=20)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('codec method/option/label',result.stderr)
+        root,matrix=self.copied_source()
+        source=root/'src/node_buffer.js'
+        source.write_text(source.read_text(encoding='utf-8').replace("'unicode20utf8',",''),encoding='utf-8')
+        result=subprocess.run([sys.executable,'-B',str(root/'scripts/capabilities.py')],capture_output=True,text=True,timeout=20)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('runtime label/profile mismatch',result.stderr)
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
             files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
+                 'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py',
+                 'src/node_buffer.js', 'src/node_buffer_js.h',
                      'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts',
                      *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'types').glob('node-*.d.ts')),
                      *(case['source'] for case in matrix['cases'])]

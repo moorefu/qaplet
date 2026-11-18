@@ -28,9 +28,8 @@ struct qaplet_module_alias {
 
 /* Registry/identity storage is SDK storage. Retained source bytes have their
  * separate cache ledger. Every retained engine value is an owned reference. */
-void *qaplet_native_alloc(qaplet_runtime *runtime, size_t size) {
+void *qaplet_native_alloc_locked(qaplet_runtime *runtime, size_t size) {
   if (!size) return NULL; /* A zero-size request is not an allocation refusal. */
-  pthread_mutex_lock(&runtime->mutex);
   void *value = NULL;
   if (size <= runtime->snapshot.limits.native_storage_bytes - runtime->snapshot.native_current_bytes)
     value = calloc(1, size);
@@ -41,6 +40,12 @@ void *qaplet_native_alloc(qaplet_runtime *runtime, size_t size) {
   } else {
     qaplet_record_termination_locked(runtime, QAPLET_MEMORY_LIMIT);
   }
+  return value;
+}
+void *qaplet_native_alloc(qaplet_runtime *runtime, size_t size) {
+  if (!size) return NULL;
+  pthread_mutex_lock(&runtime->mutex);
+  void *value=qaplet_native_alloc_locked(runtime,size);
   pthread_mutex_unlock(&runtime->mutex);
   return value;
 }

@@ -1,0 +1,128 @@
+/* Controlled pinned-engine API probe; not ordinary Node-platform evidence. */
+#include "quickjs.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { size_t current; unsigned retired; } owner;
+typedef struct {
+  JSRuntime *rt; JSContext *ctx; JSValue held[16]; unsigned count;
+  owner state;
+} fixture;
+static void changed(JSRuntime *rt, void *opaque, size_t capacity) {
+  (void)rt; owner *s=opaque; s->current=capacity; if(!capacity) ++s->retired;
+}
+static int setup(fixture *f) {
+  memset(f,0,sizeof(*f));
+  f->rt=JS_NewRuntime(); if(!f->rt)return 0;
+  JS_SetMemoryLimit(f->rt,64u*1024u*1024u);
+  f->ctx=JS_NewContext(f->rt); return f->ctx!=NULL;
+}
+static int hold(fixture *f,JSValue value) {
+  if(f->count>=16)abort(); unsigned i=f->count++; f->held[i]=value; return i;
+}
+static int expression(fixture *f,const char *source) {
+  return hold(f,JS_Eval(f->ctx,source,strlen(source),"engine-storage-probe",JS_EVAL_TYPE_GLOBAL));
+}
+static void drop(fixture *f,int i) {
+  JS_FreeValue(f->ctx,f->held[i]);f->held[i]=JS_UNDEFINED;
+}
+static void clear_exception(fixture *f) {
+  JSValue e=JS_GetException(f->ctx);JS_FreeValue(f->ctx,e);
+}
+static void finish(fixture *f) {
+  if(f->ctx){for(unsigned i=0;i<f->count;i++)JS_FreeValue(f->ctx,f->held[i]);JS_FreeContext(f->ctx);}
+  if(f->rt)JS_FreeRuntime(f->rt);
+}
+static int observe(fixture *f,int i) {
+  JSArrayBufferStorageInfo info;
+  if(JS_GetArrayBufferStorageInfo(f->ctx,f->held[i],&info))return 0;
+  f->state.current=info.capacity;
+  return JS_ObserveArrayBufferStorage(f->ctx,f->held[i],changed,&f->state)==0;
+}
+static int matches(fixture *f,int i) {
+  JSArrayBufferStorageInfo info;
+  return !JS_GetArrayBufferStorageInfo(f->ctx,f->held[i],&info) &&
+    info.observer==changed && info.opaque==&f->state && info.capacity==f->state.current;
+}
+static int method(fixture *f,int i,const char *name,int has_arg,int length) {
+  JSValue fn=JS_GetPropertyStr(f->ctx,f->held[i],name),arg=JS_NewInt32(f->ctx,length);
+  JSValue result=JS_Call(f->ctx,fn,f->held[i],has_arg,has_arg?&arg:NULL);
+  JS_FreeValue(f->ctx,fn);JS_FreeValue(f->ctx,arg);return hold(f,result);
+}
+#define REQUIRE(c) do { if(!(c)){fprintf(stderr,"failed:%s:%d\n",__func__,__LINE__);ok=0;goto done;} }while(0)
+static int aliases(void) {
+  fixture f;int ok=1;REQUIRE(setup(&f));
+  int b=expression(&f,"new ArrayBuffer(8)"); REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
+  int sibling=expression(&f,"new ArrayBuffer(8)");REQUIRE(!JS_IsException(f.held[sibling]));
+  int view=hold(&f,JS_NewTypedArray(f.ctx,1,&f.held[b],JS_TYPED_ARRAY_UINT8));
+  REQUIRE(!JS_IsException(f.held[view]));size_t capacity=f.state.current;
+  drop(&f,b);JS_RunGC(f.rt);REQUIRE(f.state.current==capacity && !f.state.retired);
+  drop(&f,view);JS_RunGC(f.rt);REQUIRE(!f.state.current && f.state.retired==1);
+  JSArrayBufferStorageInfo info;REQUIRE(!JS_GetArrayBufferStorageInfo(f.ctx,f.held[sibling],&info));
+done: finish(&f);return ok;
+}
+static int resize_and_detach(void) {
+  fixture f;int ok=1;REQUIRE(setup(&f));
+  int b=expression(&f,"new ArrayBuffer(8,{maxByteLength:1024})");
+  REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
+  int lengths[]={32,1,0};
+  for(unsigned i=0;i<3;i++){
+    int value=method(&f,b,"resize",1,lengths[i]);REQUIRE(!JS_IsException(f.held[value]));
+    REQUIRE(matches(&f,b) && f.state.current>0 && !f.state.retired);drop(&f,value);
+  }
+  JS_DetachArrayBuffer(f.ctx,f.held[b]);REQUIRE(!f.state.current && f.state.retired==1);
+  drop(&f,b);REQUIRE(f.state.retired==1);
+done: finish(&f);return ok;
+}
+static int transfer(int length) {
+  fixture f;int ok=1;REQUIRE(setup(&f));
+  int b=expression(&f,"new ArrayBuffer(8,{maxByteLength:1024})");
+  REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
+  int value=method(&f,b,"transfer",length>=0,length);
+  REQUIRE(!JS_IsException(f.held[value]) && matches(&f,value));
+  REQUIRE(f.state.current>0 && !f.state.retired);
+  drop(&f,b);REQUIRE(!f.state.retired && matches(&f,value));
+  drop(&f,value);REQUIRE(!f.state.current && f.state.retired==1);
+done: finish(&f);return ok;
+}
+static int failed_transfer(void) {
+  fixture f;int ok=1;REQUIRE(setup(&f));
+  int b=expression(&f,"new ArrayBuffer(8,{maxByteLength:8388608})");
+  REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));size_t capacity=f.state.current;
+  int bad=method(&f,b,"transfer",1,16777216);REQUIRE(JS_IsException(f.held[bad]));clear_exception(&f);
+  REQUIRE(matches(&f,b) && f.state.current==capacity && !f.state.retired);
+  JSValue fn=JS_GetPropertyStr(f.ctx,f.held[b],"transfer"),arg=JS_NewInt32(f.ctx,1048576);
+  JS_SetMemoryLimit(f.rt,1);JSValue result=JS_Call(f.ctx,fn,f.held[b],1,&arg);
+  int failed=JS_IsException(result);if(failed)clear_exception(&f);
+  JS_SetMemoryLimit(f.rt,64u*1024u*1024u);JS_FreeValue(f.ctx,result);JS_FreeValue(f.ctx,arg);JS_FreeValue(f.ctx,fn);
+  REQUIRE(failed && matches(&f,b) && f.state.current==capacity && !f.state.retired);
+done: finish(&f);return ok;
+}
+static void external_free(JSRuntime *rt,void *opaque,void *data) {
+  (void)rt;*(int *)opaque=1;free(data);
+}
+static int foreign_storage(void) {
+  fixture f;int ok=1,freed=0;REQUIRE(setup(&f));
+  void *data=malloc(8);REQUIRE(data!=NULL);
+  int b=hold(&f,JS_NewArrayBuffer(f.ctx,data,8,external_free,&freed,0));REQUIRE(!JS_IsException(f.held[b]));
+  JSArrayBufferStorageInfo info;REQUIRE(JS_GetArrayBufferStorageInfo(f.ctx,f.held[b],&info)<0);clear_exception(&f);
+  REQUIRE(JS_ObserveArrayBufferStorage(f.ctx,f.held[b],changed,&f.state)<0);clear_exception(&f);
+  drop(&f,b);REQUIRE(freed && !f.state.current && !f.state.retired);
+  int shared=expression(&f,"new SharedArrayBuffer(8)");REQUIRE(!JS_IsException(f.held[shared]));
+  REQUIRE(JS_GetArrayBufferStorageInfo(f.ctx,f.held[shared],&info)<0);clear_exception(&f);
+done: finish(&f);return ok;
+}
+static int close_observed(void) {
+  fixture f;int ok=1;REQUIRE(setup(&f));
+  int b=expression(&f,"new ArrayBuffer(8)");REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
+  JSValue global=JS_GetGlobalObject(f.ctx);
+  int stored=JS_SetPropertyStr(f.ctx,global,"retainedBacking",JS_DupValue(f.ctx,f.held[b]));JS_FreeValue(f.ctx,global);
+  REQUIRE(stored>=0);drop(&f,b);REQUIRE(f.state.current>0 && !f.state.retired);
+done: finish(&f);return ok && !f.state.current && f.state.retired==1;
+}
+int main(void) {
+  if(!aliases() || !resize_and_detach() || !transfer(-1) || !transfer(32) ||
+     !transfer(0) || !failed_transfer() || !foreign_storage() || !close_observed())return 1;
+  puts("controlled engine storage observer: 8 cases pass");return 0;
+}

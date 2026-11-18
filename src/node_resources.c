@@ -53,14 +53,20 @@ qaplet_code qaplet_node_listener_reserve(qaplet_runtime *r,uint64_t current){
 void qaplet_node_listener_retire(qaplet_runtime *r){
   pthread_mutex_lock(&r->mutex);--r->node_resources.listeners_current;pthread_mutex_unlock(&r->mutex);
 }
-qaplet_code qaplet_node_backing_reserve(qaplet_runtime *r,uint64_t bytes){
-  qaplet_code code=QAPLET_OK;pthread_mutex_lock(&r->mutex);
+qaplet_code qaplet_node_backing_reserve_locked(qaplet_runtime *r,uint64_t bytes){
+  qaplet_code code=QAPLET_OK;
   if(bytes>r->node_resource_limits.backing_bytes-r->node_resources.backing_current_bytes)code=QAPLET_RESOURCE_LIMIT;
   else {r->node_resources.backing_current_bytes+=bytes;if(r->node_resources.backing_current_bytes>r->node_resources.backing_peak_bytes)r->node_resources.backing_peak_bytes=r->node_resources.backing_current_bytes;}
-  pthread_mutex_unlock(&r->mutex);return code;
+  return code;
+}
+void qaplet_node_backing_retire_locked(qaplet_runtime *r,uint64_t bytes){
+  r->node_resources.backing_current_bytes-=bytes;
+}
+qaplet_code qaplet_node_backing_reserve(qaplet_runtime *r,uint64_t bytes){
+  pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_node_backing_reserve_locked(r,bytes);pthread_mutex_unlock(&r->mutex);return code;
 }
 void qaplet_node_backing_retire(qaplet_runtime *r,uint64_t bytes){
-  pthread_mutex_lock(&r->mutex);r->node_resources.backing_current_bytes-=bytes;pthread_mutex_unlock(&r->mutex);
+  pthread_mutex_lock(&r->mutex);qaplet_node_backing_retire_locked(r,bytes);pthread_mutex_unlock(&r->mutex);
 }
 JSValue qaplet_node_limit_error(JSContext *ctx){
   JS_ThrowRangeError(ctx,"Node resource limit exceeded");JSValue e=JS_GetException(ctx);
