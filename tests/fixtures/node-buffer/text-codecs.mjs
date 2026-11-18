@@ -1,5 +1,7 @@
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
 const e=new TextEncoder();assert(e.encoding==='utf-8' && e.encode('é😀\ud800').join(',')==='195,169,240,159,152,128,239,191,189','encode');
+assert(e.encode({toString(){return 'A';},valueOf(){return 42;}}).join(',')==='65','encoder string conversion hint');
+assert(new TextDecoder({toString(){return 'utf8';},valueOf(){return 'ascii';}}).encoding==='utf-8','decoder string conversion hint');
 let out=new Uint8Array(5),r=e.encodeInto('é😀',out);assert(r.read===1&&r.written===2&&out.join(',')==='195,169,0,0,0','encodeInto no split');
 const d=new TextDecoder();assert(d.encoding==='utf-8'&&!d.fatal&&!d.ignoreBOM,'decoder properties');
 assert(d.decode(new Uint8Array([0xef,0xbb,0xbf,65]))==='A','strip BOM');

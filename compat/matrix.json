@@ -1767,7 +1767,7 @@
         "09-construction",
         "09-identity-cjs"
       ],
-      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
+      "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only. The legacy numeric constructor also clears storage; its deprecation warning is not emitted.",
       "evidence": []
     },
     {

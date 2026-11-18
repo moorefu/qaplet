@@ -9,6 +9,9 @@
   const setProto = Object.setPrototypeOf, getProto = Object.getPrototypeOf;
   const apply = Reflect.apply, define = Object.defineProperty;
   const ta = getProto(U8.prototype), get = name => Object.getOwnPropertyDescriptor(ta,name).get;
+  const tag=Object.getOwnPropertyDescriptor(ta,Symbol.toStringTag).get,toString=String;
+  const isU8=v=>apply(tag,v,[])==='Uint8Array';
+  function text(value){if(typeof value==='symbol')throw new TypeError('Cannot convert a Symbol to a string');return toString(value);}
   const getBuffer = get('buffer'), getOffset = get('byteOffset'), getLength = get('length');
   const sub = U8.prototype.subarray, set = U8.prototype.set;
   const abLength = Object.getOwnPropertyDescriptor(AB.prototype,'byteLength').get;
@@ -134,7 +137,7 @@
     throw type('byteLength input');
   };
   Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');let sum=0;
-    for(const v of list){if(!(v instanceof U8))throw type('list item');sum+=len(v);}
+    for(const v of list){if(!isU8(v))throw type('list item');sum+=len(v);}
     const out=fresh(total===undefined ? limit(sum) : size(total));let cursor=0;
     for(const v of list){const count=min(len(v),len(out)-cursor);if(count<=0)break;apply(set,out,[new U8(backing(v),offset(v),count),cursor]);cursor+=count;}return out;};
   Buffer.prototype.subarray=function(start,end) {return Buffer.from(backing(this),offset(this)+normalize(start,len(this)),max(0,normalize(end===undefined ? len(this) : end,len(this))-normalize(start,len(this))));};
@@ -147,18 +150,18 @@
   };
   Buffer.prototype.write=function(text,start=0,length,enc) {
     if(typeof text!=='string')throw type('string');
-    if(typeof start==='string'){enc=start;start=0;length=len(this);}
+    if(typeof start==='string'&&length===undefined){enc=start;start=0;length=len(this);}
     else{uint(start,'offset',len(this));if(typeof length==='string'){enc=length;length=len(this)-start;}else if(length===undefined)length=len(this)-start;else uint(length,'length',len(this));}
     return encode(text,encoding(enc),this,start,min(length,len(this)-start)).written;
   };
   Buffer.prototype.fill=function(value,start=0,end=len(this),enc) {
     if(typeof start==='string'){enc=start;start=0;end=len(this);}else if(typeof end==='string'){enc=end;end=len(this);}
-    if(typeof value==='string')enc=encoding(enc);
+    if(typeof value==='string'){if(enc!==undefined&&typeof enc!=='string')throw type('encoding');enc=encoding(enc);}
     uint(start,'offset',4294967296);uint(end,'end',len(this));
     if(end<=start)return this;
     let pattern,encoded,patternLength=0;
     if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else{encoded=e;patternLength=encode(value,e).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}}
-    else if(value instanceof U8)pattern=value;
+    else if(isU8(value))pattern=value;
     else value=toNumber(value)&255;
     if(pattern || encoded){
       const n=min(pattern ? len(pattern) : patternLength,end-start);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
@@ -173,16 +176,16 @@
     return this;
   };
   Buffer.prototype.copy=function(target,targetStart=0,sourceStart=0,sourceEnd=len(this)) {
-    if(!(target instanceof U8))throw type('target');
+    if(!isU8(target))throw type('target');
     targetStart=trunc(+targetStart)||0;sourceStart=trunc(+sourceStart)||0;sourceEnd=sourceEnd===undefined?len(this):trunc(+sourceEnd)||0;
     if(targetStart<0||sourceStart<0||sourceStart>len(this)||sourceEnd<0)throw range('copy offset');
     const count=max(0,min(sourceEnd,len(this))-sourceStart),n=min(count,max(0,len(target)-targetStart));
     if(n)apply(set,target,[new U8(backing(this),offset(this)+sourceStart,n),targetStart]);return n;
   };
   function compare(a,b){const n=min(len(a),len(b));for(let i=0;i<n;i++)if(a[i]!==b[i])return a[i]<b[i]?-1:1;return len(a)===len(b)?0:len(a)<len(b)?-1:1;}
-  Buffer.prototype.equals=function(other){if(!(other instanceof U8))throw type('otherBuffer');return compare(this,other)===0;};
-  Buffer.prototype.compare=function(other,targetStart=0,targetEnd=len(other),sourceStart=0,sourceEnd=len(this)) {
-    if(!(other instanceof U8))throw type('target');uint(targetStart,'targetStart',4294967296);uint(targetEnd,'targetEnd',len(other));uint(sourceStart,'sourceStart',4294967296);uint(sourceEnd,'sourceEnd',len(this));
+  Buffer.prototype.equals=function(other){if(!isU8(other))throw type('otherBuffer');return compare(this,other)===0;};
+  Buffer.prototype.compare=function(other,targetStart=0,targetEnd,sourceStart=0,sourceEnd=len(this)) {
+    if(!isU8(other))throw type('target');if(targetEnd===undefined)targetEnd=len(other);uint(targetStart,'targetStart',4294967296);uint(targetEnd,'targetEnd',len(other));uint(sourceStart,'sourceStart',4294967296);uint(sourceEnd,'sourceEnd',len(this));
     return compare(new U8(backing(this),offset(this)+min(sourceStart,len(this)),max(0,sourceEnd-sourceStart)),new U8(backing(other),offset(other)+min(targetStart,len(other)),max(0,targetEnd-targetStart)));
   };
   const codecStates=new WeakMap(), wmGet=WeakMap.prototype.get, wmSet=WeakMap.prototype.set;
@@ -203,15 +206,15 @@
   class TextEncoder {
     constructor(){apply(add,encoders,[this]);}
     get encoding(){encoder(this);return 'utf-8';}
-    encode(input=''){encoder(this);const text=''+input,n=encode(text,'utf8').written,out=new U8(allocate(n));encode(text,'utf8',out,0,n);return out;}
+    encode(input=''){encoder(this);const value=text(input),n=encode(value,'utf8').written,out=new U8(allocate(n));encode(value,'utf8',out,0,n);return out;}
     encodeInto(input,destination){
-      encoder(this);if(!(destination instanceof U8))throw type('destination');
-      const text=''+input;return encode(text,'utf8',destination,0,len(destination));
+      encoder(this);if(typeof input!=='string')throw type('source');if(!isU8(destination))throw type('destination');
+      return encode(input,'utf8',destination,0,len(destination));
     }
   }
   function decoderState(self){const s=apply(wmGet,codecStates,[self]);if(!s)throw type('Invalid TextDecoder receiver','ERR_INVALID_THIS');return s;}
   function decoderLabel(label){
-    label=''+label;let start=0,end=label.length;
+    label=text(label);let start=0,end=label.length;
     const space=c=>c===9||c===10||c===12||c===13||c===32;
     while(start<end&&space(cc(label,start)))start++;
     while(end>start&&space(cc(label,end-1)))end--;
