@@ -324,7 +324,11 @@
     {
       "path": ".scratch/qaplet-m3/validation-07.json",
       "audience": "aggregate"
-
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07-tmpdir.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

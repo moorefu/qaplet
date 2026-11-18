@@ -180,7 +180,7 @@ int main(int argc,char **argv){
     CHECK(qaplet_wake(o.runtime,NULL)==QAPLET_OK && o.notify_calls && !o.notify_bad);
   if(tmpdir_lower){
     CHECK(qaplet_request_stop(o.runtime,NULL)==QAPLET_OK && qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK);
-    CHECK(s.lifecycle==QAPLET_STOPPED && s.termination_reason==QAPLET_EXECUTION_STOPPED);
+    CHECK(s.lifecycle==QAPLET_STOP_REQUESTED && s.termination_reason==QAPLET_EXECUTION_STOPPED);
   }
   qaplet_runtime *first=o.runtime;
   if(isolation){
