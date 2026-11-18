@@ -1,0 +1,1 @@
+let e;try{await import('./deferred.cts')}catch(x){e=x}if(!(e instanceof TypeError)||e.code!=='ERR_QAPLET_UNSUPPORTED'||globalThis.deferredBody!==undefined)throw Error('recognized deferred format '+JSON.stringify({name:e?.name,code:e?.code,body:globalThis.deferredBody}));

@@ -17,17 +17,21 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--case', action='append')
     parser.add_argument('--controlled-candidate', action='store_true')
+    parser.add_argument('--deferred-formats', action='store_true', help='B20 known unsupported ESM formats; product contract only')
     parser.add_argument('--product-only', action='store_true',help='Separate controlled intrinsic-hardening profile; no Oracle parity claim')
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=False)
-    report = {'scope': 'node-format-controlled-intrinsic-hardening' if args.product_only else 'node-format-controlled-candidate-public-files' if args.controlled_candidate else 'node-format-public-files', 'controlled_probe': args.controlled_candidate or args.product_only, 'runner': identity(Path(__file__)),
+    if args.deferred_formats:
+        args.product_only=True
+        args.case=['deferred-esm/deferred-'+ext+'.mjs' for ext in ('json','node','wasm','ts','mts','cts')]
+    report = {'scope': 'node-format-known-unsupported-product-contract' if args.deferred_formats else 'node-format-controlled-intrinsic-hardening' if args.product_only else 'node-format-controlled-candidate-public-files' if args.controlled_candidate else 'node-format-public-files', 'controlled_probe': args.controlled_candidate or (args.product_only and not args.deferred_formats), 'runner': identity(Path(__file__)),
               'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
               'oracle_flags': FLAGS, 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES), 'cases': []}
     for name in args.case or (['captured-url-service.mjs'] if args.product_only else ['extension-module/.cjs','extension-module/.json','extension-module/.mjs','extension-module/.hidden','extension-commonjs/esm-main','extension-typeless/esm-main','extension-commonjs/esm-main.xyz','extension-typeless/esm-main.xyz','package-bom.mjs','extension-module/entry.mjs','extension-module/entry.cjs','extension-commonjs/entry.cjs','extension-typeless/entry.cjs','extension-commonjs/main.xyz','extension-typeless/main.xyz','extension-module/main.xyz','body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs','handled-evaluation.mjs','unhandled-evaluation.mjs','resolution-errors.mjs','long-query.mjs','body-boundary-observer.cjs','metadata-own-fields.cjs','source-nul.mjs','source-nul.cjs','format-warnings.cjs','format-warning-order.cjs','warning-plain/a.js','warning-common/bad.cjs']):
         fixture = ROOT / 'tests/fixtures/node-format' / name
         product = run([*([args.loader] if args.loader else []), args.artifact,
                        'run', '--compat=node', fixture], args.output_dir, name.replace('/','-') + '-product')
-        oracle = ({'status':'not_run','reason':'Controlled owned-loader URL hardening; fixed Node public href-prototype failure is retained separately, not parity'} if args.product_only else run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle'))
+        oracle = ({'status':'not_run','reason':'B20 recognized unprovided format contract; no Oracle parity claim' if args.deferred_formats else 'Controlled owned-loader URL hardening; fixed Node public href-prototype failure is retained separately, not parity'} if args.product_only else run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle'))
         rejected = name in ('extension-commonjs/esm-main.xyz','extension-typeless/esm-main.xyz','extension-module/.cjs','extension-module/main.xyz','body-boundary.cjs','bom-shebang.cjs','bom-shebang.js','unhandled-evaluation.mjs','warning-common/bad.cjs')
         default_warning=name in ('warning-plain/a.js','warning-common/bad.cjs')
         def diagnostic(item):

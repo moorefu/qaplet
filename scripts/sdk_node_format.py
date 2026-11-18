@@ -19,7 +19,8 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,source,wrapped in (
         ('qaplet-node-format-host','host-node-format.c',()),
         ('qaplet-node-format-faults','node-format-faults.c',('calloc','realpath','malloc')),
-        ('qaplet-node-format-close','node-format-close-faults.c',('fclose','CloseHandle'))):
+        ('qaplet-node-format-close','node-format-close-faults.c',('fclose','CloseHandle')),
+        ('qaplet-node-format-open','node-format-open-faults.c',('open','realpath','CreateFile'))):
         here=work/name;(here/'tmp').mkdir(parents=True)
         environment=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
         report.setdefault('node_format_consumers',[]).append({'source':identity(sdk/source),'archive':identity(sdk/'lib/libqaplet.a'),
@@ -65,6 +66,13 @@ def run_supplied(args,report,directory,output,loader,fixtures):
         report.setdefault('not_run',[]).append({'case_id':'12-c-warning-drain-pipe','platform':'POSIX','reason':'Owned full/broken nonblocking pipe is a separate actual POSIX fixture; Windows consumes regular-file output case'})
     for mode in ('calloc','realpath','malloc'):
         regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/('host-promise-allocation.mjs' if mode=='malloc' else 'host-allocation.mjs')],'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
+    for mode in ('source','package','cjs'):
+        fixture=fixtures/('host-open-'+mode+('.cjs' if mode=='cjs' else '.mjs'))
+        regular_case(report,directory,'12-c-open-'+mode,[*loader,output/'qaplet-node-format-open.com',mode,fixture],'format controlled open refusal preserves actual handle metrics: pass\n',args.timeout,controlled=True)
+    if os.name=='nt':
+        regular_case(report,directory,'12-c-open-canonical', [*loader,output/'qaplet-node-format-open.com','canonical',fixtures/'host-open-canonical.mjs'],'format controlled open refusal preserves actual handle metrics: pass\n',args.timeout,controlled=True)
+    else:
+        report.setdefault('not_run',[]).append({'case_id':'12-c-open-canonical','platform':'Windows','reason':'Controlled named realpath ENOLINK then CreateFile refusal; not an actual junction or Linux behavior'})
     for mode in ('source','package'):
         regular_case(report,directory,'12-c-close-'+mode,[*loader,output/'qaplet-node-format-close.com',mode,fixtures/('host-close-'+mode+'.mjs')],'format controlled close ownership retained: pass\n',args.timeout,controlled=True,uncertain=True)
     if os.name=='nt':

@@ -116,14 +116,12 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *r,const char *path,char **out,i
     if(unc){input[4]='U';input[5]='N';input[6]='C';input[7]=92;tprecode8to16(input+8,units-8,display+2);}
     else tprecode8to16(input+4,units-4,display);
     qaplet_native_free(r,display,strlen(display)+1);
-    pthread_mutex_lock(&r->mutex);qaplet_code admission=r->snapshot.termination_reason;
-    if(!admission && r->snapshot.lifecycle!=QAPLET_OPEN)admission=QAPLET_BAD_STATE;
-    int handles=!admission&&qaplet_native_handles_room_locked(r,1);
-    if(handles){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
-    pthread_mutex_unlock(&r->mutex);
-    if(!handles){if(!admission)admission=QAPLET_RESOURCE_LIMIT;qaplet_native_free(r,input,bytes);reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return admission;}
+    qaplet_code admission=qaplet_source_reserve(r);
+    if(admission){qaplet_native_free(r,input,bytes);reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return admission;}
     int64_t handle=CreateFile(input,0,7,NULL,3,0x02000000,0);
-    if(handle==-1){*os_error=windows_path_error(GetLastError());pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,input,bytes);return QAPLET_OK;}
+    uint32_t open_error=handle==-1?GetLastError():0;
+    qaplet_source_open_complete(r,handle!=-1);
+    if(handle==-1){*os_error=windows_path_error(open_error);qaplet_native_free(r,input,bytes);return QAPLET_OK;}
     uint32_t count=final_path(handle,canonical,(uint32_t)units,0),error=count ? 0 : GetLastError();
     int closed=CloseHandle(handle);uint32_t close_error=closed ? 0 : GetLastError();
     pthread_mutex_lock(&r->mutex);--r->native_handles;
@@ -222,15 +220,12 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
      base>r->node_resource_limits.package_metadata_bytes-r->node_package_bytes || !room(r,base)) {
     reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   }
-  pthread_mutex_lock(&r->mutex);qaplet_code admission=r->snapshot.termination_reason;
-  if(!admission && r->snapshot.lifecycle!=QAPLET_OPEN)admission=QAPLET_BAD_STATE;
-  int handles=!admission&&qaplet_native_handles_room_locked(r,1);
-  if(handles){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
-  pthread_mutex_unlock(&r->mutex);
-  if(!handles){if(!admission)admission=QAPLET_RESOURCE_LIMIT;reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return NULL;}
+  qaplet_code admission=qaplet_source_reserve(r);
+  if(admission){reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return NULL;}
   int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK),error=fd<0 ? errno : 0,present=fd>=0;
   struct stat st;size_t length=0;
-  if(fd<0){pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);}
+  qaplet_source_open_complete(r,fd>=0);
+  if(fd<0){}
   else if(fstat(fd,&st)){error=errno;qaplet_source_close(r,fd,NULL);fd=-1;}
   else if(!S_ISREG(st.st_mode)){error=EISDIR;qaplet_source_close(r,fd,NULL);fd=-1;present=0;}
   else if(st.st_size<0 || (uint64_t)st.st_size>r->node_resource_limits.package_json_bytes ||
@@ -336,9 +331,15 @@ const char *qaplet_node_file_extension(const char *path) {
   const char *extension=strrchr(base,'.');
   return extension==base ? NULL : extension;
 }
+int qaplet_node_deferred_extension(const char *extension) {
+  static const char *const deferred[]={".json",".node",".wasm",".ts",".mts",".cts"};
+  for(size_t i=0;extension && i<sizeof(deferred)/sizeof(*deferred);++i)if(!strcmp(extension,deferred[i]))return 1;
+  return 0;
+}
 int qaplet_node_check_esm_extension(qaplet_runtime *r,const char *path) {
   const char *extension=qaplet_node_file_extension(path);
   if(!extension || !strcmp(extension,".js") || !strcmp(extension,".mjs") || !strcmp(extension,".cjs"))return 0;
+  if(qaplet_node_deferred_extension(extension))return reject(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
   return reject(r,QAPLET_MODULE_LOAD,"ERR_UNKNOWN_FILE_EXTENSION",1);
 }
 int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_request request,qaplet_node_format *format,JSValue *compiled) {

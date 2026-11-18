@@ -1,0 +1,1 @@
+import('host:format-open').then(async({arm,report})=>{arm();let error;try{require('./open-target.cjs')}catch(e){error=e}if(error?.code!=='EACCES'||globalThis.openBody!==undefined)throw Error('OS refusal before body');report();if(require('./open-target.cjs')!==42||globalThis.openBody!==true)throw Error('OS refusal capacity recovery');});

@@ -35,6 +35,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
     ("tests/native/sdk_node_format_faults.c", "node-format-faults.c", None, None),
     ("tests/native/sdk_node_format_close_faults.c", "node-format-close-faults.c", None, None),
+    ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
     ("tests/native/sdk_node_path_url_gc.c", "host-node-path-url-gc.c", None, None),
     ("tests/native/sdk_node_process.c", "host-node-process.c", None, None),

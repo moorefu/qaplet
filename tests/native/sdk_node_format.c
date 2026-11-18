@@ -84,7 +84,10 @@ static int deferred_formats(state *s){
  }
  const char *source="import('host:format').then(({act})=>{for(const name of ['bad.json','bad.node','bad.wasm','bad.ts','bad.mts','bad.cts']){let error;try{require('./'+name)}catch(e){error=e}if(!(error instanceof TypeError)||error.code!=='ERR_QAPLET_UNSUPPORTED'||globalThis.deferredBody!==undefined)throw Error('deferred format executed');}act('observe');});\n";
  CHECK(!write_file(s,"entry.cjs",source));qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!registration(r,s));
- snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&p)==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&s->observed==1&&!finish(r));return 0;
+ snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&p)==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&s->observed==1&&!finish(r));
+ const char *esm="import{act}from'host:format';for(const name of ['bad.json','bad.node','bad.wasm','bad.ts','bad.mts','bad.cts']){let error;try{await import('./'+name)}catch(e){error=e}if(!(error instanceof TypeError)||error.code!=='ERR_QAPLET_UNSUPPORTED'||globalThis.deferredBody!==undefined)throw Error('deferred ESM format executed');}act('observe');\n";
+ CHECK(!write_file(s,"entry.mjs",esm));r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!registration(r,s));
+ snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(execute(r,path,&p)==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&s->observed==2&&!finish(r));return 0;
 }
 static int resources(state *s,const char *mode) {
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;size_t parent_payload=0;

@@ -3,7 +3,12 @@
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
 #include <stdio.h>
-/* Caller owns one open source; Node callers have reserved one native handle. */
+/* Reserve Node source/canonicalization capacity without counting an OS handle.
+ * A successful reservation must be completed exactly once after OS open.
+ * Legacy readers retain their existing uncounted source behavior. */
+qaplet_code qaplet_source_reserve(qaplet_runtime *);
+void qaplet_source_open_complete(qaplet_runtime *,int opened);
+/* Caller owns one actual open source; Node callers committed one native handle. */
 int qaplet_source_close(qaplet_runtime *,int,FILE *);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT, QAPLET_NODE_CJS_MAIN_ESM } qaplet_node_format;
 typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN } qaplet_node_request;
@@ -33,6 +38,7 @@ JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);
 /* Canonical physical target basename; a sole leading dot is not an extension. */
 const char *qaplet_node_file_extension(const char *);
+int qaplet_node_deferred_extension(const char *);
 /* Filename is the canonical physical target, never the request alias. */
 int qaplet_node_check_esm_extension(qaplet_runtime *,const char *);
 int qaplet_node_select_format(qaplet_runtime *,const char *,const char *,size_t,qaplet_node_request,qaplet_node_format *,JSValue *);

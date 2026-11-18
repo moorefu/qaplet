@@ -66,8 +66,26 @@ void qaplet_native_free(qaplet_runtime *runtime, void *value, size_t size) {
 }
 
 
+qaplet_code qaplet_source_reserve(qaplet_runtime *r) {
+  if(!r->node_enabled)return QAPLET_OK;
+  pthread_mutex_lock(&r->mutex);
+  qaplet_code code=r->snapshot.termination_reason;
+  if(!code && r->snapshot.lifecycle!=QAPLET_OPEN)code=QAPLET_BAD_STATE;
+  if(!code && !qaplet_native_handles_room_locked(r,1))code=QAPLET_RESOURCE_LIMIT;
+  if(!code)++r->native_reserved_handles;
+  pthread_mutex_unlock(&r->mutex);
+  return code;
+}
+void qaplet_source_open_complete(qaplet_runtime *r,int opened) {
+  if(!r->node_enabled)return;
+  pthread_mutex_lock(&r->mutex);
+  --r->native_reserved_handles;
+  if(opened){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
+  pthread_mutex_unlock(&r->mutex);
+}
+
 /* Consume the reader's one FILE/fd exactly once. A failed close leaves its
- * ownership uncertain: transfer the reserved handle to the uncertainty ledger
+ * ownership uncertain: transfer the actual handle to the uncertainty ledger
  * and preserve the first cleanup failure instead of claiming quiescence. */
 int qaplet_source_close(qaplet_runtime *r,int fd,FILE *file) {
   int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
@@ -513,18 +531,13 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if(!entry->source) {
     char *path=url_path(runtime,entry->url);
     if(!path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
-    if(runtime->node_enabled) {
-      pthread_mutex_lock(&runtime->mutex);qaplet_code admission=runtime->snapshot.termination_reason;
-      if(!admission && runtime->snapshot.lifecycle!=QAPLET_OPEN)admission=QAPLET_BAD_STATE;
-      int room=!admission&&qaplet_native_handles_room_locked(runtime,1);
-      if(room){++runtime->native_handles;if(runtime->native_handles>runtime->native_handles_peak)runtime->native_handles_peak=runtime->native_handles;}
-      pthread_mutex_unlock(&runtime->mutex);
-      if(!room){qaplet_native_free(runtime,path,strlen(path)+1);module_throw(runtime,admission?admission:QAPLET_RESOURCE_LIMIT);goto failure;}
-    }
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    qaplet_code admission=qaplet_source_reserve(runtime);
+    if(admission){qaplet_native_free(runtime,path,strlen(path)+1);module_throw(runtime,admission);goto failure;}
+    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC),open_error=fd<0?errno:0;
+    qaplet_source_open_complete(runtime,fd>=0);
     qaplet_native_free(runtime,path,strlen(path)+1);
     struct stat status;
-    if(fd<0){int error=errno;if(runtime->node_enabled){pthread_mutex_lock(&runtime->mutex);--runtime->native_handles;pthread_mutex_unlock(&runtime->mutex);node_open_error(runtime,entry->url,error);}else module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
+    if(fd<0){if(runtime->node_enabled){node_open_error(runtime,entry->url,open_error);}else module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     if(fstat(fd,&status) || !S_ISREG(status.st_mode) || status.st_size<0) {
       qaplet_source_close(runtime,fd,NULL);module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;
     }
