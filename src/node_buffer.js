@@ -343,7 +343,13 @@
   }
   function writeFloat(buf,value,start,count,little){
     value=+value;numericBounds(buf,start,count);
-    if(isU8(buf))apply(floatWrites[count],numericView(buf),[start,value,little]);
+    // QuickJS canonicalizes Number NaN to a negative NaN. Node's ordinary
+    // Number NaN writes the positive quiet representation; emit it directly.
+    if(isNaN(value))for(let i=0;i<count;i++){
+      const shift=little?i:count-1-i,word=count===4?0x7fc00000:shift<4?0:0x7ff80000;
+      buf[start+i]=(word>>>((shift%4)*8))&255;
+    }
+    else if(isU8(buf))apply(floatWrites[count],numericView(buf),[start,value,little]);
     else{
       const low=numberBits(value,count,0),high=count===8?numberBits(value,count,1):0;
       for(let i=0;i<count;i++){const shift=little?i:count-1-i;buf[start+i]=((shift<4?low:high)>>>((shift%4)*8))&255;}
