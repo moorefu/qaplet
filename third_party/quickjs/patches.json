@@ -18,6 +18,12 @@
       "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
       "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
       "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+    },
+    {
+      "path": "patches/0004-module-compile-boundaries.patch",
+      "sha256": "57c6c72698a0c0deb8fc7dd898e698aba2d33650f9a3f1b89e0743c9ed74c106",
+      "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
+      "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection."
     }
   ]
 }

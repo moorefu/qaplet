@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "4923b11118e778d1cd62683ac9dffa6993880a93eec85d310d42b424fd3110c9",
+    "sha256": "184393fb8f06d3124d520bd37430ccc79acc769ca6b0c325b796558a055161f0",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2180076,
-        "sha256": "0a3278c9b9bcd424b08b54a76f3cb8a8b5a3279aa4296e3b58e258910aeeeb73"
+        "size": 2185250,
+        "sha256": "cee093f0f899edc465b050675497df20d72d964445148da3f58d7f3d8222db15"
       },
       {
         "path": "quickjs.h",
-        "size": 52956,
-        "sha256": "ac3621a133fa1653053415efa2d0e12159814fefbad648135a7af8e703f0c905"
+        "size": 53730,
+        "sha256": "fa30b017d0e19092d91679a84296acc3ed02ec0930ea7ed0f364fbc64ca9f47a"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b",
+  "patch_manifest_sha256": "8c8b4beaa6ea6f4152c331492b66eae822bad177cb2ad63c67b4f2ebade6956d",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1123,6 +1123,12 @@
       "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
       "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
       "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+    },
+    {
+      "path": "patches/0004-module-compile-boundaries.patch",
+      "sha256": "57c6c72698a0c0deb8fc7dd898e698aba2d33650f9a3f1b89e0743c9ed74c106",
+      "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
+      "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection."
     }
   ],
   "license": {

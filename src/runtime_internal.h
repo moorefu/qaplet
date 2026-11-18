@@ -10,6 +10,7 @@ typedef struct qaplet_rejection qaplet_rejection;
 typedef struct qaplet_module qaplet_module;
 typedef struct qaplet_module_alias qaplet_module_alias;
 typedef struct qaplet_cjs_state qaplet_cjs_state;
+typedef struct qaplet_package_snapshot qaplet_package_snapshot;
 typedef struct qaplet_host_record qaplet_host_record;
 typedef struct qaplet_process_pool qaplet_process_pool;
 typedef struct qaplet_io_pool qaplet_io_pool;
@@ -103,6 +104,11 @@ struct qaplet_runtime {
   qaplet_module *modules, *active_module;
   qaplet_module_alias *module_aliases;
   qaplet_cjs_state *cjs;
+  qaplet_package_snapshot *node_packages;
+  uint64_t node_package_count,node_package_bytes;
+  qaplet_node_module_snapshot node_module_snapshot;
+  JSValue node_module_url_service;
+  uint64_t node_module_alias_count,node_module_alias_bytes;
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;

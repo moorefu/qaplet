@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "cjs.h"
+#include "node_module_store.h"
 #include "libc/dce.h"
 #include <ctype.h>
 #include <errno.h>
@@ -251,7 +252,7 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(!native_room(r,size))goto done;
   char *path=qaplet_native_alloc(r,size);if(!path){result=failure(r,QAPLET_MEMORY_LIMIT,NULL,0);goto done;}
   if(name[0]=='/')memcpy(path,name,length+1);else {memcpy(path,base,directory);path[directory]='/';memcpy(path+directory+1,name,length+1);}
-  if(qaplet_cjs_path(name,length))result=load_file(r,path,data[0],0);
+  if(qaplet_cjs_path(name,length) || (length>=3 && !memcmp(name+length-3,".js",3)))result=load_file(r,path,data[0],0);
   else {struct stat st;result=stat(path,&st) ? missing(r,data[0]) : failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
   qaplet_native_free(r,path,size);
 done:JS_FreeCString(c,name);return result;
@@ -312,8 +313,18 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=close_source(r,fd,file) || bad;}else close_source(r,fd,NULL);
   if(!file || actual!=length || extra!=EOF || bad){source_retire(r,source,length);JSValue result=os_failure(r,path,EIO);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;}
   source[length]=0;record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
+  qaplet_node_format format;JSValue function=JS_UNDEFINED;
+  if(qaplet_node_select_format(r,path,source,length,&format,&function)) {
+    source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return JS_EXCEPTION;
+  }
+  if(format==QAPLET_NODE_ESM) {
+    JSValue value;
+    if(main)value=qaplet_node_esm_entry(r,path,source,length);
+    else {source_retire(r,source,length);value=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
+    qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return value;
+  }
   JSValue module=JS_NewObjectClass(c,r->cjs->module_class);
-  if(JS_IsException(module)){source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return module;}
+  if(JS_IsException(module)){JS_FreeValue(c,function);source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return module;}
   JS_SetOpaque(module,record);pthread_mutex_lock(&r->mutex);++r->snapshot.module_count;pthread_mutex_unlock(&r->mutex);
   record->next=r->cjs->records;if(record->next)record->next->previous=record;r->cjs->records=record;
   if(main){JS_FreeValue(c,r->cjs->main);r->cjs->main=JS_DupValue(c,module);}
@@ -322,7 +333,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
    * the empty path or a drive-relative '/D' spelling. */
   if(slash && (!directory || (IsWindows() && directory==2 && path[0]=='/' && isalpha((unsigned char)path[1]))))++directory;
   char saved=path[directory];path[directory]=0;JSValue dirname=filename(c,path);path[directory]=saved;
-  JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=JS_UNDEFINED,result=JS_EXCEPTION;
+  JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=function,result=JS_EXCEPTION;
   if(JS_IsException(exports) || JS_IsException(require) || JS_IsException(dirname))goto failed;
   if(JS_SetPropertyStr(c,module,"id",main ? JS_NewString(c,".") : filename(c,path))<0 ||
     JS_SetPropertyStr(c,module,"filename",filename(c,path))<0 || JS_SetPropertyStr(c,module,"path",JS_DupValue(c,dirname))<0 ||
@@ -330,14 +341,6 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     JS_SetPropertyStr(c,module,"parent",JS_DupValue(c,parent))<0 || JS_SetPropertyStr(c,module,"children",JS_NewArray(c))<0 ||
     JS_SetPropertyStr(c,module,"require",require_function(r,module,0))<0 ||
     JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module))<0 || add_child(c,parent,module)<0)goto failed;
-  const char prefix[]="(function(exports,require,module,__filename,__dirname){";
-  const char suffix[]="\n})";
-  size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
-  if(length-offset>=2 && source[offset]=='#' && source[offset+1]=='!')while(offset<length && source[offset]!='\n' && source[offset]!='\r')++offset;
-  size_t size=sizeof(prefix)-1+(size_t)length-offset+sizeof(suffix);
-  char *wrapped=js_malloc(c,size);if(!wrapped)goto failed;
-  memcpy(wrapped,prefix,sizeof(prefix)-1);memcpy(wrapped+sizeof(prefix)-1,source+offset,length-offset);memcpy(wrapped+sizeof(prefix)-1+length-offset,suffix,sizeof(suffix));
-  wrapper=JS_Eval(c,wrapped,size-1,path,JS_EVAL_TYPE_GLOBAL);js_free(c,wrapped);
   if(JS_IsException(wrapper) || check(r))goto failed;
   JSValue args[5]={exports,require,module,filename(c,path),dirname};
   result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);JS_FreeValue(c,args[3]);

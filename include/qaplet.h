@@ -398,6 +398,15 @@ typedef struct {
 } qaplet_node_resource_snapshot;
 #define QAPLET_NODE_RESOURCE_LIMITS_INIT {sizeof(qaplet_node_resource_limits),QAPLET_ABI_VERSION}
 #define QAPLET_NODE_RESOURCE_SNAPSHOT_INIT {sizeof(qaplet_node_resource_snapshot),QAPLET_ABI_VERSION}
+/* Separate structure preserves existing resource-snapshot ABI. Package scopes
+ * include accepted absent configuration pathnames; no fixed entry is evicted. */
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t package_scopes_current,package_scopes_peak;
+  uint64_t package_metadata_current_bytes,package_metadata_peak_bytes;
+} qaplet_node_module_snapshot;
+#define QAPLET_NODE_MODULE_SNAPSHOT_INIT {sizeof(qaplet_node_module_snapshot),QAPLET_ABI_VERSION}
+qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *,qaplet_node_module_snapshot *,qaplet_diagnostic *);
 /* NULL limits selects defaults; borrowed inputs are copied before publication.
  * Optional detail has the same rollback duties as create_m3_with_diagnostic. */
 qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);

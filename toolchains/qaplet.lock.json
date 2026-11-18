@@ -1,11 +1,11 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "pinned",
+  "lock_state": "selected_pending_validation",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "845b61b779557721dc0b57012440924daf1f9715e6fc4b13c858897fd3c2d4c1",
-      "size_bytes": 37393
+      "sha256": "e56168f37cf742485708e73c1484a76e853a4cc1f4524a34b76ec60ebd93e6fd",
+      "size_bytes": 37952
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b",
-      "size_bytes": 1578
+      "sha256": "8c8b4beaa6ea6f4152c331492b66eae822bad177cb2ad63c67b4f2ebade6956d",
+      "size_bytes": 2137
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -63,6 +63,11 @@
       "path": "third_party/quickjs/patches/0003-array-buffer-storage-observer.patch",
       "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
       "size_bytes": 7014
+    },
+    {
+      "path": "third_party/quickjs/patches/0004-module-compile-boundaries.patch",
+      "sha256": "57c6c72698a0c0deb8fc7dd898e698aba2d33650f9a3f1b89e0743c9ed74c106",
+      "size_bytes": 11968
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -139,8 +144,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "4923b11118e778d1cd62683ac9dffa6993880a93eec85d310d42b424fd3110c9",
-      "patchset_sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b"
+      "source_sha256": "184393fb8f06d3124d520bd37430ccc79acc769ca6b0c325b796558a055161f0",
+      "patchset_sha256": "8c8b4beaa6ea6f4152c331492b66eae822bad177cb2ad63c67b4f2ebade6956d"
     },
     "cosmocc": {
       "archive": {

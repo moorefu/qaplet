@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Compare unchanged assertion-only module files through public CLI entry points."""
+import argparse
+import json
+import os
+from pathlib import Path
+from node_buffer_acceptance import FLAGS, identity, run
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--artifact', type=Path, required=True)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--loader', type=Path)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--case', action='append')
+    args = parser.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    for key in ('NODE_OPTIONS', 'NODE_PATH'):
+        os.environ.pop(key, None)
+    report = {'scope': 'node-format-public-files', 'runner': identity(Path(__file__)),
+              'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
+              'oracle_flags': FLAGS, 'cases': []}
+    for name in args.case or ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js']:
+        fixture = ROOT / 'tests/fixtures/node-format' / name
+        product = run([*([args.loader] if args.loader else []), args.artifact,
+                       'run', '--compat=node', fixture], args.output_dir, name.replace('/','-') + '-product')
+        oracle = run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle')
+        rejected = name == 'body-boundary.cjs'
+        passed = all(not item['timed_out'] and not item['stdout']['size_bytes'] and
+                     (item['exit_code'] != 0 if rejected else item['exit_code'] == 0 and
+                      not item['stderr']['size_bytes']) for item in (product, oracle))
+        report['cases'].append({'fixture': identity(fixture), 'product': product,
+                                'oracle': oracle, 'expected': 'reject' if rejected else 'pass',
+                                'status': 'pass' if passed else 'fail'})
+    report['status'] = 'pass' if all(c['status'] == 'pass' for c in report['cases']) else 'fail'
+    (args.output_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    print(report['status'])
+    return 0 if report['status'] == 'pass' else 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())
