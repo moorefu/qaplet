@@ -6,6 +6,19 @@ FunctionBody；仅 typed syntax rejection 才检查不注册、不解析依赖�
 语法候选。运行时抛错、分配失败和执行额度耗尽都不重选格式。五个 CJS 参数为真实
 函数绑定，原始正文必须恰好结束；源码不拼接进字符串 wrapper。
 
+present typeless package 中检测为 ESM 的 `.js` 在正文前发出一次
+`MODULE_TYPELESS_PACKAGE_JSON` Warning；相同 package 的后续文件不重复，缺失配置和
+`node_modules` 内文件不发出此警告。显式 commonjs `.js`／`.cjs` 的 ESM 语法在原
+SyntaxError 前同步发出 uncoded Warning。监听器可观察 provisional CJS cache；加载失败
+仍移除失败条目。同步监听器抛错替代该编译错误；typeless 异步加载的监听器抛错则结束
+应用，子模块正文和后续 Promise jobs 不执行。警告沿用已有 listener／text／operation／
+native 额度，确定性 admission 拒绝不执行模块正文，也不把可恢复额度错误升级为内存失败。
+
+异常应用结束前，只完成已调用默认 printer 的有界 IO 操作；不交付其他事件、Promise jobs
+或 JS completion。原生等待保留当前同步执行期限及 stop 检查。真实 IO 完成、owner 交接和
+executor 实际 join 分别记录；buffer 按原 IO ledger 退役，其他持有的 native 工作仍阻止
+quiescence／destroy。应用异常保持首因，打印时的真实 IO 错误保留在 cleanup 诊断。
+
 `node_module_store` 将格式选择、不可变 package 配置和 captured URL 服务藏在一个
 私有接口后。成功和缺失配置都保留到实例关闭，JSON 语法失败可修复后重试；继承的
 `Object.prototype.type` 不参与配置读取。单配置 256 KiB、256 个已观察配置路径、

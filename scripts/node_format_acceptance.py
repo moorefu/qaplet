@@ -25,15 +25,19 @@ def main():
     report = {'scope': 'node-format-controlled-intrinsic-hardening' if args.product_only else 'node-format-controlled-candidate-public-files' if args.controlled_candidate else 'node-format-public-files', 'controlled_probe': args.controlled_candidate or args.product_only, 'runner': identity(Path(__file__)),
               'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
               'oracle_flags': FLAGS, 'cases': []}
-    for name in args.case or (['captured-url-service.mjs'] if args.product_only else ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs','handled-evaluation.mjs','unhandled-evaluation.mjs','resolution-errors.mjs','long-query.mjs','body-boundary-observer.cjs','metadata-own-fields.cjs','source-nul.mjs','source-nul.cjs']):
+    for name in args.case or (['captured-url-service.mjs'] if args.product_only else ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs','handled-evaluation.mjs','unhandled-evaluation.mjs','resolution-errors.mjs','long-query.mjs','body-boundary-observer.cjs','metadata-own-fields.cjs','source-nul.mjs','source-nul.cjs','format-warnings.cjs','format-warning-order.cjs','warning-plain/a.js','warning-common/bad.cjs']):
         fixture = ROOT / 'tests/fixtures/node-format' / name
         product = run([*([args.loader] if args.loader else []), args.artifact,
                        'run', '--compat=node', fixture], args.output_dir, name.replace('/','-') + '-product')
         oracle = ({'status':'not_run','reason':'Controlled owned-loader URL hardening; fixed Node public href-prototype failure is retained separately, not parity'} if args.product_only else run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle'))
-        rejected = name in ('body-boundary.cjs','bom-shebang.cjs','bom-shebang.js','unhandled-evaluation.mjs')
+        rejected = name in ('body-boundary.cjs','bom-shebang.cjs','bom-shebang.js','unhandled-evaluation.mjs','warning-common/bad.cjs')
+        default_warning=name in ('warning-plain/a.js','warning-common/bad.cjs')
+        def diagnostic(item):
+            text=Path(item['stderr']['path']).read_bytes()
+            return (b'Warning:' in text and ((b'MODULE_TYPELESS_PACKAGE_JSON' in text)==(name=='warning-plain/a.js'))) if default_warning else (bool(text) if rejected else not text)
         passed = all(not item['timed_out'] and not item['stdout']['size_bytes'] and
-                     (item['exit_code'] != 0 if rejected else item['exit_code'] == 0 and
-                      not item['stderr']['size_bytes']) for item in ([product] if args.product_only else [product, oracle]))
+                     (item['exit_code'] != 0 if rejected else item['exit_code'] == 0) and diagnostic(item)
+                     for item in ([product] if args.product_only else [product, oracle]))
         report['cases'].append({'fixture': identity(fixture), 'product': product,
                                 'oracle': oracle, 'expected': 'reject' if rejected else 'pass',
                                 'status': 'pass' if passed else 'fail'})

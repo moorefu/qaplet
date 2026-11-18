@@ -209,6 +209,7 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
                                        qaplet_progress *progress, unsigned progressed) {
   int pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
+  if(runtime->node_format_warning_failed)goto finished;
   pending = JS_IsJobPending(runtime->engine);
   if (pending && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
     pthread_mutex_lock(&runtime->mutex);
@@ -256,6 +257,8 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   }
 finished:
   qaplet_execution_check(runtime);
+  if(runtime->node_enabled && runtime->execution_code && !runtime->snapshot.termination_reason)
+    qaplet_node_warnings_finish(runtime);
   pthread_mutex_lock(&runtime->mutex);
   if (runtime->snapshot.termination_reason) {
     if (runtime->snapshot.lifecycle == QAPLET_STOP_REQUESTED)
@@ -265,7 +268,7 @@ finished:
   }
   runtime->snapshot.phase = pending ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
   if(runtime->node_enabled && runtime->node.application==QAPLET_APP_RUNNING && !pending){
-    if(!runtime->snapshot.termination_reason)runtime->node.root_settled=1;
+    if(!runtime->snapshot.termination_reason&&!runtime->node_format_warning_failed)runtime->node.root_settled=1;
     if(runtime->execution_code){
       runtime->node.application=QAPLET_APP_FINISHED;
       runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
@@ -356,6 +359,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
           }
           JS_FreeValue(context, exception);
         }
+        if(runtime->node_format_warning_failed)break;
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
       if (code || JS_IsJobPending(runtime->engine)) break;

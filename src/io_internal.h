@@ -16,6 +16,11 @@ int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qap
  * physical-retirement path, with no second copy or second data charge. */
 qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
 qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,qaplet_io_operation *);
+/* Finish one internally owned write before exceptional application teardown.
+ * No JS handoff, general completion callback, allocation or logical release.
+ * Synchronous teardown stays within the active execution deadline; native
+ * waits recheck stop/deadline without running other accepted work. */
+qaplet_code qaplet_io_finish_owned_write(qaplet_runtime *,const qaplet_io_operation *);
 const char *qaplet_io_standard_backend_locked(qaplet_runtime *,uint32_t,qaplet_stdio_info *,int *,int *,const char **);
 int qaplet_io_ended_locked(qaplet_runtime *,const qaplet_io_endpoint *);
 void qaplet_io_detach_locked(qaplet_runtime *,const qaplet_io_endpoint *);

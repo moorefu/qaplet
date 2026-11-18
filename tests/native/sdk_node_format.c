@@ -7,6 +7,8 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"format public C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef struct {char directory[4096];unsigned repairs,observed,unsafe,stops,busy;} state;
 static int write_file(state *s,const char *name,const char *source){char path[8192];snprintf(path,sizeof(path),"%s/%s",s->directory,name);FILE *f=fopen(path,"wb");if(!f)return -1;size_t n=strlen(source);int bad=fwrite(source,1,n,f)!=n;return fclose(f)||bad?-1:0;}
@@ -62,6 +64,7 @@ static int metadata(state *s){
 static int resources(state *s,const char *mode) {
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;size_t parent_payload=0;
  if(!strcmp(mode,"native-byte")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
+ if(!strcmp(mode,"warning-byte")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=c.native.limits.io_block_bytes=64;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=32;}
  qaplet_runtime *baseline=NULL;CHECK(qaplet_create_m3(&c,&baseline,NULL)==QAPLET_OK);
  qaplet_snapshot base=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(baseline,&base,NULL)==QAPLET_OK);
  qaplet_node_resource_limits defaults=QAPLET_NODE_RESOURCE_LIMITS_INIT;CHECK(qaplet_get_node_resource_limits(baseline,&defaults,NULL)==QAPLET_OK);
@@ -102,6 +105,9 @@ static int resources(state *s,const char *mode) {
   size_t payload=parent_payload=200000;CHECK(payload<defaults.package_json_bytes&&payload<base.limits.source_bytes&&payload>c.base.limits.native_storage_bytes-base.native_current_bytes);
   char *data=malloc(payload+1);CHECK(data);memset(data,' ',payload);memcpy(data,"{\"type\":\"module\"}",17);data[payload]=0;CHECK(!write_file(s,"one/package.json",data));free(data);
   source="import{act}from'host:format';let e;try{await import('./one/a.js')}catch(x){e=x}if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('native metadata parent quota');if((await import('./small.mjs')).value!==42)throw Error('native precheck recovery');act('observe');";
+ } else if(!strcmp(mode,"warning-byte")) {
+  CHECK(!write_file(s,"one/package.json","{}\n")&&!write_file(s,"one/a.js","globalThis.warningBody=true;export const value=42;\n"));
+  source="import{act}from'host:format';let e;try{await import('./one/a.js')}catch(x){e=x}if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT'||globalThis.warningBody!==undefined)throw Error('warning admission');if((await import('./small.mjs')).value!==42)throw Error('warning precheck recovery');act('observe');";
  }
  CHECK(source&&!write_file(s,"entry.mjs",source));qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK&&!registration(r,s));
  if(parent_payload){qaplet_snapshot actual=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&actual,NULL)==QAPLET_OK);CHECK(parent_payload>actual.limits.native_storage_bytes-actual.native_current_bytes);}
@@ -159,9 +165,75 @@ static int held_native(state *s,int unhandled){
  CHECK(seen.calls==1&&!seen.snapshot.termination_reason&&seen.resources.backing_current_bytes>0&&seen.snapshot.limits.native_storage_bytes-seen.snapshot.native_current_bytes<strlen(path));
  if(code!=(unhandled?QAPLET_RESOURCE_LIMIT:QAPLET_OK))fprintf(stderr,"held native code=%u reason=%u proved-held=%llu remaining=%llu backing=%llu\n",code,actual.termination_reason,(unsigned long long)seen.resources.backing_current_bytes,(unsigned long long)(actual.limits.native_storage_bytes-actual.native_current_bytes),(unsigned long long)resources.backing_current_bytes);
  CHECK(code==(unhandled?QAPLET_RESOURCE_LIMIT:QAPLET_OK)&&!actual.termination_reason&&p.phase==QAPLET_PHASE_DONE);
- CHECK(actual.native_current_bytes>base.native_current_bytes&&actual.limits.native_storage_bytes-actual.native_current_bytes<strlen(path)&&resources.backing_current_bytes>0);
+ /* URL temporaries may actually retire after the import. User-held Buffer
+  * storage stays live; the exhaustion precondition was checked at mark(). */
+ CHECK(actual.native_current_bytes>base.native_current_bytes&&resources.backing_current_bytes>0);
  CHECK(!finish(r));return 0;
 }
+static int warning_failure(state *s){
+ CHECK(!write_file(s,"package.json","{}\n")&&!write_file(s,"body.js","import{act}from'host:format';act('unsafe');export const value=42;\n"));
+ CHECK(!write_file(s,"entry.mjs","import{act}from'host:format';import process from'node:process';process.removeAllListeners('warning');process.on('warning',()=>{throw Error('format warning listener failure')});try{await import('./body.js')}catch{act('unsafe')}act('unsafe');\n"));
+ qaplet_m3_config c=config();qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!registration(r,s));char path[8192];snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&p);
+ qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot node=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&qaplet_get_m3_snapshot(r,&node,NULL)==QAPLET_OK);
+ CHECK(code==QAPLET_JS_EXCEPTION&&!s->unsafe&&!core.termination_reason&&core.lifecycle==QAPLET_OPEN&&p.phase==QAPLET_PHASE_DONE&&node.application==QAPLET_APP_FINISHED&&!node.root_settled);
+ CHECK(!finish(r));return 0;
+}
+typedef struct {qaplet_runtime *runtime;unsigned stopped;} warning_wait;
+typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;unsigned entered,released;} warning_executor;
+static qaplet_code hold_warning_executor(qaplet_work_context *context,const void *input,size_t length,qaplet_work_output *output,void *opaque){
+ (void)context;(void)input;(void)length;(void)output;warning_executor *g=opaque;
+ pthread_mutex_lock(&g->mutex);g->entered=1;pthread_cond_broadcast(&g->condition);while(!g->released)pthread_cond_wait(&g->condition,&g->mutex);pthread_mutex_unlock(&g->mutex);return QAPLET_OK;
+}
+static void *stop_warning_wait(void *opaque){
+ warning_wait *w=opaque;
+ for(unsigned i=0;i<2000;++i){qaplet_m2_snapshot m=QAPLET_M2_SNAPSHOT_INIT;
+  if(!qaplet_get_m2_snapshot(w->runtime,&m,NULL)&&m.wait_calls){w->stopped=qaplet_request_stop(w->runtime,NULL)==QAPLET_OK;break;}usleep(1000);
+ }return NULL;
+}
+static int warning_drain(state *s,const char *mode){
+ int normal=!strcmp(mode,"warning-drain"),stop=!strcmp(mode,"warning-drain-stop"),broken=!strcmp(mode,"warning-drain-error");
+ CHECK(!write_file(s,"package.json","{}\n")&&!write_file(s,"body.js","export const value=42;\n"));
+ CHECK(!write_file(s,"entry.mjs","import{act}from'host:format';import process from'node:process';process.on('warning',()=>{Promise.resolve().then(()=>act('unsafe'));throw Error('warning listener failure')});await import('./body.js');act('unsafe');\n"));
+ int saved=-1,pipes[2]={-1,-1};
+ if(!normal){
+  CHECK(!pipe(pipes)&&fcntl(pipes[1],F_SETFL,O_NONBLOCK)>=0);
+  if(broken){CHECK(!close(pipes[0]));pipes[0]=-1;}
+  else {char bytes[4096];memset(bytes,'x',sizeof(bytes));ssize_t n;do{n=write(pipes[1],bytes,sizeof(bytes));}while(n>0);CHECK(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK));}
+  saved=dup(2);CHECK(saved>=0&&dup2(pipes[1],2)==2);
+ }
+ qaplet_m3_config c=config();c.stdio[2]=QAPLET_NODE_STDIO_ATTACH;if(!normal&&!stop&&!broken)c.base.limits.execution_timeout_ms=200;
+ qaplet_runtime *r=NULL;qaplet_code creation=qaplet_create_m3(&c,&r,NULL);
+ if(saved>=0){CHECK(dup2(saved,2)==2&&!close(saved)&&!close(pipes[1]));}
+ CHECK(creation==QAPLET_OK&&!registration(r,s));
+ warning_executor gate={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
+ if(normal){
+  qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=hold_warning_executor;h.userdata=&gate;h.input_bytes=h.output_bytes=1;
+  qaplet_work_task task=QAPLET_WORK_TASK_INIT;unsigned char input=42;
+  CHECK(qaplet_register_work_handler(r,&h,NULL)==QAPLET_OK&&qaplet_work_submit(r,"held",4,&input,1,&task,NULL)==QAPLET_OK);
+  pthread_mutex_lock(&gate.mutex);while(!gate.entered)pthread_cond_wait(&gate.condition,&gate.mutex);pthread_mutex_unlock(&gate.mutex);
+ }
+ warning_wait waiting={.runtime=r};pthread_t thread;if(stop)CHECK(!pthread_create(&thread,NULL,stop_warning_wait,&waiting));
+ char path[8192];snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&p);if(stop)CHECK(!pthread_join(thread,NULL)&&waiting.stopped);
+ qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;qaplet_m2_diagnostic detail=QAPLET_M2_DIAGNOSTIC_INIT;
+ CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&qaplet_get_m2_snapshot(r,&native,NULL)==QAPLET_OK&&qaplet_get_m2_diagnostic(r,&detail,NULL)==QAPLET_OK&&!s->unsafe);
+ qaplet_code expected=stop?QAPLET_EXECUTION_STOPPED:!normal&&!broken?QAPLET_DEADLINE_EXCEEDED:QAPLET_JS_EXCEPTION;
+ CHECK(code==expected&&p.phase==QAPLET_PHASE_DONE);
+ if(normal||broken)CHECK(core.lifecycle==QAPLET_OPEN&&!core.termination_reason);else CHECK(core.termination_reason==expected&&native.wait_calls>0);
+ if(pipes[0]>=0)CHECK(!close(pipes[0]));
+ if(broken){
+  CHECK(detail.cleanup_reason==QAPLET_IO_ERROR&&detail.cleanup_error_domain==QAPLET_ERROR_DOMAIN_ERRNO&&detail.cleanup_error==EPIPE);
+  CHECK(qaplet_close(r,NULL)==QAPLET_IO_ERROR);qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_IO_ERROR&&d.reason==QAPLET_DRIVE_QUIESCENT&&qaplet_destroy(r,NULL)==QAPLET_OK);
+ }else if(normal){
+  qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_get_work_snapshot(r,&work,NULL)==QAPLET_OK&&work.running==1&&work.operations==1&&work.data_bytes>0);
+  CHECK(qaplet_close(r,NULL)==QAPLET_OK&&qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT&&qaplet_destroy(r,NULL)==QAPLET_BUSY);
+  pthread_mutex_lock(&gate.mutex);gate.released=1;pthread_cond_broadcast(&gate.condition);pthread_mutex_unlock(&gate.mutex);
+  CHECK(!finish(r));
+ }else CHECK(!finish(r));
+ CHECK(!pthread_cond_destroy(&gate.condition)&&!pthread_mutex_destroy(&gate.mutex));
+ return 0;
+}
 int main(int argc,char **argv){CHECK(argc==3);state s={0};CHECK(strlen(argv[2])<sizeof(s.directory));strcpy(s.directory,argv[2]);const char *mode=argv[1];
- int code=!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"native-held")||!strcmp(mode,"native-held-unhandled")?held_native(&s,!strcmp(mode,"native-held-unhandled")):!strcmp(mode,"pending")||!strcmp(mode,"stop")||!strcmp(mode,"entry-url")||!strcmp(mode,"candidate-close")?lifetime(&s,mode):resources(&s,mode);
+ int code=!strncmp(mode,"warning-drain",13)?warning_drain(&s,mode):!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"warning-throw")?warning_failure(&s):!strcmp(mode,"native-held")||!strcmp(mode,"native-held-unhandled")?held_native(&s,!strcmp(mode,"native-held-unhandled")):!strcmp(mode,"pending")||!strcmp(mode,"stop")||!strcmp(mode,"entry-url")||!strcmp(mode,"candidate-close")?lifetime(&s,mode):resources(&s,mode);
  if(!code)puts("format public C: pass");return code;}

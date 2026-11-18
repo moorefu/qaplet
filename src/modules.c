@@ -301,8 +301,8 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     normalized=qaplet_node_module_url(r,name,base,0);
   }
   if(JS_IsException(normalized)) {
-    JSValue error=JS_GetException(c);JS_FreeValue(c,r->module_exception);
-    r->module_exception=JS_DupValue(c,error);r->module_exception_code=QAPLET_MODULE_RESOLVE;JS_Throw(c,error);goto done;
+    JSValue error=JS_GetException(c);qaplet_code failure=qaplet_module_exception_code(r,error);if(failure==QAPLET_JS_EXCEPTION)failure=QAPLET_MODULE_RESOLVE;JS_FreeValue(c,r->module_exception);
+    r->module_exception=JS_DupValue(c,error);r->module_exception_code=failure;JS_Throw(c,error);goto done;
   }
   JSValue protocol=JS_GetPropertyStr(c,normalized,"protocol");const char *scheme=JS_ToCString(c,protocol);
   int local=scheme && !strcmp(scheme,"file:");if(scheme)JS_FreeCString(c,scheme);JS_FreeValue(c,protocol);

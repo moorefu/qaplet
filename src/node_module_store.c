@@ -2,6 +2,7 @@
 #define _COSMO_SOURCE 1
 #include "node_module_store.h"
 #include "node_process.h"
+#include "node_warnings.h"
 #include "libc/dce.h"
 #include "libc/str/str.h"
 #include "libc/nt/dll.h"
@@ -39,7 +40,9 @@ JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *b
    * around this closed service; fixed jobs and package snapshots are roots. */
   JS_RunGC(r->engine);
   JSContext *c=r->context;JSValue args[]={JS_NewString(c,input),base ? JS_NewString(c,base) : JS_UNDEFINED,JS_NewBool(c,native)};
+  unsigned previous=r->node_module_url_active;r->node_module_url_active=1;
   JSValue result=JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION : JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);
+  r->node_module_url_active=previous;
   for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
 }
 
@@ -214,7 +217,7 @@ static int close_file(qaplet_runtime *r,int fd,FILE *file) {
   if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
   pthread_mutex_unlock(&r->mutex);return error;
 }
-const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const char *path) {
+static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
   uint64_t scanned=0;
@@ -289,6 +292,7 @@ const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const 
   if(r->node_package_bytes>r->node_module_snapshot.package_metadata_peak_bytes)r->node_module_snapshot.package_metadata_peak_bytes=r->node_package_bytes;
   pthread_mutex_unlock(&r->mutex);return p;
 }
+const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const char *path){return package_read(r,path);}
 void qaplet_node_package_release(qaplet_runtime *r) {
   JS_FreeValue(r->context,r->node_module_url_service);r->node_module_url_service=JS_UNDEFINED;
   while(r->node_packages){qaplet_package_snapshot *p=r->node_packages;r->node_packages=p->next;qaplet_native_free(r,p,p->storage_size);}
@@ -296,12 +300,13 @@ void qaplet_node_package_release(qaplet_runtime *r) {
   r->node_module_snapshot.package_scopes_current=r->node_module_snapshot.package_metadata_current_bytes=0;
   pthread_mutex_unlock(&r->mutex);
 }
-static int package_format(qaplet_runtime *r,const char *path,qaplet_node_format *format) {
+static int package_format(qaplet_runtime *r,const char *path,qaplet_node_format *format,qaplet_package_snapshot **scope) {
   size_t capacity=strlen(path)+15;
   if(!room(r,capacity))return -1;
   char *config=qaplet_native_alloc(r,capacity);if(!config)return -1;
   strcpy(config,path);char *slash=strrchr(config,'/');
   *format=QAPLET_NODE_DETECT;
+  *scope=NULL;
   while(slash) {
     if(check(r)){qaplet_native_free(r,config,capacity);return -1;}
     size_t directory=(size_t)(slash-config);
@@ -309,19 +314,32 @@ static int package_format(qaplet_runtime *r,const char *path,qaplet_node_format 
     const char *last=slash;while(last>config && last[-1]!='/')--last;
     if((size_t)(slash-last)==12 && !memcmp(last,"node_modules",12))break;
     strcpy(slash+1,"package.json");
-    const qaplet_package_snapshot *p=qaplet_node_package_read(r,config);
+    qaplet_package_snapshot *p=package_read(r,config);
     if(!p){qaplet_native_free(r,config,capacity);return -1;}
-    if(p->present){*format=p->format;break;}
+    if(p->present){*format=p->format;*scope=p;break;}
     config[directory]=0;slash=strrchr(config,'/');
   }
   qaplet_native_free(r,config,capacity);return 0;
 }
+static int format_warning(qaplet_runtime *r,int sync,qaplet_package_snapshot *scope){
+  const char *message=sync?"Failed to load ES module in CommonJS format":"Reparsing file as ES module because module syntax was detected";
+  JSContext *c=r->context;JSValue warning=JS_NewError(c);if(JS_IsException(warning))return -1;
+  if(JS_DefinePropertyValueStr(c,warning,"name",JS_NewString(c,"Warning"),JS_PROP_C_W_E)<0||
+     JS_DefinePropertyValueStr(c,warning,"message",JS_NewString(c,message),JS_PROP_CONFIGURABLE|JS_PROP_WRITABLE)<0||
+     (!sync&&JS_DefinePropertyValueStr(c,warning,"code",JS_NewString(c,"MODULE_TYPELESS_PACKAGE_JSON"),JS_PROP_C_W_E)<0)){JS_FreeValue(c,warning);return -1;}
+  qaplet_code code=sync?qaplet_node_warning_sync(r,warning,"Warning",message):qaplet_node_warning(r,warning,"[MODULE_TYPELESS_PACKAGE_JSON] Warning",message);
+  if(!sync&&!code){scope->typeless_warning=1;code=qaplet_node_format_warning_deliver(r);}
+  JS_FreeValue(c,warning);if(!code)return check(r);if(code==QAPLET_JS_EXCEPTION)return -1;
+  return reject(r,code,code==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);
+}
+int qaplet_node_cjs_syntax_warning(qaplet_runtime *r){return format_warning(r,1,NULL);}
 int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_format *format,JSValue *compiled) {
   JSContext *c=r->context;*compiled=JS_UNDEFINED;
+  qaplet_package_snapshot *scope=NULL;
   const char *base=strrchr(path,'/'),*extension=strrchr(base ? base+1 : path,'.');
   if(extension && !strcmp(extension,".mjs")){*format=QAPLET_NODE_ESM;return 0;}
   if(extension && !strcmp(extension,".cjs"))*format=QAPLET_NODE_CJS;
-  else if(package_format(r,path,format))return -1;
+  else if(package_format(r,path,format,&scope))return -1;
   if(*format==QAPLET_NODE_ESM)return 0;
   size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
   /* CJS strips a shebang only at the original start; BOM+shebang is invalid. */
@@ -334,7 +352,8 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
   *compiled=JS_CompileFunctionBody(c,body,size,path,5,arguments,&outcome);
   JS_FreeCString(c,body);JS_FreeValue(c,text);
   if(!JS_IsException(*compiled)){*format=QAPLET_NODE_CJS;return check(r);}
-  if(*format==QAPLET_NODE_CJS || outcome!=JS_COMPILE_SYNTAX_ERROR || check(r))return -1;
+  if(outcome!=JS_COMPILE_SYNTAX_ERROR || check(r))return -1;
+  int declared_cjs=*format==QAPLET_NODE_CJS;
   JSValue cjs_error=JS_GetException(c);
   text=qaplet_node_source_string(r,source,length);body=JS_IsException(text) ? NULL : JS_ToCStringLen(c,&size,text);
   if(!body){JS_FreeValue(c,text);JS_FreeValue(c,cjs_error);return -1;}
@@ -342,7 +361,13 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
    * explicit .mjs decoding removes BOM before the ordinary ESM compiler. */
   outcome=JS_CheckModuleSyntax(c,body,size,path);
   JS_FreeCString(c,body);JS_FreeValue(c,text);
-  if(outcome==JS_COMPILE_OK){JS_FreeValue(c,cjs_error);*compiled=JS_UNDEFINED;*format=QAPLET_NODE_ESM;return check(r);}
+  if(outcome==JS_COMPILE_OK){
+    *compiled=JS_UNDEFINED;
+    if(declared_cjs){JS_Throw(c,cjs_error);return QAPLET_NODE_CJS_SYNTAX_WARNING;}
+    JS_FreeValue(c,cjs_error);*format=QAPLET_NODE_ESM;
+    if(scope&&!scope->typeless_warning&&!strstr(path,"/node_modules/")){if(format_warning(r,0,scope))return -1;}
+    return check(r);
+  }
   if(outcome==JS_COMPILE_SYNTAX_ERROR && !check(r)){JS_FreeValue(c,JS_GetException(c));JS_Throw(c,cjs_error);}
   else JS_FreeValue(c,cjs_error);
   return -1;

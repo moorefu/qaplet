@@ -13,12 +13,12 @@ from sdk_link import link_portable
 import ape_helpers
 
 MODES=('repair','metadata','package-count','package-json','package-bytes','module-count',
-       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','pending','stop','entry-url','native-held','native-held-unhandled','candidate-close')
+       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','warning-byte','warning-throw','warning-drain','pending','stop','entry-url','native-held','native-held-unhandled','candidate-close')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,source,wrapped in (
         ('qaplet-node-format-host','host-node-format.c',()),
-        ('qaplet-node-format-faults','node-format-faults.c',('calloc','realpath')),
+        ('qaplet-node-format-faults','node-format-faults.c',('calloc','realpath','malloc')),
         ('qaplet-node-format-close','node-format-close-faults.c',('fclose','CloseHandle'))):
         here=work/name;(here/'tmp').mkdir(parents=True)
         environment=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
@@ -29,7 +29,7 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
         publish_ape(here,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
         report['artifacts'].append(audit(args,report,directory,tree,name,output))
 
-def regular_case(report,directory,case,argv,expected,timeout,controlled=False,uncertain=False):
+def regular_case(report,directory,case,argv,expected,timeout,controlled=False,uncertain=False,warning=False):
     here=directory/case;here.mkdir();(here/'stdin.bin').write_bytes(b'')
     argv=[str(value) for value in argv];started=now();timed_out=False
     with (here/'stdin.bin').open('rb') as stdin,(here/'stdout.log').open('wb') as stdout,(here/'stderr.log').open('wb') as stderr:
@@ -47,7 +47,8 @@ def regular_case(report,directory,case,argv,expected,timeout,controlled=False,un
              'started_at':started,'finished_at':now(),'stdin':identity(here/'stdin.bin'),'stdout_log':str(here/'stdout.log'),'stderr_log':str(here/'stderr.log'),'stdio':'actual regular files'}
     report['commands'].append(command)
     stdout=(here/'stdout.log').read_text(encoding='utf-8');stderr=(here/'stderr.log').read_text(encoding='utf-8')
-    passed=process.returncode==0 and not timed_out and stdout==expected and not stderr
+    diagnostic_ok=('Warning:' in stderr and 'MODULE_TYPELESS_PACKAGE_JSON' in stderr) if warning else not stderr
+    passed=process.returncode==0 and not timed_out and stdout==expected and diagnostic_ok
     report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail','commands':[command],
         'controlled_system_fixture':controlled,'native_cleanup_complete':passed and not uncertain,'unknown_ownership_retained':passed and uncertain,
         'actual':{'exit_code':process.returncode,'stdout':stdout,'stderr':stderr}})
@@ -55,9 +56,15 @@ def regular_case(report,directory,case,argv,expected,timeout,controlled=False,un
 def run_supplied(args,report,directory,output,loader,fixtures):
     for mode in MODES:
         fixture=directory/('fixture-'+mode);fixture.mkdir()
-        regular_case(report,directory,'12-c-'+mode,[*loader,output/'qaplet-node-format-host.com',mode,fixture],'format public C: pass\n',args.timeout)
-    for mode in ('calloc','realpath'):
-        regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/'host-allocation.mjs'],'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
+        regular_case(report,directory,'12-c-'+mode,[*loader,output/'qaplet-node-format-host.com',mode,fixture],'format public C: pass\n',args.timeout,warning=mode=='warning-drain')
+    if os.name!='nt':
+        for mode in ('warning-drain-stop','warning-drain-deadline','warning-drain-error'):
+            fixture=directory/('fixture-'+mode);fixture.mkdir()
+            regular_case(report,directory,'12-c-'+mode,[*loader,output/'qaplet-node-format-host.com',mode,fixture],'format public C: pass\n',args.timeout,controlled=True)
+    else:
+        report.setdefault('not_run',[]).append({'case_id':'12-c-warning-drain-pipe','platform':'POSIX','reason':'Owned full/broken nonblocking pipe is a separate actual POSIX fixture; Windows consumes regular-file output case'})
+    for mode in ('calloc','realpath','malloc'):
+        regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/('host-promise-allocation.mjs' if mode=='malloc' else 'host-allocation.mjs')],'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
     for mode in ('source','package'):
         regular_case(report,directory,'12-c-close-'+mode,[*loader,output/'qaplet-node-format-close.com',mode,fixtures/('host-close-'+mode+'.mjs')],'format controlled close ownership retained: pass\n',args.timeout,controlled=True,uncertain=True)
     if os.name=='nt':

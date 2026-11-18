@@ -1128,212 +1128,262 @@
     {
       "id": "12-plain",
       "source": "tests/fixtures/node-format/plain.js",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-lexical",
       "source": "tests/fixtures/node-format/lexical.js",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-runtime-once",
       "source": "tests/fixtures/node-format/runtime-once.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-type-module",
       "source": "tests/fixtures/node-format/type-module/entry.js",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-type-commonjs",
       "source": "tests/fixtures/node-format/type-commonjs/entry.js",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-body-boundary",
       "source": "tests/fixtures/node-format/body-boundary.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-identity",
       "source": "tests/fixtures/node-format/identity.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-dynamic",
       "source": "tests/fixtures/node-format/dynamic.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-resolution-errors",
       "source": "tests/fixtures/node-format/resolution-errors.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-handled-evaluation",
       "source": "tests/fixtures/node-format/handled-evaluation.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-unhandled-evaluation",
       "source": "tests/fixtures/node-format/unhandled-evaluation.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-source-utf8",
       "source": "tests/fixtures/node-format/source-utf8.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-bom-shebang",
       "source": "tests/fixtures/node-format/bom-shebang.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-c-metadata",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-package-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-package-json",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-package-bytes",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-native-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-source-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-source-cache",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-module-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-resolver-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-resolver-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-pending",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-stop",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-body-boundary-observer",
       "source": "tests/fixtures/node-format/body-boundary-observer.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-long-query",
       "source": "tests/fixtures/node-format/long-query.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-captured-url-service",
       "source": "tests/fixtures/node-format/captured-url-service.mjs",
-      "seam": "controlled owned-loader URL difference; see profile"
+      "seam": "controlled URL profile"
     },
     {
       "id": "12-c-allocation-calloc",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "controlled public C fault"
+      "seam": "C fault"
     },
     {
       "id": "12-c-allocation-realpath",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "controlled public C fault"
+      "seam": "C fault"
     },
     {
       "id": "12-c-close-source",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled public C fault"
+      "seam": "C fault"
     },
     {
       "id": "12-c-close-package",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled public C fault"
+      "seam": "C fault"
     },
     {
       "id": "12-metadata-own-fields",
       "source": "tests/fixtures/node-format/metadata-own-fields.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-source-nul-esm",
       "source": "tests/fixtures/node-format/source-nul.mjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-source-nul-cjs",
       "source": "tests/fixtures/node-format/source-nul.cjs",
-      "seam": "identical public files"
+      "seam": "CLI + Node"
     },
     {
       "id": "12-c-entry-url",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C"
+      "seam": "SDK C"
     },
     {
       "id": "12-os-alias",
       "source": "scripts/node_format_os_acceptance.py",
-      "seam": "actual OS; identical public files"
+      "seam": "actual OS; CLI + Node"
     },
     {
       "id": "12-os-permission",
       "source": "scripts/node_format_os_acceptance.py",
-      "seam": "actual OS; identical public files"
+      "seam": "actual OS; CLI + Node"
     },
     {
       "id": "12-c-close-canonical",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled public C fault"
+      "seam": "C fault"
     },
     {
       "id": "12-c-native-held",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C; held native / candidate lifetime"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-native-held-unhandled",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C; held native / candidate lifetime"
+      "seam": "SDK C"
     },
     {
       "id": "12-c-candidate-close",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed public C; held native / candidate lifetime"
+      "seam": "SDK C"
+    },
+    {
+      "id": "12-c-allocation-malloc",
+      "source": "tests/native/sdk_node_format_faults.c",
+      "seam": "actual malloc fault"
+    },
+    {
+      "id": "12-format-warnings",
+      "source": "tests/fixtures/node-format/format-warnings.cjs",
+      "seam": "CLI + Node"
+    },
+    {
+      "id": "12-c-warning-byte",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "SDK C"
+    },
+    {
+      "id": "12-format-warning-order",
+      "source": "tests/fixtures/node-format/format-warning-order.cjs",
+      "seam": "CLI + Node"
+    },
+    {
+      "id": "12-c-warning-throw",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "SDK C"
+    },
+    {
+      "id": "12-c-warning-drain",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "SDK C"
+    },
+    {
+      "id": "12-c-warning-drain-stop",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "POSIX C"
+    },
+    {
+      "id": "12-c-warning-drain-deadline",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "POSIX C"
+    },
+    {
+      "id": "12-c-warning-drain-error",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "POSIX C"
+    },
+    {
+      "id": "12-default-format-warnings",
+      "source": "scripts/node_format_acceptance.py",
+      "seam": "CLI + Node"
     }
   ],
   "entries": [
@@ -8347,14 +8397,14 @@
         "12-body-boundary",
         "12-body-boundary-observer"
       ],
-      "difference": "Typed syntax-only retry; runtime/resource failures never select another format. No custom loaders, conditions or preserve-symlinks.",
+      "difference": "Syntax-only selection; no runtime retry. No custom loader/conditions.",
       "evidence": []
     },
     {
       "id": "12-esm-url-identity",
       "module": "node:module",
       "dimension": "profile",
-      "path": "realpath complete file URL / dynamic import / TLA / import.meta",
+      "path": "realpath file URL / dynamic import / TLA / import.meta",
       "modes": [
         "node"
       ],
@@ -8379,14 +8429,14 @@
         "12-c-entry-url",
         "12-os-alias"
       ],
-      "difference": "Realpath exact files retain query/hash identity. Parse/load retry; accepted link/eval jobs sticky. Only engine-owned synchronous runner rejection consumed.",
+      "difference": "Realpath URL query/hash. Parse/load retry; link/eval sticky.",
       "evidence": []
     },
     {
       "id": "12-source-and-metadata",
       "module": "node:module",
       "dimension": "profile",
-      "path": "Node source decoding / bounded immutable package metadata",
+      "path": "source decoding / bounded package metadata",
       "modes": [
         "node"
       ],
@@ -8427,16 +8477,26 @@
         "12-c-close-canonical",
         "12-c-native-held",
         "12-c-native-held-unhandled",
-        "12-c-candidate-close"
+        "12-c-candidate-close",
+        "12-c-allocation-malloc",
+        "12-format-warnings",
+        "12-c-warning-byte",
+        "12-format-warning-order",
+        "12-c-warning-throw",
+        "12-c-warning-drain",
+        "12-c-warning-drain-stop",
+        "12-c-warning-drain-deadline",
+        "12-c-warning-drain-error",
+        "12-default-format-warnings"
       ],
-      "difference": "Node source replacement; strict paths. Present/absent package paths fixed and counted. JSON syntax retry. No metadata/job eviction. Package search, JSON modules and interop remain separate.",
+      "difference": "UTF-8 replacement; strict paths. Fixed metadata/jobs. Search/JSON/interop separate.",
       "evidence": []
     },
     {
       "id": "12-owned-loader-url-hardening",
       "module": "node:module",
       "dimension": "profile",
-      "path": "owned loader URL under public URL.prototype.href mutation",
+      "path": "owned loader URL under href prototype mutation",
       "modes": [
         "node"
       ],
@@ -8455,7 +8515,7 @@
       "cases": [
         "12-captured-url-service"
       ],
-      "difference": "Controlled Linux/Windows difference: Qaplet owned loader succeeds after URL.prototype.href becomes a throwing getter; Node 24.21.0 internal URL.parse fails. No ordinary parity claim or public user-URL getter waiver.",
+      "difference": "Controlled Linux/Windows loader href mutation: Qaplet passes; Node24.21.0 fails. No parity or user-URL waiver.",
       "evidence": []
     }
   ],

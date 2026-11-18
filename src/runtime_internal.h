@@ -133,6 +133,10 @@ struct qaplet_runtime {
   unsigned ready_cursor, completion_cursor;
   void *node_emitters;
   void *node_warnings, *node_warnings_tail, *node_warning_delivery;
+  /* Owner-only scope for typed native guard failures in the captured loader
+   * URL service. Public user-URL/file helper errors keep their normal path. */
+  unsigned node_module_url_active;
+  unsigned node_format_warning_failed;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

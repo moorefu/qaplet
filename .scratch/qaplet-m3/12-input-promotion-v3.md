@@ -32,6 +32,16 @@ own `out/12-engine-candidates-v3-asan-retained/` 保留新输入 C/H 与四组 p
 覆盖 FIFO、handled 移除、多 Context 隔离、undefined 原因、GC root 保留／实际堆退役、
 拒绝／clear 时零余量堆、真实 Promise 创建堆拒绝、Context／Runtime cleanup、旧 tracker、
 内部 module handled／user unhandled、既有 exact compiler 与 storage observer。
-这些是受控引擎 probe；还需 controlled SDK、持有 Buffer 修复、停止／关闭与新45/68等
-适用回归后才可 pin，之后另行 ordinary matching supply。URL边界 GC 仅是临时对象实际
-退役改进，不替代 native admission 的候选存储修复。
+这些是受控引擎 probe。精确 selected 源码 `53cf1f56bd7e0a91f659361c99ea2d06bae5f912`
+的完整 controlled SDK 已通过，主工作区 `out/qaplet-m3/12-v3-controlled-sdk-53cf1f5/`：
+recipe `f92ebc2c10fd9479f9a077b5e79ae8fb11e544a4200315906ca3d09c7d85c754`，
+SDK `c94f00cbc41a66f1bb817a26dbe85728ab2c4a8d5417a4897daa7cd244c7962e`。
+
+独立 fresh validator 对该冻结输入在 Linux／Windows 各实际通过 engine45/45、loop68/68、
+每 profile1000生命周期、held executor 负向及真实 Unicode raw 两案。主工作区
+`out/12-v3-engine-regression/evidence-index.json` SHA
+`e4f86a9790db6f0edd659910ac717b35ee9bd4c1a43f3a5c8e138793ad1ed18e`；
+root `out/12-v3-regression-root-verification.json` 重核2783唯一文件通过。该记录只覆盖
+精确53cf源码／282cdbfd输入；后续 typed URL guard 和格式警告变更不继承其源码验收。
+还需这些新源码的 matching controlled 供应和定向验证后才可 pin，之后另行 ordinary
+matching supply。URL边界 GC 仅是临时对象实际退役改进，不替代候选存储修复。
