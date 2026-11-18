@@ -1158,7 +1158,17 @@
     {
       "id": "26-numeric-extensions-negative",
       "source": "tests/fixtures/node-fs/product-numeric-extensions.mjs",
-      "seam": "Product-only Windows extension refusal, not support"
+      "seam": "Product-only refusal of internal libuv DIRECT/DSYNC/SYNC/EXLOCK modes; independent of the five public Windows flags"
+    },
+    {
+      "id": "26-windows-public-flags",
+      "source": "tests/fixtures/node-fs/windows-public-flags.mjs",
+      "seam": "Unchanged original fixed Node public Windows flag/API fixture"
+    },
+    {
+      "id": "26-windows-filemap",
+      "source": "tests/fixtures/node-fs/windows-filemap.mjs",
+      "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     }
   ],
   "entries": [
@@ -8170,7 +8180,7 @@
         "26-public-c",
         "26-numeric-flags"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8198,7 +8208,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8226,7 +8236,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8254,7 +8264,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8283,7 +8293,7 @@
         "26-public-c",
         "26-numeric-flags"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8312,7 +8322,7 @@
         "26-public-c",
         "26-numeric-flags"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8341,7 +8351,7 @@
         "26-public-c",
         "26-numeric-flags"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8369,7 +8379,7 @@
         "26-spans",
         "26-public-c"
       ],
-      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
     },
     {
@@ -8386,15 +8396,17 @@
       "platforms": [
         "win-x64"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
+      "shape": "profile",
       "callable": false,
       "declaration": "",
       "cases": [
+        "26-windows-public-flags",
+        "26-windows-filemap",
         "26-numeric-extensions-negative"
       ],
-      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
       "evidence": []
     },
     {
@@ -8411,15 +8423,17 @@
       "platforms": [
         "win-x64"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
+      "shape": "profile",
       "callable": false,
       "declaration": "",
       "cases": [
+        "26-windows-public-flags",
+        "26-windows-filemap",
         "26-numeric-extensions-negative"
       ],
-      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
       "evidence": []
     },
     {
@@ -8436,15 +8450,17 @@
       "platforms": [
         "win-x64"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
+      "shape": "profile",
       "callable": false,
       "declaration": "",
       "cases": [
+        "26-windows-public-flags",
+        "26-windows-filemap",
         "26-numeric-extensions-negative"
       ],
-      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
       "evidence": []
     },
     {
@@ -8461,15 +8477,17 @@
       "platforms": [
         "win-x64"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
+      "shape": "profile",
       "callable": false,
       "declaration": "",
       "cases": [
+        "26-windows-public-flags",
+        "26-windows-filemap",
         "26-numeric-extensions-negative"
       ],
-      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
       "evidence": []
     }
   ],

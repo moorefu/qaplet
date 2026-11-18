@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Public package C lifecycle consumer. No engine or Qaplet private headers. */
+#define _COSMO_SOURCE 1
 #include "qaplet.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
+#include "libc/dce.h"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"file C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef struct {int token;unsigned seen;int stop;char cwd[4096];} observed;
 static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
@@ -72,4 +74,26 @@ static int legacy_control(void){
  const char source[]="(()=>{const b=new ArrayBuffer(4),v=new DataView(b);b.transfer();if(v.byteLength!==0)throw new Error('legacy intrinsic changed');return 1;})()";
  qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(!qaplet_eval(r,source,sizeof(source)-1,&p,NULL)&&p.phase==QAPLET_PHASE_DONE);CHECK(!qaplet_close(r,NULL));CHECK(!qaplet_destroy(r,NULL));return 0;
 }
-int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());puts("logical file ownership and retirement: pass");return 0;}
+static int windows_lifetime(const char *fixture){
+ if(!IsWindows())return 0;
+ qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+ qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3(&c,&r,NULL));observed o={0};CHECK(!register_host(r,&o,0));
+ qaplet_m3_snapshot before=QAPLET_M3_SNAPSHOT_INIT,held=QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&before,NULL));
+ char *path=leaf(fixture,"host-windows-open.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;
+ CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_PENDING&&o.seen==1);free(path);
+ CHECK(!qaplet_get_m3_snapshot(r,&held,NULL)&&held.native_handles==before.native_handles+2);
+ CHECK(!qaplet_request_stop(r,NULL));qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED);
+ CHECK(!finish(r));CHECK(access("windows-owned.tmp",F_OK)<0&&errno==ENOENT);
+ for(int storage=0;storage<2;++storage){
+  c=(qaplet_m3_config)QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  if(storage){
+   c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=c.native.limits.process_data_bytes=1;
+   CHECK(!qaplet_create_m3(&c,&r,NULL));qaplet_snapshot base=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&base,NULL));CHECK(!finish(r));c.base.limits.native_storage_bytes=base.native_current_bytes+8192;
+  }else c.native.limits.native_handles=3;
+  CHECK(!qaplet_create_m3(&c,&r,NULL));o=(observed){0};CHECK(!register_host(r,&o,0));path=leaf(fixture,storage?"host-windows-view.mjs":"host-windows-handles.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;
+  CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==1);free(path);
+  qaplet_snapshot state=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&state,NULL)&&state.lifecycle==QAPLET_OPEN&&!state.termination_reason);CHECK(!finish(r));
+ }
+ return 0;
+}
+int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}
