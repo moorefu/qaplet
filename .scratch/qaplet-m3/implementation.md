@@ -75,3 +75,13 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 机械合并保留05队列数据额度/owned IO/真实events ESM及共享known-plus-uncertain handle helper，并加入11独立CJS owner/cache/metadata/close状态和真实node:module值；能力/类型/source catalog并集由实际matrix重新生成。Ubuntu主入口先发现受控fixture缺显式encoding，`1d793cc`仅补UTF-8后通过，失败及新成功原件分开保留；没有SDK重建、组合执行声明或旧供应重签。原供应 `dbc7610` 与 `addd5d9` 的执行成绩及cleanup-incomplete/destroy BUSY负测保持原身份。
 
 当前frontier为06/07/09；12的11前置满足但仍等待08。06 shared default、CJS constructor-value与实际05/06/11组合必须由新实施者实现、独立审查、固定新普通供应并复验。此合并未加入06源码或09引擎输入，父规格/设计原字节、05完成状态与其审查聚合保留；未运行CI、推送、PR、全量重复回归或清理其他工作树。
+
+## 06 已审组件与共享观察修复合入
+
+2026-11-18，候选 `aa2e8eaa9c437d7ca2cbd14249dae2cf4baa1e9a` 的最终两轴复审均零新发现，以 `42fbd888e201b2510ec2b7795673e075833b4df5` 无快进合入。自动合并无冲突，保留根最终[06审查聚合](review-06.md)、05/11已接收组件、`.cjs` LF规则及唯一审查上下文；没有手工拼接生成头。06在本票声明的EventTarget/Abort、观察保留、预算/首因和物理退役范围completed，Status仍ready-for-agent。详见[合入验收](validation-06-merge.md)。
+
+普通供应源 `f540927b176bb817d7a3f8bcbda8a8398c98d721`，配方 `652164d804a112626bde70cfb5fab4d99d44b63859cca76619b9f9ef6862c845`，SDK `9f609300438f72fc14f996d518b48c0d54c87b29ff690eba24983406ccbe0ee4`。244项输入在主raw/index/Git、候选、产品及冻结快照相同，724项冻结快照和2021个组合/最终定向证据身份已复核；主Ubuntu入口匹配配方预检通过。公开header仍为da16原字节，能力/类型、Abort及events嵌入生成一致；新收据位于 `out/qaplet-m3/06-merge-f540927/`。本次未重建或重复已有profile，旧da16组合与新f540定向执行各保留原身份。
+
+新f540的Linux/Windows各九项普通公开C和五项独立受控GC、普通固定Node各11项Abort/两项constructor、各七项额外GC探针及共享低额度用例通过；engine45有实际千次生命周期。da16的05/11组合、engine45/loop68、持有TLS执行者与unknown-fclose负测仍只证明各自原件：CLOSED不意味着执行者退出/join，cleanup-incomplete仍destroy BUSY。没有将控制GC或逻辑取消晋级为普通平台支持/物理清理成功。
+
+当前frontier为07、09，两票继续in_progress；07只合入自身需要的具体eager constructor-value前置接缝，全process实例视图尚未接收，09引擎/backing输入未进入本合并。08仍等待07，10仍等待09，12虽满足11仍等待08。父M3、正式多平台、实际64K、耐久与发布门禁未完成，父规格/设计原字节保持；未运行CI、推送、PR或工作树清理。

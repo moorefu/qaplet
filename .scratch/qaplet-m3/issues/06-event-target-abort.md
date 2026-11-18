@@ -5,7 +5,7 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** completed_pending_review；两项审查缺陷、具体 constructor-value/shared-default 组合接缝及匹配源码双平台定向验收完成，等待独立复审和根接收；正式平台/耐久门禁保持原范围。
+**Execution state:** completed；本票 EventTarget/Abort、观察保留/有限预算/错误/退役责任、匹配源码定向验收、最终独立复审及根合入完成；正式平台/耐久门禁保持后续票范围。
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q25、Q29、Q36
 **User stories:** US-068、US-100
@@ -38,3 +38,5 @@
 2026-11-18：06 实现及本地验收完成。最终产品/纯C fixture source `6e362cf842ac289560c74e2471288cc3d7cd5a4b`，Ubuntu frozen SDK 及 sealed 包外纯C通过，Windows 消费同字节 CLI/两份 C APE：普通 CLI 固定原版 Node 原始fixture差分两宿主各10/10，公开 C 两宿主各9个普通case及单列受控 GC case通过。真实 generic timer 保持/owner 回调、回调内 timer 物理计费、EE+ET 共享总额、signal-option 私有算法预算、可捕获 intrinsic 错误、stop/close/真实 OOM 首因及 quiesce/destroy 均有 raw receipt。相关 engine45／loop68通过，六项 capability negative/drift与 preflight通过。保留早期 harness/retention reds，受控引擎probe不晋级普通差分或未跑平台。详见 [06 验证与交接](../validation-06.md)；triage label 保持 ready-for-agent，最终 aggregate review/integration 由父实施者完成。
 
 2026-11-18: A fresh independent implementer fixes both first-review ownership regressions from clean original handoff31f5 in a separate worktree, preserves accepted05/11 union, and consumes only07 concrete eager constructor/value prefactor. Final frozen product da16dfc has fresh Ubuntu SDK, sealed C and identical-byte Windows runs, locked ordinary raw Node differential, separately labelled old/new controlled GC corpus and matching-source engine45/loop68 checks. The advisory numeric dispatcher is given concrete operation names/contracts. See [review-fix validation](../validation-06-review-fix.md); old validation/source identities remain unchanged. Status ready-for-agent, execution pending independent re-review and root acceptance; parent unchanged.
+
+2026-11-18：最终共享观察责任复审两轴均零新发现，候选 `aa2e8eaa9c437d7ca2cbd14249dae2cf4baa1e9a` 以 `42fbd888e201b2510ec2b7795673e075833b4df5` 无快进合入。固定普通供应 `f540927b176bb817d7a3f8bcbda8a8398c98d721` 的244项配方与主工作区raw/Git/index逐字相同，Ubuntu匹配配方预检通过；原件和普通/受控GC分界见[合入验收](../validation-06-merge.md)。本票范围completed，triage仍ready-for-agent；仅含07具体eager constructor-value前置接缝，不签发07全票或09输入，父规格/设计原字节保留。
