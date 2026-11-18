@@ -1,0 +1,21 @@
+import fs from 'node:fs';
+const eq=(a,b)=>{if(a!==b)throw new Error('expected '+b+' got '+a);};
+const p='qaplet-fs-26-getters.tmp';fs.writeFileSync(p,'abcdef');let n=fs.openSync(p,'r+');
+const trace=[],b=Buffer.alloc(4);Object.defineProperty(b,'byteLength',{get(){trace.push('bytes');return 2;}});
+let o={get offset(){trace.push('offset');return 0;},get length(){trace.push('length');return undefined;},get position(){trace.push('position');return 0;}};
+eq(fs.readSync(n,b,o),2);eq(trace.join(','),'offset,length,bytes,position,bytes,bytes');
+trace.length=0;o={get offset(){trace.push('offset');return -1;},get length(){trace.push('length');throw b;},get position(){throw new Error('late position');}};
+try{fs.readSync(n,b,o);throw new Error('sentinel absent');}catch(e){eq(e,b);}eq(trace.join(','),'offset,length');
+eq(fs.readSync('bad',Buffer.alloc(0),0,0,null),0);
+eq(fs.readSync(2147483648,Buffer.alloc(0),1,0,null),0);
+const writes=[];const a=Buffer.from('XYZ');Object.defineProperty(a,'byteLength',{get(){writes.push('bytes');return 3;}});
+eq(fs.writeSync(n,a,{get offset(){writes.push('offset');return 1;},get length(){writes.push('length');return 1;},get position(){writes.push('position');return 2;}}),1);eq(writes.join(','),'offset,length,position,bytes');
+let coerced=0;eq(fs.writeSync(n,'41',{valueOf(){coerced++;return 5;}},'bogus'),2);eq(coerced,0);
+fs.closeSync(n);eq(fs.readFileSync(p,'utf8'),'41Ydef');
+const events=[];let selectedFlag='w';const opts={};for(const [key,value]of [['encoding','utf8'],['flag','w'],['mode',0o600],['flush',false]])Object.defineProperty(opts,key,{get(){events.push(key);return key==='flag'?selectedFlag:value;}});
+fs.writeFileSync(p,'X',opts);eq(events.join(','),'encoding,encoding,flush,flag,encoding,mode');
+selectedFlag='r';events.length=0;eq(fs.readFileSync(p,opts),'X');eq(events.join(','),'encoding,encoding,encoding,flag');
+events.length=0;fs.appendFileSync(p,'!',opts);eq(events.join(','),'encoding,encoding');eq(fs.readFileSync(p,'utf8'),'X!');
+n=fs.openSync(p,'r+');const bad={get encoding(){return 'utf8';},flag:'bogus'};
+try{fs.readFileSync(n,bad);throw new Error('invalid flag ignored');}catch(e){eq(e.code,'ERR_INVALID_ARG_VALUE');}
+fs.closeSync(n);
