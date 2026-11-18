@@ -1,0 +1,7 @@
+{
+  "mapping_rows": 9262,
+  "structured_exact_match": true,
+  "source": "Unicode17-IdnaMappingTable.txt",
+  "published": "packages/tr46-6.0.0/lib/mappingTable.json",
+  "scope": "independent structural derivation matching retained upstream generator algorithm; regexes not reproduced"
+}

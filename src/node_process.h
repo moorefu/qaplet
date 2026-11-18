@@ -15,6 +15,9 @@ void qaplet_node_process_capture_release(qaplet_runtime *,qaplet_process_context
 /* Semantic owner access; may call an application getter. Never use for diagnostics
  * or while holding the Runtime mutex. Returned value is an owned duplicate. */
 JSValue qaplet_node_process_public_environment(qaplet_runtime *);
+/* Owner-only lazy lexical query: -1=current cwd, 0..25=drive cwd. Copies only
+ * the selected current string into the engine; never calls application code. */
+JSValue qaplet_node_process_path_value(qaplet_runtime *,int);
 qaplet_code qaplet_node_process_init(qaplet_runtime *);
 void qaplet_node_process_release(qaplet_runtime *);
 JSValue qaplet_node_process_value(qaplet_runtime *);
