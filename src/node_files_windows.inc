@@ -33,12 +33,23 @@ static int windows_extent(file_record *f,int64_t *size){
   *size=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
   f->directory=!!(info.dwFileAttributes&kNtFileAttributeDirectory);return 0;
 }
-/* Section handles are admitted alongside the file, including for an initially
- * empty file. A vacant section slot remains reserved for later file growth. */
-static int windows_section(file_record *f,int64_t size){
-  uint32_t protection=(f->windows_flags&NODE_ACCESS)==0 ? kNtPageReadonly : kNtPageReadwrite;
+/* Count actual handles at each returned API boundary. The one-call admission
+ * immediately preceding CreateFileMapping is retired on refusal; an empty
+ * file never retains a nonexistent section. Resize can reuse a successfully
+ * closed old section's transient slot without overlapping section handles. */
+static int windows_section(qaplet_runtime *r,file_record *f,int64_t size,int admitted){
+  if(!admitted){
+    pthread_mutex_lock(&r->mutex);int room=qaplet_native_handles_room_locked(r,1);
+    if(room){++r->native_handles;++f->held_handles;}
+    pthread_mutex_unlock(&r->mutex);if(!room)return -2;
+  }
+  uint32_t protection=(f->windows_flags&NODE_ACCESS)==NODE_RDONLY ? kNtPageReadonly : kNtPageReadwrite;
   f->section=CreateFileMapping(f->handle,NULL,protection,(uint64_t)size>>32,size,NULL);
-  if(!f->section){windows_error();return -1;}f->size=size;return 0;
+  if(!f->section){
+    int error=windows_error();pthread_mutex_lock(&r->mutex);--r->native_handles;--f->held_handles;pthread_mutex_unlock(&r->mutex);errno=error;return -1;
+  }
+  pthread_mutex_lock(&r->mutex);if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;pthread_mutex_unlock(&r->mutex);
+  f->size=size;return 0;
 }
 static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,int *native){
   mode&=~__get_pib()->umask;
@@ -62,7 +73,7 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
   f->handle=CreateFile(wide,access,kNtFileShareRead|kNtFileShareWrite|kNtFileShareDelete,NULL,disposition,attributes,0);
   if(f->handle==-1){if(GetLastError()==80 && (bits&NODE_CREAT) && !(bits&NODE_EXCL))errno=EISDIR;else windows_error();return -1;}
   int64_t size;if(windows_extent(f,&size))return -1;
-  if((bits&NODE_FILEMAP) && !f->directory && size && windows_section(f,size))return -1;
+  if((bits&NODE_FILEMAP) && !f->directory && size){int code=windows_section(r,f,size,0);if(code)return code;}
   f->size=size;return 0;
 }
 /* A failed unmap is not a release. Its pointer and charged virtual bytes stay
@@ -70,7 +81,7 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
 static int windows_unmap(qaplet_runtime *r,file_record *f){
   if(!UnmapViewOfFile(f->view)){
     int error=windows_error();f->view_uncertain=1;f->uncertain=1;
-    pthread_mutex_lock(&r->mutex);++r->native_uncertain_handles;
+    pthread_mutex_lock(&r->mutex);++r->native_retained;
     if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}
     pthread_mutex_unlock(&r->mutex);return error;
   }
@@ -93,13 +104,15 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
      * locked Windows x86_64 target has a 4 KiB page. */
     uint64_t offset=(uint64_t)at&65535,base=at-offset;
     size_t charge=(offset+length+4095)&~(size_t)4095;
+    int grow=writing && at+(int64_t)length>f->size;
+    int create=grow || !f->section,extra=create && !f->section;
     pthread_mutex_lock(&r->mutex);
-    int room=charge<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
-    if(room){r->snapshot.native_current_bytes+=charge;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;}
+    int room=charge<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes && (!extra || qaplet_native_handles_room_locked(r,1));
+    if(room){if(extra){++r->native_handles;++f->held_handles;}r->snapshot.native_current_bytes+=charge;if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;}
     pthread_mutex_unlock(&r->mutex);
     if(!room)return -2;
     f->view_bytes=charge;
-    if(writing && at+(int64_t)length>f->size){
+    if(create){
       if(f->section){
         if(!CloseHandle(f->section)){
           int error=windows_error();
@@ -111,7 +124,7 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
         }
         f->section=0;
       }
-      if(windows_section(f,at+length))goto failed_before_view;
+      if(windows_section(r,f,grow ? at+length : f->size,1))goto failed_before_view;
     }
     f->view=MapViewOfFileEx(f->section,writing ? kNtFileMapWrite : kNtFileMapRead,base>>32,base,offset+length,NULL);
     if(!f->view){windows_error();goto failed_before_view;}

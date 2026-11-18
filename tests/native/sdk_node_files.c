@@ -10,12 +10,13 @@
 #include <unistd.h>
 #include "libc/dce.h"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"file C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {int token;unsigned seen;int stop;char cwd[4096];} observed;
+typedef struct {int token;unsigned seen;int stop;char cwd[4096];uint64_t handles[8];} observed;
 static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)call;observed *o=opaque;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;
  char current[4096];if(!getcwd(current,sizeof(current))||strcmp(current,o->cwd))return QAPLET_HOST_ERROR;
  if(qaplet_close(r,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
- o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
+ qaplet_m3_snapshot state=QAPLET_M3_SNAPSHOT_INIT;if(o->seen>=8||qaplet_get_m3_snapshot(r,&state,NULL))return QAPLET_HOST_ERROR;
+ o->handles[o->seen]=state.native_handles;o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
 }
 static qaplet_code native_error(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)argv;(void)opaque;if(argc)return QAPLET_HOST_ERROR;char bytes[4096];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes);
@@ -91,9 +92,16 @@ static int windows_lifetime(const char *fixture){
    CHECK(!qaplet_create_m3(&c,&r,NULL));qaplet_snapshot base=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&base,NULL));CHECK(!finish(r));c.base.limits.native_storage_bytes=base.native_current_bytes+8192;
   }else c.native.limits.native_handles=3;
   CHECK(!qaplet_create_m3(&c,&r,NULL));o=(observed){0};CHECK(!register_host(r,&o,0));path=leaf(fixture,storage?"host-windows-view.mjs":"host-windows-handles.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;
-  CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==1);free(path);
+  qaplet_m3_snapshot baseline=QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&baseline,NULL));
+  CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==(storage?1:2));free(path);
+  if(!storage)CHECK(o.handles[0]==baseline.native_handles+1&&o.handles[1]==baseline.native_handles);
   qaplet_snapshot state=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&state,NULL)&&state.lifecycle==QAPLET_OPEN&&!state.termination_reason);CHECK(!finish(r));
  }
+ c=(qaplet_m3_config)QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;c.native.limits.native_handles=4;
+ CHECK(!qaplet_create_m3(&c,&r,NULL));o=(observed){0};CHECK(!register_host(r,&o,0));qaplet_m3_snapshot baseline=QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&baseline,NULL));
+ path=leaf(fixture,"host-windows-growth.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==4);free(path);
+ CHECK(o.handles[0]==baseline.native_handles+2&&o.handles[1]==baseline.native_handles+1&&o.handles[2]==baseline.native_handles+2&&o.handles[3]==baseline.native_handles);
+ qaplet_snapshot state=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&state,NULL)&&state.lifecycle==QAPLET_OPEN&&!state.termination_reason);CHECK(!finish(r));
  return 0;
 }
 int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}

@@ -148,7 +148,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!active(r))return JS_EXCEPTION;int native_flags;if(flags(c,argv[2],&native_flags))return JS_EXCEPTION;
     uint32_t extension=0,original=0;
     if(IsWindows() && JS_IsNumber(argv[2])){int32_t bits;if(JS_ToInt32(c,&bits,argv[2]))return JS_EXCEPTION;original=bits;extension=original&NODE_PUBLIC_WINDOWS;}
-    unsigned handles=1+!!(extension&NODE_FILEMAP);
+    unsigned handles=1;
     uint32_t mode;if(JS_ToUint32(c,&mode,argv[3]))return JS_EXCEPTION;
     size_t n;const char *text=JS_ToCStringLen(c,&n,argv[1]);if(!text)return JS_EXCEPTION;
     if(n>r->node.limits.path_bytes){JS_FreeCString(c,text);return qaplet_node_limit_error(c);}
@@ -181,7 +181,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     error=raw<0 ? errno : 0;
     struct stat status;f->streaming=!extension && raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(raw<0){if(extension)close_record(r,f);else{pthread_mutex_lock(&r->mutex);r->native_handles-=handles;pthread_mutex_unlock(&r->mutex);unlink_record(r,f);}return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
+    if(raw<0){if(extension)close_record(r,f);else{pthread_mutex_lock(&r->mutex);r->native_handles-=handles;pthread_mutex_unlock(&r->mutex);unlink_record(r,f);}return raw==-2 ? qaplet_node_limit_error(c) : os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;

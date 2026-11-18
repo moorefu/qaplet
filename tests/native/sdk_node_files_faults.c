@@ -76,7 +76,7 @@ int main(int argc,char **argv){CHECK(argc==3);qaplet_m3_config c=QAPLET_M3_CONFI
   CHECK(native_fault);
   if(!strcmp(argv[1],"windows-map-failure")||!strcmp(argv[1],"windows-copy-failure")||!strcmp(argv[1],"windows-flush")){CHECK(!finish(r));puts("controlled Windows native failure and resource retirement: pass");return 0;}
   CHECK(qaplet_close(r,NULL)==QAPLET_IO_ERROR);qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_IO_ERROR&&d.reason!=QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_BUSY);
-  qaplet_m2_diagnostic info=QAPLET_M2_DIAGNOSTIC_INIT;CHECK(!qaplet_get_m2_diagnostic(r,&info,NULL)&&info.native_uncertain_handles==1&&info.cleanup_error_domain==QAPLET_ERROR_DOMAIN_ERRNO&&!info.primary_reason);
+  qaplet_m2_diagnostic info=QAPLET_M2_DIAGNOSTIC_INIT;CHECK(!qaplet_get_m2_diagnostic(r,&info,NULL)&&info.native_uncertain_handles==(held_view?0:1)&&info.cleanup_error_domain==QAPLET_ERROR_DOMAIN_ERRNO&&!info.primary_reason);
   if(held_section){uint32_t flags;CHECK(GetHandleInformation(held_section,&flags));CHECK(__real_CloseHandle(held_section));}
   if(held_view){struct NtMemoryBasicInformation memory;CHECK(VirtualQuery(held_view,&memory,sizeof(memory))&&memory.State==4096);CHECK(__real_UnmapViewOfFile(held_view));}
   CHECK(qaplet_destroy(r,NULL)==QAPLET_BUSY);puts("controlled Windows uncertainty retains actual native responsibility and BUSY: pass");return 0;
