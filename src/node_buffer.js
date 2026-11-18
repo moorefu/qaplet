@@ -160,15 +160,41 @@
     else{uint(start,'offset',len(this));if(typeof length==='string'){enc=length;length=len(this)-start;}else if(length===undefined)length=len(this)-start;else uint(length,'length',len(this));}
     return encode(text,encoding(enc),this,start,min(length,len(this)-start)).written;
   };
-  Buffer.prototype.fill=function(value,start=0,end=len(this),enc) {
-    if(typeof start==='string'){enc=start;start=0;end=len(this);}else if(typeof end==='string'){enc=end;end=len(this);}
-    if(typeof value==='string'){if(enc!==undefined&&typeof enc!=='string')throw type('encoding');enc=encoding(enc);}
-    uint(start,'offset',4294967296);uint(end,'end',len(this));
-    if(end<=start)return this;
+  Buffer.prototype.fill=function(value,start,end,enc) {
+    if(typeof value==='string'){
+      if(start===undefined||typeof start==='string'){enc=start;start=0;end=len(this);}
+      else if(typeof end==='string'){enc=end;end=len(this);}
+      // Node normalizes encoding before validating bounds. Non-string labels
+      // can normalize through their length and string conversion as well.
+      if(enc==null)enc='utf8';
+      else if(typeof enc==='string')enc=encoding(enc);
+      else{
+        const n=enc.length;let label;
+        if(n===3||n===4||n===5||n===6||n===7||n===8||n===9){
+          const folded=apply(lower,enc,[]);
+          if(n===3&&folded==='hex')label='hex';
+          else if(n===4&&(folded==='utf8'||folded==='ucs2'))label=folded;
+          else if(n===5&&(folded==='utf-8'||folded==='ascii'||folded==='ucs-2'))label=folded;
+          else if(n===6&&(folded==='base64'||folded==='latin1'||folded==='binary'))label=folded;
+          else if(n===7&&folded==='utf16le')label=folded;
+          else if(n===8&&folded==='utf-16le')label=folded;
+          else if(n===9&&folded==='base64url')label=folded;
+        }
+        if(label===undefined)throw type('encoding');enc=encoding(label);
+      }
+      if(!value.length)value=0;
+    }
+    if(start===undefined){start=0;end=len(this);}
+    else{
+      uint(start,'offset',9007199254740991);
+      if(end===undefined)end=len(this);else uint(end,'end',len(this));
+      if(end<=start)return this;
+    }
     let pattern,encoded,patternLength=0;
-    if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else{encoded=e;patternLength=encode(value,e).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}}
-    else if(isU8(value))pattern=value;
+    if(typeof value==='string'){encoded=enc;patternLength=encode(value,enc).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}
+    else if(apply(isView,AB,[value]))pattern=bytes(value);
     else value=(+value)&255;
+    if(end<=start)return this;
     if(pattern || encoded){
       const n=min(pattern ? len(pattern) : patternLength,end-start);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
       /* The first complete target prefix is the stable pattern. TypedArray.set

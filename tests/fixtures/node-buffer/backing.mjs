@@ -43,4 +43,19 @@ for(const make of [()=>1n,()=>Object(1n),()=>({valueOf(){check(8);return 1n;}})]
   assert(recovered.join(',')==='5,5,5,5,5,5,5,5','quota reusable after unwind');
   recovered=null;check(0);
 }
+// Empty default fill still performs user conversion. Any temporary backing it
+// creates belongs to that throwing frame until actual unwind.
+function rejectedEmptyFill(){
+  const empty=Buffer.alloc(0);let calls=0,error;
+  try{empty.fill({valueOf(){calls++;const temporary=Buffer.alloc(8);check(8);return 1n;}});}catch(e){error=e;}
+  assert(error instanceof TypeError&&error.code===undefined&&calls===1,'default empty conversion');
+}
+rejectedEmptyFill();check(0);
+let empty=Buffer.alloc(0),calls=0;
+empty.fill({valueOf(){calls++;return Buffer.alloc(8);}},0);
+assert(calls===0,'explicit empty skips allocation side effect');empty=null;check(0);
+let recovered=Buffer.alloc(8,6);check(8);
+recovered.fill(new DataView(recovered.buffer,0,2));check(8);
+assert(recovered.join(',')==='6,6,6,6,6,6,6,6','view fill at quota');
+recovered=null;check(0);
 export default 'backing lifecycle: pass';
