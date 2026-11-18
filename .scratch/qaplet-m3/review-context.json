@@ -374,6 +374,16 @@
       "path": ".scratch/qaplet-m3/issues/08-path-whatwg-url.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/12-node-format-esm-identity.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/26-logical-fd-sync-files.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }

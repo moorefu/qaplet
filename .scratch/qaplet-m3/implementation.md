@@ -151,3 +151,7 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 双宿主各29公开文件、九原件及同字节封存包外C实际通过，5069数值观察及资源负向/恢复/stop/物理退役保留原范围。八条NaN sign/payload差异保持精确partial/not_run；独立Spec按冻结B11数值合同判断无遗漏，并非matrix标签豁免，不能声称字节parity或外推其他架构。旧广泛成绩与所有失败仍各保留实际source/recipe/helper身份。
 
 当前frontier仅07；完整process仍独立in_progress且未接收，08等07，12等08＋11。central context保留71项唯一持久Git分类，新validation-10-merge为aggregate；原out材料不改写。父M3/正式多平台/64K/耐久/发布门禁未完成；没有CI、push、PR、活动工作树清理或其他host/cache变更。
+
+## 12／26 从已接收08基线领取
+
+2026-11-18：08以004525c7无快进合入并在e5a2514完成本票声明范围验收，01–11均已接收各自范围。12（08＋11）及26（08＋09）直接前置均已接收，分别交给fresh实施上下文／独立工作树并行推进，Execution为in_progress；原Status和DAG保持。Q5／Q47／Q53、Ubuntu供应、同字节消费及首次资源预算／错误／实际退休边界继续适用；有限探索不算产品结果。父M3、五原生／实际64K／耐久／严格证据及旧M2／发布欠项不晋级。

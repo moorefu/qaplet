@@ -5,7 +5,7 @@
 **Blocked by:** [08 Path 与 WHATWG URL](08-path-whatwg-url.md)、[11 CJS 文件加载、循环与可变缓存](11-cjs-cache-cycles.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q7、Q10、Q34、Q35
 **User stories:** US-015、US-016、US-017、US-021
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-18：依赖未解锁，仍not_started。新增有限受控探索原件在 `out/qaplet-m3/12-parser-boundary-exploration/evidence-index.json`（SHA256 `823074290b74717065d0121792c78156c8ea760805b5ce3199e93c9880dc940f`）：仅跳过resolve仍残留旧模块身份；不注册并立即销毁的候选语法接缝在128次同URL修复循环中无临时注册/loader/体副作用，但不是选定输入或本票通过。精确CJS体 `}); mark(15); (function(){` 被文本wrapper策略接受，而固定Node公开compileFunction及实际CJS加载均SyntaxError/无副作用；实施须解决真实函数体语法界限及不依赖可变JS字段/消息的typed retry/诊断来源，不能以Function构造器、伪loader、第二应用Context或执行后重试替代。私有引擎探针与原版公开参考分别留证，canonical引擎/锁/产品未改。
+
+2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
