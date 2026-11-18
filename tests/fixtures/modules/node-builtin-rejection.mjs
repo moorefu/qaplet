@@ -1,5 +1,5 @@
 import * as m from 'node:module';
-const provided=['buffer','events','module','os','process'];
+const provided=['buffer','events','module','os','path','path/posix','path/win32','process','url'];
 if (JSON.stringify(m.builtinModules)!==JSON.stringify(provided)) throw new Error('truthful registered subset');
 for (const key of ['default','Module','createRequire','syncBuiltinESMExports','register','registerHooks']) {
   if (key in m) throw new Error('unimplemented export exists');

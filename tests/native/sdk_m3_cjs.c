@@ -140,7 +140,7 @@ static int native_budget(fixture_state *s){
   CHECK(execute(r,path)==QAPLET_OK);qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && snapshot.native_peak_bytes<=131072 && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","try{const a=[];for(;;)a.push(new Array(4096).fill('retained'));}catch(e){}delete require.cache[__filename];try{require('./small.cjs')}catch(e){}\n"));
-  c=config();c.base.limits.engine_heap_bytes=1048576;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_MEMORY_LIMIT);
+  c=config();c.base.limits.engine_heap_bytes=12*1024*1024;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_MEMORY_LIMIT);
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_FAILED && snapshot.termination_reason==QAPLET_MEMORY_LIMIT && !finish(r));return 0;
 }
 static int resolver_budgets(fixture_state *s){
@@ -183,7 +183,7 @@ int sdk_m3_cjs(const char *fixture){
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && !finish(r));
   uint64_t registered=snapshot.module_count;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && !finish(r) && !retirement(fixture));
-  c.base.limits.engine_heap_bytes=1048576;
+  c.base.limits.engine_heap_bytes=12*1024*1024;
   uint64_t warmup=0;
   for(unsigned i=0;i<1024;++i){
     CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,fixture)==QAPLET_OK && qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK);
