@@ -9,7 +9,7 @@
   const resolve=path.resolve, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
   const integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
-    subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test;
+    subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
   function type(code='ERR_INVALID_ARG_TYPE'){const e=new TypeError('Invalid file argument');e.code=code;throw e;}
@@ -74,7 +74,7 @@
       /* Native Node string writes default unknown/non-string codecs to UTF-8;
        * position objects/BigInts are not coerced. */
       let enc=typeof length==='string'&&apply(isEncoding,Buffer,[length])?length:'utf8';
-      if((enc==='hex'||enc==='HEX')&&(b.length&1))type('ERR_INVALID_ARG_VALUE');
+      if(apply(lower,enc,[])==='hex'&&(b.length&1))type('ERR_INVALID_ARG_VALUE');
       const data=apply(from,Buffer,[b,enc]);return native(2,fd(n),data,0,size(data),position(offset,false));
     }
     if(typeof offset==='object'){

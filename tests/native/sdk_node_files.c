@@ -52,6 +52,7 @@ static int stop_conversion(const char *fixture){
 static int native_limits(const char *fixture,int storage){
  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  qaplet_runtime *r=NULL;
+ if(storage)c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=c.native.limits.process_data_bytes=1;
  if(storage){qaplet_snapshot baseline=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&r,NULL));CHECK(!qaplet_get_snapshot(r,&baseline,NULL));CHECK(!finish(r));c.base.limits.native_storage_bytes=baseline.native_current_bytes+4096;}
  else c.native.limits.native_handles=3;
  CHECK(!qaplet_create_m3(&c,&r,NULL));observed o={0};CHECK(!register_host(r,&o,0));

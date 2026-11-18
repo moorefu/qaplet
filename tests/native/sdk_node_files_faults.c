@@ -10,6 +10,8 @@ extern ssize_t __real_read(int,void *,size_t);
 extern ssize_t __real_pread(int,void *,size_t,off_t);
 extern ssize_t __real_write(int,const void *,size_t);
 extern int __real_close(int);
+extern void *__real_calloc(size_t,size_t);
+void *__wrap_calloc(size_t n,size_t size){if(armed==5){errno=ENOMEM;return NULL;}return __real_calloc(n,size);}
 static size_t read_count(size_t n){if(armed==3){armed=0;if(n>2)n=2;}if(armed==4){armed=0;struct timespec delay={0,200000000};nanosleep(&delay,NULL);}return n;}
 ssize_t __wrap_read(int fd,void *p,size_t n){return __real_read(fd,p,read_count(n));}
 ssize_t __wrap_pread(int fd,void *p,size_t n,off_t pos){return __real_pread(fd,p,read_count(n),pos);}
@@ -21,7 +23,7 @@ int main(int argc,char **argv){CHECK(argc==3);qaplet_m3_config c=QAPLET_M3_CONFI
  if(!strcmp(argv[1],"deadline"))c.base.limits.execution_timeout_ms=100;
  if(!strcmp(argv[1],"heap"))c.base.limits.engine_heap_bytes=12*1024*1024;
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3(&c,&r,NULL));CHECK(!fault_host(r));observed o={0};CHECK(!register_host(r,&o,0));qaplet_progress p=QAPLET_PROGRESS_INIT;
- qaplet_code result=entry(r,argv[2],&p);qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL));
+ qaplet_code result=entry(r,argv[2],&p);armed=0;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL));
  if(!strcmp(argv[1],"uncertain")){
   CHECK(!result&&p.phase==QAPLET_PHASE_DONE&&replacement>=0);CHECK(fcntl(replacement,F_GETFD)>=0);
   CHECK(qaplet_close(r,NULL)==QAPLET_IO_ERROR);qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_IO_ERROR&&d.reason!=QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_BUSY);CHECK(fcntl(replacement,F_GETFD)>=0);
@@ -29,7 +31,8 @@ int main(int argc,char **argv){CHECK(argc==3);qaplet_m3_config c=QAPLET_M3_CONFI
   CHECK(!__real_close(replacement));puts("controlled uncertain file ownership remains BUSY: pass");return 0;
  }
  if(!strcmp(argv[1],"deadline"))CHECK(result==QAPLET_DEADLINE_EXCEEDED&&s.termination_reason==QAPLET_DEADLINE_EXCEEDED&&s.lifecycle==QAPLET_FAILED);
- else if(!strcmp(argv[1],"heap"))CHECK(result==QAPLET_MEMORY_LIMIT&&s.termination_reason==QAPLET_MEMORY_LIMIT&&s.lifecycle==QAPLET_FAILED);
+ else if(!strcmp(argv[1],"heap")||!strcmp(argv[1],"native-allocation"))CHECK(result==QAPLET_MEMORY_LIMIT&&s.termination_reason==QAPLET_MEMORY_LIMIT&&s.lifecycle==QAPLET_FAILED);
  else CHECK(!result&&p.phase==QAPLET_PHASE_DONE&&s.lifecycle==QAPLET_OPEN&&!s.termination_reason);
+ if(!strcmp(argv[1],"native-allocation")){CHECK(access("qaplet-fs-26-native-allocation.tmp",F_OK)<0&&errno==ENOENT);CHECK(!qaplet_request_stop(r,NULL));qaplet_snapshot after=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&after,NULL)&&after.termination_reason==QAPLET_MEMORY_LIMIT);}
  CHECK(!finish(r));puts("controlled file failure and physical retirement: pass");return 0;
 }
