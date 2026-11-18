@@ -15,6 +15,7 @@
 #include "libc/str/str.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/dll.h"
+#include "libc/runtime/runtime.h"
 /* Exact existing thunk declaration; pinned files.h duplicates a SID tag. */
 extern uint32_t GetFullPathName(const char16_t *,uint32_t,char16_t *,char16_t **);
 #include "libc/nt/shell32.h"
@@ -62,7 +63,7 @@ typedef struct environment_entry {
 typedef struct process_view {
   environment_entry *env,*tail;
   size_t count,bytes;
-  char *cwd,*drives[26];
+  char *cwd,*drives[26],*executable;
 } process_view;
 static qaplet_code cwd_init(qaplet_runtime *);
 static pthread_once_t env_once=PTHREAD_ONCE_INIT;
@@ -179,6 +180,8 @@ qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
     qaplet_code code=put(r,text,text+a+1);qaplet_native_free(r,text,input->length+2);if(code)return code;
   }
   qaplet_code code=cwd_init(r);if(code)return code;
+  const char *image=GetProgramExecutableName();if(!image)return QAPLET_MODULE_RESOLVE;
+  code=qaplet_node_process_display_path(r,image,&v->executable);if(code)return code;
   pthread_once(&env_once,env_class_id);
   JSClassDef definition={"process.env",.exotic=&env_exotic};
   if(JS_NewClass(r->engine,env_class,&definition)<0)return QAPLET_MEMORY_LIMIT;
@@ -193,6 +196,7 @@ void qaplet_node_process_view_dispose(qaplet_runtime *r){
   process_view *v=r->node_process_state;if(!v)return;
   environment_entry *entry=v->env;while(entry){environment_entry *next=entry->next;qaplet_native_free(r,entry,entry->size);entry=next;}
   if(v->cwd)qaplet_native_free(r,v->cwd,strlen(v->cwd)+1);
+  if(v->executable)qaplet_native_free(r,v->executable,strlen(v->executable)+1);
   for(unsigned i=0;i<26;++i)if(v->drives[i])qaplet_native_free(r,v->drives[i],strlen(v->drives[i])+1);
   qaplet_native_free(r,v,sizeof(*v));r->node_process_state=NULL;
 }
@@ -242,7 +246,7 @@ static JSValue cwd_error(JSContext *c,int error,const char *destination){
   if(error==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return JS_ThrowOutOfMemory(c);}
   JSValue value=JS_NewError(c);if(JS_IsException(value))return value;
   const char *names[]={"message","code","syscall","path","dest"};const char *texts[]={"chdir failed",name,"chdir",v->cwd,destination};
-  for(unsigned i=0;i<5;++i)if(JS_DefinePropertyValueStr(c,value,names[i],JS_NewString(c,texts[i]),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  for(unsigned i=0;i<5;++i){JSValue text=JS_NewString(c,texts[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,value,names[i],text,JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}}
   if(JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return JS_Throw(c,value);
 }
@@ -307,10 +311,11 @@ qaplet_code qaplet_node_process_read(qaplet_runtime *r,qaplet_m3_string_kind kin
     if(out->capacity<out->length)return QAPLET_BUFFER_TOO_SMALL;
     memcpy(out->buffer,entry->text,entry->key_length);((char *)out->buffer)[entry->key_length]='=';memcpy((char *)out->buffer+entry->key_length+1,entry->text+entry->key_length+1,entry->value_length);return QAPLET_OK;
   }
-  const char *text=kind==QAPLET_M3_CURRENT_CWD && !index ? v->cwd : kind==QAPLET_M3_CURRENT_DRIVE_CWD && index<26 ? v->drives[index] : NULL;
+  const char *text=kind==QAPLET_M3_CURRENT_CWD && !index ? v->cwd : kind==QAPLET_M3_ACTUAL_EXECUTABLE && !index ? v->executable : kind==QAPLET_M3_CURRENT_DRIVE_CWD && index<26 ? v->drives[index] : NULL;
   if(!text)return QAPLET_INVALID_ARGUMENT;out->type=QAPLET_VALUE_STRING;out->length=strlen(text);out->code=QAPLET_OK;
   if(out->capacity<out->length)return QAPLET_BUFFER_TOO_SMALL;if(out->length)memcpy(out->buffer,text,out->length);return QAPLET_OK;
 }
+JSValue qaplet_node_process_executable_value(qaplet_runtime *r){process_view *v=r->node_process_state;return JS_NewString(r->context,v->executable);}
 static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
   /* Bound the OS-owned UTF-16 buffer before the Windows API allocates it. */
   size_t capacity=IsWindows() ? 98305 : r->node.limits.path_bytes+1;

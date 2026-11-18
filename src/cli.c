@@ -30,6 +30,8 @@ qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_d
 #include "libc/nt/nt/file.h"
 #include "libc/nt/struct/filemodeinformation.h"
 #include "libc/str/str.h"
+#include "libc/runtime/runtime.h"
+#include "libc/nt/memory.h"
 extern uint32_t GetFileType(int64_t);
 extern bool32 GetOverlappedResult(int64_t,struct NtOverlapped *,uint32_t *,bool32);
 extern bool32 CancelIoEx(int64_t,struct NtOverlapped *);
@@ -44,9 +46,10 @@ static qaplet_code node_environment(qaplet_string **output,size_t *count){
   const size_t pair_limit=1024,byte_limit=1048576;
   size_t pairs=0,bytes=0;
   /* Refuse known oversize inherited input before the OS snapshot allocation. */
-  while(environ[pairs]){
+  for(size_t index=0;environ[index];++index){
+    if(IsWindows() && environ[index][0]=='=')continue;
     if(pairs==pair_limit)return QAPLET_RESOURCE_LIMIT;
-    size_t n=strnlen(environ[pairs],byte_limit+1);
+    size_t n=strnlen(environ[index],byte_limit+1);
     if(n>=byte_limit || n+1>byte_limit-bytes)return QAPLET_RESOURCE_LIMIT;
     bytes+=n+1;++pairs;
   }
@@ -87,6 +90,37 @@ static qaplet_code node_environment(qaplet_string **output,size_t *count){
   }
   if(!FreeEnvironmentStrings(wide) && !code)code=QAPLET_IO_ERROR;
   if(code){free(env);return code;}*output=env;*count=pairs;return QAPLET_OK;
+}
+static char *node_launch_path(const char *native){
+  size_t n=strlen(native);if(n>32768)return NULL;
+  int drive=IsWindows() && n>=3 && native[0]=='/' && native[2]=='/';
+  char *path=malloc(n+1);if(!path)return NULL;memcpy(path,native,n+1);
+  if(drive){path[0]=native[1];path[1]=':';}
+  if(IsWindows())for(char *p=path;*p;++p)if(*p=='/')*p='\\';return path;
+}
+static qaplet_code node_application_arguments(int argc,char **argv,size_t first,qaplet_string *out,char **storage){
+  *storage=NULL;if(first>=(size_t)argc)return QAPLET_OK;
+  if(!IsWindows()){for(size_t i=first;i<(size_t)argc;++i)out[i-first]=(qaplet_string){argv[i],strlen(argv[i])};return QAPLET_OK;}
+#ifdef __x86_64__
+  /* shell32 is a permanent PE import for SHGetKnownFolderPath. Borrow it;
+   * CommandLineToArgvW preserves literal user data before POSIX path rewriting. */
+  intptr_t shell=GetModuleHandleW(u"shell32.dll");
+  char16_t **(__msabi *parse)(const char16_t *,int *)=shell ? (void *)GetProcAddress(shell,"CommandLineToArgvW") : NULL;
+  if(!parse)return QAPLET_UNSUPPORTED;
+  int count=0;char16_t **wide=parse(GetCommandLine(),&count);if(!wide)return QAPLET_MEMORY_LIMIT;
+  qaplet_code code=count==argc ? QAPLET_OK : QAPLET_INVALID_ARGUMENT;size_t bytes=0;
+  for(size_t i=first;!code && i<(size_t)count;++i){
+    size_t n=0;while(wide[i][n])++n;
+    if(n>32767 || n*3+1>1048576-bytes){code=QAPLET_RESOURCE_LIMIT;break;}
+    bytes+=n*3+1;
+  }
+  char *block=!code ? calloc(1,bytes) : NULL;if(!code && !block)code=QAPLET_MEMORY_LIMIT;
+  if(!code){char *cursor=block;for(size_t i=first;i<(size_t)count;++i){tprecode16to8(cursor,bytes-(size_t)(cursor-block),wide[i]);size_t n=strlen(cursor);out[i-first]=(qaplet_string){cursor,n};cursor+=n+1;}}
+  if(LocalFree(wide) && !code)code=QAPLET_IO_ERROR;
+  if(code){free(block);return code;}*storage=block;return QAPLET_OK;
+#else
+  return QAPLET_UNSUPPORTED;
+#endif
 }
 
 /* Process-owned interrupt facilities deliberately survive until process exit.
@@ -674,12 +708,18 @@ int main(int argc, char **argv) {
     size_t count=0;qaplet_string *env=NULL;
     if(!code)code=node_environment(&env,&count);
     node.env=env;node.env_count=count;
-    char *executable=realpath(argv[0],NULL);
-    if(executable)node.host_executable=(qaplet_string){executable,strlen(executable)};
+    const char *image=GetProgramExecutableName();char *native_image=image ? realpath(image,NULL) : NULL;
+    char *native_entry=realpath(input,NULL),*executable=native_image ? node_launch_path(native_image) : NULL,*entry=native_entry ? node_launch_path(native_entry) : NULL;
+    char *raw_arguments=NULL;qaplet_string *application=NULL;
+    if(!code && (!executable || !entry))code=errno==ENOMEM ? QAPLET_MEMORY_LIMIT : QAPLET_MODULE_RESOLVE;
+    if(!code && config.argc>254)code=QAPLET_RESOURCE_LIMIT;
+    if(!code){application=calloc(config.argc+2,sizeof(*application));if(!application)code=QAPLET_MEMORY_LIMIT;}
+    if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
+    if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
     if(!code)code=prepare_node_stdio(&host);
     if(!code)code=qaplet_create_m3(&node,&runtime,&diagnostic);
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
-    free(executable);free(env);
+    free(raw_arguments);free(application);free(native_image);free(native_entry);free(executable);free(entry);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
   }else code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
   free(arguments);

@@ -11,6 +11,8 @@ declare module "process" {
     env: Record<string, string | undefined>;
     cwd: () => string;
     chdir: (directory: string) => void;
+    argv: string[];
+    execPath: string;
   }
   export const pid: number;
   export const platform: string;
@@ -21,6 +23,8 @@ declare module "process" {
   export const env: Record<string, string | undefined>;
   export const cwd: () => string;
   export const chdir: (directory: string) => void;
+  export const argv: string[];
+  export const execPath: string;
   const defaultExport: Process;
   export default defaultExport;
 }
@@ -36,6 +40,8 @@ declare module "node:process" {
     env: Record<string, string | undefined>;
     cwd: () => string;
     chdir: (directory: string) => void;
+    argv: string[];
+    execPath: string;
   }
   export const pid: number;
   export const platform: string;
@@ -46,6 +52,8 @@ declare module "node:process" {
   export const env: Record<string, string | undefined>;
   export const cwd: () => string;
   export const chdir: (directory: string) => void;
+  export const argv: string[];
+  export const execPath: string;
   const defaultExport: Process;
   export default defaultExport;
 }

@@ -324,7 +324,7 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *r,qaplet_m3_string_kind kind,si
   if(!code)code=qaplet_owner(r);
   if(!code && !r->node_enabled)code=QAPLET_UNSUPPORTED;
   if(code)return qaplet_report(d,code);
-  if(kind==QAPLET_M3_CURRENT_ENV || kind==QAPLET_M3_CURRENT_CWD || kind==QAPLET_M3_CURRENT_DRIVE_CWD)
+  if(kind==QAPLET_M3_CURRENT_ENV || kind==QAPLET_M3_CURRENT_CWD || kind==QAPLET_M3_CURRENT_DRIVE_CWD || kind==QAPLET_M3_ACTUAL_EXECUTABLE)
     return qaplet_report(d,qaplet_node_process_read(r,kind,index,out));
   qaplet_string s={0};
   if(kind==QAPLET_M3_ARGV && index<r->initial_argc)s=r->initial_argv[index];

@@ -41,6 +41,8 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
             modules/('node-process-'+fixture+'.mjs')],controlled=controlled)
     for case in ('identity','shape','env','env-case','env-replacement'):
         execute('07-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-process-'+case+'.mjs')])
+    execute('07-cli-argv',[*loader,cli,'run','--compat=node',modules/'node-process-argv.mjs','--',
+        'arg one','C:\\qaplet07\\literal path','quote"double','trailing\\','ü😀'])
     if report['host']['os']=='Windows':
         env=dict(os.environ,QAPLET_07_RAW_PATH='C:\\qaplet-07\\raw path')
         execute('07-cli-env-raw',[*loader,cli,'run','--compat=node',modules/'node-process-env-raw.mjs'],env=env)

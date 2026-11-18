@@ -410,11 +410,14 @@ qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *,qaplet_node_resou
 qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *,qaplet_m3_snapshot *,qaplet_diagnostic *);
 typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
   QAPLET_M3_HOST_EXECUTABLE, QAPLET_M3_LAUNCHER,
-  QAPLET_M3_CURRENT_ENV, QAPLET_M3_CURRENT_CWD, QAPLET_M3_CURRENT_DRIVE_CWD } qaplet_m3_string_kind;
+  QAPLET_M3_CURRENT_ENV, QAPLET_M3_CURRENT_CWD, QAPLET_M3_CURRENT_DRIVE_CWD,
+  QAPLET_M3_ACTUAL_EXECUTABLE } qaplet_m3_string_kind;
 /* Owner-only copied UTF-8 string; result buffer/short-buffer rules as get_result.
  * Initial ENV/ARGV/CWD and host/launcher descriptions remain creation snapshots.
  * CURRENT_ENV enumerates the current native-backed environment as KEY=value;
  * CURRENT_CWD requires index=0; CURRENT_DRIVE_CWD uses 0=A through 25=Z.
+ * ACTUAL_EXECUTABLE index=0 is the detected Host image, independent of supplied
+ * Host/launcher descriptions. It does not imply support for launching JS.
  * They remain readable through CLOSED, before destroy. Replacing the public JS
  * process.env property with a plain object does not replace native OS backing.
  * No borrowed pointer escapes and these reads never enter JS. */
