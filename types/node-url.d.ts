@@ -33,9 +33,11 @@ declare module "node:url" {
   }
   export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }
   export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }
-  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; }
+  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; }
   export const URL: URLConstructor;
   export const URLSearchParams: URLSearchParamsConstructor;
+  export const fileURLToPath: (url: string | URL, options?: { windows?: boolean }) => string;
+  export const pathToFileURL: (path: string, options?: { windows?: boolean }) => URL;
   const _default: URLModule;
   export default _default;
 }

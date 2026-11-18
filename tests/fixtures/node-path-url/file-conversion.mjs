@@ -1,0 +1,12 @@
+import {URL,fileURLToPath,pathToFileURL} from 'node:url';
+const eq=(a,b)=>{if(a!==b)throw new Error('File URL conversion: '+JSON.stringify([a,b]));};
+eq(fileURLToPath('file:///tmp/a%20b',{windows:false}),'/tmp/a b');
+eq(fileURLToPath(new URL('file:///C:/a%20b'),{windows:true}),'C:\\a b');
+eq(fileURLToPath('file://server/share/a%20b',{windows:true}),'\\\\server\\share\\a b');
+eq(fileURLToPath('file:///tmp/a%5Cb',{windows:false}),'/tmp/a\\b');
+eq(fileURLToPath('file:///tmp/a%00b',{windows:false}),'/tmp/a\0b');
+eq(pathToFileURL('/tmp/a#b?c%😀',{windows:false}).href,'file:///tmp/a%23b%3Fc%25%F0%9F%98%80');
+eq(pathToFileURL('C:\\a b\\x#y',{windows:true}).href,'file:///C:/a%20b/x%23y');
+eq(pathToFileURL('\\\\server\\share\\a b',{windows:true}).href,'file://server/share/a%20b');
+eq(pathToFileURL('C:\\a\\',{windows:true}).href,'file:///C:/a/');
+eq(pathToFileURL('/a/\t\n\r',{windows:false}).href,'file:///a/%09%0A%0D');

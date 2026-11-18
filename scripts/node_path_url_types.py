@@ -19,8 +19,9 @@ URL_FIELDS={key:('string','string') for key in ('href','origin','protocol','user
 URL_FIELDS.update({'searchParams':('object','URLSearchParams'),'toString':('function','() => string'),'toJSON':('function','() => string')})
 PARAM_FIELDS={'size':('number','number'),'append':('function','(name: string, value: string) => void'),'delete':('function','(name: string, value?: string) => void'),'get':('function','(name: string) => string | null'),'getAll':('function','(name: string) => string[]'),'has':('function','(name: string, value?: string) => boolean'),'set':('function','(name: string, value: string) => void'),'sort':('function','() => void'),'toString':('function','() => string'),'entries':('function','() => IterableIterator<[string, string]>'),'keys':('function','() => IterableIterator<string>'),'values':('function','() => IterableIterator<string>'),'forEach':('function','(callback: (value: string, key: string, parent: URLSearchParams) => void, thisArg?: unknown) => void')}
 URL_EXPORTS={'URL':('function','URLConstructor'),'URLSearchParams':('function','URLSearchParamsConstructor'),'default':('object','URLModule')}
+URL_EXPORTS.update({'fileURLToPath':('function','(url: string | URL, options?: { windows?: boolean }) => string'),'pathToFileURL':('function','(path: string, options?: { windows?: boolean }) => URL')})
 IMPLEMENTED.update({('node:url',k):v for k,v in URL_EXPORTS.items()})
-IMPLEMENTED.update({('global',k):v for k,v in URL_EXPORTS.items() if k!='default'})
+IMPLEMENTED.update({('global',k):v for k,v in URL_EXPORTS.items() if k in ('URL','URLSearchParams')})
 IMPLEMENTED.update({('node:url',ctor+'.prototype.'+k):v for ctor,fields in [('URL',URL_FIELDS),('URLSearchParams',PARAM_FIELDS)] for k,v in fields.items()})
 
 def declarations(matrix):
@@ -49,8 +50,10 @@ def url_declarations():
     for k,(_,decl) in PARAM_FIELDS.items():lines.append('    '+('readonly ' if k=='size' else '')+k+': '+decl+';')
     lines+=['  }','  export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }',
       '  export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }',
-      '  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; }',
+      '  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; }',
       '  export const URL: URLConstructor;','  export const URLSearchParams: URLSearchParamsConstructor;',
+      '  export const fileURLToPath: (url: string | URL, options?: { windows?: boolean }) => string;',
+      '  export const pathToFileURL: (path: string, options?: { windows?: boolean }) => URL;',
       '  const _default: URLModule;','  export default _default;','}',
       'declare module "url" { export * from "node:url"; export { default } from "node:url"; }',
       'declare var URL: import("node:url").URLConstructor;','declare var URLSearchParams: import("node:url").URLSearchParamsConstructor;']

@@ -196,7 +196,7 @@ def outputs(matrix, raw):
               'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
               'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
-    declarations = ['/// <reference path="./node-buffer.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
+    declarations = ['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '// This partial module has no default Module constructor.']
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':

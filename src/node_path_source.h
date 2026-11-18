@@ -1668,11 +1668,12 @@ static const char node_path_source[] =
   "  const methods=['basename','dirname','extname','format','parse','isAbsolute','join','normalize','relative','resolve','toNamespacedPath'];\n"
   "  for(const flavor of [posix,win32]) for(const name of methods) {\n"
   "    const method=flavor[name];\n"
-  "    flavor[name] = { [name](...args) {\n"
+  "    const wrapped = { [name](...args) {\n"
   "      const result=apply(method,flavor,args);\n"
   "      if(typeof result==='string')bounded(result);\n"
   "      return result;\n"
   "    }}[name];\n"
+  "    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});flavor[name]=wrapped;\n"
   "  }\n"
   "  return isWindows ? win32 : posix;\n"
   "})\n";

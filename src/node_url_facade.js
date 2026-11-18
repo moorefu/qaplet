@@ -104,5 +104,63 @@
   for(const proto of [URL.prototype,URLSearchParams.prototype])for(const name of objectKeys(proto)){
     const d=ownDescriptor(proto,name);if(typeof name==='string' && name!=='constructor' && d.value)define(proto,name,{...d,enumerable:true});
   }
-  return {URL,URLSearchParams};
+  const decode=decodeURIComponent,encode=encodeURIComponent,startsWith=String.prototype.startsWith,indexOf=String.prototype.indexOf;
+  const posixResolve=path.posix.resolve,winResolve=path.win32.resolve;
+  const toUnicode=load('tr46/index.js').toUnicode;
+  function fileURLToPath(input,options=undefined){
+    const windows=options?.windows ?? isWindows;
+    const url=typeof input==='string'?new URL(input):input;
+    if(!get(urls,url))throw error('ERR_INVALID_ARG_TYPE');
+    if(url.protocol!=='file:')throw error('ERR_INVALID_URL_SCHEME');
+    const hostname=url.hostname;let pathname=url.pathname;
+    if(!windows && hostname!=='')throw error('ERR_INVALID_FILE_URL_HOST');
+    for(let i=0;i<pathname.length;i++)if(pathname[i]==='%'){
+      const code=apply(stringCode,pathname,[i+2])|32;
+      if(pathname[i+1]==='2'&&code===102 || windows&&pathname[i+1]==='5'&&code===99)throw error('ERR_INVALID_FILE_URL_PATH');
+    }
+    if(windows){let converted='';for(let i=0;i<pathname.length;i++)converted+=pathname[i]==='/'?'\\':pathname[i];pathname=converted;}
+    if(apply(indexOf,pathname,['%'])!==-1)pathname=decode(pathname);
+    if(windows){
+      if(hostname!==''){
+        const result=toUnicode(hostname,_qObject({checkHyphens:false,checkBidi:true,checkJoiners:true,useSTD3ASCIIRules:false,transitionalProcessing:false,verifyDNSLength:false,ignoreInvalidPunycode:false}));
+        pathname='\\\\'+(result.error?'':result.domain)+pathname;
+      }else{
+        const letter=apply(stringCode,pathname,[1])|32;
+        if(letter<97||letter>122||pathname[2]!==':')throw error('ERR_INVALID_FILE_URL_PATH');
+        pathname=apply(stringSlice,pathname,[1]);
+      }
+    }
+    bounded(pathname);return pathname;
+  }
+  function encodePath(value,windows){
+    let out='';
+    for(let i=0;i<value.length;i++){
+      const c=apply(stringCode,value,[i]),ch=value[i];
+      if(windows&&ch==='\\')out+='/';
+      else if(c<=32||c>126||ch==='%'||ch==='#'||ch==='?'||ch==='\\'){
+        if(c>=0xd800&&c<=0xdbff){out+=encode(apply(stringSlice,value,[i,i+2]));i++;}else out+=encode(ch);
+      }else out+=ch;
+    }
+    return out;
+  }
+  function pathToFileURL(filepath,options=undefined){
+    const windows=options?.windows ?? isWindows;
+    const isUNC=windows && apply(startsWith,filepath,['\\\\']);
+    if(typeof filepath!=='string')throw error('ERR_INVALID_ARG_TYPE');
+    bounded(filepath);
+    let resolved=isUNC?filepath:apply(windows?winResolve:posixResolve,undefined,[filepath]);
+    bounded(resolved);
+    if(isUNC || windows&&apply(startsWith,resolved,['\\\\'])){
+      const extended=apply(startsWith,resolved,['\\\\?\\UNC\\']),prefix=extended?8:2;
+      const end=apply(indexOf,resolved,['\\',prefix]);
+      if(end===-1||end===2)throw error('ERR_INVALID_ARG_VALUE');
+      const hostname=apply(stringSlice,resolved,[prefix,end]),tail=apply(stringSlice,resolved,[end]);
+      return new URL('file://'+hostname+encodePath(tail,true));
+    }
+    const last=filepath[filepath.length-1];
+    if((last==='/'||windows&&last==='\\')&&resolved[resolved.length-1]!==path.sep)resolved+='/';
+    const encoded=encodePath(resolved,windows);
+    return new URL('file://'+(encoded[0]==='/'?'':'/')+encoded);
+  }
+  return {URL,URLSearchParams,fileURLToPath,pathToFileURL};
 })

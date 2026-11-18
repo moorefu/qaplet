@@ -26,7 +26,11 @@ static JSValue bounded(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   (void)self;if(!argc || !JS_IsString(argv[0]))return JS_UNDEFINED;
   qaplet_runtime *r=JS_GetContextOpaque(c);size_t bytes;
   const char *text=JS_ToCStringLen(c,&bytes,argv[0]);if(!text)return JS_EXCEPTION;
-  JS_FreeCString(c,text);return bytes>r->node.limits.path_bytes ? qaplet_node_limit_error(c) : JS_UNDEFINED;
+  int valid=qaplet_utf8_valid(text,bytes);JS_FreeCString(c,text);
+  if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+  if(!valid){JS_ThrowTypeError(c,"Path must contain strict UTF-8");JSValue error=JS_GetException(c);
+    if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,"ERR_INVALID_ARG_VALUE"),JS_PROP_C_W_E)<0){JS_FreeValue(c,error);return JS_EXCEPTION;}return JS_Throw(c,error);}
+  return JS_UNDEFINED;
 }
 qaplet_code qaplet_node_path_url_init(qaplet_runtime *r){
   JSContext *c=r->context;JSValue factory=JS_Eval(c,node_path_source,sizeof(node_path_source)-1,"node:path",JS_EVAL_TYPE_GLOBAL);
@@ -54,7 +58,7 @@ JSValue qaplet_node_path_url_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_path_value,!strcmp(name,"node:path/posix") ? "posix" : "win32");
 }
 static const char *names[]={"basename","dirname","extname","format","parse","isAbsolute","join","normalize","relative","resolve","toNamespacedPath","sep","delimiter","posix","win32"};
-static const char *url_names[]={"URL","URLSearchParams"};
+static const char *url_names[]={"URL","URLSearchParams","fileURLToPath","pathToFileURL"};
 static int initialize(JSContext *c,JSModuleDef *m,const char *name){
   JSValue object=qaplet_node_path_url_value(JS_GetContextOpaque(c),name);if(JS_IsException(object))return -1;
   const char **exports=!strcmp(name,"node:url") ? url_names : names;size_t count=!strcmp(name,"node:url") ? sizeof(url_names)/sizeof(*url_names) : sizeof(names)/sizeof(*names);

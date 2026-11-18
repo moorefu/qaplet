@@ -24,11 +24,12 @@ def path_source(root):
   const methods=['basename','dirname','extname','format','parse','isAbsolute','join','normalize','relative','resolve','toNamespacedPath'];
   for(const flavor of [posix,win32]) for(const name of methods) {
     const method=flavor[name];
-    flavor[name] = { [name](...args) {
+    const wrapped = { [name](...args) {
       const result=apply(method,flavor,args);
       if(typeof result==='string')bounded(result);
       return result;
     }}[name];
+    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});flavor[name]=wrapped;
   }
   return isWindows ? win32 : posix;
 })

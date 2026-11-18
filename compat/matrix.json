@@ -6992,6 +6992,56 @@
       "evidence": []
     },
     {
+      "id": "08-node-url-fileURLToPath",
+      "module": "node:url",
+      "dimension": "export",
+      "path": "fileURLToPath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(url: string | URL, options?: { windows?: boolean }) => string",
+      "cases": [
+        "08-url-construction"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-node-url-pathToFileURL",
+      "module": "node:url",
+      "dimension": "export",
+      "path": "pathToFileURL",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string, options?: { windows?: boolean }) => URL",
+      "cases": [
+        "08-url-construction"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
       "id": "08-global-URL",
       "module": "global",
       "dimension": "export",
