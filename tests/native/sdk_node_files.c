@@ -10,13 +10,14 @@
 #include <unistd.h>
 #include "libc/dce.h"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"file C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {int token;unsigned seen;int stop;char cwd[4096];uint64_t handles[8];} observed;
+typedef struct {int token;unsigned seen;int stop;char cwd[4096];uint64_t handles[8],peaks[8];} observed;
 static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)call;observed *o=opaque;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;
  char current[4096];if(!getcwd(current,sizeof(current))||strcmp(current,o->cwd))return QAPLET_HOST_ERROR;
  if(qaplet_close(r,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
  qaplet_m3_snapshot state=QAPLET_M3_SNAPSHOT_INIT;if(o->seen>=8||qaplet_get_m3_snapshot(r,&state,NULL))return QAPLET_HOST_ERROR;
- o->handles[o->seen]=state.native_handles;o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
+ qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;if(qaplet_get_m2_snapshot(r,&native,NULL))return QAPLET_HOST_ERROR;
+ o->peaks[o->seen]=native.native_handles_peak;o->handles[o->seen]=state.native_handles;o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
 }
 static qaplet_code native_error(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)argv;(void)opaque;if(argc)return QAPLET_HOST_ERROR;char bytes[4096];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes);
@@ -25,12 +26,13 @@ static qaplet_code native_error(qaplet_runtime *r,uint64_t call,size_t argc,cons
 }
 static int register_host(qaplet_runtime *r,observed *o,int token){
  if(!getcwd(o->cwd,sizeof(o->cwd)))return QAPLET_HOST_ERROR;
- qaplet_host_export exports[4]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+ qaplet_host_export exports[5]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
  exports[0].name="capture";exports[0].name_length=7;exports[0].kind=QAPLET_HOST_FUNCTION;exports[0].function=capture;exports[0].userdata=o;
  exports[1].name="token";exports[1].name_length=5;exports[1].kind=QAPLET_HOST_CONSTANT;exports[1].value.type=QAPLET_VALUE_DOUBLE;exports[1].value.number=token;
  exports[2].name="nativeError";exports[2].name_length=11;exports[2].kind=QAPLET_HOST_FUNCTION;exports[2].function=native_error;
  exports[3].name="enoent";exports[3].name_length=6;exports[3].kind=QAPLET_HOST_CONSTANT;exports[3].value.type=QAPLET_VALUE_DOUBLE;exports[3].value.number=ENOENT;
- qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:files";m.name_length=10;m.exports=exports;m.export_count=4;
+ exports[4].name="eacces";exports[4].name_length=6;exports[4].kind=QAPLET_HOST_CONSTANT;exports[4].value.type=QAPLET_VALUE_DOUBLE;exports[4].value.number=EACCES;
+ qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:files";m.name_length=10;m.exports=exports;m.export_count=5;
  return qaplet_register_host_module(r,&m,NULL);
 }
 static int finish(qaplet_runtime *r){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_close(r,NULL)==QAPLET_OK);CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;}
@@ -105,7 +107,8 @@ static int windows_lifetime(const char *fixture){
  CHECK(!qaplet_create_m3(&c,&r,NULL));o=(observed){0};CHECK(!register_host(r,&o,0));baseline=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&baseline,NULL));
  path=leaf(fixture,"host-windows-admission.mjs");CHECK(path);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==6);free(path);
  CHECK(o.handles[0]==baseline.native_handles+1&&o.handles[1]==baseline.native_handles&&o.handles[2]==baseline.native_handles+2&&o.handles[3]==baseline.native_handles&&o.handles[4]==baseline.native_handles+1&&o.handles[5]==baseline.native_handles);
- qaplet_m3_snapshot final=QAPLET_M3_SNAPSHOT_INIT;CHECK(!qaplet_get_m3_snapshot(r,&final,NULL)&&final.native_handles==baseline.native_handles&&final.native_handles_peak==baseline.native_handles+2);CHECK(!finish(r));
+ CHECK(o.peaks[0]==baseline.native_handles+1&&o.peaks[2]==baseline.native_handles+2);
+ qaplet_m2_snapshot final=QAPLET_M2_SNAPSHOT_INIT;CHECK(!qaplet_get_m2_snapshot(r,&final,NULL)&&final.native_handles==baseline.native_handles&&final.native_handles_peak==baseline.native_handles+2);CHECK(!finish(r));
  return 0;
 }
 int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}

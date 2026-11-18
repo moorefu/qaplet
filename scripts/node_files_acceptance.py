@@ -30,8 +30,13 @@ def main():
     if platform.system()!='Linux' or os.getuid()==0:raise ValueError('Permissions case requires actual Linux normal UID and native temporary filesystem')
     (cwd/'denied').write_bytes(b'secret');(cwd/'denied').chmod(0);(cwd/'readonly').mkdir();(cwd/'readonly').chmod(0o555)
     if stat.S_IMODE((cwd/'denied').stat().st_mode)!=0:raise ValueError('Temporary filesystem did not preserve permission bits')
+   if name=='windows-permissions':
+    if platform.system()!='Windows':raise ValueError('Windows permissions case requires actual Windows')
+    readonly=cwd/'readonly-file.tmp';readonly.write_bytes(b'seed');readonly.chmod(stat.S_IREAD)
+    row[target+'_readonly_setup']={'file':identity(readonly),'mode':oct(stat.S_IMODE(readonly.stat().st_mode))}
    row[target]=run(cmd,a.output_dir,name+'-'+target,cwd)
    if name=='permissions':(cwd/'denied').chmod(0o600);(cwd/'readonly').chmod(0o700)
+   if name=='windows-permissions':(cwd/'readonly-file.tmp').chmod(stat.S_IREAD|stat.S_IWRITE)
    retained=a.output_dir/(name+'-'+target+'-retained');shutil.copytree(cwd,retained);row[target]['temporary_to_retained_map']={'temporary':str(cwd),'retained':str(retained)}
    row[target]['created_files']=[{**identity(f),'relative_path':f.relative_to(cwd).as_posix(),'mode':oct(stat.S_IMODE(f.stat().st_mode))} for f in sorted(cwd.rglob('*')) if f.is_file()];shutil.rmtree(cwd);row[target]['owned_case_directory_removed']=not cwd.exists()
   if name=='permissions' and not a.product_only:
