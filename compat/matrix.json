@@ -198,8 +198,8 @@
     {
       "id": "node:fs",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "files"
     },
     {
       "id": "node:fs/promises",
@@ -1124,6 +1124,41 @@
       "id": "08-c-gc",
       "source": "tests/native/sdk_node_path_url.c",
       "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
+    },
+    {
+      "id": "26-sync-files",
+      "source": "tests/fixtures/node-fs/basic.mjs",
+      "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
+    },
+    {
+      "id": "26-options",
+      "source": "tests/fixtures/node-fs/options.mjs",
+      "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
+    },
+    {
+      "id": "26-spans",
+      "source": "tests/fixtures/node-fs/spans.mjs",
+      "seam": "Identical fixed Node/reference SAB, resized backing, DataView and ordered public options getters"
+    },
+    {
+      "id": "26-public-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C ownership, instance isolation, finite limits and stop retirement"
+    },
+    {
+      "id": "26-product-isolation",
+      "source": "tests/fixtures/node-fs/product-isolation.mjs",
+      "seam": "Deliberate logical-fd isolation and eager pristine dependency capture; no Node parity claim"
+    },
+    {
+      "id": "26-numeric-flags",
+      "source": "tests/fixtures/node-fs/numeric-flags.mjs",
+      "seam": "Identical public CLI/fixed original Node basic numeric flag modes and whole-file options"
+    },
+    {
+      "id": "26-numeric-extensions-negative",
+      "source": "tests/fixtures/node-fs/product-numeric-extensions.mjs",
+      "seam": "Product-only Windows extension refusal, not support"
     }
   ],
   "entries": [
@@ -8107,6 +8142,334 @@
         "08-windows-current"
       ],
       "difference": "Explicit style is distinct from the actual host/current instance cwd. Runtime nullish selection and semantic getter order follow the fixed Oracle. Existing Windows C/D/root-relative/localhost UNC are a separate actual-host case; lexical UNC alone proves no OS access.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-openSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "openSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, flags?: string | number, mode?: string | number) => number",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c",
+        "26-numeric-flags"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-closeSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "closeSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number) => void",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-readSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number, buffer: ArrayBufferView, offsetOrOptions?: number | ReadOptions, length?: number, position?: number | bigint | null) => number",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-writeSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "writeSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number, data: string | ArrayBufferView, offsetOrPositionOrOptions?: number | null | WriteOptions, lengthOrEncoding?: number | string, position?: number | null) => number",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-readFileSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readFileSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c",
+        "26-numeric-flags"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-writeFileSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "writeFileSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c",
+        "26-numeric-flags"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-appendFileSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "appendFileSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c",
+        "26-numeric-flags"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-files-default",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "FS",
+      "cases": [
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
+      ],
+      "difference": "Blocking logical fd, finite pre-OS admission; uncertain close retains BUSY. Raw-byte paths unsupported. Platform/option scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-openSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "openSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-readFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "readFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-writeFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "writeFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "26-appendFileSync-win-ext-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "appendFileSync.flags.windowsExtensions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "26-numeric-extensions-negative"
+      ],
+      "difference": "ERR_QAPLET_UNSUPPORTED before OS effects; FILES-README.md.",
       "evidence": []
     }
   ],

@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+const eq=(a,b)=>{if(a!==b)throw new Error('expected '+b+' got '+a);};
+const p='qaplet-fs-26-spans.tmp';fs.writeFileSync(p,'0123456789');const n=fs.openSync(p,'r+');
+const a=Buffer.alloc(8);
+const order=[];eq(fs.readSync(n,a,{get offset(){order.push('offset');return 2;},get length(){order.push('length');return 3;},get position(){order.push('position');return 1;}}),3);eq(order.join(','),'offset,length,position');eq(a.toString('ascii',2,5),'123');
+const shared=new SharedArrayBuffer(4),view=new Uint8Array(shared);eq(fs.readSync(n,view,0,4,0),4);eq(view[0],48);
+const resize=new ArrayBuffer(8,{maxByteLength:16}),tracking=new Uint8Array(resize);resize.resize(3);eq(fs.readSync(n,tracking,0,3,0),3);eq(tracking[2],50);
+const resize2=new ArrayBuffer(8,{maxByteLength:16}),tracking2=new Uint8Array(resize2);
+eq(fs.readSync(n,tracking2,{get offset(){resize2.resize(4);return 0;},length:4,position:2}),4);eq(tracking2[3],53);
+const bytes=new Uint8Array([65,66,67]);eq(fs.writeSync(n,bytes,0,3,0),3);
+fs.closeSync(n);eq(fs.readFileSync(p,'ascii'),'ABC3456789');
