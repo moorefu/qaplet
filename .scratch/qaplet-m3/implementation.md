@@ -97,3 +97,16 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 09的完整fill参数分支修复及真实空receiver基线fixture以9e7新供应通过双平台19文件/八原件/C/冻结检查；新Standards零发现，Spec关闭空区间问题，再确认非字符串编码需保留原始参数的UTF-8回退而非直接执行规范化hex。新的独立实施者继续收口，详见[09聚合](review-09.md)；旧失败及各供应成绩未重签，09/10仍未晋级。
 
 09最终交接4e0a1a0的有效两轴均零新发现，编码原始参数问题已关闭。实际普通供应037c22c通过双平台20公开文件/九原件/包外C和冻结检查，280配方/772快照及2674索引路径已复核；旧广泛成绩与失败仍各保留身份。现交新鲜merger接收完整09及版本化storage-observer输入，合入字节/状态核对后解锁10，详见[最终复审](review-09.md)。07正在独立供应验证，尚未与09共同签发组合成绩。
+
+
+## 09 声明范围及版本化输入已合入，10解锁
+
+2026-11-18，最终候选 `4e0a1a0936978081e3a04d19bd9c0ab903e10088` 经有效独立Standards/Spec复审均零新发现，以 `557ee3de5b898e67d20e09cdad22ac97e12672d3` 无快进合入。声明范围为Buffer构造/文本/共享backing、版本化storage-observer输入、有限预算/错误首因/实际退役；Status保留ready-for-agent，Execution state为本票范围completed。根最终[审查聚合](review-09.md)原字节、已接收05/06/11、`.cjs` LF及父规格/设计Git原字节保留。详见[09合入验收](validation-09-merge.md)。
+
+实际普通供应源码 `037c22c11e97a54a1ee4ca93e2b87ce0ced7ead5`，配方 `f0434c96b278d3ba10100ef97df29f38211b1c12b8f0c499d4b0b09d38b83f84`，SDK `5c7f9a1f693781f77cc6a56ea13b40b0a39b141168a5567c21ba227742e04f18`。280项主raw/index/Git、候选、产品和冻结输入相同，772项冻结快照再次复核；Ubuntu主入口匹配预检、Buffer嵌入/能力类型生成及七项能力合同通过。新主工作区收据位于 `out/qaplet-m3/09-merge-037c22c/`；没有重建SDK或重复已通过产品profile。
+
+首次主集成版本化QuickJS storage-observer：canonical v3锁SHA `c58b87d1a1e79c0a226236ab1618058d8f8a0a35ae293eacccdcbd54cf8f4080`，input_id `1fb84fe2700ecd0c97403a71bde8d0a7ce20e30458975b28963652deab1ead3a`。沿用已核对物理cache，不更改/重取引擎；旧source锁、transfer-zero失败probe、selected/pinned和受控/普通输入晋级历史全部保留。
+
+新037c22c实际双宿主各20公开文件、九份逐字原件、相同封存包外C及冻结七项合同通过。native/resource/engine源自7a之后未改变，05/06/11及engine45/loop68保留7a实际组合范围与两个宿主各实际千次生命周期，不称为新037执行。旧d957 unexplained loop失败、e53错误backing期望及所有producer/routing失败仍保留原身份。
+
+当前frontier为07＋10；07完整process仍独立in_progress且未接收，10 numeric尚未实现；08等07，12等08＋11。central review-context只保留唯一路径的持久Git规范及aggregate叙述分类，2628项短期file-backed raw/旧axis入口从central移除；不可变out packet/index/context及所有原件未修改/删除。无正式M3/Cross/Full/64K/release或平台全扫声明；未运行CI、push、PR或清理工作树。

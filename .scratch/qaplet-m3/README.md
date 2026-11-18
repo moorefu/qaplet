@@ -62,7 +62,9 @@
 
 ## 当前 frontier
 
-初始frontier [01](issues/01-node-oracle-differential.md)、[02](issues/02-npm-offline-input-closure.md)、[03](issues/03-node-mode-file-entry.md)已于2026-11-18完成本票范围交付及初始审查修复，合入`9326cbe`；[04](issues/04-builtin-capability-discovery.md)及其独立修复已合入`23e3c46`，新配方供应的定向复验通过。[05](issues/05-event-emitter.md)及独立修复已合入`eec8b23`，本票完成并解锁[07](issues/07-process-instance-view.md)。[11](issues/11-cjs-cache-cycles.md) 已审组件与监督修复以 `cada15a3` 合入，本票组件范围完成；当前未阻塞票为[06](issues/06-event-target-abort.md)、[07](issues/07-process-instance-view.md)、[09](issues/09-buffer-text-backing.md)。12 的 11 前置已满足，仍等待 08。05/06/11 shared default、CJS constructor-value 及新组合供应/复验保持待办，见[合入边界](validation-11-merge.md)。其余票须待所列直接前置的本票交付完成后进入frontier；编号顺序不要求所有任务串行。正式平台/耐久/证据欠项保持[实施记录](implementation.md)的明确范围。
+初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。
+
+当前frontier为[07](issues/07-process-instance-view.md)、[10](issues/10-buffer-numeric.md)。07完整process实例视图仍独立in_progress，尚未接收；10的09直接前置已完成，数值读写尚未实现。08等待07；12虽已满足11，仍等待08。其余票按表列直接前置推进，父M3与正式平台/耐久/严格证据/64K/发布门禁保持未完成。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 
