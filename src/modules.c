@@ -4,6 +4,7 @@
 #include "cjs.h"
 #include "node_module_store.h"
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,7 +269,7 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
   }
   qaplet_module_alias *alias=qaplet_native_alloc(r,sizeof(*alias));if(!alias){entry=NULL;goto done;}
   alias->url=request;request=NULL;alias->module=entry;alias->next=r->module_aliases;r->module_aliases=alias;
-  pthread_mutex_lock(&r->mutex);++r->node_module_alias_count;r->node_module_alias_bytes+=alias_bytes;pthread_mutex_unlock(&r->mutex);
+  pthread_mutex_lock(&r->mutex);++r->node_module_alias_count;r->node_module_alias_bytes+=alias_bytes;qaplet_node_resolver_snapshot_locked(r);pthread_mutex_unlock(&r->mutex);
 done:
   JS_FreeValue(c,normalized);free(real);
   if(input)qaplet_native_free(r,input,strlen(input)+1);
@@ -526,7 +527,10 @@ JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *sou
 
 static char *normalize_module(JSContext *context, const char *base, const char *name, void *opaque) {
   qaplet_runtime *runtime = opaque;
-  qaplet_module *entry = resolve(runtime, base, name, 0);
+  char *cjs_base=NULL;
+  if(runtime->node_enabled && base && base[0]=='/')cjs_base=path_url(runtime,base);
+  qaplet_module *entry = resolve(runtime, cjs_base ? cjs_base : base, name, 0);
+  if(cjs_base)qaplet_native_free(runtime,cjs_base,strlen(cjs_base)+1);
   return entry ? js_strdup(context, entry->url) : NULL;
 }
 
@@ -682,7 +686,7 @@ void qaplet_modules_dispose(qaplet_runtime *runtime) {
     qaplet_native_free(runtime, alias->url, strlen(alias->url) + 1);
     qaplet_native_free(runtime, alias, sizeof(*alias));
   }
-  runtime->node_module_alias_count=runtime->node_module_alias_bytes=0;
+  pthread_mutex_lock(&runtime->mutex);runtime->node_module_alias_count=runtime->node_module_alias_bytes=0;qaplet_node_resolver_snapshot_locked(runtime);pthread_mutex_unlock(&runtime->mutex);
   /* The immutable factory cwd snapshot belongs to the handle, like the limits.
    * Keep it in the CLOSED native baseline and release it with destroy. */
 }

@@ -23,12 +23,12 @@ def main():
     report = {'scope': 'node-format-public-files', 'runner': identity(Path(__file__)),
               'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
               'oracle_flags': FLAGS, 'cases': []}
-    for name in args.case or ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js']:
+    for name in args.case or ['body-boundary.cjs','plain.js','lexical.js','identity.mjs','type-module/entry.js','type-commonjs/entry.js','source-utf8.mjs','source-utf8.cjs','bom-shebang.mjs','bom-shebang.cjs','bom-shebang.js','runtime-once.cjs','dynamic.cjs']:
         fixture = ROOT / 'tests/fixtures/node-format' / name
         product = run([*([args.loader] if args.loader else []), args.artifact,
                        'run', '--compat=node', fixture], args.output_dir, name.replace('/','-') + '-product')
         oracle = run([args.oracle, *FLAGS, fixture], args.output_dir, name.replace('/','-') + '-oracle')
-        rejected = name == 'body-boundary.cjs'
+        rejected = name in ('body-boundary.cjs','bom-shebang.cjs','bom-shebang.js')
         passed = all(not item['timed_out'] and not item['stdout']['size_bytes'] and
                      (item['exit_code'] != 0 if rejected else item['exit_code'] == 0 and
                       not item['stderr']['size_bytes']) for item in (product, oracle))

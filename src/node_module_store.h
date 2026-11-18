@@ -16,6 +16,7 @@ typedef struct qaplet_package_snapshot {
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);
+void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
 void qaplet_node_package_release(qaplet_runtime *);
 JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);

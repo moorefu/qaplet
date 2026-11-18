@@ -35,6 +35,7 @@ static void alias_snapshot(qaplet_runtime *r) {
   r->cjs_resolver_entries=r->cjs->alias_count;r->cjs_resolver_bytes=r->cjs->alias_bytes;
   if(r->cjs_resolver_entries>r->cjs_resolver_entries_peak)r->cjs_resolver_entries_peak=r->cjs_resolver_entries;
   if(r->cjs_resolver_bytes>r->cjs_resolver_bytes_peak)r->cjs_resolver_bytes_peak=r->cjs_resolver_bytes;
+  qaplet_node_resolver_snapshot_locked(r);
   pthread_mutex_unlock(&r->mutex);
 }
 
@@ -146,7 +147,7 @@ static int remember(qaplet_runtime *r,const char *request,const char *canonical)
   size_t bytes=sizeof(cjs_alias)+request_size+canonical_size;
   uint64_t count_limit=r->node_resource_limits.resolver_entries,byte_limit=r->node_resource_limits.resolver_bytes;
   if(bytes>byte_limit){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
-  while(r->cjs->alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes){
+  while(r->cjs->alias_count+r->node_module_alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes-r->node_module_alias_bytes){
     JS_RunGC(r->engine);
     if(check(r))return -1;
     cjs_alias *previous=NULL,*a=r->cjs->aliases;

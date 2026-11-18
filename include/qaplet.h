@@ -404,6 +404,8 @@ typedef struct {
   uint32_t struct_size, abi_version;
   uint64_t package_scopes_current,package_scopes_peak;
   uint64_t package_metadata_current_bytes,package_metadata_peak_bytes;
+  uint64_t resolver_entries_current,resolver_entries_peak;
+  uint64_t resolver_current_bytes,resolver_peak_bytes;
 } qaplet_node_module_snapshot;
 #define QAPLET_NODE_MODULE_SNAPSHOT_INIT {sizeof(qaplet_node_module_snapshot),QAPLET_ABI_VERSION}
 qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *,qaplet_node_module_snapshot *,qaplet_diagnostic *);

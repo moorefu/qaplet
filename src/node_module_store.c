@@ -61,6 +61,13 @@ qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *r,qaplet_node_module
   else memcpy((char *)out+8,(char *)&r->node_module_snapshot+8,sizeof(*out)-8);
   pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
 }
+void qaplet_node_resolver_snapshot_locked(qaplet_runtime *r) {
+  qaplet_node_module_snapshot *s=&r->node_module_snapshot;
+  s->resolver_entries_current=r->node_module_alias_count+r->cjs_resolver_entries;
+  s->resolver_current_bytes=r->node_module_alias_bytes+r->cjs_resolver_bytes;
+  if(s->resolver_entries_current>s->resolver_entries_peak)s->resolver_entries_peak=s->resolver_entries_current;
+  if(s->resolver_current_bytes>s->resolver_peak_bytes)s->resolver_peak_bytes=s->resolver_current_bytes;
+}
 JSValue qaplet_node_filename(qaplet_runtime *r,const char *path) {
   if(IsWindows() && path[0]=='/' && isalpha((unsigned char)path[1]) && path[2]=='/') {
     size_t length=strlen(path);char *copy=js_malloc(r->context,length+1);if(!copy)return JS_EXCEPTION;
@@ -70,10 +77,32 @@ JSValue qaplet_node_filename(qaplet_runtime *r,const char *path) {
   }
   return JS_NewString(r->context,path);
 }
-/* JS_NewStringLen performs replacement decoding. Paths use the separate strict
- * UTF-8 boundary; source bytes never pass through that path validator. */
+/* Node's maximal-subpart replacement differs from the engine's generic string
+ * constructor on malformed continuations. The bounded temporary contains only
+ * valid UTF-8 and is charged to the engine heap, independently of raw source. */
 JSValue qaplet_node_source_string(qaplet_runtime *r,const char *source,size_t length) {
-  return JS_NewStringLen(r->context,source,length);
+  if(length>(SIZE_MAX-1)/3)return JS_ThrowOutOfMemory(r->context);
+  unsigned char *decoded=js_malloc(r->context,length*3+1);if(!decoded)return JS_EXCEPTION;
+  size_t at=0,out=0,checked=0;
+  while(at<length) {
+    if(at-checked>=4096){checked=at;if(check(r)){js_free(r->context,decoded);return JS_EXCEPTION;}}
+    unsigned char lead=(unsigned char)source[at];size_t take=1;unsigned need=0,low=0x80,high=0xbf;
+    if(lead<0x80){decoded[out++]=lead;++at;continue;}
+    if(lead>=0xc2 && lead<=0xdf)need=1;
+    else if(lead>=0xe0 && lead<=0xef){need=2;if(lead==0xe0)low=0xa0;if(lead==0xed)high=0x9f;}
+    else if(lead>=0xf0 && lead<=0xf4){need=3;if(lead==0xf0)low=0x90;if(lead==0xf4)high=0x8f;}
+    int valid=need!=0;
+    for(unsigned i=0;i<need;++i) {
+      if(at+take>=length){valid=0;break;}
+      unsigned char next=(unsigned char)source[at+take];
+      if(next<(i ? 0x80 : low) || next>(i ? 0xbf : high)){valid=0;break;}
+      ++take;
+    }
+    if(valid){memcpy(decoded+out,source+at,take);out+=take;}
+    else {decoded[out++]=0xef;decoded[out++]=0xbf;decoded[out++]=0xbd;}
+    at+=take;
+  }
+  decoded[out]=0;JSValue value=JS_NewStringLen(r->context,(char *)decoded,out);js_free(r->context,decoded);return value;
 }
 static int close_file(qaplet_runtime *r,int fd,FILE *file) {
   int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
@@ -83,6 +112,7 @@ static int close_file(qaplet_runtime *r,int fd,FILE *file) {
 }
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
+  if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
   for(qaplet_package_snapshot *p=r->node_packages;p;p=p->next)if(!strcmp(path,p->path))return p;
   size_t key_size=strlen(path)+1,base=sizeof(qaplet_package_snapshot)+key_size;
   if(r->node_package_count>=r->node_resource_limits.package_scopes ||
@@ -194,8 +224,9 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
   JSValue cjs_error=JS_GetException(c);
   text=qaplet_node_source_string(r,source,length);body=JS_IsException(text) ? NULL : JS_ToCStringLen(c,&size,text);
   if(!body){JS_FreeValue(c,text);JS_FreeValue(c,cjs_error);return -1;}
-  offset=size>=3 && !memcmp(body,"\xef\xbb\xbf",3) ? 3 : 0;
-  outcome=JS_CheckModuleSyntax(c,body+offset,size-offset,path);
+  /* A typeless file with BOM followed by shebang fails Node's detection pass;
+   * explicit .mjs decoding removes BOM before the ordinary ESM compiler. */
+  outcome=JS_CheckModuleSyntax(c,body,size,path);
   JS_FreeCString(c,body);JS_FreeValue(c,text);
   if(outcome==JS_COMPILE_OK){JS_FreeValue(c,cjs_error);*compiled=JS_UNDEFINED;*format=QAPLET_NODE_ESM;return check(r);}
   if(outcome==JS_COMPILE_SYNTAX_ERROR && !check(r)){JS_FreeValue(c,JS_GetException(c));JS_Throw(c,cjs_error);}
