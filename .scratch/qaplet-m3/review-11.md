@@ -15,3 +15,11 @@ Spec 四个 P2：regular-files Oracle 模式在 leader 退出后仍可能留下�
 Spec：零新发现，四项原问题关闭。Standards：FIFO 规则违反已关闭，原清理分支重复仍只是可选判断；另发现一个 P2，`posix_group_live()` 在 `/proc` 不可用或检查出错时返回 None，调用方以布尔假值当作零后代，可提前终止仍在运行的后代并签发成功。应保持 unknown 与已知无后代的区别，无法建立完成事实时明确 supervisor failure。这是静态发现，没有据此声称 Darwin 或无 `/proc` 宿主实跑。
 
 由新的独立实施者修正上述工具监督边界。既有产品 SDK 配方不含 `scripts/node_oracle.py`；若全部供应配方文件保持原字节，可复用 `addd5d9` SDK 产品，同时分别固定新工具源码并重跑适用监督合同和实际 Oracle 对照，不将旧 SDK 重标为新源码供应。配方若实际变化，则重新封存供应。现有 156 项回归、双平台四个包外 C 用例和受控 cleanup-incomplete 负测继续保留原身份。
+
+## unknown 观察修复复审
+
+最终交接 `50eb59299ce7fa10427356aa3e36eaabca73f00f`，窄修复 `144c06a`；工具摘要 `648d1a0b4714af3f5679a5b18262e068ae8ef35a4aeccc8bedda6ee4bc36b9d5`。以 `e798e28` 为 base 分别生成、验证新材料，各轴只收到本轴前次报告，由新鲜上下文复审；两份报告收齐后确认 Standards/Spec 均零新发现，原 P2 关闭。原件位于 `out/qaplet-m3/reviews/11-proc-144c06a/`。
+
+新工具保持未知观察为运行失败，无法证明的 cleanup.complete 为 null；受控 proc-root 参数仅允许显式 controlled probe。Linux 17 项合同通过，Windows 15 项通过、两项 POSIX/GPG 范围明确跳过；两个宿主各五项原始 CJS Oracle 对照和三项受控监督用例通过。171 个原 SDK 配方文件及九个 fixture/companion 的 raw/Git/supplier 摘要一致，SDK 仍为 `addd5d9` 原供应。该工具验证没有重签旧产品或未运行平台。
+
+555 个工具修复工作树输出已原字节保留到 `out/qaplet-m3/11-proc-worktree-out-retained/`，逐文件摘要与原路径映射为 `11-proc-worktree-retention.json`，原工作树暂保留。新鲜 merger 将合入已审组件；与 05/06 的实际组合配方和 constructor-value 接缝需另行供应及核验。
