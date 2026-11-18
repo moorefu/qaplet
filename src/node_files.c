@@ -19,7 +19,7 @@ static JSValue bad(JSContext *c,const char *code,int range){
   if(range)JS_ThrowRangeError(c,"File argument out of range");else JS_ThrowTypeError(c,"Invalid file argument");
   JSValue e=JS_GetException(c);if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}return JS_Throw(c,e);
 }
-static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path){
+static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
 #define ERR(e,w) case e:name=#e;if(IsWindows())number=w;break
   switch(error){ERR(ENOENT,-4058);ERR(EACCES,-4092);ERR(EPERM,-4048);ERR(EBADF,-4083);ERR(EINVAL,-4071);ERR(EEXIST,-4075);ERR(EISDIR,-4068);ERR(ENOTDIR,-4052);ERR(EMFILE,-4066);ERR(ENFILE,-4061);ERR(ENOSPC,-4055);ERR(EROFS,-4043);ERR(EIO,-4070);ERR(ELOOP,-4067);ERR(ENAMETOOLONG,-4064);ERR(EPIPE,-4047);ERR(EAGAIN,-4088);ERR(EINTR,-4072);ERR(EFBIG,-4036);ERR(ENOMEM,-4057);ERR(ENODEV,-4063);ERR(ENXIO,-4033);ERR(ENOTEMPTY,-4051);ERR(EXDEV,-4037);ERR(ENOTSUP,-4049);ERR(EOVERFLOW,-4026);ERR(ETXTBSY,-4038);ERR(EBUSY,-4082);ERR(ESPIPE,-4040);ERR(ENOSYS,-4054);}
@@ -32,7 +32,7 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
   if(!JS_IsUndefined(path))JS_DefinePropertyValueStr(c,e,"path",JS_DupValue(c,path),JS_PROP_C_W_E);
   /* Actual native errors stay in their native domain; ordinary OS refusals do
    * not become a core first cause. Queries do not execute application getters. */
-  pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);
+  if(native){pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);}
   return JS_Throw(c,e);
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
@@ -111,13 +111,13 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;
     struct stat status;int streaming=raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw<0){--r->native_handles;--r->node_files_current;--s->count;}pthread_mutex_unlock(&r->mutex);
-    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4]);}
+    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],1);}
     *f=(file_record){s->head,token,raw,0,streaming};s->head=f;
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
-  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : "write",JS_UNDEFINED);
-  if(op==3){int error=close_record(r,f);if(error)return os_error(c,error,"close",JS_UNDEFINED);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
+  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : "write",JS_UNDEFINED,0);
+  if(op==3){int error=close_record(r,f);if(error)return os_error(c,error,"close",JS_UNDEFINED,1);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
   if(op==5){
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
@@ -125,7 +125,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     struct stat status;int failed=fstat(f->fd,&status),error=failed ? errno : 0;
     off_t cursor=!failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,"fstat",JS_UNDEFINED);
+    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,"fstat",JS_UNDEFINED,1);
     if(cursor<0 || cursor>=status.st_size)return JS_NewInt32(c,0);
     uint64_t remaining=(uint64_t)(status.st_size-cursor);
     if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;
@@ -162,7 +162,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   }while(done<length);
   pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);JS_FreeValue(c,ab);
   if(!active(r))return JS_EXCEPTION;
-  return error && !done ? os_error(c,error,op==1 ? "read" : "write",JS_UNDEFINED) : JS_NewInt64(c,done);
+  return error && !done ? os_error(c,error,op==1 ? "read" : "write",JS_UNDEFINED,1) : JS_NewInt64(c,done);
 }
 qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSContext *c=r->context;r->node_files_value=JS_UNDEFINED;
