@@ -28,6 +28,7 @@ int main(void) {
   CHECK(!JS_IsException(promise));JSContext *job;
   while(JS_IsJobPending(r))CHECK(JS_ExecutePendingJob(r,&job)>=0);
   CHECK(JS_PromiseState(c,promise)==JS_PROMISE_FULFILLED && count==0);
+  JSValue candidate;CHECK(!JS_GetNodeUnhandledRejection(c,&candidate));JS_FreeValue(c,candidate);
   JS_FreeValue(c,promise);
   const char user[]="Promise.reject('ordinary user rejection');";
   JSValue value=JS_Eval(c,user,sizeof(user)-1,"user.js",JS_EVAL_TYPE_GLOBAL);

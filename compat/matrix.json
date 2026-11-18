@@ -1128,137 +1128,137 @@
     {
       "id": "12-plain",
       "source": "tests/fixtures/node-format/plain.js",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-lexical",
       "source": "tests/fixtures/node-format/lexical.js",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-runtime-once",
       "source": "tests/fixtures/node-format/runtime-once.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-type-module",
       "source": "tests/fixtures/node-format/type-module/entry.js",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-type-commonjs",
       "source": "tests/fixtures/node-format/type-commonjs/entry.js",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-body-boundary",
       "source": "tests/fixtures/node-format/body-boundary.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-identity",
       "source": "tests/fixtures/node-format/identity.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-dynamic",
       "source": "tests/fixtures/node-format/dynamic.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-resolution-errors",
       "source": "tests/fixtures/node-format/resolution-errors.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-handled-evaluation",
       "source": "tests/fixtures/node-format/handled-evaluation.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-unhandled-evaluation",
       "source": "tests/fixtures/node-format/unhandled-evaluation.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-source-utf8",
       "source": "tests/fixtures/node-format/source-utf8.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-bom-shebang",
       "source": "tests/fixtures/node-format/bom-shebang.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-c-metadata",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-package-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-package-json",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-package-bytes",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-native-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-source-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-source-cache",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-module-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-resolver-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-resolver-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-pending",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-c-stop",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-body-boundary-observer",
       "source": "tests/fixtures/node-format/body-boundary-observer.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-long-query",
       "source": "tests/fixtures/node-format/long-query.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-captured-url-service",
@@ -1268,42 +1268,42 @@
     {
       "id": "12-c-allocation-calloc",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "controlled native fault; public C result"
+      "seam": "controlled public C fault"
     },
     {
       "id": "12-c-allocation-realpath",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "controlled native fault; public C result"
+      "seam": "controlled public C fault"
     },
     {
       "id": "12-c-close-source",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled native fault; public C result"
+      "seam": "controlled public C fault"
     },
     {
       "id": "12-c-close-package",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled native fault; public C result"
+      "seam": "controlled public C fault"
     },
     {
       "id": "12-metadata-own-fields",
       "source": "tests/fixtures/node-format/metadata-own-fields.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-source-nul-esm",
       "source": "tests/fixtures/node-format/source-nul.mjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-source-nul-cjs",
       "source": "tests/fixtures/node-format/source-nul.cjs",
-      "seam": "identical assertion-only public files"
+      "seam": "identical public files"
     },
     {
       "id": "12-c-entry-url",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "sealed package-only public C"
+      "seam": "sealed public C"
     },
     {
       "id": "12-os-alias",
@@ -1318,7 +1318,22 @@
     {
       "id": "12-c-close-canonical",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "controlled native fault; public C result"
+      "seam": "controlled public C fault"
+    },
+    {
+      "id": "12-c-native-held",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed public C; held native / candidate lifetime"
+    },
+    {
+      "id": "12-c-native-held-unhandled",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed public C; held native / candidate lifetime"
+    },
+    {
+      "id": "12-c-candidate-close",
+      "source": "tests/native/sdk_node_format.c",
+      "seam": "sealed public C; held native / candidate lifetime"
     }
   ],
   "entries": [
@@ -8409,7 +8424,10 @@
         "12-source-nul-esm",
         "12-source-nul-cjs",
         "12-os-permission",
-        "12-c-close-canonical"
+        "12-c-close-canonical",
+        "12-c-native-held",
+        "12-c-native-held-unhandled",
+        "12-c-candidate-close"
       ],
       "difference": "Node source replacement; strict paths. Present/absent package paths fixed and counted. JSON syntax retry. No metadata/job eviction. Package search, JSON modules and interop remain separate.",
       "evidence": []

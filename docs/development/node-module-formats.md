@@ -19,10 +19,20 @@ url/main/filename/dirname 使用同一 registry。parse／load 失败允许同 U
 的 name/message 分类。默认未处理 rejection 仍报告，内部同步 runner Promise 的已消费
 结果不会产生第二个无主 rejection。旧模式没有开启此 Node 策略。
 
+Node Promise 在发布前把候选队列链接随自身存储计入 engine heap；拒绝、handled 移除和
+barrier drain 不再申请 native 记录，也不使用隐藏的固定候选数额度。真实未处理的候选
+按 FIFO 保留到 checkpoint，已处理的候选立即解除其 engine-owned root；GC 保留尚未
+处理的原因，stop／close 在锁外仅释放引擎引用，不执行 JS。旧模式继续使用原 native
+tracker。内部同步 module runner 的已消费结果同时从候选队列退役。
+
 Node 源码使用 UTF-8 maximal-subpart replacement，与严格路径 UTF-8 分开；源码原始
 字节仍占 source ledger。单源码 4 MiB、源码缓存 32 MiB、模块 256 及执行／引擎／native
 额度共同约束。`qaplet_get_node_module_snapshot` 提供配置和 resolver 的公开 POD 当前量／峰值；
 静态和实例 capabilities 及生成的 ImportMeta 类型来自同一 matrix。
+
+私有 URL 服务边界执行实际 GC，退役其临时 encoder backing 的 storage metadata。
+这不淘汰固定配置或模块 job；用户仍持有的 Buffer 不会因此消失。native 已满时，
+可预检的 import 拒绝仍可由 await 捕获；相同的真实未处理拒绝仍使应用失败。
 
 Windows libc 对实际 directory junction 返回 ENOLINK 时，私有 canonicalization 通过
 metadata-only CreateFile 和 GetFinalPathNameByHandleW 查询目标。输入、转换临时存储和

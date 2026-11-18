@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "ac0bcfb1ecc566c0f4a2ef8134aeeec5c35134c93b5a06eb32bada86dd2df200",
+    "sha256": "808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff20981297abb8a",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2186076,
-        "sha256": "71bc568019c926f1bdd586e57a7552da99147f9ff7a31f384ebce0adca1f7cce"
+        "size": 2189762,
+        "sha256": "4ac40468c7584027bbb79255373248f4488524de6e03ed276b4e1b6a31186ab1"
       },
       {
         "path": "quickjs.h",
-        "size": 53805,
-        "sha256": "94b6817712de893aca2279eb7790cf34c8dbc44061a889d7409f990058281ff7"
+        "size": 54397,
+        "sha256": "b64950d9a942254da08fb1ecc96a28cee2123e55a1bec657e920069b9eaeda9c"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "9642bed4d1e04835fcfa59aa620b25915da299f1ab104b63f32628d8d826605a",
+  "patch_manifest_sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1129,6 +1129,12 @@
       "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
       "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
       "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection. Mark only the evaluator-owned synchronous bytecode runner Promise handled after consuming its rejection; public module jobs and ordinary user Promises remain observable."
+    },
+    {
+      "path": "patches/0005-node-rejection-candidates.patch",
+      "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
+      "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
+      "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
     }
   ],
   "license": {

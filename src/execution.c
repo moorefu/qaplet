@@ -146,6 +146,7 @@ static void release_rejection(qaplet_runtime *runtime, qaplet_rejection *entry) 
 }
 
 static void clear_rejections(qaplet_runtime *runtime) {
+  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   while (runtime->rejections) {
     qaplet_rejection *entry = runtime->rejections;
     runtime->rejections = entry->next;
@@ -157,6 +158,10 @@ static void clear_rejections(qaplet_runtime *runtime) {
 static void rejection_tracker(JSContext *context, JSValueConst promise,
                               JSValueConst reason, JS_BOOL handled, void *opaque) {
   qaplet_runtime *runtime = opaque;
+  /* Node candidates already own their links and reasons inside engine heap.
+   * Reject/handle notifications must not allocate native bookkeeping after a
+   * recoverable native quota refusal. Legacy keeps its original record path. */
+  if(runtime->node_enabled)return;
   qaplet_rejection **slot = &runtime->rejections;
   while (*slot && !JS_SameValue(context, (*slot)->promise, promise)) slot = &(*slot)->next;
   if (handled) {
@@ -191,6 +196,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
 }
 
 void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   qaplet_node_abort_shutdown(runtime);
   qaplet_node_events_shutdown(runtime);
   qaplet_node_warnings_shutdown(runtime);
@@ -228,7 +234,13 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
     qaplet_work_checkpoint(runtime);
     qaplet_js_io_checkpoint(runtime);
     qaplet_js_async_checkpoint(runtime);
-    if (runtime->rejections && !runtime->execution_code) {
+    JSValue node_reason=JS_UNDEFINED;
+    if(runtime->node_enabled && JS_GetNodeUnhandledRejection(runtime->context,&node_reason) && !runtime->execution_code){
+      qaplet_capture_exception(runtime,node_reason);
+      runtime->execution_code=qaplet_module_exception_code(runtime,node_reason);
+    }
+    JS_FreeValue(runtime->context,node_reason);
+    if (!runtime->node_enabled && runtime->rejections && !runtime->execution_code) {
       qaplet_capture_exception(runtime, runtime->rejections->reason);
       runtime->execution_code = qaplet_module_exception_code(runtime, runtime->rejections->reason);
     }

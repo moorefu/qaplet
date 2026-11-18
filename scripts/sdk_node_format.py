@@ -13,7 +13,7 @@ from sdk_link import link_portable
 import ape_helpers
 
 MODES=('repair','metadata','package-count','package-json','package-bytes','module-count',
-       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','pending','stop','entry-url')
+       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','pending','stop','entry-url','native-held','native-held-unhandled','candidate-close')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,source,wrapped in (

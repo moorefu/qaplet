@@ -35,9 +35,12 @@ qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   return JS_IsException(r->node_module_url_service) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *base,int native) {
+  /* URL parsing owns temporary encoder backings. Retire their actual storage
+   * around this closed service; fixed jobs and package snapshots are roots. */
+  JS_RunGC(r->engine);
   JSContext *c=r->context;JSValue args[]={JS_NewString(c,input),base ? JS_NewString(c,base) : JS_UNDEFINED,JS_NewBool(c,native)};
   JSValue result=JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION : JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);
-  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);return result;
+  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
 }
 
 static int check(qaplet_runtime *r) {
