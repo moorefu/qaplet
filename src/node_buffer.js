@@ -3,7 +3,7 @@
   'use strict';
   const U8 = Uint8Array, AB = ArrayBuffer, SAB = SharedArrayBuffer;
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
-  const isFinite=Number.isFinite,isInteger=Number.isInteger,isNaN=Number.isNaN,toNumber=Number;
+  const isFinite=Number.isFinite,isInteger=Number.isInteger,isNaN=Number.isNaN;
   const trunc=Math.trunc,min=Math.min,max=Math.max,floor=Math.floor;
   const isArray=Array.isArray,assign=Object.assign;
   const setProto = Object.setPrototypeOf, getProto = Object.getPrototypeOf;
@@ -168,7 +168,7 @@
     let pattern,encoded,patternLength=0;
     if(typeof value==='string'){const e=encoding(enc);if(!value.length)value=0;else{encoded=e;patternLength=encode(value,e).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}}
     else if(isU8(value))pattern=value;
-    else value=toNumber(value)&255;
+    else value=(+value)&255;
     if(pattern || encoded){
       const n=min(pattern ? len(pattern) : patternLength,end-start);if(!n)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');
       /* The first complete target prefix is the stable pattern. TypedArray.set

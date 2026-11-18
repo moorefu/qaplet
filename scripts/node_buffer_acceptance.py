@@ -43,7 +43,7 @@ def main():
             'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
     product=([a.loader] if a.loader else [])+[a.artifact,'run','--compat=node']
-    for name in a.case or ['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges']:
+    for name in a.case or ['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint']:
         fixture=ROOT/'tests/fixtures/node-buffer'/(name if Path(name).suffix else name+'.mjs')
         x=run([*product,fixture],a.output_dir,name+'-qaplet')
         y=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle')

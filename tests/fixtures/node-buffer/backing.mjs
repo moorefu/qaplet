@@ -32,4 +32,15 @@ let shared=new SharedArrayBuffer(4,{maxByteLength:16});b=Buffer.from(shared);che
 shared.grow(12);assert(shared.byteLength===12 && b.length===4,'shared growth');check(16);
 refused(()=>Buffer.alloc(1));shared=null;b=null;check(0);
 assert(Buffer.allocUnsafe(4).join(',')==='0,0,0,0','allocUnsafe clears');check(0);
+// Observe ownership during coercion, then after the throwing call's frame unwinds.
+function rejectedAllocation(value){
+  let error;try{Buffer.alloc(8,value);}catch(e){error=e;}
+  assert(error instanceof TypeError&&error.code===undefined,'invalid allocation ordinary error');
+}
+for(const make of [()=>1n,()=>Object(1n),()=>({valueOf(){check(8);return 1n;}})]){
+  rejectedAllocation(make());check(0);
+  let recovered=Buffer.alloc(8,5);check(8);
+  assert(recovered.join(',')==='5,5,5,5,5,5,5,5','quota reusable after unwind');
+  recovered=null;check(0);
+}
 export default 'backing lifecycle: pass';
