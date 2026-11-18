@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_resources.h"
+#include "node_events.h"
+#include "node_warnings.h"
 #include <stddef.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -132,16 +134,25 @@ qaplet_lifecycle qaplet_get_lifecycle(qaplet_runtime *runtime) {
   pthread_mutex_unlock(&runtime->mutex);
   return lifecycle;
 }
-qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
-  if (r->operations_current>=r->m2_limits.operations || bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
+qaplet_code qaplet_operation_data_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (bytes>r->m2_limits.operation_data_bytes-r->operation_data_current)
     return QAPLET_RESOURCE_LIMIT;
-  ++r->operations_current; r->operation_data_current+=bytes;
-  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  r->operation_data_current+=bytes;
   if (r->operation_data_current>r->operation_data_peak) r->operation_data_peak=r->operation_data_current;
   return QAPLET_OK;
 }
+void qaplet_operation_data_retire_locked(qaplet_runtime *r,size_t bytes) {
+  r->operation_data_current-=bytes;
+}
+qaplet_code qaplet_operation_reserve_locked(qaplet_runtime *r,size_t bytes) {
+  if (r->operations_current>=r->m2_limits.operations)return QAPLET_RESOURCE_LIMIT;
+  qaplet_code code=qaplet_operation_data_reserve_locked(r,bytes);if(code)return code;
+  ++r->operations_current;
+  if (r->operations_current>r->operations_peak) r->operations_peak=r->operations_current;
+  return QAPLET_OK;
+}
 void qaplet_operation_retire_locked(qaplet_runtime *r,size_t bytes) {
-  --r->operations_current; r->operation_data_current-=bytes;
+  --r->operations_current; qaplet_operation_data_retire_locked(r,bytes);
 }
 
 qaplet_code qaplet_query_abi(qaplet_abi *output) {
@@ -572,12 +583,14 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
     qaplet_work_close(runtime);
+    qaplet_node_warnings_shutdown(runtime);
     qaplet_loop_shutdown(runtime);
     qaplet_process_close(runtime);
     qaplet_events_dispose(runtime);
     qaplet_execution_dispose(runtime);
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
+    qaplet_node_events_shutdown(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     /* Function descriptors/code/userdata remain reachable through engine close. */

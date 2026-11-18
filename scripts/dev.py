@@ -42,6 +42,10 @@ def preflight(repo, receipt=None):
         from capabilities import generate
         generate(check=True, root=repo)
         result['capability_source_consistency'] = 'pass'
+    if (repo / 'src/node_events.js').is_file():
+        from embed_node_events import generate as events_source
+        events_source(root=repo,check=True)
+        result['embedded_events_source_consistency'] = 'pass'
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

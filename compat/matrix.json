@@ -192,8 +192,8 @@
     {
       "id": "node:events",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "events"
     },
     {
       "id": "node:fs",
@@ -479,6 +479,66 @@
       "id": "04-budget",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "05-order",
+      "source": "tests/fixtures/modules/node-events-order.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-removal",
+      "source": "tests/fixtures/modules/node-events-removal.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-once",
+      "source": "tests/fixtures/modules/node-events-once.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-meta",
+      "source": "tests/fixtures/modules/node-events-meta.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-error",
+      "source": "tests/fixtures/modules/node-events-error.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-max",
+      "source": "tests/fixtures/modules/node-events-max.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-warning",
+      "source": "tests/fixtures/modules/node-events-warning.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-intrinsics",
+      "source": "tests/fixtures/modules/node-events-intrinsics.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-construction",
+      "source": "tests/fixtures/modules/node-events-construction.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "05-shape",
+      "source": "tests/fixtures/modules/node-events-shape.mjs",
+      "seam": "public CLI shape checks"
+    },
+    {
+      "id": "05-sdk-listeners",
+      "source": "tests/native/sdk_node_events.c",
+      "seam": "package-only C listener quotas, stop/FAILED and ordinary GC"
+    },
+    {
+      "id": "05-warning-retirement",
+      "source": "tests/native/sdk_node_warning_retirement.c",
+      "seam": "separately controlled public C helper-exit probe"
     }
   ],
   "entries": [
@@ -755,6 +815,758 @@
         "04-budget"
       ],
       "difference": "Registry uses existing module and native budgets; initialization uses the engine budget. No per-query allocation or persistent query resources.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-",
+      "module": "node:events",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-order",
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning",
+        "05-intrinsics",
+        "05-construction",
+        "05-shape",
+        "05-sdk-listeners",
+        "05-warning-retirement"
+      ],
+      "difference": "Declared EventEmitter subset only; every accepted registration shares immutable object/instance hard caps. Managed configured-stderr warnings; separate native/engine accounting; no async resource, captureRejections true or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "EventEmitter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-default",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "EventEmitterConstructor",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-on",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.on",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-EventEmitter-prototype-emit",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.emit",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, ...args: any[]) => boolean",
+      "cases": [
+        "05-order"
+      ],
+      "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-addListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.addListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-once",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.once",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-prependListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.prependListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-prependOnceListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.prependOnceListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-off",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.off",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-removeListener",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.removeListener",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener: (...args: any[]) => void) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-removeAllListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.removeAllListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event?: string | symbol) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-listeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.listeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol) => ((...args: any[]) => void)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-rawListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.rawListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol) => ((...args: any[]) => void)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-listenerCount",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.listenerCount",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(event: string | symbol, listener?: (...args: any[]) => void) => number",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-eventNames",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.eventNames",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => (string | symbol)[]",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-setMaxListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.setMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(maximum: number) => this",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-getMaxListeners",
+      "module": "node:events",
+      "dimension": "method",
+      "path": "EventEmitter.prototype.getMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => number",
+      "cases": [
+        "05-removal",
+        "05-once",
+        "05-meta",
+        "05-error",
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Shared finite hard limits and configured managed warning output; no captureRejections, EventEmitterAsyncResource or events.on async iterator.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-EventEmitterAsyncResource",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "EventEmitterAsyncResource",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-on",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "on",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-captureRejections",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "captureRejections",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-once",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "once",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-defaultMaxListeners",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "defaultMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-getMaxListeners",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "getMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-export-setMaxListeners",
+      "module": "node:events",
+      "dimension": "export",
+      "path": "setMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Only the declared EventEmitter constructor/method subset is provided; no unsupported export facade.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-option-EventEmitter-captureRejections-true",
+      "module": "node:events",
+      "dimension": "option",
+      "path": "EventEmitter.captureRejections:true",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-shape"
+      ],
+      "difference": "Recognized true option synchronously rejects with ERR_QAPLET_UNSUPPORTED; false is accepted.",
+      "evidence": []
+    },
+    {
+      "id": "node-events-option-EventEmitter-defaultMaxListeners",
+      "module": "node:events",
+      "dimension": "option",
+      "path": "EventEmitter.defaultMaxListeners",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "05-max",
+        "05-warning"
+      ],
+      "difference": "Initially10; accepts0/Infinity and changes soft warnings only. Shared finite listener hard caps remain immutable.",
       "evidence": []
     }
   ],
