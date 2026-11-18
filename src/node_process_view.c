@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <pwd.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
@@ -24,14 +25,18 @@ extern uint32_t GetFileAttributes(const char16_t *);
 #include "libc/nt/enum/knownfolder.h"
 
 #ifdef __x86_64__
+typedef struct windows_version {uint32_t size,major,minor,build,platform;char16_t service_pack[128];} windows_version;
+_Static_assert(sizeof(windows_version)==276,"Windows version ABI");
 static pthread_once_t comparison_once=PTHREAD_ONCE_INIT;
 static int32_t (__msabi *compare_ordinal)(const char16_t *,int32_t,const char16_t *,int32_t,bool32);
 static bool32 (__msabi *volume_information)(const char16_t *,char16_t *,uint32_t,uint32_t *,uint32_t *,uint32_t *,char16_t *,uint32_t);
+static int32_t (__msabi *get_version)(windows_version *);
 static void comparison_init(void){
   /* Borrow the permanently loaded system module; no DLL reference is acquired. */
   intptr_t module=GetModuleHandleW(u"kernel32.dll");
   if(module){compare_ordinal=(void *)GetProcAddress(module,"CompareStringOrdinal");
     volume_information=(void *)GetProcAddress(module,"GetVolumeInformationW");}
+  module=GetModuleHandleW(u"ntdll.dll");if(module)get_version=(void *)GetProcAddress(module,"RtlGetVersion");
 }
 #endif
 static uint32_t point(const unsigned char **text){
@@ -179,7 +184,7 @@ static int env_prevent_extensions(JSContext *c,JSValueConst self){(void)c;(void)
 static JSClassExoticMethods env_exotic={.get_own_property=env_get,.get_own_property_names=env_keys,.delete_property=env_delete,.define_own_property=env_define,.set_property=env_set,.prevent_extensions=env_prevent_extensions};
 qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
 #ifdef __x86_64__
-  if(IsWindows()){pthread_once(&comparison_once,comparison_init);if(!compare_ordinal || !volume_information)return QAPLET_UNSUPPORTED;}
+  if(IsWindows()){pthread_once(&comparison_once,comparison_init);if(!compare_ordinal || !volume_information || !get_version)return QAPLET_UNSUPPORTED;}
 #endif
   if(!room(r,sizeof(process_view)))return QAPLET_RESOURCE_LIMIT;
   process_view *v=qaplet_native_alloc(r,sizeof(*v));if(!v)return QAPLET_MEMORY_LIMIT;r->node_process_state=v;
@@ -212,17 +217,19 @@ void qaplet_node_process_view_dispose(qaplet_runtime *r){
   for(unsigned i=0;i<26;++i)if(v->drives[i])qaplet_native_free(r,v->drives[i],strlen(v->drives[i])+1);
   qaplet_native_free(r,v,sizeof(*v));r->node_process_state=NULL;
 }
+static int drive_letter(unsigned char c){return (c>='A' && c<='Z') || (c>='a' && c<='z');}
+static unsigned char drive_upper(unsigned char c){return c>='a' && c<='z' ? c-'a'+'A' : c;}
 qaplet_code qaplet_node_process_display_path(qaplet_runtime *r,const char *text,char **out){
-  size_t n=strlen(text);int drive=IsWindows() && n>=2 && text[0]=='/' && isalpha((unsigned char)text[1]) && (!text[2] || text[2]=='/');
+  size_t n=strlen(text);int drive=IsWindows() && n>=2 && text[0]=='/' && drive_letter((unsigned char)text[1]) && (!text[2] || text[2]=='/');
   size_t size=n+1+(drive && n==2 ? 1 : 0);
   if(size-1>r->node.limits.path_bytes || !room(r,size))return QAPLET_RESOURCE_LIMIT;
   char *copy=qaplet_native_alloc(r,size);if(!copy)return QAPLET_MEMORY_LIMIT;
-  if(drive){copy[0]=toupper((unsigned char)text[1]);copy[1]=':';if(n==2){copy[2]='\\';copy[3]=0;}else memcpy(copy+2,text+2,n-1);}
+  if(drive){copy[0]=drive_upper((unsigned char)text[1]);copy[1]=':';if(n==2){copy[2]='\\';copy[3]=0;}else memcpy(copy+2,text+2,n-1);}
   else memcpy(copy,text,n+1);
   if(IsWindows())for(char *p=copy;*p;++p)if(*p=='/')*p='\\';
   *out=copy;return QAPLET_OK;
 }
-static int drive_index(const char *path){return isalpha((unsigned char)path[0]) && path[1]==':' ? toupper((unsigned char)path[0])-'A' : -1;}
+static int drive_index(const char *path){return drive_letter((unsigned char)path[0]) && path[1]==':' ? drive_upper((unsigned char)path[0])-'A' : -1;}
 static void publish_cwd(qaplet_runtime *r,process_view *v){
   uint64_t drives=0;for(unsigned i=0;i<26;++i)drives+=v->drives[i]!=NULL;
   pthread_mutex_lock(&r->mutex);r->node_view_cwd_bytes=strlen(v->cwd);r->node_view_drive_paths=drives;pthread_mutex_unlock(&r->mutex);
@@ -442,6 +449,7 @@ failed:JS_FreeValue(c,error);JS_FreeValue(c,info);return JS_EXCEPTION;
 }
 JSValue qaplet_node_process_directory(JSContext *c,int home){
   qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN)return JS_ThrowInternalError(c,"inactive process view");
   if(home==2)return temporary_os_fallback(c,r);
   const char *value=lookup(r,home ? (IsWindows() ? "USERPROFILE" : "HOME") : IsWindows() ? "TEMP" : "TMPDIR");
   if(home && IsWindows() && value && !*value)return empty_windows_home(c,r);
@@ -479,3 +487,17 @@ qaplet_code qaplet_node_process_capture(qaplet_runtime *r,qaplet_process_context
 }
 void qaplet_node_process_capture_release(qaplet_runtime *r,qaplet_process_context *copy){if(copy)qaplet_native_free(r,copy,copy->allocation_bytes);}
 JSValue qaplet_node_process_public_environment(qaplet_runtime *r){return JS_GetPropertyStr(r->context,r->node_process_value,"env");}
+
+JSValue qaplet_node_process_os_release(qaplet_runtime *r){
+#ifdef __x86_64__
+  if(!get_version || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return JS_ThrowInternalError(r->context,"OS identity unavailable");
+  windows_version version={.size=sizeof(version)};int32_t status=get_version(&version);
+  if(status<0){
+    if((uint32_t)status==0xc0000017){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return JS_ThrowOutOfMemory(r->context);}
+    return JS_ThrowInternalError(r->context,"OS identity unavailable");
+  }
+  char text[64];snprintf(text,sizeof(text),"%u.%u.%u",version.major,version.minor,version.build);return JS_NewString(r->context,text);
+#else
+  return JS_ThrowInternalError(r->context,"OS identity unavailable");
+#endif
+}

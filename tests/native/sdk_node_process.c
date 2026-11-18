@@ -12,7 +12,9 @@ typedef struct {qaplet_runtime *runtime;unsigned observed,unsafe;int stop_first,
 static observation *fault;
 void *__real_calloc(size_t,size_t);
 void *__wrap_calloc(size_t a,size_t b){
-  if(fault && fault->armed){fault->armed=0;fault->injected=1;return NULL;}
+  /* Refuse every calloc in this named owner admission/checkpoint window.
+   * No allocation ordinal, private record size or allocation count is used. */
+  if(fault && fault->armed){fault->injected=1;return NULL;}
   return __real_calloc(a,b);
 }
 #endif
@@ -33,8 +35,9 @@ static void notify(void *opaque){
 }
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;(void)argc;(void)argv;observation *o=opaque;
-  qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;qaplet_result text=QAPLET_RESULT_INIT;pthread_t thread;
-  if(qaplet_get_snapshot(r,&s,NULL) || s.lifecycle!=QAPLET_OPEN || s.termination_reason ||
+  qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;qaplet_result text=QAPLET_RESULT_INIT;pthread_t thread;qaplet_m2_diagnostic native=QAPLET_M2_DIAGNOSTIC_INIT;
+  if(qaplet_get_m2_diagnostic(r,&native,NULL) || native.primary_error_domain || native.primary_error ||
+     qaplet_get_snapshot(r,&s,NULL) || s.lifecycle!=QAPLET_OPEN || s.termination_reason ||
      qaplet_get_m3_string(r,QAPLET_M3_CWD,0,&text,NULL)!=QAPLET_BUSY || qaplet_close(r,NULL)!=QAPLET_BUSY ||
      pthread_create(&thread,NULL,foreign_query,o) || pthread_join(thread,NULL) || !o->foreign_ok)return QAPLET_HOST_ERROR;
   ++o->observed;return QAPLET_OK;
@@ -101,13 +104,14 @@ int main(int argc,char **argv){
     CHECK(defaults.limits.env_pairs==1024 && defaults.limits.env_bytes==1048576 && defaults.limits.path_bytes==32768 && defaults.base_limits.native_storage_bytes==16777216);
   }
   if(isolation){CHECK(!copied(o.runtime,QAPLET_M3_CWD,initial_cwd,sizeof(initial_cwd)));CHECK(!copied(o.runtime,QAPLET_M3_CURRENT_CWD,current_cwd,sizeof(current_cwd)));}
-  qaplet_host_export exports[5];for(unsigned i=0;i<5;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
+  qaplet_host_export exports[6];for(unsigned i=0;i<6;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
   const char *names[]={"observe","arm","unsafe"};qaplet_host_function functions[]={observe,arm,unsafe};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:process07";module.name_length=14;module.exports=exports;module.export_count=5;
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:process07";module.name_length=14;module.exports=exports;module.export_count=6;
   const char *constants[]={argv[0],argc==4 ? argv[3] : ""};
   for(unsigned i=0;i<2;++i){exports[i+3].name=i ? "launcher" : "self";exports[i+3].name_length=i ? 8 : 4;exports[i+3].kind=QAPLET_HOST_CONSTANT;
     exports[i+3].value.type=QAPLET_VALUE_STRING;exports[i+3].value.data=constants[i];exports[i+3].value.length=strlen(constants[i]);}
+  exports[5].name="role";exports[5].name_length=4;exports[5].kind=QAPLET_HOST_CONSTANT;exports[5].value.type=QAPLET_VALUE_DOUBLE;exports[5].value.number=0;
   CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);
   char bytes[16];memset(bytes,'!',sizeof(bytes));qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;diagnostic.message=bytes;diagnostic.capacity=sizeof(bytes);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(o.runtime,fixture,strlen(fixture),&progress,&diagnostic);
@@ -127,7 +131,7 @@ int main(int argc,char **argv){
     CHECK(s.termination_reason==code && s.lifecycle==(o.stop_first ? QAPLET_STOPPED : QAPLET_FAILED) && o.injected);
     o.armed=0;CHECK(qaplet_request_stop(o.runtime,NULL)==QAPLET_OK && qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK && s.termination_reason==code);
   }else if(!strcmp(mode,"--safe-error")){
-    CHECK(code==QAPLET_JS_EXCEPTION && !o.unsafe && s.lifecycle==QAPLET_OPEN && !s.termination_reason);
+    CHECK(code==QAPLET_JS_EXCEPTION && o.observed==1 && !o.unsafe && s.lifecycle==QAPLET_OPEN && !s.termination_reason);
     CHECK(bytes[diagnostic.length<sizeof(bytes) ? diagnostic.length : sizeof(bytes)-1]==0);
   }else CHECK(code==QAPLET_OK && o.observed==1 && !s.termination_reason && s.lifecycle==QAPLET_OPEN);
 #ifdef PROCESS_FAULT
@@ -141,22 +145,23 @@ int main(int argc,char **argv){
   qaplet_runtime *first=o.runtime;
   if(isolation){
     CHECK(!copied(first,QAPLET_M3_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=kept"));
-    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed"));
+    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed-0"));
     CHECK(!copied(first,QAPLET_M3_ARGV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"explicit SDK identity"));
     CHECK(!copied(first,QAPLET_M3_CWD,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,initial_cwd));
     CHECK(!copied(first,QAPLET_M3_CURRENT_CWD,after_cwd,sizeof(after_cwd)) && strcmp(after_cwd,current_cwd));
     strcpy(first_changed_cwd,after_cwd);
     CHECK(getcwd(after_cwd,sizeof(after_cwd)) && !strcmp(host_cwd,after_cwd));
     host_env=getenv("QAPLET_07_INSTANCE_ONLY");CHECK(host_env_copy ? host_env && !strcmp(host_env_copy,host_env) : !host_env);
-    CHECK(qaplet_create_m3(&c,&o.runtime,NULL)==QAPLET_OK);
-    CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);o.observed=0;progress=(qaplet_progress)QAPLET_PROGRESS_INIT;
-    code=qaplet_run_entry(o.runtime,fixture,strlen(fixture),&progress,&diagnostic);
-    for(unsigned i=0;!code && progress.phase==QAPLET_PHASE_PENDING && i<100;++i)code=qaplet_pump(o.runtime,&progress,&diagnostic);
-    CHECK(code==QAPLET_OK && progress.phase==QAPLET_PHASE_DONE && o.observed==1);
-    CHECK(!retire(o.runtime));
+    observation second={0};CHECK(qaplet_create_m3(&c,&second.runtime,NULL)==QAPLET_OK);
+    for(unsigned i=0;i<3;++i)exports[i].userdata=&second;exports[5].value.number=1;
+    CHECK(qaplet_register_host_module(second.runtime,&module,NULL)==QAPLET_OK);progress=(qaplet_progress)QAPLET_PROGRESS_INIT;
+    code=qaplet_run_entry(second.runtime,fixture,strlen(fixture),&progress,&diagnostic);
+    for(unsigned i=0;!code && progress.phase==QAPLET_PHASE_PENDING && i<100;++i)code=qaplet_pump(second.runtime,&progress,&diagnostic);
+    CHECK(code==QAPLET_OK && progress.phase==QAPLET_PHASE_DONE && second.observed==1);
+    CHECK(!retire(second.runtime));
     CHECK(!copied(first,QAPLET_M3_CURRENT_CWD,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,first_changed_cwd));
     if(current_cwd[1]==':')CHECK(!copied_at(first,QAPLET_M3_CURRENT_DRIVE_CWD,(unsigned)(current_cwd[0]-'A'),after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,first_changed_cwd));
-    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed"));
+    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed-0"));
   }
   CHECK(!retire(first));
   CHECK(qaplet_create_m3(&c,&o.runtime,NULL)==QAPLET_OK && !retire(o.runtime));free(host_env_copy);

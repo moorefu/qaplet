@@ -87,6 +87,7 @@ static qaplet_code queue_text(qaplet_runtime *r,JSValueConst warning,const unsig
   return QAPLET_OK;
 }
 static qaplet_code queue_warning(qaplet_runtime *r,JSValueConst warning,const char *name,const char *message,int event){
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_BAD_STATE;
   size_t a=strlen(name),b=strlen(message);uint64_t cap=r->node_resource_limits.text_bytes;
   if(a>cap || b>cap-a || cap-a-b<3 || a>SIZE_MAX-b-3)return QAPLET_RESOURCE_LIMIT;
   size_t bytes=a+b+3;if(!room(r,bytes))return QAPLET_RESOURCE_LIMIT;

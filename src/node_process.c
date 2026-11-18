@@ -25,6 +25,7 @@ static JSValue os_fact(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(kind==0)return JS_NewString(c,platform());
   if(kind==1)return JS_NewString(c,architecture());
   if(kind==4){const unsigned short probe=1;return JS_NewString(c,*(const unsigned char *)&probe ? "LE" : "BE");}
+  if(kind==3 && IsWindows())return qaplet_node_process_os_release(JS_GetContextOpaque(c));
   struct utsname facts;
   if(uname(&facts))return JS_ThrowInternalError(c,"OS identity unavailable");
   return JS_NewString(c,kind==2 ? (IsWindows() ? "Windows_NT" : facts.sysname) : facts.release);
