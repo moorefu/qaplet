@@ -85,3 +85,5 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 新f540的Linux/Windows各九项普通公开C和五项独立受控GC、普通固定Node各11项Abort/两项constructor、各七项额外GC探针及共享低额度用例通过；engine45有实际千次生命周期。da16的05/11组合、engine45/loop68、持有TLS执行者与unknown-fclose负测仍只证明各自原件：CLOSED不意味着执行者退出/join，cleanup-incomplete仍destroy BUSY。没有将控制GC或逻辑取消晋级为普通平台支持/物理清理成功。
 
 当前frontier为07、09，两票继续in_progress；07只合入自身需要的具体eager constructor-value前置接缝，全process实例视图尚未接收，09引擎/backing输入未进入本合并。08仍等待07，10仍等待09，12虽满足11仍等待08。父M3、正式多平台、实际64K、耐久与发布门禁未完成，父规格/设计原字节保持；未运行CI、推送、PR或工作树清理。
+
+09候选 `7f1cd9f` 的首次独立两轴已收齐：Standards发现文本codec method/option未进入单一能力源，Spec复现五个公开参数/解码/复制边界差异，见[09审查聚合](review-09.md)。新的独立修复者将保留已接收06并生成新组合供应；现有d957两平台公开验收、受控引擎输入与首次loop失败/后续成功重放均保留各自身份，09尚未接收、10仍未解锁。
