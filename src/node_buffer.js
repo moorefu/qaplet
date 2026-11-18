@@ -3,7 +3,7 @@
   'use strict';
   const U8 = Uint8Array, AB = ArrayBuffer, SAB = SharedArrayBuffer;
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
-  const isFinite=Number.isFinite,isInteger=Number.isInteger,toNumber=Number;
+  const isFinite=Number.isFinite,isInteger=Number.isInteger,isNaN=Number.isNaN,toNumber=Number;
   const trunc=Math.trunc,min=Math.min,max=Math.max,floor=Math.floor;
   const isArray=Array.isArray,assign=Object.assign;
   const setProto = Object.setPrototypeOf, getProto = Object.getPrototypeOf;
@@ -20,6 +20,7 @@
   const len = v => apply(getLength,v,[]), backing = v => apply(getBuffer,v,[]), offset = v => apply(getOffset,v,[]);
   const byteLength = Object.getOwnPropertyDescriptor(ta,'byteLength').get;
   const lower=String.prototype.toLowerCase, codeAt=String.prototype.charCodeAt, fromCode=String.fromCharCode;
+  const trim=String.prototype.trim,stringSlice=String.prototype.slice,includes=Array.prototype.includes;
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   function encoding(name,strict=true) {
     if(name===undefined || name==='')return 'utf8';
@@ -83,9 +84,9 @@
     let text='';
     if(enc==='hex'){for(let i=start;i<end;i++)text+='0123456789abcdef'[bytes[i]>>4]+'0123456789abcdef'[bytes[i]&15];}
     else if(enc==='base64'||enc==='base64url'){
+      const chars=enc==='base64url'?'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_':alphabet,padding=enc==='base64url'?'':'=';
       for(let i=start;i<end;i+=3){const a=bytes[i],b=i+1<end?bytes[i+1]:0,c=i+2<end?bytes[i+2]:0;
-        text+=alphabet[a>>2]+alphabet[((a&3)<<4)|(b>>4)]+(i+1<end?alphabet[((b&15)<<2)|(c>>6)]:'=')+(i+2<end?alphabet[c&63]:'=');}
-      if(enc==='base64url')text=text.replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+        text+=chars[a>>2]+chars[((a&3)<<4)|(b>>4)]+(i+1<end?chars[((b&15)<<2)|(c>>6)]:padding)+(i+2<end?chars[c&63]:padding);}
     }else if(enc==='utf16le'){for(let i=start;i+1<end;i+=2)text+=fromCode(bytes[i]|(bytes[i+1]<<8));}
     else for(let i=start;i<end;i++)text+=fromCode(bytes[i]&(enc==='ascii'?127:255));
     return text;
@@ -102,7 +103,7 @@
   Buffer.from=function(value,encoding,length) {
     if(typeof value==='string')return fromText(value,encoding);
     const total=abSize(value);
-    if(total>=0){let start=encoding===undefined ? 0 : +encoding;if(Number.isNaN(start))start=0;start=trunc(start);
+    if(total>=0){let start=encoding===undefined ? 0 : +encoding;if(isNaN(start))start=0;start=trunc(start);
       if(start<0 || start>total)throw range('offset','ERR_BUFFER_OUT_OF_BOUNDS');let n=length===undefined ? total-start : trunc(+length)||0;
       if(n<0 || n>total-start)throw range('length','ERR_BUFFER_OUT_OF_BOUNDS');limit(n);adopt(value);return brand(new U8(value,start,n));}
     if(value===null || typeof value!=='object')throw type('from input');
@@ -122,7 +123,7 @@
       return encode(value,enc).written;
     }
     const n=abSize(value);if(n>=0)return n;
-    if(AB.isView(value))return value.byteLength;
+    if(apply(isView,AB,[value]))return value.byteLength;
     throw type('byteLength input');
   };
   Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');let sum=0;
@@ -203,9 +204,9 @@
   }
   function decoderState(self){const s=apply(wmGet,codecStates,[self]);if(!s)throw type('Invalid TextDecoder receiver','ERR_INVALID_THIS');return s;}
   function decoderLabel(label){
-    label=apply(lower,(''+label).trim(),[]);
-    if(['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'].includes(label))return 'utf-8';
-    if(['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'].includes(label))return 'utf-16le';
+    label=apply(lower,apply(trim,''+label,[]),[]);
+    if(apply(includes,['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'],[label]))return 'utf-8';
+    if(apply(includes,['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'],[label]))return 'utf-16le';
     const e=new RangeError('Unsupported encoding');e.code='ERR_ENCODING_NOT_SUPPORTED';throw e;
   }
   function utf16(input,state,final,fatal){
@@ -232,7 +233,7 @@
       const stream=!!options.stream,data=input===undefined?new U8(0):bytes(input);
       try{
         let text=state.encoding==='utf-8'?utf8(data,0,len(data),state.pending,!stream,state.fatal):utf16(data,state.pending,!stream,state.fatal);
-        if(!state.bom && text.length){state.bom=true;if(!state.ignoreBOM&&cc(text,0)===0xfeff)text=text.slice(1);}
+        if(!state.bom && text.length){state.bom=true;if(!state.ignoreBOM&&cc(text,0)===0xfeff)text=apply(stringSlice,text,[1]);}
         return text;
       }catch(error){state.pending={};state.bom=false;throw error;}
       finally{if(!stream){state.pending={};state.bom=false;}}

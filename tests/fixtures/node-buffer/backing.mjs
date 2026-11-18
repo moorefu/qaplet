@@ -17,6 +17,11 @@ raw.resize(4);check(initial);raw.resize(12);const grown=check();assert(grown>=12
 refused(()=>raw.resize(20));assert(raw.byteLength===12,'refusal does not resize');check(grown);
 raw.resize(0);check(grown);raw.transfer(0);check(0);raw=null;b=null;
 raw=Buffer.alloc(8).buffer;raw=raw.transfer(0);initial=check();assert(initial>0,'retained empty transfer backing');raw=null;check(0);
+raw=new ArrayBuffer(8,{maxByteLength:32});b=Buffer.from(raw,0,4);
+refused(()=>raw.resize({valueOf(){raw.resize(16);return 20;}}));assert(raw.byteLength===16,'coercion capacity re-read');check(16);raw=null;b=null;check(0);
+raw=new ArrayBuffer(8,{maxByteLength:32});b=Buffer.from(raw,0,4);let detachedError;
+try{raw.resize({valueOf(){raw.transfer(0);return 8;}});}catch(e){detachedError=e;}
+assert(detachedError instanceof TypeError,'coercion detachment re-read');check(0);raw=null;b=null;
 let shared=new SharedArrayBuffer(4,{maxByteLength:16});b=Buffer.from(shared);check(16);
 shared.grow(12);assert(shared.byteLength===12 && b.length===4,'shared growth');check(16);
 refused(()=>Buffer.alloc(1));shared=null;b=null;check(0);

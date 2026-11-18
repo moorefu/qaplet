@@ -509,6 +509,16 @@
       "id": "09-buffer-public-c",
       "source": "tests/native/sdk_node_buffer.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "09-encoding-cases",
+      "source": "tests/fixtures/node-buffer/encoding-cases.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-intrinsics",
+      "source": "tests/fixtures/node-buffer/intrinsics.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -982,7 +992,8 @@
       "callable": true,
       "declaration": "(value: string | ArrayBufferLike | ArrayLike<number> | { type: \"Buffer\"; data: number[] }, encodingOrOffset?: string | number, length?: number) => QapletBuffer",
       "cases": [
-        "09-construction"
+        "09-construction",
+        "09-encoding-cases"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -1007,7 +1018,9 @@
       "callable": true,
       "declaration": "(value: string | ArrayBufferLike | ArrayBufferView, encoding?: string) => number",
       "cases": [
-        "09-text"
+        "09-text",
+        "09-encoding-cases",
+        "09-intrinsics"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -1107,7 +1120,9 @@
       "callable": true,
       "declaration": "(encoding?: string, start?: number, end?: number) => string",
       "cases": [
-        "09-text"
+        "09-text",
+        "09-encoding-cases",
+        "09-intrinsics"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -1132,7 +1147,8 @@
       "callable": true,
       "declaration": "(text: string, offsetOrEncoding?: number | string, lengthOrEncoding?: number | string, encoding?: string) => number",
       "cases": [
-        "09-text"
+        "09-text",
+        "09-encoding-cases"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -1310,6 +1326,31 @@
         "09-construction"
       ],
       "difference": "Numeric Buffer methods remain absent until ticket10.",
+      "evidence": []
+    },
+    {
+      "id": "09-managed-backing-profile",
+      "module": "node:buffer",
+      "dimension": "profile",
+      "path": "managed-backing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "09-buffer-public-c"
+      ],
+      "difference": "Single Buffer 8MiB and managed backing16MiB intersect64MiB engineheap. Actual retained allocator payload charged once through all aliases; SAB owns its actual preallocated maximum; physical free restores capacity. Precheck rejects only the operation; actual engine/SDK allocation refusal permanently latches first cause. Unrun platforms remain not_run.",
       "evidence": []
     }
   ],
