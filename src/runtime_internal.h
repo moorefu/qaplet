@@ -105,7 +105,7 @@ struct qaplet_runtime {
   JSValue node_module_value, node_events_value, node_process_value, node_os_value;
   double node_default_max_listeners;
   void *node_process_state;
-  uint64_t node_view_env_pairs,node_view_env_bytes;
+  uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
   JSValue module_exception;
   qaplet_code module_exception_code;
   int module_execution;

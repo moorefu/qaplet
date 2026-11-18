@@ -43,6 +43,8 @@ qaplet_code qaplet_node_process_init(qaplet_runtime *r){
      property(c,process,"pid",JS_NewInt64(c,getpid()))<0 || property(c,process,"platform",JS_NewString(c,platform()))<0 ||
      property(c,process,"arch",JS_NewString(c,architecture()))<0)goto failed;
   JS_FreeValue(c,versions);JS_FreeValue(c,release);
+  if(property(c,process,"cwd",JS_NewCFunctionMagic(c,qaplet_node_process_cwd,"cwd",0,JS_CFUNC_generic_magic,0))<0 ||
+     property(c,process,"chdir",JS_NewCFunctionMagic(c,qaplet_node_process_cwd,"chdir",1,JS_CFUNC_generic_magic,1))<0)return QAPLET_MEMORY_LIMIT;
   r->node_os_value=JS_NewObject(c);if(JS_IsException(r->node_os_value)){r->node_os_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
   const char *names[]={"platform","arch","type","release","endianness","homedir","tmpdir"};
   for(unsigned i=0;i<7;++i)if(property(c,r->node_os_value,names[i],JS_NewCFunctionMagic(c,os_fact,names[i],0,JS_CFUNC_generic_magic,i))<0)return QAPLET_MEMORY_LIMIT;
@@ -59,7 +61,7 @@ void qaplet_node_process_release(qaplet_runtime *r){
 }
 JSValue qaplet_node_process_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_process_value);}
 JSValue qaplet_node_os_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_os_value);}
-static const char *process_exports[]={"pid","platform","arch","version","versions","release","env"};
+static const char *process_exports[]={"pid","platform","arch","version","versions","release","env","cwd","chdir"};
 static const char *os_exports[]={"platform","arch","type","release","endianness","EOL","homedir","tmpdir"};
 static int initialize(JSContext *c,JSModuleDef *module,int os){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue object=os ? qaplet_node_os_value(r) : qaplet_node_process_value(r);

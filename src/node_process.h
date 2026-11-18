@@ -11,4 +11,7 @@ qaplet_code qaplet_node_process_view_init(qaplet_runtime *);
 void qaplet_node_process_view_dispose(qaplet_runtime *);
 JSValue qaplet_node_process_environment(qaplet_runtime *);
 JSValue qaplet_node_process_directory(JSContext *,int);
+JSValue qaplet_node_process_cwd(JSContext *,JSValueConst,int,JSValueConst *,int);
+qaplet_code qaplet_node_process_display_path(qaplet_runtime *,const char *,char **);
+qaplet_code qaplet_node_process_read(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *);
 #endif

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Sealed package-only public C process-view consumers and supplied CLI cases."""
+import os,subprocess
+from build_ape import audit,identity,publish_ape,run
+from input_lock import consumption_purpose
+from sdk_link import link_portable
+from foundation import now
+import ape_helpers
+
+def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
+    for name,controlled in [('qaplet-node-process',False),('qaplet-node-process-fault',True)]:
+        here=work/name;(here/'tmp').mkdir(parents=True)
+        env=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
+        report.setdefault('process_view_consumers',[]).append({'source':identity(sdk/'host-node-process.c'),'archive':identity(sdk/'lib/libqaplet.a'),
+            'include_directories':[str(sdk/'include')],'private_headers':False,'controlled_environment_allocation':controlled})
+        run(report,directory,name+'-compile',[tree/'bin/cosmocc','-Os','-D_GNU_SOURCE',*(['-DPROCESS_FAULT'] if controlled else []),
+            '-I'+str(sdk/'include'),'-c',sdk/'host-node-process.c','-o',here/'host.o'],args.compile_timeout,here,env)
+        link_portable(args,report,directory,tree,helpers,name,[here/'host.o',sdk/'lib/libqaplet.a'],here/(name+'.com'),here,env,
+            libraries=(*(['-Wl,--wrap=calloc'] if controlled else []),'-lm','-lpthread'))
+        publish_ape(here,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
+        report['artifacts'].append(audit(args,report,directory,tree,name,output))
+
+def run_supplied(args,report,directory,output,loader,cli,modules):
+    def execute(name,argv,expected=0,controlled=False,env=None):
+        here=directory/name;here.mkdir();(here/'stdin.bin').write_bytes(b'');started=now();timed=False
+        with (here/'stdin.bin').open('rb') as fi,(here/'stdout.log').open('wb') as fo,(here/'stderr.log').open('wb') as fe:
+            try:code=subprocess.run(list(map(str,argv)),cwd=here,env=env,stdin=fi,stdout=fo,stderr=fe,timeout=args.timeout).returncode
+            except subprocess.TimeoutExpired:code=None;timed=True
+        out=(here/'stdout.log').read_bytes();err=(here/'stderr.log').read_bytes()
+        command={'argv':list(map(str,argv)),'cwd':str(here),'exit_code':code,'timed_out':timed,'started_at':started,'finished_at':now(),
+            'stdin':identity(here/'stdin.bin'),'stdout_log':str(here/'stdout.log'),'stderr_log':str(here/'stderr.log'),'stdio':'actual regular files','timeout_seconds':args.timeout}
+        c_host=name.startswith('07-c-');passed=code==expected and not timed and not err and (out.endswith(b'quiescent destruction: pass\n') if c_host else not out)
+        report['commands'].append(command);report['cases'].append({'case_id':name,'required':True,'status':'pass' if passed else 'fail','commands':[command],
+            'controlled_environment_allocation':controlled,'platform_scope':report['host']['os'],'fixture':identity(argv[-1]),
+            'actual':{'exit_code':code,'stdout':out.decode('utf-8',errors='replace'),'stderr':err.decode('utf-8',errors='replace')},
+            'native_cleanup_complete':passed if c_host else None})
+    for mode,fixture,controlled in [('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
+                                    ('fault','env-fault',True),('stop-first','env-fault',True)]:
+        execute('07-c-'+mode,[*loader,output/('qaplet-node-process-fault.com' if controlled else 'qaplet-node-process.com'),'--'+mode,
+            modules/('node-process-'+fixture+'.mjs')],controlled=controlled)
+    for case in ('identity','env','env-case'):
+        execute('07-cli-'+case,[*loader,cli,'run','--compat=node',modules/('node-process-'+case+'.mjs')])
+    if report['host']['os']=='Windows':
+        env=dict(os.environ,QAPLET_07_RAW_PATH='C:\\qaplet-07\\raw path')
+        execute('07-cli-env-raw',[*loader,cli,'run','--compat=node',modules/'node-process-env-raw.mjs'],env=env)

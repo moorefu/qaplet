@@ -3,15 +3,20 @@
 #include "node_process.h"
 #include "node_resources.h"
 #include <errno.h>
+#include <ctype.h>
+#include <limits.h>
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "libc/dce.h"
 #include "libc/str/str.h"
 #include "libc/nt/systeminfo.h"
 #include "libc/nt/dll.h"
+/* Exact existing thunk declaration; pinned files.h duplicates a SID tag. */
+extern uint32_t GetFullPathName(const char16_t *,uint32_t,char16_t *,char16_t **);
 #include "libc/nt/shell32.h"
 #include "libc/nt/enum/knownfolder.h"
 
@@ -57,7 +62,9 @@ typedef struct environment_entry {
 typedef struct process_view {
   environment_entry *env,*tail;
   size_t count,bytes;
+  char *cwd,*drives[26];
 } process_view;
+static qaplet_code cwd_init(qaplet_runtime *);
 static pthread_once_t env_once=PTHREAD_ONCE_INIT;
 static JSClassID env_class;
 static void env_class_id(void){JS_NewClassID(&env_class);}
@@ -171,6 +178,7 @@ qaplet_code qaplet_node_process_view_init(qaplet_runtime *r){
     memcpy(text,input->data,input->length);text[a]=0;text[input->length]=0;
     qaplet_code code=put(r,text,text+a+1);qaplet_native_free(r,text,input->length+2);if(code)return code;
   }
+  qaplet_code code=cwd_init(r);if(code)return code;
   pthread_once(&env_once,env_class_id);
   JSClassDef definition={"process.env",.exotic=&env_exotic};
   if(JS_NewClass(r->engine,env_class,&definition)<0)return QAPLET_MEMORY_LIMIT;
@@ -184,7 +192,117 @@ JSValue qaplet_node_process_environment(qaplet_runtime *r){
 void qaplet_node_process_view_dispose(qaplet_runtime *r){
   process_view *v=r->node_process_state;if(!v)return;
   environment_entry *entry=v->env;while(entry){environment_entry *next=entry->next;qaplet_native_free(r,entry,entry->size);entry=next;}
+  if(v->cwd)qaplet_native_free(r,v->cwd,strlen(v->cwd)+1);
+  for(unsigned i=0;i<26;++i)if(v->drives[i])qaplet_native_free(r,v->drives[i],strlen(v->drives[i])+1);
   qaplet_native_free(r,v,sizeof(*v));r->node_process_state=NULL;
+}
+qaplet_code qaplet_node_process_display_path(qaplet_runtime *r,const char *text,char **out){
+  size_t n=strlen(text);int drive=IsWindows() && n>=2 && text[0]=='/' && isalpha((unsigned char)text[1]) && (!text[2] || text[2]=='/');
+  size_t size=n+1+(drive && n==2 ? 1 : 0);
+  if(size-1>r->node.limits.path_bytes || !room(r,size))return QAPLET_RESOURCE_LIMIT;
+  char *copy=qaplet_native_alloc(r,size);if(!copy)return QAPLET_MEMORY_LIMIT;
+  if(drive){copy[0]=toupper((unsigned char)text[1]);copy[1]=':';if(n==2){copy[2]='\\';copy[3]=0;}else memcpy(copy+2,text+2,n-1);}
+  else memcpy(copy,text,n+1);
+  if(IsWindows())for(char *p=copy;*p;++p)if(*p=='/')*p='\\';
+  *out=copy;return QAPLET_OK;
+}
+static int drive_index(const char *path){return isalpha((unsigned char)path[0]) && path[1]==':' ? toupper((unsigned char)path[0])-'A' : -1;}
+static void publish_cwd(qaplet_runtime *r,process_view *v){
+  uint64_t drives=0;for(unsigned i=0;i<26;++i)drives+=v->drives[i]!=NULL;
+  pthread_mutex_lock(&r->mutex);r->node_view_cwd_bytes=strlen(v->cwd);r->node_view_drive_paths=drives;pthread_mutex_unlock(&r->mutex);
+}
+static qaplet_code cwd_init(qaplet_runtime *r){
+  process_view *v=r->node_process_state;qaplet_code code=qaplet_node_process_display_path(r,r->initial_cwd,&v->cwd);if(code)return code;
+  if(IsWindows()){
+    char16_t wide[32768];char path[98305];
+    for(unsigned i=0;i<26;++i){
+      char16_t request[]={(char16_t)('A'+i),':','.',0};uint32_t n=GetFullPathName(request,32768,wide,NULL);
+      if(n && n<32768){tprecode16to8(path,sizeof(path),wide);code=qaplet_node_process_display_path(r,path,&v->drives[i]);if(code)return code;}
+    }
+    int current=drive_index(v->cwd);
+    if(current>=0){
+      char *copy=NULL;code=qaplet_node_process_display_path(r,v->cwd,&copy);if(code)return code;
+      if(v->drives[current])qaplet_native_free(r,v->drives[current],strlen(v->drives[current])+1);v->drives[current]=copy;
+    }
+  }
+  publish_cwd(r,v);return QAPLET_OK;
+}
+static JSValue cwd_error(JSContext *c,int error,const char *destination){
+  qaplet_runtime *r=JS_GetContextOpaque(c);process_view *v=r->node_process_state;
+  const char *name="UNKNOWN";int number=-error;
+  switch(error){
+    case ENOENT:name="ENOENT";if(IsWindows())number=-4058;break;
+    case ENOTDIR:name="ENOTDIR";if(IsWindows())number=-4052;break;
+    case EACCES:name="EACCES";if(IsWindows())number=-4092;break;
+    case EPERM:name="EPERM";if(IsWindows())number=-4048;break;
+    case EINVAL:name="EINVAL";if(IsWindows())number=-4071;break;
+    case ENAMETOOLONG:name="ENAMETOOLONG";if(IsWindows())number=-4064;break;
+    case ELOOP:name="ELOOP";if(IsWindows())number=-4067;break;
+  }
+  if(error==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return JS_ThrowOutOfMemory(c);}
+  JSValue value=JS_NewError(c);if(JS_IsException(value))return value;
+  const char *names[]={"message","code","syscall","path","dest"};const char *texts[]={"chdir failed",name,"chdir",v->cwd,destination};
+  for(unsigned i=0;i<5;++i)if(JS_DefinePropertyValueStr(c,value,names[i],JS_NewString(c,texts[i]),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  if(JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  return JS_Throw(c,value);
+}
+static size_t root_length(const char *cwd){
+  if(drive_index(cwd)>=0)return 2;
+  if(cwd[0]=='\\' && cwd[1]=='\\'){
+    const char *server=strchr(cwd+2,'\\');const char *share=server ? strchr(server+1,'\\') : NULL;
+    return share ? (size_t)(share-cwd) : strlen(cwd);
+  }
+  return 0;
+}
+JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int change){
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);process_view *v=r->node_process_state;
+  if(!change)return JS_NewString(c,v->cwd);
+  if(!argc || !JS_IsString(argv[0]))return typed_error(c,"ERR_INVALID_ARG_TYPE","The directory argument must be a string");
+  size_t input_length=0;const char *input=JS_ToCStringLen(c,&input_length,argv[0]);if(!input)return JS_EXCEPTION;
+  if(input_length>r->node.limits.path_bytes){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN){JS_FreeCString(c,input);return JS_ThrowInternalError(c,"inactive process view");}
+  if(!*input){JSValue error=cwd_error(c,ENOENT,input);JS_FreeCString(c,input);return error;}
+  const char *base=v->cwd,*tail=input;size_t prefix=strlen(base);char root[4]={0};int absolute=input[0]=='/';
+  if(IsWindows()){
+    int drive=drive_index(input);int slash=input[0]=='/' || input[0]=='\\';
+    absolute=(slash && (input[1]=='/' || input[1]=='\\')) || (drive>=0 && (input[2]=='/' || input[2]=='\\'));
+    if(!absolute && drive>=0){root[0]='A'+drive;root[1]=':';root[2]='\\';base=v->drives[drive] ? v->drives[drive] : root;prefix=strlen(base);tail=input+2;}
+    else if(!absolute && slash){prefix=root_length(v->cwd);tail=input;}
+  }
+  if(absolute){base="";prefix=0;}
+  size_t n=strlen(tail);int separator=prefix && *tail && tail[0]!='/' && tail[0]!='\\' && base[prefix-1]!='/' && base[prefix-1]!='\\';
+  if(prefix>SIZE_MAX-n-2){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
+  size_t joined_size=prefix+n+separator+1,canonical_size=IsWindows() ? 98305 : PATH_MAX;
+  if(joined_size>SIZE_MAX-canonical_size || !room(r,joined_size+canonical_size)){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
+  char *joined=qaplet_native_alloc(r,joined_size),*canonical=NULL;JSValue result=JS_UNDEFINED;
+  if(!joined){JS_FreeCString(c,input);return JS_EXCEPTION;}
+  if(prefix)memcpy(joined,base,prefix);size_t cursor=prefix;if(separator)joined[cursor++]=IsWindows() ? '\\' : '/';memcpy(joined+cursor,tail,n+1);
+  canonical=qaplet_native_alloc(r,canonical_size);
+  if(!canonical){result=JS_EXCEPTION;goto end;}
+  if(!realpath(joined,canonical)){result=cwd_error(c,errno,input);goto end;}
+  struct stat status;if(stat(canonical,&status)){result=cwd_error(c,errno,input);goto end;}
+  if(!S_ISDIR(status.st_mode)){result=cwd_error(c,ENOTDIR,input);goto end;}
+  char *next=NULL,*drive_path=NULL;qaplet_code code=qaplet_node_process_display_path(r,canonical,&next);
+  int drive=next && IsWindows() ? drive_index(next) : -1;
+  if(!code && drive>=0)code=qaplet_node_process_display_path(r,next,&drive_path);
+  if(code){if(next)qaplet_native_free(r,next,strlen(next)+1);result=code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_EXCEPTION;goto end;}
+  char *old=v->cwd;v->cwd=next;qaplet_native_free(r,old,strlen(old)+1);
+  if(drive>=0){old=v->drives[drive];v->drives[drive]=drive_path;if(old)qaplet_native_free(r,old,strlen(old)+1);}
+  publish_cwd(r,v);
+end:
+  if(canonical)qaplet_native_free(r,canonical,canonical_size);qaplet_native_free(r,joined,joined_size);JS_FreeCString(c,input);return result;
+}
+qaplet_code qaplet_node_process_read(qaplet_runtime *r,qaplet_m3_string_kind kind,size_t index,qaplet_result *out){
+  process_view *v=r->node_process_state;if(!v)return QAPLET_BAD_STATE;
+  if(kind==QAPLET_M3_CURRENT_ENV){
+    environment_entry *entry=v->env;for(size_t i=0;entry && i<index;++i)entry=entry->next;if(!entry)return QAPLET_INVALID_ARGUMENT;
+    out->type=QAPLET_VALUE_STRING;out->length=entry->key_length+entry->value_length+1;out->code=QAPLET_OK;
+    if(out->capacity<out->length)return QAPLET_BUFFER_TOO_SMALL;
+    memcpy(out->buffer,entry->text,entry->key_length);((char *)out->buffer)[entry->key_length]='=';memcpy((char *)out->buffer+entry->key_length+1,entry->text+entry->key_length+1,entry->value_length);return QAPLET_OK;
+  }
+  const char *text=kind==QAPLET_M3_CURRENT_CWD && !index ? v->cwd : kind==QAPLET_M3_CURRENT_DRIVE_CWD && index<26 ? v->drives[index] : NULL;
+  if(!text)return QAPLET_INVALID_ARGUMENT;out->type=QAPLET_VALUE_STRING;out->length=strlen(text);out->code=QAPLET_OK;
+  if(out->capacity<out->length)return QAPLET_BUFFER_TOO_SMALL;if(out->length)memcpy(out->buffer,text,out->length);return QAPLET_OK;
 }
 static JSValue home_fallback(JSContext *c,qaplet_runtime *r){
   /* Bound the OS-owned UTF-16 buffer before the Windows API allocates it. */

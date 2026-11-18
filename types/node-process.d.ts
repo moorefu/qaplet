@@ -9,6 +9,8 @@ declare module "process" {
     versions: Record<string, string>;
     release: {name: string};
     env: Record<string, string | undefined>;
+    cwd: () => string;
+    chdir: (directory: string) => void;
   }
   export const pid: number;
   export const platform: string;
@@ -17,6 +19,8 @@ declare module "process" {
   export const versions: Record<string, string>;
   export const release: {name: string};
   export const env: Record<string, string | undefined>;
+  export const cwd: () => string;
+  export const chdir: (directory: string) => void;
   const defaultExport: Process;
   export default defaultExport;
 }
@@ -30,6 +34,8 @@ declare module "node:process" {
     versions: Record<string, string>;
     release: {name: string};
     env: Record<string, string | undefined>;
+    cwd: () => string;
+    chdir: (directory: string) => void;
   }
   export const pid: number;
   export const platform: string;
@@ -38,6 +44,8 @@ declare module "node:process" {
   export const versions: Record<string, string>;
   export const release: {name: string};
   export const env: Record<string, string | undefined>;
+  export const cwd: () => string;
+  export const chdir: (directory: string) => void;
   const defaultExport: Process;
   export default defaultExport;
 }

@@ -594,6 +594,11 @@
       "id": "07-env",
       "source": "tests/fixtures/modules/node-process-env.mjs",
       "seam": "public CLI and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-cwd",
+      "source": "tests/fixtures/modules/node-process-cwd.mjs",
+      "seam": "public CLI, actual owned OS directories and identical fixed raw Oracle"
     }
   ],
   "entries": [
@@ -2132,6 +2137,56 @@
         "07-env"
       ],
       "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-cwd",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "cwd",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-cwd"
+      ],
+      "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. UNC positive context not run.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-chdir",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "chdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(directory: string) => void",
+      "cases": [
+        "07-cwd"
+      ],
+      "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. UNC positive context not run.",
       "evidence": []
     }
   ],
