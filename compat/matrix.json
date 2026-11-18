@@ -258,20 +258,20 @@
     {
       "id": "node:path",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "path"
     },
     {
       "id": "node:path/posix",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "path"
     },
     {
       "id": "node:path/win32",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "path"
     },
     {
       "id": "node:perf_hooks",
@@ -989,6 +989,11 @@
       "id": "10-numeric-nan-profile",
       "source": "tests/fixtures/node-buffer/numeric-nan-profile.mjs",
       "seam": "public file CLI known engine NaN representation profile; not differential parity"
+    },
+    {
+      "id": "08-path-normalize",
+      "source": "tests/fixtures/node-path-url/path-normalize.mjs",
+      "seam": "public file CLI and unchanged fixed Node Oracle"
     }
   ],
   "entries": [
@@ -5704,6 +5709,1206 @@
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-basename",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "basename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string, suffix?: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-dirname",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "dirname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-extname",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "extname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-format",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "format",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(pathObject: FormatInputPathObject) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-parse",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "parse",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => ParsedPath",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-isAbsolute",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "isAbsolute",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => boolean",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-join",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "join",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-normalize",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "normalize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-relative",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "relative",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(from: string, to: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-resolve",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "resolve",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-toNamespacedPath",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "toNamespacedPath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-sep",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "sep",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-delimiter",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "delimiter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "posix",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "win32",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-default",
+      "module": "node:path",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-basename",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "basename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string, suffix?: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-dirname",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "dirname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-extname",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "extname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-format",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "format",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(pathObject: FormatInputPathObject) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-parse",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "parse",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => ParsedPath",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-isAbsolute",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "isAbsolute",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => boolean",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-join",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "join",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-normalize",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "normalize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-relative",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "relative",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(from: string, to: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-resolve",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "resolve",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-toNamespacedPath",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "toNamespacedPath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-sep",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "sep",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-delimiter",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "delimiter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-posix",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "posix",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-win32",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "win32",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-posix-default",
+      "module": "node:path/posix",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-basename",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "basename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string, suffix?: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-dirname",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "dirname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-extname",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "extname",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-format",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "format",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(pathObject: FormatInputPathObject) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-parse",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "parse",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => ParsedPath",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-isAbsolute",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "isAbsolute",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => boolean",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-join",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "join",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-normalize",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "normalize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-relative",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "relative",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(from: string, to: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-resolve",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "resolve",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...paths: string[]) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-toNamespacedPath",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "toNamespacedPath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: string) => string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-sep",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "sep",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-delimiter",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "delimiter",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-posix",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "posix",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-win32",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "win32",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-win32-default",
+      "module": "node:path/win32",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Path",
+      "cases": [
+        "08-path-normalize"
+      ],
+      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
       "evidence": []
     }
   ],

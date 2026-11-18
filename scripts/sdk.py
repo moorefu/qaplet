@@ -123,6 +123,8 @@ RECIPE += ("src/node_warnings.c", "src/node_warnings.h")
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
 RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
 RECIPE += ("scripts/sdk_cjs.py",)
+RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.js", "src/node_path_source.h", "scripts/embed_node_path_url.py", "scripts/node_path_url_types.py", "scripts/node_path_url_matrix.py", "scripts/node_path_url_acceptance.py", "scripts/node_path_acquire.py", "types/node-path.d.ts", "third_party/node-path/path.js", "third_party/node-path/LICENSE")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*")) if path.is_file())
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
@@ -347,7 +349,7 @@ CLI_CASES = (
     ("eval-bool", ["eval", "--source", "true"], 0, "true\n", ""),
     ("eval-signed", ["eval", "--source", "-9223372036854775808n"], 0, "-9223372036854775808\n", ""),
     ("eval-unsigned", ["eval", "--source", "18446744073709551615n"], 0, "18446744073709551615\n", ""),
-    ("eval-string-nul", ["eval", "--source", "'a\\0😀'"], 0, "a\0😀\n", ""),
+    ("eval-string-nul", ["eval", "--source", "'a\\0馃榾'"], 0, "a\0馃榾\n", ""),
     ("eval-bytes", ["eval", "--source", "new Uint8Array([0,255,17])"], 0, "0x00ff11\n", ""),
     ("eval-object", ["eval", "--source", "({toString(){throw new Error('conversion ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
     ("eval-thenable", ["eval", "--source", "({get then(){throw new Error('getter ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
@@ -361,7 +363,7 @@ CLI_CASES = (
     ("eval-no-base", ["eval", "--source", "import('./entry.mjs')"], 1, "", "qaplet: code=14 MODULE_RESOLVE"),
     ("eval-runtime", ["eval", "--source", "import('qaplet:runtime').then(m=>Object.isFrozen(m.argv)&&m.argv.length===0&&typeof m.cwd==='string'&&m.cwd[0]==='/')"], 0, "true\n", ""),
     ("eval-unknown-builtin", ["eval", "--source", "import('qaplet:future')"], 1, "", "qaplet: code=6 UNSUPPORTED"),
-    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "参数 空格", "--literal"], 0, "", ""),
+    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "鍙傛暟 绌烘牸", "--literal"], 0, "", ""),
     ("run-cache-namespace", ["run", "{modules}/cli-cache.mjs"], 0, "", ""),
     ("run-rejection", ["run", "{modules}/cli-reject.mjs"], 1, "", "qaplet: code=7 "),
     ("run-unsettled", ["run", "{modules}/cli-unsettled.mjs"], 1, "", "qaplet: UNSETTLED_ENTRY"),
@@ -1038,7 +1040,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
     shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
@@ -1051,6 +1053,8 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/modules", distribution / "modules")
     shutil.copytree(ROOT / "tests/fixtures/node-abort", distribution / "node-abort")
     shutil.copytree(ROOT / "tests/fixtures/node-buffer", distribution / "node-buffer")
+    shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
+    shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
     shutil.copyfile(ROOT / "third_party/quickjs/LICENSE", distribution / "QUICKJS-LICENSE")
     shutil.copyfile(ROOT / "tests/native/sdk_process_winchild.c", distribution / "process-child.c")
     shutil.copyfile(ROOT / "LICENSE", distribution / "LICENSE")
@@ -1073,7 +1077,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)

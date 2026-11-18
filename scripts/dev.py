@@ -54,6 +54,10 @@ def preflight(repo, receipt=None):
         from embed_node_process import generate as process_source
         process_source(root=repo,check=True)
         result['embedded_process_source_consistency'] = 'pass'
+    if (repo / 'src/node_path_prelude.js').is_file():
+        from embed_node_path_url import generate as path_url_source
+        path_url_source(root=repo,check=True)
+        result['embedded_path_url_source_consistency'] = 'pass'
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

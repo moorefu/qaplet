@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STATIC_CAPABILITIES_LIMIT = 131072
+STATIC_CAPABILITIES_LIMIT = 196608
 
 
 def read(path):
@@ -78,7 +78,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -119,6 +119,8 @@ def validate(matrix, root=ROOT):
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
     actual.update(buffer_implemented)
+    from node_path_url_types import IMPLEMENTED as path_url_implemented
+    actual.update(path_url_implemented)
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -269,6 +271,8 @@ declare var __dirname: string;
         result['types/node-'+module+'.d.ts']='\n'.join(lines)+'\n'
     from node_buffer_types import declarations as buffer_declarations
     result['types/node-buffer.d.ts']=buffer_declarations(matrix)
+    from node_path_url_types import declarations as path_url_declarations
+    result['types/node-path.d.ts']=path_url_declarations(matrix)
     return result
 
 
