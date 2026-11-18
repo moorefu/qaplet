@@ -122,3 +122,13 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 ## 10 numeric implemented pending independent review
 
 2026-11-18：独立产品7975a1e完成62项数值方法/Uint及BigUint别名，沿用真实共享backing；actual two-host29公开parity文件、九份09原件、capabilities/冻结七合同及相同封存包外C通过。292配方/786冻结快照/214 SDK组件逐字复核，5069条数值字面量观察加形状/别名/intrinsics断言；默认NaN写入修复后，八条sign/payload roundtrip差异独立标为observed x86_64 profile，能力保持partial，等待独立Spec判断。见[10验证聚合](validation-10.md)。Status保留ready-for-agent，execution为implemented_pending_review；父规格、07全process、未运行平台/64K/耐久/发布门禁未晋级。root将生成新鲜两轴packet后独立审查，未运行CI/push/PR或清理工作树。
+
+## 10 数值接口已审合入，frontier仅07
+
+2026-11-18，候选 `babf5b485531277822a73c33c6b52b5d3bec7d5c` 经独立Standards 0 / Spec 0，以 `61613582f1e813de31952a495a0f747884e08da8` 无快进合入。Status仍ready-for-agent，本票声明的数值接口/共享backing/预算/错误/退役范围completed；根07/10聚合原字节、已接收01–06/09/11、`.cjs` LF和父规格/设计原字节保留。仅文档context冲突，按唯一路径保留双方aggregate，无产品冲突或手工拼接生成头。见[10根合入验收](validation-10-merge.md)。
+
+普通供应源码 `7975a1e97ae25b37a92b8d86c3a902cb8c0290be`，recipe `8f2ba15c0aaee90f769d0d6230bfe145c267085ed65ab59170bb7cfd21211c61`，SDK `45f0590cce9c78dcda73cdbc472a2f8f2429d2625f521275847911f423a1c6d8`。主raw/index/Git、候选、产品和冻结292项一致，786快照、6310 root身份、15946 index身份出现/6308唯一文件及214 SDK组件重核；Ubuntu主入口匹配预检、Buffer嵌入、能力/类型生成和七合同通过。新收据 `out/qaplet-m3/10-merge-7975a1e/`，未重建或重复已通过profile。
+
+双宿主各29公开文件、九原件及同字节封存包外C实际通过，5069数值观察及资源负向/恢复/stop/物理退役保留原范围。八条NaN sign/payload差异保持精确partial/not_run；独立Spec按冻结B11数值合同判断无遗漏，并非matrix标签豁免，不能声称字节parity或外推其他架构。旧广泛成绩与所有失败仍各保留实际source/recipe/helper身份。
+
+当前frontier仅07；完整process仍独立in_progress且未接收，08等07，12等08＋11。central context保留71项唯一持久Git分类，新validation-10-merge为aggregate；原out材料不改写。父M3/正式多平台/64K/耐久/发布门禁未完成；没有CI、push、PR、活动工作树清理或其他host/cache变更。
