@@ -34,8 +34,10 @@ def main():
     p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True)
     p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--loader',type=Path)
     p.add_argument('--case',action='append')
+    p.add_argument('--controlled-candidate',action='store_true')
     a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
-    report={'scope':'09-ordinary-public-file-fixtures','host':platform.platform(),
+    report={'scope':'09-controlled-selected-input-public-file-fixtures' if a.controlled_candidate else '09-ordinary-public-file-fixtures',
+            'controlled_probe':a.controlled_candidate,'consumer_source':identity(Path(__file__)),'host':platform.platform(),
             'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
     product=([a.loader] if a.loader else [])+[a.artifact,'run','--compat=node']

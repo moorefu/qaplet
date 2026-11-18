@@ -23,7 +23,7 @@
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   function encoding(name,strict=true) {
     if(name===undefined || name==='')return 'utf8';
-    if(typeof name!=='string'){if(!strict)return 'utf8';throw type('encoding');}
+    if(typeof name!=='string'){if(!strict)return 'utf8';throw type('encoding','ERR_UNKNOWN_ENCODING');}
     switch(apply(lower,name,[])){
       case 'utf8':case 'utf-8':return 'utf8';
       case 'utf16le':case 'utf-16le':case 'ucs2':case 'ucs-2':return 'utf16le';
@@ -53,12 +53,12 @@
       if(c>=0xd800&&c<=0xdbff){const d=cc(s,i+1);if(d>=0xdc00&&d<=0xdfff){c=0x10000+((c-0xd800)<<10)+d-0xdc00;units=2;}else c=0xfffd;}
       else if(c>=0xdc00&&c<=0xdfff)c=0xfffd;
       n=c<0x80 ? 1 : c<0x800 ? 2 : c<0x10000 ? 3 : 4;if(written+n>capacity)break;
-      if(n===1)emit(c);else{if(n===2)emit(0xc0|(c>>6));else if(n===3)emit(0xe0|(c>>12));else{emit(0xf0|(c>>18));emit(0x80|((c>>12)&63));}emit(0x80|((c>>6)&63));emit(0x80|(c&63));}
+      if(n===1)emit(c);else{if(n===2)emit(0xc0|(c>>6));else if(n===3)emit(0xe0|(c>>12));else{emit(0xf0|(c>>18));emit(0x80|((c>>12)&63));}if(n>=3)emit(0x80|((c>>6)&63));emit(0x80|(c&63));}
       i+=units-1;read=i+1;
     }
     return {written,read};
   }
-  function fromText(text,enc){enc=encoding(enc);const n=limit(encode(text,enc).written),out=fresh(n);encode(text,enc,out,0,n);return out;}
+  function fromText(text,enc){enc=encoding(typeof enc==='string'?enc:undefined);const n=limit(encode(text,enc).written),out=fresh(n);encode(text,enc,out,0,n);return out;}
   function utf8(bytes,start,end,state,final=true,fatal=false){
     let out='';let need=state.need||0,value=state.value||0,seen=state.seen||0,low=state.low||128,high=state.high||191;
     const fail=()=>{if(fatal){const e=new TypeError('Invalid encoded data');e.code='ERR_ENCODING_INVALID_ENCODED_DATA';throw e;}out+='�';};
@@ -108,10 +108,11 @@
     if(value===null || typeof value!=='object')throw type('from input');
     if(typeof value.valueOf==='function'){const primitive=value.valueOf();if(primitive!==value)return Buffer.from(primitive,encoding,length);}
     if(value.type==='Buffer' && isArray(value.data))value=value.data;
-    const n=value.length;if(typeof n!=='number' || !isFinite(n) || n<=0){if(value[Symbol.toPrimitive])return Buffer.from(value[Symbol.toPrimitive]('string'),encoding,length);return fresh(0);}
+    const n=value.length;if(n===Infinity)throw new RangeError('Invalid typed array length');if(typeof n!=='number' || !isFinite(n) || n<=0){if(value[Symbol.toPrimitive])return Buffer.from(value[Symbol.toPrimitive]('string'),encoding,length);return fresh(0);}
     const result=fresh(limit(trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
   };
-  Buffer.isBuffer=v=>apply(has,brands,[v]);
+  const hasInstance=Function.prototype[Symbol.hasInstance];
+  Buffer.isBuffer=v=>apply(hasInstance,Buffer,[v]);
   Buffer.isEncoding=name=>{if(typeof name!=='string'||!name)return false;try{encoding(name);return true;}catch(e){return false;}};
   Buffer.byteLength=function(value,enc){
     if(typeof value==='string'){
@@ -182,11 +183,14 @@
     }
     throw type('input must be an ArrayBuffer or view');
   }
+  const encoders=new WeakSet();
+  function encoder(self){if(!apply(has,encoders,[self]))throw type('Invalid TextEncoder receiver','ERR_INVALID_THIS');}
   class TextEncoder {
-    get encoding(){return 'utf-8';}
-    encode(input=''){const text=''+input,n=encode(text,'utf8').written,out=new U8(allocate(n));encode(text,'utf8',out,0,n);return out;}
+    constructor(){apply(add,encoders,[this]);}
+    get encoding(){encoder(this);return 'utf-8';}
+    encode(input=''){encoder(this);const text=''+input,n=encode(text,'utf8').written,out=new U8(allocate(n));encode(text,'utf8',out,0,n);return out;}
     encodeInto(input,destination){
-      if(!(destination instanceof U8))throw type('destination');
+      encoder(this);if(!(destination instanceof U8))throw type('destination');
       const text=''+input;return encode(text,'utf8',destination,0,len(destination));
     }
   }
