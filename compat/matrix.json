@@ -2864,6 +2864,110 @@
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
+    },
+    {
+      "id": "09-codec-TextEncoder-prototype-encoding",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextEncoder.prototype.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "\"utf-8\"",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-prototype-encoding",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextDecoder.prototype.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "\"utf-8\" | \"utf-16le\"",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-prototype-fatal",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextDecoder.prototype.fatal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
+    },
+    {
+      "id": "09-codec-TextDecoder-prototype-ignoreBOM",
+      "module": "global",
+      "dimension": "profile",
+      "path": "TextDecoder.prototype.ignoreBOM",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "09-text-codecs",
+        "09-review-edges"
+      ],
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "evidence": []
     }
   ],
   "catalog_evidence": {

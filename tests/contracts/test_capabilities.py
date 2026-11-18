@@ -129,7 +129,9 @@ class CapabilitySourceContract(unittest.TestCase):
         for selector in ('TextEncoder.prototype.encode', 'TextEncoder.prototype.encodeInto',
                          'TextDecoder.prototype.decode', 'TextDecoder.constructor.fatal',
                          'TextDecoder.constructor.ignoreBOM', 'TextDecoder.prototype.decode.stream',
-                         'TextDecoder.labels.utf-8', 'TextDecoder.labels.utf-16le'):
+                         'TextDecoder.labels.utf-8', 'TextDecoder.labels.utf-16le',
+                         'TextEncoder.prototype.encoding', 'TextDecoder.prototype.encoding',
+                         'TextDecoder.prototype.fatal', 'TextDecoder.prototype.ignoreBOM'):
             with self.subTest(selector=selector):
                 root,matrix=self.copied_source()
                 matrix['entries']=[e for e in matrix['entries'] if e['path']!=selector]

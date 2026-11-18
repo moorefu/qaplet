@@ -33,12 +33,18 @@ CODEC_OPTIONS={
     'TextDecoder.constructor.ignoreBOM':'boolean',
     'TextDecoder.prototype.decode.stream':'boolean',
 }
+CODEC_PROPERTIES={
+    'TextEncoder.prototype.encoding':'"utf-8"',
+    'TextDecoder.prototype.encoding':'"utf-8" | "utf-16le"',
+    'TextDecoder.prototype.fatal':'boolean',
+    'TextDecoder.prototype.ignoreBOM':'boolean',
+}
 CODEC_LABELS={
     'utf-8':['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'],
     'utf-16le':['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'],
 }
 IMPLEMENTED.update({('global',path):('function',decl) for path,decl in CODEC_METHODS.items()})
-IMPLEMENTED.update({('global',path):('profile',decl) for path,decl in CODEC_OPTIONS.items()})
+IMPLEMENTED.update({('global',path):('profile',decl) for path,decl in {**CODEC_OPTIONS,**CODEC_PROPERTIES}.items()})
 IMPLEMENTED.update({('global','TextDecoder.labels.'+encoding):('profile',' | '.join('"'+label+'"' for label in labels)) for encoding,labels in CODEC_LABELS.items()})
 
 def validate_codec_profiles(matrix,root):
@@ -48,7 +54,7 @@ def validate_codec_profiles(matrix,root):
     actual={encoding:ast.literal_eval(labels) for labels,encoding in re.findall(r"includes,(\[[^\n]+?\]),\[label\]\)\)return '(utf-8|utf-16le)'",source)}
     if actual!=CODEC_LABELS:
         raise ValueError('TextDecoder runtime label/profile mismatch')
-    expected={('method',p) for p in CODEC_METHODS}|{('option',p) for p in CODEC_OPTIONS}|{('profile','TextDecoder.labels.'+e) for e in CODEC_LABELS}
+    expected={('method',p) for p in CODEC_METHODS}|{('option',p) for p in CODEC_OPTIONS}|{('profile',p) for p in CODEC_PROPERTIES}|{('profile','TextDecoder.labels.'+e) for e in CODEC_LABELS}
     found={(e['dimension'],e['path']) for e in matrix['entries'] if e['module']=='global'}
     if not expected<=found:
         raise ValueError('Missing codec method/option/label capability')
@@ -80,12 +86,13 @@ def declarations(matrix):
     for name in ('TextEncoder','TextDecoder'):
         lines.append('declare class '+name+' {')
         if name=='TextDecoder':
-            lines+=['  constructor(label?: QapletTextDecoderLabel | string, options?: QapletTextDecoderOptions | null);',
-                    '  readonly encoding: "utf-8" | "utf-16le"; readonly fatal: boolean; readonly ignoreBOM: boolean;']
-        else:lines.append('  readonly encoding: "utf-8";')
+            lines.append('  constructor(label?: QapletTextDecoderLabel | string, options?: QapletTextDecoderOptions | null);')
         for path,e in codec.items():
             if path.startswith(name+'.prototype.') and e['dimension']=='method':
                 lines.append('  '+path.split('.')[-1]+': '+e['declaration']+';')
+        for path in CODEC_PROPERTIES:
+            if path.startswith(name+'.prototype.'):
+                lines.append('  readonly '+path.split('.')[-1]+': '+codec[path]['declaration']+';')
         lines.append('}')
     for alias in ('buffer','node:buffer'):
         lines+=['declare module "'+alias+'" {','  export const Buffer: QapletBufferConstructor;',

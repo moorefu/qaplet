@@ -30,14 +30,16 @@ interface QapletTextDecoderOptions {
 }
 interface QapletTextDecodeOptions { stream?: boolean; }
 declare class TextEncoder {
-  readonly encoding: "utf-8";
   encode: (input?: string) => Uint8Array;
   encodeInto: (input: string, destination: Uint8Array) => { read: number; written: number };
+  readonly encoding: "utf-8";
 }
 declare class TextDecoder {
   constructor(label?: QapletTextDecoderLabel | string, options?: QapletTextDecoderOptions | null);
-  readonly encoding: "utf-8" | "utf-16le"; readonly fatal: boolean; readonly ignoreBOM: boolean;
   decode: (input?: ArrayBufferLike | ArrayBufferView, options?: QapletTextDecodeOptions | Function | null) => string;
+  readonly encoding: "utf-8" | "utf-16le";
+  readonly fatal: boolean;
+  readonly ignoreBOM: boolean;
 }
 declare module "buffer" {
   export const Buffer: QapletBufferConstructor;
