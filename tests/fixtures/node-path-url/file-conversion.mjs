@@ -14,3 +14,6 @@ eq(fileURLToPath('file://[2001:0db8::1]/share/x',{windows:true}),'\\\\[2001:db8:
 eq(fileURLToPath('file://bücher.example/share/x',{windows:true}),'\\\\bücher.example\\share\\x');
 eq(fileURLToPath('file://xn--/share/x',{windows:true}),'\\\\xn--\\share\\x');
 eq(fileURLToPath('file://xn--8i7caa.famitei.net/share/x',{windows:true}),'\\\\xn--8i7caa.famitei.net\\share\\x');
+// Fixed Node preserves a cross-style root using the actual host separator.
+eq(pathToFileURL('C:\\',{windows:true}).href,process.platform==='win32'?'file:///C:/':'file:///C://');
+eq(pathToFileURL('/',{windows:false}).href,process.platform==='win32'?'file:////':'file:///');

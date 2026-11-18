@@ -8078,7 +8078,7 @@
         "08-c-gc",
         "08-controlled-intrinsics"
       ],
-      "difference": "No path-derived 32KiB query cap. Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Associated graphs use JS weak maps, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
+      "difference": "No path-derived 32KiB query cap. Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
       "evidence": []
     },
     {

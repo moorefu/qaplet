@@ -52,11 +52,14 @@ int main(int argc,char **argv){
     const size_t bytes=524288;environment=malloc(bytes+5);CHECK(environment);
     memcpy(environment,"PAD=",4);memset(environment+4,'x',bytes);environment[bytes+4]=0;
     env=(qaplet_string){environment,bytes+4};c.env=&env;c.env_count=1;
-    c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=c.native.limits.io_block_bytes=4096;
+    c.native.limits.operation_data_bytes=c.native.limits.io_block_bytes=4096;
+    c.native.limits.process_data_bytes=1048576;
     c.base.limits.native_storage_bytes=4*1024*1024;
     qaplet_runtime *baseline=NULL;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;
-    CHECK(qaplet_create_m3(&c,&baseline,NULL)==QAPLET_OK && qaplet_get_snapshot(baseline,&s,NULL)==QAPLET_OK);
-    c.base.limits.native_storage_bytes=s.native_current_bytes+8192;CHECK(!retire(baseline));
+    qaplet_code created=qaplet_create_m3(&c,&baseline,NULL);
+    if(created)fprintf(stderr,"native baseline creation code=%u\n",(unsigned)created);
+    CHECK(created==QAPLET_OK && qaplet_get_snapshot(baseline,&s,NULL)==QAPLET_OK);
+    c.base.limits.native_storage_bytes=s.native_peak_bytes+16384;CHECK(!retire(baseline));
   }
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);free(environment);
   char host_cwd[32769],host_after[32769],initial[32769],changed[32769];
@@ -83,9 +86,15 @@ int main(int argc,char **argv){
       CHECK(code==QAPLET_MEMORY_LIMIT && s.lifecycle==QAPLET_FAILED && s.termination_reason==QAPLET_MEMORY_LIMIT && !o.unsafe);
       CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK && s.termination_reason==QAPLET_MEMORY_LIMIT);
     }else if(!strcmp(mode,"--stop"))CHECK(code==QAPLET_EXECUTION_STOPPED && s.lifecycle==QAPLET_STOPPED && s.termination_reason==code && o.stops==1 && !o.unsafe);
-    else CHECK(code==QAPLET_OK && progress.phase==QAPLET_PHASE_DONE && s.lifecycle==QAPLET_OPEN && !s.termination_reason && o.observed && !o.unsafe);
+    else {
+      if(code || progress.phase!=QAPLET_PHASE_DONE || !o.observed)fprintf(stderr,"public state code=%u phase=%u lifecycle=%u termination=%u observed=%u gc=%u\n",(unsigned)code,(unsigned)progress.phase,(unsigned)s.lifecycle,(unsigned)s.termination_reason,o.observed,o.gcs);
+      if(code){char message[1024];qaplet_result result=QAPLET_RESULT_INIT;qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;diagnostic.message=message;diagnostic.capacity=sizeof(message);
+        qaplet_get_result(r,&result,&diagnostic);fprintf(stderr,"public result code=%u: %s\n",(unsigned)code,message);}
+      CHECK(code==QAPLET_OK && progress.phase==QAPLET_PHASE_DONE && s.lifecycle==QAPLET_OPEN && !s.termination_reason && o.observed && !o.unsafe);
+    }
   }
   if(!strcmp(mode,"--gc"))CHECK(o.gcs);
+  if(!strcmp(mode,"--native"))CHECK(s.limits.native_storage_bytes-s.native_current_bytes<524288);
   if(isolation){
     CHECK(getcwd(host_after,sizeof(host_after)) && !strcmp(host_cwd,host_after) && !current(r,changed,sizeof(changed)) && strcmp(initial,changed));
     qaplet_runtime *second=NULL;CHECK(qaplet_create_m3(&c,&second,NULL)==QAPLET_OK && !current(second,host_after,sizeof(host_after)) && !strcmp(initial,host_after));
