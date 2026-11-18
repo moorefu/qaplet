@@ -9,7 +9,7 @@
   const resolve=path.resolve, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
   const integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
-    subarray=U8.prototype.subarray, regexTest=RegExp.prototype.test;
+    subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test;
   const size=v=>apply(tl,v,[]);
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
   function type(code='ERR_INVALID_ARG_TYPE'){const e=new TypeError('Invalid file argument');e.code=code;throw e;}
@@ -91,8 +91,8 @@
     if(fast){flag=o.flag;native(4,flag===undefined?'r':flag);}
     const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);
     let failed=false;
-    try{let total=0;const parts=[];for(;;){const chunk=apply(alloc,Buffer,[min(block,maximum-total||1)]);const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
-      const out=apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
+    try{let total=0;const parts=[];let hint=native(5,n);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
+      const out=parts.length===1?parts[0]:apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
     }catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
   function writeFileSync(p,data,o){

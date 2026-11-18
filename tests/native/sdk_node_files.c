@@ -47,4 +47,13 @@ static int stop_conversion(const char *fixture){
  char *path=leaf(fixture,"host-stop.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(entry(r,path,&p)==QAPLET_EXECUTION_STOPPED&&o.seen==1);free(path);
  qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL)&&s.termination_reason==QAPLET_EXECUTION_STOPPED);CHECK(!finish(r));return 0;
 }
-int main(int argc,char **argv){CHECK(argc==2);CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));puts("logical file ownership and retirement: pass");return 0;}
+static int native_limits(const char *fixture,int storage){
+ qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+ qaplet_runtime *r=NULL;
+ if(storage){qaplet_snapshot baseline=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&r,NULL));CHECK(!qaplet_get_snapshot(r,&baseline,NULL));CHECK(!finish(r));c.base.limits.native_storage_bytes=baseline.native_current_bytes+4096;}
+ else c.native.limits.native_handles=3;
+ CHECK(!qaplet_create_m3(&c,&r,NULL));observed o={0};CHECK(!register_host(r,&o,0));
+ char *path=leaf(fixture,storage?"host-native-storage.mjs":"host-native-handles.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==1);free(path);
+ qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&core,NULL)&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason);CHECK(!finish(r));return 0;
+}
+int main(int argc,char **argv){CHECK(argc==2);CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));puts("logical file ownership and retirement: pass");return 0;}

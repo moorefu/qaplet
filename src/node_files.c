@@ -85,19 +85,35 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     }
     int token=issue();if(token<0){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
     if(!active(r)){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return JS_EXCEPTION;}
-    pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
+    pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);
+    if(!code && !qaplet_native_handles_room_locked(r,1)){qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
+    if(!code){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;
+      ++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;++s->count;}
+    pthread_mutex_unlock(&r->mutex);
     if(code){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
-    int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;qaplet_native_free(r,physical,n+2);
-    pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw>=0){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}pthread_mutex_unlock(&r->mutex);
+    int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;
+    struct stat status;int streaming=raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
+    pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw<0){--r->native_handles;--r->node_files_current;--s->count;}pthread_mutex_unlock(&r->mutex);
     if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4]);}
-    struct stat status;int streaming=fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);
-    *f=(file_record){s->head,token,raw,0,streaming};s->head=f;++s->count;pthread_mutex_lock(&r->mutex);++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;pthread_mutex_unlock(&r->mutex);
+    *f=(file_record){s->head,token,raw,0,streaming};s->head=f;
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
   file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : "write",JS_UNDEFINED);
   if(op==3){int error=close_record(r,f);if(error)return os_error(c,error,"close",JS_UNDEFINED);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
+  if(op==5){
+    pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
+    if(code)return qaplet_node_limit_error(c);
+    struct stat status;int failed=fstat(f->fd,&status),error=failed ? errno : 0;
+    off_t cursor=!failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;
+    pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
+    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,"fstat",JS_UNDEFINED);
+    if(cursor<0 || cursor>=status.st_size)return JS_NewInt32(c,0);
+    uint64_t remaining=(uint64_t)(status.st_size-cursor);
+    if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;
+    return JS_NewInt64(c,remaining);
+  }
   size_t offset,stale,element,backing;JSValue ab=JS_GetTypedArrayBuffer(c,argv[2],&offset,&stale,&element);if(JS_IsException(ab))return ab;
   JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
   if(JS_IsException(size)||JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,ab);JS_FreeValue(c,size);return JS_EXCEPTION;}JS_FreeValue(c,size);
@@ -110,7 +126,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(code){JS_FreeValue(c,ab);return qaplet_node_limit_error(c);}
   /* No application code runs while the borrowed backing is used. The owned JS
    * reference stays alive through the native call. Positive short counts are
-   * returned unchanged; whole-file wrappers alone loop. */
+   * returned unchanged; only whole-file wrappers retry a short JS result. */
   ssize_t got=0;uint64_t done=0;int error=0;
   if(op==2 && position< -1 && IsWindows()){position=lseek(f->fd,0,SEEK_CUR);if(position<0)position=-1;}
   do {
