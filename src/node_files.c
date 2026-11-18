@@ -116,7 +116,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
-  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : "write",JS_UNDEFINED,0);
+  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : op==5 ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : "write",JS_UNDEFINED,0);
   if(op==3){int error=close_record(r,f);if(error)return os_error(c,error,"close",JS_UNDEFINED,1);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
   if(op==5){
@@ -125,7 +125,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     struct stat status;int failed=fstat(f->fd,&status),error=failed ? errno : 0;
     off_t cursor=!failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,"fstat",JS_UNDEFINED,1);
+    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,JS_ToBool(c,argv[2]) ? "read" : "fstat",JS_UNDEFINED,1);
     if(cursor<0 || cursor>=status.st_size)return JS_NewInt32(c,0);
     uint64_t remaining=(uint64_t)(status.st_size-cursor);
     if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;

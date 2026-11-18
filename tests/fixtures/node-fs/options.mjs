@@ -12,7 +12,7 @@ eq(fs.readSync(n,view,{offset:0,length:2,position:0}),2);
 eq(new Uint8Array(array.buffer)[2],65);
 eq(fs.writeSync(n,new Uint16Array([0x4241]),0,2,0),2);
 eq(fs.readSync(n,new Uint8Array(2),0,2,0n),2);
-fs.closeSync(n);eq(fs.readSync(n,Buffer.alloc(0),0,0,null),0);
+fs.closeSync(n);eq(err(()=>fs.readFileSync(n),'EBADF','Error').syscall,'fstat');eq(err(()=>fs.readFileSync(n,'utf8'),'EBADF','Error').syscall,'read');eq(fs.readSync(n,Buffer.alloc(0),0,0,null),0);
 err(()=>fs.writeSync(n,Buffer.alloc(0)),'EBADF','Error');
 err(()=>fs.openSync(p,'nonsense'),'ERR_INVALID_ARG_VALUE','TypeError');
 err(()=>fs.openSync(p,'wx'),'EEXIST','Error');

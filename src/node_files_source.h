@@ -109,7 +109,7 @@ static const char node_files_source[] =
   "    const borrowed=typeof p==='number';let flag;\n"
   "    if(fast){if(!borrowed)p=validated(p);flag=o.flag;native(4,flag===undefined?'r':flag);}\n"
   "    const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);\n"
-  "    try{let total=0;const parts=[];let hint=native(5,n);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}\n"
+  "    try{let total=0;const parts=[];let hint=native(5,n,fast);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}\n"
   "      const out=parts.length===1?parts[0]:apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;\n"
   "    }finally{if(!borrowed)closeSync(n);}\n"
   "  }\n"

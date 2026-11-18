@@ -107,7 +107,7 @@
     const borrowed=typeof p==='number';let flag;
     if(fast){if(!borrowed)p=validated(p);flag=o.flag;native(4,flag===undefined?'r':flag);}
     const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);
-    try{let total=0;const parts=[];let hint=native(5,n);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
+    try{let total=0;const parts=[];let hint=native(5,n,fast);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
       const out=parts.length===1?parts[0]:apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
     }finally{if(!borrowed)closeSync(n);}
   }
