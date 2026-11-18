@@ -221,6 +221,10 @@
       "path": "docs/development/node-oracle.md",
       "audience": "standards",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-proc-observation.md",
+      "audience": "aggregate"
     }
   ]
 }
