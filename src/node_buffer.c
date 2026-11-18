@@ -5,6 +5,26 @@
 #include <string.h>
 
 typedef struct {qaplet_runtime *runtime;size_t capacity;} backing_record;
+/* One acceptance point covers the known metadata and backing capacity. The
+ * existing native allocator latches only a real calloc refusal here: its known
+ * quota was already checked while the same lock remained held. */
+static qaplet_code acquire_record(qaplet_runtime *r,size_t capacity,backing_record **out){
+  qaplet_code code=QAPLET_OK;*out=NULL;pthread_mutex_lock(&r->mutex);
+  if(r->snapshot.termination_reason)code=r->snapshot.termination_reason;
+  else if(sizeof(backing_record)>r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes)code=QAPLET_RESOURCE_LIMIT;
+  else code=qaplet_node_backing_reserve_locked(r,capacity);
+  if(!code){
+    *out=qaplet_native_alloc_locked(r,sizeof(**out));
+    if(!*out){qaplet_node_backing_retire_locked(r,capacity);code=QAPLET_MEMORY_LIMIT;}
+    else **out=(backing_record){r,capacity};
+  }
+  pthread_mutex_unlock(&r->mutex);return code;
+}
+static JSValue record_error(JSContext *c,qaplet_code code){
+  if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
+  if(code==QAPLET_MEMORY_LIMIT)return JS_ThrowOutOfMemory(c);
+  return JS_ThrowInternalError(c,"Runtime execution has terminated");
+}
 static int admission(JSContext *c,qaplet_runtime *r){
   if(!qaplet_execution_check(r))return 1;
   JS_ThrowInternalError(c,"Runtime execution has terminated");return 0;
@@ -36,33 +56,37 @@ static JSValue adopt(JSContext *c,JSValueConst self,int argc,JSValueConst *argv)
       JS_FreeValue(c,JS_GetException(c));return unsupported(c);
     }
     if(info.observer)return info.observer==changed ? JS_DupValue(c,argv[0]) : unsupported(c);
-    code=qaplet_node_backing_reserve(r,info.capacity);
+    backing_record *record=NULL;code=acquire_record(r,info.capacity,&record);
     if(!code){
-      backing_record *record=qaplet_native_alloc(r,sizeof(*record));
-      if(!record){qaplet_node_backing_retire(r,info.capacity);return JS_ThrowOutOfMemory(c);}
-      *record=(backing_record){r,info.capacity};
       if(JS_ObserveArrayBufferStorage(c,argv[0],changed,record)){
-        qaplet_native_free(r,record,sizeof(*record));qaplet_node_backing_retire(r,info.capacity);return JS_EXCEPTION;
+        changed(r->engine,record,0);return JS_EXCEPTION;
       }
-    }
+    }else return record_error(c,code);
   }
   return code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : code ? unsupported(c) : JS_DupValue(c,argv[0]);
 }
 static JSValue allocate(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
-  (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t length;
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t length;
   if(!admission(c,r))return JS_EXCEPTION;
   if(JS_ToIndex(c,&length,argv[0]))return JS_EXCEPTION;
   if(!admission(c,r))return JS_EXCEPTION;
-  if(length>r->node_resource_limits.buffer_bytes)return qaplet_node_limit_error(c);
+  if((argc<2 || JS_ToBool(c,argv[1])) && length>r->node_resource_limits.buffer_bytes)return qaplet_node_limit_error(c);
   uint64_t storage=JS_ArrayBufferStorageAllocationSize(length);
-  pthread_mutex_lock(&r->mutex);
-  int over=storage>r->node_resource_limits.backing_bytes-r->node_resources.backing_current_bytes;
-  pthread_mutex_unlock(&r->mutex);
-  if(over)return qaplet_node_limit_error(c);
+  backing_record *record=NULL;qaplet_code code=acquire_record(r,storage,&record);
+  if(code)return record_error(c,code);
   JSValue arg=JS_NewInt64(c,length);
   JSValue buffer=JS_CallConstructor(c,r->node_buffer_arraybuffer,1,&arg);JS_FreeValue(c,arg);
-  if(JS_IsException(buffer))return buffer;
-  JSValue result=adopt(c,JS_UNDEFINED,1,&buffer);JS_FreeValue(c,buffer);return result;
+  if(JS_IsException(buffer)){changed(r->engine,record,0);return buffer;}
+  JSArrayBufferStorageInfo info;
+  if(JS_GetArrayBufferStorageInfo(c,buffer,&info) || info.capacity!=storage ||
+     JS_ObserveArrayBufferStorage(c,buffer,changed,record)){
+    /* This private construction has not published its storage. Free that
+     * actual storage first, then withdraw the provisional responsibilities. */
+    JS_FreeValue(c,buffer);changed(r->engine,record,0);
+    if(!JS_HasException(c))JS_ThrowInternalError(c,"inconsistent backing construction");
+    return JS_EXCEPTION;
+  }
+  return buffer;
 }
 static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data){
   qaplet_runtime *r=JS_GetContextOpaque(c);uint64_t requested;size_t length;

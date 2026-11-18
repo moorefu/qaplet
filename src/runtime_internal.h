@@ -223,6 +223,8 @@ qaplet_code qaplet_modules_init(qaplet_runtime *, const qaplet_config *);
 qaplet_code qaplet_check_runtime_config(const qaplet_config *);
 void qaplet_runtime_snapshot_dispose(qaplet_runtime *);
 void *qaplet_native_alloc(qaplet_runtime *, size_t);
+/* Caller holds mutex; same actual-calloc failure/first-cause semantics. */
+void *qaplet_native_alloc_locked(qaplet_runtime *, size_t);
 void qaplet_native_free(qaplet_runtime *, void *, size_t);
 qaplet_code qaplet_modules_register_host(qaplet_runtime *, const char *);
 JSModuleDef *qaplet_host_load(qaplet_runtime *, const char *);

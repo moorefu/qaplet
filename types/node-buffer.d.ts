@@ -4,7 +4,7 @@ interface QapletBuffer extends Uint8Array {
   toString: (encoding?: string, start?: number, end?: number) => string;
   write: (text: string, offsetOrEncoding?: number | string, lengthOrEncoding?: number | string, encoding?: string) => number;
   fill: (value: string | number | Uint8Array, offsetOrEncoding?: number | string, endOrEncoding?: number | string, encoding?: string) => this;
-  copy: (target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number;
+  copy: (target: ArrayBufferView, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number;
   equals: (other: Uint8Array) => boolean;
   compare: (other: Uint8Array, targetStart?: number, targetEnd?: number, sourceStart?: number, sourceEnd?: number) => number;
   subarray: (start?: number, end?: number) => QapletBuffer;

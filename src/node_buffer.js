@@ -175,12 +175,18 @@
     }else for(let i=start;i<end;i++)this[i]=value;
     return this;
   };
-  Buffer.prototype.copy=function(target,targetStart=0,sourceStart=0,sourceEnd=len(this)) {
-    if(!isU8(target))throw type('target');
-    targetStart=trunc(+targetStart)||0;sourceStart=trunc(+sourceStart)||0;sourceEnd=sourceEnd===undefined?len(this):trunc(+sourceEnd)||0;
-    if(targetStart<0||sourceStart<0||sourceStart>len(this)||sourceEnd<0)throw range('copy offset');
-    const count=max(0,min(sourceEnd,len(this))-sourceStart),n=min(count,max(0,len(target)-targetStart));
-    if(n)apply(set,target,[new U8(backing(this),offset(this)+sourceStart,n),targetStart]);return n;
+  function copyIndex(value,fallback){
+    if(value===undefined)return fallback;if(isInteger(value))return value;
+    value=+value;return value>=-9007199254740991&&value<=9007199254740991?floor(value):0;
+  }
+  function viewBytes(value){try{return apply(byteLength,value,[]);}catch(error){return apply(viewLength,value,[]);}}
+  Buffer.prototype.copy=function(target,targetStart,sourceStart,sourceEnd) {
+    if(!apply(isView,AB,[this]))throw type('source');if(!apply(isView,AB,[target]))throw type('target');
+    targetStart=copyIndex(targetStart,0);if(targetStart<0)throw range('targetStart');
+    sourceStart=copyIndex(sourceStart,0);if(sourceStart<0||sourceStart>viewBytes(this))throw range('sourceStart');
+    sourceEnd=copyIndex(sourceEnd,viewBytes(this));if(sourceEnd<0)throw range('sourceEnd');
+    const n=max(0,min(sourceEnd-sourceStart,viewBytes(this)-sourceStart,viewBytes(target)-targetStart));
+    if(n){const source=bytes(this),destination=bytes(target);apply(set,destination,[new U8(backing(source),offset(source)+sourceStart,n),targetStart]);}return n;
   };
   function compare(a,b){const n=min(len(a),len(b));for(let i=0;i<n;i++)if(a[i]!==b[i])return a[i]<b[i]?-1:1;return len(a)===len(b)?0:len(a)<len(b)?-1:1;}
   Buffer.prototype.equals=function(other){if(!isU8(other))throw type('otherBuffer');return compare(this,other)===0;};
@@ -206,7 +212,7 @@
   class TextEncoder {
     constructor(){apply(add,encoders,[this]);}
     get encoding(){encoder(this);return 'utf-8';}
-    encode(input=''){encoder(this);const value=text(input),n=encode(value,'utf8').written,out=new U8(allocate(n));encode(value,'utf8',out,0,n);return out;}
+    encode(input=''){encoder(this);const value=text(input),n=encode(value,'utf8').written,out=new U8(allocate(n,false));encode(value,'utf8',out,0,n);return out;}
     encodeInto(input,destination){
       encoder(this);if(typeof input!=='string')throw type('source');if(!isU8(destination))throw type('destination');
       return encode(input,'utf8',destination,0,len(destination));

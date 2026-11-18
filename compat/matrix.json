@@ -629,6 +629,11 @@
       "id": "09-identity-cjs",
       "source": "tests/fixtures/node-buffer/identity-cjs.cjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "09-copy-edges",
+      "source": "tests/fixtures/node-buffer/copy-edges.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -2145,9 +2150,10 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number",
+      "declaration": "(target: ArrayBufferView, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number",
       "cases": [
-        "09-construction"
+        "09-construction",
+        "09-copy-edges"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods and unrun platform coverage are absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -2299,7 +2305,7 @@
       "cases": [
         "09-buffer-public-c"
       ],
-      "difference": "Single Buffer 8MiB and managed backing16MiB intersect64MiB engineheap. Actual retained allocator payload charged once through all aliases; SAB owns its actual preallocated maximum; physical free restores capacity. Precheck rejects only the operation; actual engine/SDK allocation refusal permanently latches first cause. Unrun platforms remain not_run.",
+      "difference": "Single Buffer 8MiB and managed backing16MiB intersect64MiB engineheap. Actual retained allocator payload charged once through all aliases; SAB owns its actual preallocated maximum; physical free restores capacity. Precheck rejects only the operation; actual engine/SDK allocation refusal permanently latches first cause. Unrun platforms remain not_run. New/copy buffers use unpooled storage; slab offsets and slab transfer restrictions are not replicated. TextEncoder output is Uint8Array and shares backing/heap caps, not the single Buffer cap. Known backing-record native metadata is checked atomically before acceptance; budget refusal is recoverable.",
       "evidence": []
     }
   ],
