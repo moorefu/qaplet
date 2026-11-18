@@ -68,8 +68,12 @@ for(const kind of ['Float','Double'])for(const endian of ['LE','BE']){
   const read='read'+kind+endian,write='write'+kind+endian;
   for(const value of [0,-0,1,-1,Math.PI,1.1,1+2**-24,1+3*2**-24,2**-149,2**-150,3*2**-150,2**-126,2**-126-2**-149,2**-1074,2**-1022,Number.MAX_VALUE,3.4028234663852886e38,3.4028235677973366e38,NaN,Infinity,-Infinity,undefined,null,'1.25',1n,Symbol('value')]){
     record(write+':'+typeof value+':'+String(value),()=>{const b=Buffer.alloc(12,0xaa);return [b[write](value,1),b.toString('hex'),shape(b[read](1))];});
+    record(write+':indexed:'+typeof value+':'+String(value),()=>{const b={...Array(12).fill(0xaa),length:12};return [Buffer.prototype[write].call(b,value,1),Array.from({length:12},(_,i)=>b[i]),shape(Buffer.prototype[read].call(b,1))];});
   }
-  for(const hex of ['0000000000000000','0000008000000000','0000807f00000000','000080ff00000000','0100807f00000000','0000c07f00000000','010000000000f07f','000000000000f8ff','0100000000000000','ffffffffffffffff'])record(read+':'+hex,()=>shape(Buffer.from(hex,'hex')[read]()));
+  for(const hex of ['0000000000000000','0000008000000000','0000807f00000000','000080ff00000000','0100807f00000000','0000c07f00000000','010000000000f07f','000000000000f8ff','0100000000000000','ffffffffffffffff']){
+    record(read+':'+hex,()=>shape(Buffer.from(hex,'hex')[read]()));
+    record(read+':indexed:'+hex,()=>{const b={...Buffer.from(hex,'hex'),length:8};return shape(Buffer.prototype[read].call(b));});
+  }
 }
 `,
 errors:String.raw`
