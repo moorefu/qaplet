@@ -110,7 +110,7 @@ static JSValue builtin_modules(JSContext *context) {
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
-  if(!strncmp(name,"node:path",9))return qaplet_node_path_url_value(r,name);
+  if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_value(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_exports(r);
   JSContext *context=r->context;
   if(!strcmp(name,"node:process"))return qaplet_node_process_value(r);
@@ -137,7 +137,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
-  if(!strncmp(name,"node:path",9))return qaplet_node_path_url_load(r,name);
+  if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_load(r,name);
   if(!strcmp(name,"node:process") || !strcmp(name,"node:os"))return qaplet_node_process_load(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_load(r,name);
   if(!strcmp(name,"node:events"))return qaplet_node_events_load(r);

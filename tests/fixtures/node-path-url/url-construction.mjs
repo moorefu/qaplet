@@ -1,0 +1,10 @@
+import { URL as ModuleURL, URLSearchParams as ModuleParams } from 'node:url';
+const eq=(a,b)=>{if(a!==b)throw new Error('URL construction assertion');};
+eq(ModuleURL,URL);eq(ModuleParams,URLSearchParams);
+eq(new URL('https://例え.テスト:443/a/../b?x=1#h').href,'https://xn--r8jz45g.xn--zckzah/b?x=1#h');
+eq(new URL('../x','https://a/b/c').href,'https://a/x');
+eq(new URL('http://0x7f.1/').hostname,'127.0.0.1');
+eq(new URL('https://[2001:0db8::1]:443/').host,'[2001:db8::1]');
+eq(new URL('constructor:foo').href,'constructor:foo');
+eq(new URL('https://😀:😀@example.com').username,'%F0%9F%98%80');
+const u=new URL('https://a/?a=1');eq(u.searchParams,u.searchParams);u.searchParams.append('q','~ ');eq(u.href,'https://a/?a=1&q=%7E+');

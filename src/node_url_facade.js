@@ -1,0 +1,108 @@
+  const wmGet=WeakMap.prototype.get,wmSet=WeakMap.prototype.set;
+  const urls=new WeakMap(),params=new WeakMap(),queryWrappers=new WeakMap(),iterators=new WeakMap();
+  const stringCode=String.prototype.charCodeAt,stringSlice=String.prototype.slice,fromCode=String.fromCharCode;
+  const objectKeys=Reflect.ownKeys,ownDescriptor=Object.getOwnPropertyDescriptor;
+  const push=Array.prototype.push;
+  function field(object,key,value){define(object,key,{value,writable:true,configurable:true,enumerable:true});}
+  function error(code){const e=new IntrinsicTypeError('Invalid URL operation');if(code)field(e,'code',code);return e;}
+  function _qInvalidURL(input,base){const e=error('ERR_INVALID_URL');field(e,'input',input);if(base!==undefined)field(e,'base',base);return e;}
+  function usv(value){
+    if(typeof value==='symbol')throw error();
+    const s=toString(value);let out='',start=0;
+    for(let i=0;i<s.length;i++){
+      const c=apply(stringCode,s,[i]);
+      if(c<0xd800||c>0xdfff)continue;
+      if(c<=0xdbff && i+1<s.length){const d=apply(stringCode,s,[i+1]);if(d>=0xdc00&&d<=0xdfff){i++;continue;}}
+      out+=apply(stringSlice,s,[start,i])+'\ufffd';start=i+1;
+    }
+    return start ? out+apply(stringSlice,s,[start]) : s;
+  }
+  const get=(map,key)=>apply(wmGet,map,[key]);
+  const set=(map,key,value)=>apply(wmSet,map,[key,value]);
+  function urlState(self){const state=get(urls,self);if(!state)throw error('ERR_INVALID_THIS');return state;}
+  function paramState(self){const state=get(params,self);if(!state)throw error('ERR_INVALID_THIS');return state;}
+  const URLImpl=load('whatwg-url/lib/URL-impl.js').implementation;
+  const ParamsImpl=load('whatwg-url/lib/URLSearchParams-impl.js').implementation;
+  const urlDescriptors=descriptors(URLImpl.prototype),paramDescriptors=descriptors(ParamsImpl.prototype);
+  function makeParams(impl){let wrapper=get(queryWrappers,impl);if(wrapper)return wrapper;wrapper=create(URLSearchParams.prototype);set(params,wrapper,impl);set(queryWrappers,impl,wrapper);return wrapper;}
+  class URL {
+    constructor(input,base=undefined){
+      if(arguments.length===0)throw error('ERR_MISSING_ARGS');
+      const url=usv(input),actualBase=base===undefined?undefined:usv(base);
+      set(urls,this,new URLImpl(_qObject({}),_qArray([url,actualBase])));
+    }
+    toString(){return apply(urlDescriptors.href.get,urlState(this),[]);}
+    toJSON(){return apply(urlDescriptors.href.get,urlState(this),[]);}
+  }
+  for(const name of ['href','origin','protocol','username','password','host','hostname','port','pathname','search','hash']){
+    const d=urlDescriptors[name];
+    define(URL.prototype,name,{get(){return apply(d.get,urlState(this),[]);},...(d.set?{set(value){const state=urlState(this);apply(d.set,state,[usv(value)]);}}:{}),enumerable:true,configurable:true});
+  }
+  define(URL.prototype,'searchParams',{get(){return makeParams(urlState(this)._query);},enumerable:true,configurable:true});
+  define(URL.prototype,tagSymbol,{value:'URL',configurable:true});
+  function tuple(value){
+    if(value===null || typeof value!=='object' && typeof value!=='function')throw error('ERR_INVALID_TUPLE');
+    if(arrayIsArray(value)){if(value.length!==2)throw error('ERR_INVALID_TUPLE');return _qArray([usv(value[0]),usv(value[1])]);}
+    if(typeof value[iteratorSymbol]!=='function')throw error('ERR_INVALID_TUPLE');
+    const values=_qArray([]);
+    // Application iteration is deliberately ordinary: getters, next/return and
+    // conversion effects retain their specified order and IteratorClose.
+    for(const item of value)apply(push,values,[usv(item)]);
+    if(values.length!==2)throw error('ERR_INVALID_TUPLE');return values;
+  }
+  class URLSearchParams {
+    constructor(init=undefined){
+      let value;
+      if(init===undefined)value='';
+      else if(init!==null && (typeof init==='object' || typeof init==='function')){
+        const method=init[iteratorSymbol];
+        const existing=get(params,init);
+        if(method===this[iteratorSymbol] && existing){
+          value=_qArray([]);for(let i=0;i<existing._list.length;i++)apply(push,value,[_qArray([existing._list[i][0],existing._list[i][1]])]);
+        }else if(method!=null){
+          if(typeof method!=='function')throw error('ERR_ARG_NOT_ITERABLE');
+          value=_qArray([]);
+          for(const pair of init)apply(push,value,[tuple(pair)]);
+        }else{
+          value=create(null);
+          const keys=objectKeys(init);for(let i=0;i<keys.length;i++){const key=keys[i];
+            const desc=ownDescriptor(init,key);
+            if(desc && desc.enumerable){const name=usv(key),entry=usv(init[key]);field(value,name,entry);}
+          }
+        }
+      }else value=usv(init);
+      set(params,this,new ParamsImpl(_qObject({}),_qArray([value]),_qObject({})));
+    }
+    get size(){return paramState(this)._list.length;}
+    append(name,value){const state=paramState(this);if(arguments.length<2)throw error('ERR_MISSING_ARGS');apply(paramDescriptors.append.value,state,[usv(name),usv(value)]);}
+    set(name,value){const state=paramState(this);if(arguments.length<2)throw error('ERR_MISSING_ARGS');apply(paramDescriptors.set.value,state,[usv(name),usv(value)]);}
+    delete(name,value=undefined){const state=paramState(this);if(!arguments.length)throw error('ERR_MISSING_ARGS');apply(paramDescriptors.delete.value,state,[usv(name),value===undefined?undefined:usv(value)]);}
+    has(name,value=undefined){const state=paramState(this);if(!arguments.length)throw error('ERR_MISSING_ARGS');return apply(paramDescriptors.has.value,state,[usv(name),value===undefined?undefined:usv(value)]);}
+    get(name){const state=paramState(this);if(!arguments.length)throw error('ERR_MISSING_ARGS');return apply(paramDescriptors.get.value,state,[usv(name)]);}
+    getAll(name){const state=paramState(this);if(!arguments.length)throw error('ERR_MISSING_ARGS');const result=apply(paramDescriptors.getAll.value,state,[usv(name)]);return setProto(result,arrayProto);}
+    sort(){apply(paramDescriptors.sort.value,paramState(this),[]);}
+    toString(){return apply(paramDescriptors.toString.value,paramState(this),[]);}
+    forEach(callback,thisArg=undefined){
+      const state=paramState(this);if(typeof callback!=='function')throw error('ERR_INVALID_ARG_TYPE');
+      for(let i=0;i<state._list.length;i++){const pair=state._list[i];apply(callback,thisArg,[pair[1],pair[0],this]);}
+    }
+    entries(){return makeIterator(this,'entry');}
+    keys(){return makeIterator(this,'key');}
+    values(){return makeIterator(this,'value');}
+  }
+  define(URLSearchParams.prototype,iteratorSymbol,{value:URLSearchParams.prototype.entries,writable:true,configurable:true});
+  define(URLSearchParams.prototype,tagSymbol,{value:'URLSearchParams',configurable:true});
+  const iteratorPrototype=create(getProto(getProto([][iteratorSymbol]())));
+  define(iteratorPrototype,'next',{value:function next(){
+    const state=get(iterators,this);if(!state)throw error('ERR_INVALID_THIS');
+    const list=paramState(state.target)._list;
+    if(state.index>=list.length)return {value:undefined,done:true};
+    const pair=list[state.index++];return {value:state.kind==='key'?pair[0]:state.kind==='value'?pair[1]:[pair[0],pair[1]],done:false};
+  },writable:true,enumerable:true,configurable:true});
+  define(iteratorPrototype,tagSymbol,{value:'URLSearchParams Iterator',configurable:true});
+  function makeIterator(target,kind){paramState(target);const value=create(iteratorPrototype);set(iterators,value,{target,kind,index:0});return value;}
+  for(const proto of [URL.prototype,URLSearchParams.prototype])for(const name of objectKeys(proto)){
+    const d=ownDescriptor(proto,name);if(typeof name==='string' && name!=='constructor' && d.value)define(proto,name,{...d,enumerable:true});
+  }
+  return {URL,URLSearchParams};
+})
