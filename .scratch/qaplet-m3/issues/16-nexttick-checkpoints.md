@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：仍not_started并等待12。有限原版参考以显式CJS/ESM相同源码、固定三flags和常规文件stdio，在Linux/Windows各通过40个因果模式；441项原件及源快照见 `out/qaplet-m3/16-checkpoint-seam-exploration/evidence-index.json`（`508ab3dceaf8f28199bfa05b28de1b66c4d776fde74ddf9c13c802e4bb826cc2`）。只读接缝建议为私有持久TICKS/JOBS/REPORT续接，双队列未结束不能插入新交付/假检查点，driver返回不重置累计账本。追加澄清在 `out/qaplet-m3/16-checkpoint-seam-exploration-v2/evidence-index-v2.json`（`ff0ad44b3b68bd0c5f51b0df5420067561d99184040c2167d7f384601e06fd42`）：本次回调检查点完成、根Promise仍pending、根累计账本保留、已完成owner handoff可退役是独立事实；不要将所有旧交付数据绑到整个根完成。执行者实际退出/join及native quiescence仍分别核对。原note/seal保持原字节，无新产品实现、包外C小quota运行或依赖解锁声明。

@@ -1,5 +1,7 @@
 # M3 实施记录
 
+16有限接缝/原版参考及后续v2所有权澄清已在票据Comments登记；两端各40个CJS/ESM因果模式是原版参考，不是QapletnextTick成绩。本次交付检查点与根Promise/累计账本保留独立，实际退出/join和native静默仍独立。16继续not_started/等待12，产品与锁未改。
+
 08进行期间完成12/26有限前置探索并在各票Comments登记原件：12的候选ESM语法探针解决临时注册污染，但CJS真实体界限和typed retry仍待实施；26的既有资源接缝及双宿主20组原版观察已留证。两票仍not_started/保持原依赖，无产品、输入锁或平台通过晋级；仅为后续fresh实施者提供可复核输入。
 
 已接收07原实施及tmpdir修复两个本次工作树已清理：删除前核对精确路径、干净状态、主祖先、忽略范围，并原字节保存112项输出/助手脚本，删除后再次核对SHA及分支。映射及实际回执为 `out/qaplet-m3/07-worktree-cleanup-retention.json`、`07-tmpdir-fix-worktree-cleanup-retention.json`、`07-worktree-cleanup.json`。旧脚本存于原工作树.cache的部分也完整保留为证据，不静默丢弃；主供应/raw/packet和分支未改写，活动08未动。
