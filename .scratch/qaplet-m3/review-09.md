@@ -27,3 +27,11 @@ Standards：零发现，前次ADR0012问题关闭，方法、选项、只读属�
 Standards零发现，ADR0012保持关闭；Spec关闭非空BigInt转换问题，但再确认一个默认空区间P2：`Buffer.alloc(0).fill(1n)`在原版Node抛无code的普通TypeError，产品因默认参数抹去omitted-offset区别而提前返回。显式`.fill(value,0)`、`.fill(value,0,0)`和`Buffer.alloc(0,value)`在原版会跳过转换，因此不能无条件把转换移到所有空区间返回之前。新同字节公开fixture固定Node退出0、供应APE退出1，见 `spec-probes/fill-bigint-empty-report.json`。
 
 da31的两平台16项冻结文件、六个逐字节原审查文件、同字节包外C与展开后backing回收/可恢复验证通过；根复核276配方、766快照及2686项索引身份。仅五项配方与7a不同，原生/resource/engine/POD字节不变，旧7a广泛组合回归继续保持旧范围。两次C参数路由拒绝都发生在编译前，第三次正确调用成功，全部原件保留。后续由新的独立实施者按实际固定Node fill的参数分支收口默认/显式offset、empty-range及错误优先序，并补公开矩阵；09继续未接收，10不解锁。
+
+## fill参数流程修复复审
+
+机械并集base `ab8476d077e4c89f785e90d31630bf0a457df599`、交接 `12fa42bc745b701266a88341f4a6240f02632d4d`，最终普通供应 `9e7cb304b3d19b77394fa8f15757e19b1fa16399`。实际固定Node源和448项探索形成默认/显式offset、字符串编码重载、错误顺序及全部ArrayBufferView字节模式的修复。初始e53的C失败来自测试漏算仍存活空Buffer的保留容量；公开快照证明真实基线后，只修fixture，重新冻结9e7并供应，未把e53失败改成通过。
+
+新两轴packet分别生成验证、并行派发、仅提供各自最新有效结论；以下在两份报告均返回后聚合，原件 `out/qaplet-m3/reviews/09-fill-defaults-9e7cb30/`。Standards零发现，能力源及真实展开屏障保持关闭；Spec关闭默认空BigInt问题，另复现一个P2：对象编码虽通过JS规范化验证，Node字节填充分支仍接收原始非字符串参数并以UTF-8回退，不能把规范化结果替换成hex来执行。对象length=3、toString返回hex时，原版fill('ab')产生97,98,97,98，产品产生171,171,171,171。新公开同字节fixture在Node退出0、供应APE退出1，见 `spec-probes/encoding-object-report.json`；单字符快捷路径也须保持其独立规范化语义。
+
+9e7双平台19项冻结文件、八个原始审查/追踪文件、同字节包外C和冻结检查通过；根复核279配方、770快照和4931项索引身份。旧e53失败、da31及7a广泛成绩保持原范围；native/resource/engine/POD未改动。09继续待新的独立实施者分离编码验证与原始参数的字节填充语义，并执行多编码对象/装箱值/副作用矩阵；10仍未解锁。
