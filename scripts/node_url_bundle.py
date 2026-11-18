@@ -42,7 +42,9 @@ exports.percentEncodeAfterEncoding=(encoding,input,set)=>{if(encoding!=="utf-8")
         edges[key]={spec:resolve(key,spec) for spec in refs}
         for target in edges[key].values():visit(target)
     visit('whatwg-url/lib/URL-impl.js');visit('whatwg-url/lib/URLSearchParams-impl.js')
-    parts=[(ROOT/'src/node_url_intrinsics.js').read_text(encoding='utf-8'),'\nconst factories=create(null);\n']
+    parts=[(ROOT/'src/node_url_intrinsics.js').read_text(encoding='utf-8'),
+           '  for(const name of ['+','.join(repr(name) for name in GLOBALS)+'])globals[name]=snapshot(globalThis[name]);\n',
+           '\nconst factories=create(null);\n']
     for i,(key,source) in enumerate(modules.items()):
         if key.endswith('.json'):source='module.exports = '+source+';'
         inp=a.work/(str(i)+'.js');out=a.work/(str(i)+'.derived.js');inp.write_text(source,encoding='utf-8',newline='\n')

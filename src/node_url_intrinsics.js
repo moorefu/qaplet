@@ -117,4 +117,3 @@
   const nativeArrayFrom=Array.from,NativeArray=Array;
   const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,NativeArray,[_qIterable(value),map,thisArg]));
   const globals=create(null);
-  for(const name of ['Object','Array','String','Number','Boolean','Math','Reflect','RegExp','Set','Map','WeakMap','WeakSet','Symbol','Uint8Array','ArrayBuffer','SharedArrayBuffer','DataView','TypeError','RangeError','Error','TextEncoder','TextDecoder','Promise','parseInt','isNaN'])globals[name]=snapshot(globalThis[name]);
