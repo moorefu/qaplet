@@ -161,13 +161,14 @@
     return encode(text,encoding(enc),this,start,min(length,len(this)-start)).written;
   };
   Buffer.prototype.fill=function(value,start,end,enc) {
+    let normalized;
     if(typeof value==='string'){
       if(start===undefined||typeof start==='string'){enc=start;start=0;end=len(this);}
       else if(typeof end==='string'){enc=end;end=len(this);}
       // Node normalizes encoding before validating bounds. Non-string labels
       // can normalize through their length and string conversion as well.
-      if(enc==null)enc='utf8';
-      else if(typeof enc==='string')enc=encoding(enc);
+      if(enc==null)normalized='utf8';
+      else if(typeof enc==='string')normalized=encoding(enc);
       else{
         const n=enc.length;let label;
         if(n===3||n===4||n===5||n===6||n===7||n===8||n===9){
@@ -180,9 +181,13 @@
           else if(n===8&&folded==='utf-16le')label=folded;
           else if(n===9&&folded==='base64url')label=folded;
         }
-        if(label===undefined)throw type('encoding');enc=encoding(label);
+        if(label===undefined)throw type('encoding');normalized=encoding(label);
       }
       if(!value.length)value=0;
+      else if(value.length===1){
+        const code=cc(value,0);
+        if(normalized==='latin1'||((normalized==='utf8'||normalized==='ascii')&&code<128))value=code;
+      }
     }
     if(start===undefined){start=0;end=len(this);}
     else{
@@ -191,7 +196,9 @@
       if(end<=start)return this;
     }
     let pattern,encoded,patternLength=0;
-    if(typeof value==='string'){encoded=enc;patternLength=encode(value,enc).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}
+    // Native Node parses only primitive string encodings here. Normalization
+    // above validates objects and selects shortcuts without replacing them.
+    if(typeof value==='string'){encoded=typeof enc==='string'?normalized:'utf8';patternLength=encode(value,encoded).written;if(!patternLength)throw type('Invalid fill value','ERR_INVALID_ARG_VALUE');}
     else if(apply(isView,AB,[value]))pattern=bytes(value);
     else value=(+value)&255;
     if(end<=start)return this;
