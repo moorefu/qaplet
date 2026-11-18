@@ -1,5 +1,7 @@
 # M3 实施记录
 
+2026-11-18：08最终候选866c6e1经fresh完整Standards 0／Spec 0复审，从干净8f9ab84以004525c7无快进合入。主457项raw/index/Git/候选/95产品/冻结recipe、966快照、329分发/300 SDK及13,332索引引用重核通过，根最终审查聚合与规划/ADR原字节保留；Ubuntu主入口预检、Path/URL/Buffer/events/process嵌入、URL闭包、能力/类型、SDK包及七合同通过。见[08根合入验收](validation-08-merge.md)。08声明范围completed，Status仍ready-for-agent；01–11已接收各自范围，当前frontier为12＋26，两票尚未领取。实际供应95aca89、SDK配方bcc7be4a与旧e916运行保持各自身份，未重建或重签执行。CLOSED、owner交付、实际退出/join和native quiescence分离；原held-TLS负测、旧失败及NaN partial保留。父M3/五平台/64K/耐久/严格证据/旧M2/发布欠项继续未完成，未运行CI/push/PR或清理任何工作树。
+
 14有限互操作参考/来源已在票据Comments登记，84个原版driver及822项封存输入明确区分语法清单、root strictness和未验证lexer候选。实际固定Node使用merve1.2.2；静态TLA图判定与不drain jobs的私有接缝仍待实施。14保持not_started/等待12，没有Qaplet互操作通过声明。
 
 13有限条件/包配置缓存参考已在票据Comments登记：最终88次原版常规文件stdio运行、7132项自有文件和22项引用封存，语法重试/语义固定/缺目标修复分层。研究主源码有不可变快照及历史映射，不用正常后续文档/实现变化改写旧原件。13仍not_started并等待12，无产品成绩。

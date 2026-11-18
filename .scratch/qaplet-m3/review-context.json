@@ -364,6 +364,16 @@
       "path": ".scratch/qaplet-m3/validation-08-review-fix.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-08-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/08-path-whatwg-url.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }
