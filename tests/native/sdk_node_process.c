@@ -170,7 +170,7 @@ int main(int argc,char **argv){
   fault=NULL;
 #endif
   if(!strcmp(mode,"--notify"))
-    CHECK(qaplet_post_event(o.runtime,0,0,NULL,0,NULL)==QAPLET_OK && o.notify_calls && !o.notify_bad);
+    CHECK(qaplet_wake(o.runtime,NULL)==QAPLET_OK && o.notify_calls && !o.notify_bad);
   qaplet_runtime *first=o.runtime;
   if(isolation){
     CHECK(!copied(first,QAPLET_M3_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=kept"));
