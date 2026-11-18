@@ -93,7 +93,10 @@ an owned non-breakaway kill-on-close Job, then resumes it. Inability to establis
 that fence rejects the execution before fixture instructions run. POSIX keeps
 its session leader unreaped until signalling the owned process group, so the
 group ID cannot be recycled first; Linux additionally observes live group
-members. Escaped POSIX sessions and reaping adopted descendants are outside that
+members. Unavailable or refused process observation is unknown, never zero:
+the run fails with `descendant_observation_unavailable`, and cleanup `complete`
+remains null if no reliable post-termination observation is available. Sending
+SIGKILL alone does not establish group retirement. Escaped POSIX sessions and reaping adopted descendants are outside that
 group's cleanup claim. Both fences retire inherited writers even after a normal
 leader exit, waiting for that tree within the same deadline; descendants still
 running at that deadline are a run failure. Final log paths are separate
@@ -115,6 +118,13 @@ Runner fault/comparator probes use `--controlled-probe` and are labeled
 fixed Oracle at both endpoints with distinct arguments. They prove the runner
 rejects specific result/error-field/order/range/file differences and accepts
 declared races; they do not prove Qaplet supports any Node API.
+
+POSIX controlled probes may supply `--controlled-proc-root DIRECTORY` to replace
+only the process-observation filesystem. The receipt labels that substitution;
+it requires `--controlled-probe` and is rejected on Windows. Missing observation
+and an actual refused stat read exercise a real supervised child without changing
+host `/proc`. These are tool fault probes, not executions on a product platform
+without `/proc`.
 
 ```sh
 QAPLET_NODE_ORACLE_CACHE=/path/to/main/.cache/node-oracle/v24.21.0 \

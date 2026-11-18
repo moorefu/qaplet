@@ -130,6 +130,46 @@ class NodeOracleContracts(unittest.TestCase):
                 self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
                 self.assertNotIn(b'late-child-output', before[0])
 
+    @unittest.skipIf(os.name == 'nt', 'controlled POSIX observation filesystem; not a Windows platform claim')
+    def test_unknown_owned_group_completion_fails_without_cleanup_certainty(self):
+        for fault in ('unavailable', 'inspection-refused'):
+            for stdio in ('pipes', 'regular-files'):
+                evidence = os.environ.get('QAPLET_NODE_ORACLE_EVIDENCE_ROOT')
+                retained = Path(evidence) / ('observation-' + fault + '-' + stdio) if evidence else None
+                if retained:
+                    retained.mkdir(parents=True, exist_ok=False)
+                context = nullcontext(str(retained)) if retained else tempfile.TemporaryDirectory()
+                with self.subTest(fault=fault, stdio=stdio), context as temp:
+                    root = Path(temp)
+                    proc_root = root / 'controlled-proc'
+                    proc_root.mkdir()
+                    if fault == 'inspection-refused':
+                        (proc_root / 'self').mkdir()
+                        (proc_root / 'self/stat').write_text('controlled observation source')
+                        # A filesystem refusal at an actual stat read, not host /proc mutation.
+                        (proc_root / '123').mkdir()
+                        (proc_root / '123/stat').mkdir()
+                    child = "import time,os;time.sleep(.4);os.write(1,b'late-child-output')"
+                    argv = [sys.executable, '-c', 'import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                    data = self.invoke_controlled(root, argv, timeout=2, stdio=stdio,
+                        extra=['--controlled-proc-root', str(proc_root), '--max-output-bytes', '1024'])
+                    side = data['cases'][0]['product']; command = side['command']
+                    self.assertEqual(side['status'], 'run_failed', data)
+                    self.assertEqual(command['exit_code'], 0, data)
+                    self.assertEqual(command['supervisor_reason'], 'descendant_observation_unavailable', data)
+                    cleanup = command['supervisor_cleanup']
+                    self.assertIsNone(cleanup['complete'])
+                    self.assertIsNone(cleanup['retained_processes_before_cleanup'])
+                    self.assertIsNone(cleanup['live_group_members_after'])
+                    self.assertEqual(cleanup['scope'], 'owned POSIX process group')
+                    self.assertFalse(cleanup['escaped_sessions_claimed'])
+                    self.assertFalse(command['product_cleanup_claimed'])
+                    before = [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')]
+                    self.assertLessEqual(sum(map(len,before)), 1024)
+                    time.sleep(.5)
+                    self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
+                    self.assertNotIn(b'late-child-output', before[0])
+
     def test_regular_capture_budget_does_not_change_fixture_file_semantics(self):
         with tempfile.TemporaryDirectory() as temp:
             data = self.invoke_controlled(Path(temp), [sys.executable,'-c',
