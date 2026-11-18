@@ -8264,7 +8264,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(path: PathLike | number, options?: string | FileOptions | null) => import(\"node:buffer\").QapletBuffer | string",
+      "declaration": "(path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string",
       "cases": [
         "26-sync-files",
         "26-options",

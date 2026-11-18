@@ -30,7 +30,12 @@ def main():
    row[target]=run(cmd,a.output_dir,name+'-'+target,cwd)
    if name=='permissions':(cwd/'denied').chmod(0o600);(cwd/'readonly').chmod(0o700)
    retained=a.output_dir/(name+'-'+target+'-retained');shutil.copytree(cwd,retained);row[target]['temporary_to_retained_map']={'temporary':str(cwd),'retained':str(retained)}
-   row[target]['created_files']=[identity(f) for f in sorted(cwd.rglob('*')) if f.is_file()];shutil.rmtree(cwd);row[target]['owned_case_directory_removed']=not cwd.exists()
-  row['status']='pass' if all(row[t]['exit_code']==0 and not row[t]['timed_out'] and row[t]['stdout']['size_bytes']==row[t]['stderr']['size_bytes']==0 for t in ['product']+([] if a.product_only else ['oracle'])) else 'fail';report['cases'].append(row)
+   row[target]['created_files']=[{**identity(f),'relative_path':f.relative_to(cwd).as_posix(),'mode':oct(stat.S_IMODE(f.stat().st_mode))} for f in sorted(cwd.rglob('*')) if f.is_file()];shutil.rmtree(cwd);row[target]['owned_case_directory_removed']=not cwd.exists()
+  if name=='permissions' and not a.product_only:
+   actual=[next((f['mode'] for f in row[t]['created_files'] if f['relative_path']=='mode.tmp'),None) for t in ('product','oracle')]
+   row['mode_matches_reference']=actual[0]==actual[1] and actual[0] is not None
+  row['status']='pass' if all(row[t]['exit_code']==0 and not row[t]['timed_out'] and row[t]['stdout']['size_bytes']==row[t]['stderr']['size_bytes']==0 for t in ['product']+([] if a.product_only else ['oracle'])) else 'fail'
+  if row.get('mode_matches_reference') is False:row['status']='fail'
+  report['cases'].append(row)
  report['status']='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail';(a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return int(report['status']!='pass')
 if __name__=='__main__':raise SystemExit(main())

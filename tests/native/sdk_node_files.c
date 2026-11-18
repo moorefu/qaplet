@@ -7,13 +7,15 @@
 #include <fcntl.h>
 #include <unistd.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"file C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {int token;unsigned seen;int stop;} observed;
+typedef struct {int token;unsigned seen;int stop;char cwd[4096];} observed;
 static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)call;observed *o=opaque;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;
+ char current[4096];if(!getcwd(current,sizeof(current))||strcmp(current,o->cwd))return QAPLET_HOST_ERROR;
  if(qaplet_close(r,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
  o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
 }
 static int register_host(qaplet_runtime *r,observed *o,int token){
+ if(!getcwd(o->cwd,sizeof(o->cwd)))return QAPLET_HOST_ERROR;
  qaplet_host_export exports[2]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
  exports[0].name="capture";exports[0].name_length=7;exports[0].kind=QAPLET_HOST_FUNCTION;exports[0].function=capture;exports[0].userdata=o;
  exports[1].name="token";exports[1].name_length=5;exports[1].kind=QAPLET_HOST_CONSTANT;exports[1].value.type=QAPLET_VALUE_DOUBLE;exports[1].value.number=token;

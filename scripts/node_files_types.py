@@ -5,13 +5,13 @@ METHODS={
  'closeSync':'(fd: number) => void',
  'readSync':'(fd: number, buffer: ArrayBufferView, offsetOrOptions?: number | ReadOptions, length?: number, position?: number | bigint | null) => number',
  'writeSync':'(fd: number, data: string | ArrayBufferView, offsetOrPositionOrOptions?: number | null | WriteOptions, lengthOrEncoding?: number | string, position?: number | null) => number',
- 'readFileSync':'(path: PathLike | number, options?: string | FileOptions | null) => import("node:buffer").QapletBuffer | string',
+ 'readFileSync':'(path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string',
  'writeFileSync':'(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void',
  'appendFileSync':'(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void',
  'default':'FS'}
 IMPLEMENTED={('node:fs',k):('object' if k=='default' else 'function',v) for k,v in METHODS.items()}
 def declarations():
- lines=['// Generated from compat/matrix.json; synchronous logical files only.', 'declare module "node:fs" {',
+ lines=['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json; synchronous logical files only.', 'declare module "node:fs" {',
  '  export type PathLike = string | import("node:url").URL;',
  '  export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }',
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',

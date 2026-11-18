@@ -101,11 +101,17 @@
     const flag=o.flag||'w';let b,m;
     const fast=typeof data==='string'&&(o.encoding==='utf8'||o.encoding==='utf-8');
     if(fast){native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
-    else if(typeof data==='string'){const enc=o.encoding||'utf8';if(apply(byteLength,Buffer,[data,enc])>maximum)limit();b=apply(from,Buffer,[data,enc]);}
+    else if(typeof data==='string'){const enc=o.encoding||'utf8';if(apply(byteLength,Buffer,[data,enc])>maximum)limit();data=apply(from,Buffer,[data,enc]);b=data;}
     else b=bytes(data);
     if(size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,flag,fast?m:o.mode);
     let failed=false;
-    try{let offset=0;while(offset<size(b)){const got=native(2,n,b,offset,min(block,size(b)-offset),-1);if(!got)throw new Error('File write made no progress');offset+=got;}}
+    try{let offset=0;let length=fast?size(b):data.byteLength;
+      while(length>0){
+        if(length>maximum-offset)limit();
+        const got=fast?native(2,n,b,offset,min(block,length),-1):writeSync(n,data,offset,length);
+        if(!got)throw new Error('File write made no progress');offset+=got;length-=got;
+      }
+    }
     catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
   function appendFileSync(p,data,o){
