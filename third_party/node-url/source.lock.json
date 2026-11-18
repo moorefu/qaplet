@@ -1,0 +1,1063 @@
+{
+  "schema": "qaplet.node-url-inputs.v1",
+  "packages": {
+    "whatwg-url-17.1.2": {
+      "metadata_url": "https://registry.npmjs.org/whatwg-url/17.1.2",
+      "metadata_sha256": "adf1fc0de491f235f24a3967d692220f08cc284d7ff1ec42b9f841e61e3c4b65",
+      "archive_url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.1.2.tgz",
+      "archive_sha256": "8102b95b2950a3a09af352e5cdb3781e0c2fe3a4775086afd104395872204f39",
+      "archive_bytes": 24895,
+      "registry_sri": "sha512-TEZA+Zqxin7Jjsm2cjRohCmen5awh+hT6Zi3VZdqZlNRk7zvOI/9WpBFg/DWlA56bWnzwm6DuB8NS0EsxQH9uQ==",
+      "gitHead": "df0fb431e8d19b3bc8e7f277b53845535f2bc5f3",
+      "attestations": {
+        "url": "https://registry.npmjs.org/-/npm/v1/attestations/whatwg-url@17.1.2",
+        "provenance": {
+          "predicateType": "https://slsa.dev/provenance/v1"
+        }
+      },
+      "manifest": {
+        "name": "whatwg-url",
+        "version": "17.1.2",
+        "description": "An implementation of the WHATWG URL Standard's URL API and parsing machinery",
+        "main": "index.js",
+        "files": [
+          "index.js",
+          "webidl2js-wrapper.js",
+          "lib/*.js"
+        ],
+        "author": "Sebastian Mayr <github@smayr.name>",
+        "license": "MIT",
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/jsdom/whatwg-url.git"
+        },
+        "dependencies": {
+          "@exodus/bytes": "^1.15.1",
+          "tr46": "^6.0.0",
+          "webidl-conversions": "^8.0.1"
+        },
+        "devDependencies": {
+          "@domenic/eslint-config": "^5.1.0",
+          "tinybench": "^6.2.0",
+          "c8": "^12.0.0",
+          "esbuild": "^0.28.2",
+          "eslint": "^10.10.0",
+          "globals": "^17.12.0",
+          "webidl2js": "^21.0.0"
+        },
+        "engines": {
+          "node": "^22.14.0 || >=24.0.0"
+        },
+        "scripts": {
+          "coverage": "c8 node --test --experimental-test-coverage test/*.js",
+          "lint": "eslint",
+          "prepare": "node scripts/transform.js",
+          "pretest": "node scripts/get-latest-platform-tests.js && node scripts/transform.js",
+          "build-live-viewer": "esbuild --bundle --format=esm --sourcemap --outfile=live-viewer/whatwg-url.mjs index.js",
+          "test": "node --test test/*.js",
+          "bench": "node scripts/benchmark.js"
+        },
+        "c8": {
+          "reporter": [
+            "text",
+            "html"
+          ],
+          "exclude": [
+            "lib/Function.js",
+            "lib/URL.js",
+            "lib/URLSearchParams.js",
+            "lib/utils.js",
+            "scripts/",
+            "test/"
+          ]
+        }
+      },
+      "files": {
+        "lib/encoding.js": {
+          "sha256": "a63171ed7efc4bf570f07d06aab52ffcda1f0ee965a0bb0fca35e8be5ec3624d",
+          "bytes": 328
+        },
+        "lib/Function.js": {
+          "sha256": "913cb6a510a344fd81bdfd45c5053bc63352d31331e4e97daf6bb9baf8317910",
+          "bytes": 1186
+        },
+        "index.js": {
+          "sha256": "16ae0158b0d25ab27f15a2d715cb214eacc88e12e9d02d233b0ee75f115171cd",
+          "bytes": 1479
+        },
+        "lib/infra.js": {
+          "sha256": "67ce9bca9c0826b3c3c2096028e0197a21f5050db2e8c08cc41c36c5dac26b07",
+          "bytes": 731
+        },
+        "lib/percent-encoding.js": {
+          "sha256": "cd983d2133298de256b1b02b4d9c7acbb17319d7da4b31cedd139cc86569b1d0",
+          "bytes": 5300
+        },
+        "lib/URL-impl.js": {
+          "sha256": "91378285100dcd2491f950c9fc35c3785d8ccdb4d00d7cdc8d9056fde25039b3",
+          "bytes": 5116
+        },
+        "lib/url-miscellaneous.js": {
+          "sha256": "55135d8bec25a0135925db3ad678645974eaed55229340e6dc5cf56bd48fe71b",
+          "bytes": 5637
+        },
+        "lib/url-state-machine.js": {
+          "sha256": "0a85861cfe6024c80b9a1e33771dba0d1715fe4c59a8c286aac5f77ea0fe2961",
+          "bytes": 32592
+        },
+        "lib/url-string-validator.js": {
+          "sha256": "f08a9f17e70c4dcacd819357ad8f08f55eede469c1427122e9ea917dc6937d77",
+          "bytes": 11490
+        },
+        "lib/URL.js": {
+          "sha256": "da6fb755ebf3db832ec0aefd11f18c1affb883b37c25195d97ad2f510a78b81a",
+          "bytes": 15349
+        },
+        "lib/urlencoded.js": {
+          "sha256": "6d050ce6399b0fef3771a1395efb3d3d7e6429e4c9ac36ef4e64ebf3e70238a4",
+          "bytes": 2280
+        },
+        "lib/URLSearchParams-impl.js": {
+          "sha256": "27e7cc0a8142d148529b7865ec10db1ce5e0a39d42004fc080ff42245cd6799c",
+          "bytes": 2970
+        },
+        "lib/URLSearchParams.js": {
+          "sha256": "c4ce37e6e76630371ca702c7f6ad0b6f692b25b36c52c26fb70902e7a39aabfd",
+          "bytes": 17506
+        },
+        "lib/utils.js": {
+          "sha256": "312a58b568752b33c2d632b1d583ed3a39493e22b1d03225377adb7ca6a4e12e",
+          "bytes": 12361
+        },
+        "lib/VoidFunction.js": {
+          "sha256": "9b404e93615b95bd26051da63d631d134ae8c7ff057d2324d094abed18ff8dcc",
+          "bytes": 728
+        },
+        "webidl2js-wrapper.js": {
+          "sha256": "c139eba2be96bec43b3bb1ed5813e07fd9a25a1c5df8ebf37bda987e10445371",
+          "bytes": 170
+        },
+        "package.json": {
+          "sha256": "2607e87828afbd9af22b2cf53658f36dd8f108e6ff628196ea188adbee45d0e7",
+          "bytes": 1469
+        },
+        "README.md": {
+          "sha256": "820b308744385d98e3a6c9ce227a64da98019c0ce2a473437de2248c2861d517",
+          "bytes": 8003
+        },
+        "LICENSE.txt": {
+          "sha256": "db480f236292a093e77a83c35431a8496624e1e664a3547768a9ce2bdde39877",
+          "bytes": 1076
+        }
+      }
+    },
+    "tr46-6.0.0": {
+      "metadata_url": "https://registry.npmjs.org/tr46/6.0.0",
+      "metadata_sha256": "2e810a3eb516a25f83dded8e0ecfcf3efda91b183be22ebebdcae3c3e23b4b7f",
+      "archive_url": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz",
+      "archive_sha256": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881",
+      "archive_bytes": 64629,
+      "registry_sri": "sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==",
+      "gitHead": "7f1eb920768c794be40962a4f0cbad670a398d04",
+      "attestations": null,
+      "manifest": {
+        "name": "tr46",
+        "version": "6.0.0",
+        "engines": {
+          "node": ">=20"
+        },
+        "description": "An implementation of the Unicode UTS #46: Unicode IDNA Compatibility Processing",
+        "main": "index.js",
+        "files": [
+          "index.js",
+          "lib/"
+        ],
+        "scripts": {
+          "test": "node --test",
+          "lint": "eslint",
+          "pretest": "node scripts/getLatestTests.js",
+          "prepublish": "node scripts/generateMappingTable.js && node scripts/generateRegexes.js"
+        },
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/jsdom/tr46.git"
+        },
+        "keywords": [
+          "unicode",
+          "tr46",
+          "uts46",
+          "punycode",
+          "url",
+          "whatwg"
+        ],
+        "author": "Sebastian Mayr <npm@smayr.name>",
+        "contributors": [
+          "Timothy Gu <timothygu99@gmail.com>"
+        ],
+        "license": "MIT",
+        "dependencies": {
+          "punycode": "^2.3.1"
+        },
+        "devDependencies": {
+          "@domenic/eslint-config": "^4.0.1",
+          "@unicode/unicode-17.0.0": "^1.6.12",
+          "eslint": "^9.35.0",
+          "globals": "^16.4.0",
+          "regenerate": "^1.4.2"
+        },
+        "unicodeVersion": "17.0.0"
+      },
+      "files": {
+        "index.js": {
+          "sha256": "dd2eae4174a287b5a081feba8c41dd85d713d8b5185b5e98313c7ffe83834646",
+          "bytes": 8590
+        },
+        "lib/regexes.js": {
+          "sha256": "3f43551d5109e5a300b29d5a9c261adf2bfd1621ffc086909f8ebf40835fc70f",
+          "bytes": 72462
+        },
+        "lib/statusMapping.js": {
+          "sha256": "ab7f706a1e3e74f4efd276560bb50e15f71dd0b20f85e87e21d1c18259420064",
+          "bytes": 123
+        },
+        "lib/mappingTable.json": {
+          "sha256": "c45bd284e01f0845bc3c3b1d7594cd7b9ee8b955ddc850882b8e1dc5d0cba95d",
+          "bytes": 142911
+        },
+        "package.json": {
+          "sha256": "3cc81081409bea2f0fd4ec18d64c542a18e0ac6f7f970c7f7be4139aaa8d140f",
+          "bytes": 1054
+        },
+        "LICENSE.md": {
+          "sha256": "499d6d466d064e0460427967a344e2a32fcb86ea8c6cd1a285ec4f1fa03fba67",
+          "bytes": 1076
+        },
+        "README.md": {
+          "sha256": "1a616e77167f8bcd6722790a7e40ffa1f735ef510030d8126f51ceb90646df71",
+          "bytes": 2188
+        }
+      }
+    },
+    "punycode-2.3.1": {
+      "metadata_url": "https://registry.npmjs.org/punycode/2.3.1",
+      "metadata_sha256": "95b7a46002e352c2279934fd7f90f99997a32072f8b01bd567881cf61ff793e0",
+      "archive_url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+      "archive_sha256": "e4ce59f9fbac44349abab87279ab658f6b4614916bec5e088ae3be9323e193bb",
+      "archive_bytes": 7603,
+      "registry_sri": "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==",
+      "gitHead": "9e1b2cda98d215d3a73fcbfe93c62e021f4ba768",
+      "attestations": null,
+      "manifest": {
+        "name": "punycode",
+        "version": "2.3.1",
+        "description": "A robust Punycode converter that fully complies to RFC 3492 and RFC 5891, and works on nearly all JavaScript platforms.",
+        "homepage": "https://mths.be/punycode",
+        "main": "punycode.js",
+        "jsnext:main": "punycode.es6.js",
+        "module": "punycode.es6.js",
+        "engines": {
+          "node": ">=6"
+        },
+        "keywords": [
+          "punycode",
+          "unicode",
+          "idn",
+          "idna",
+          "dns",
+          "url",
+          "domain"
+        ],
+        "license": "MIT",
+        "author": {
+          "name": "Mathias Bynens",
+          "url": "https://mathiasbynens.be/"
+        },
+        "contributors": [
+          {
+            "name": "Mathias Bynens",
+            "url": "https://mathiasbynens.be/"
+          }
+        ],
+        "repository": {
+          "type": "git",
+          "url": "https://github.com/mathiasbynens/punycode.js.git"
+        },
+        "bugs": "https://github.com/mathiasbynens/punycode.js/issues",
+        "files": [
+          "LICENSE-MIT.txt",
+          "punycode.js",
+          "punycode.es6.js"
+        ],
+        "scripts": {
+          "test": "mocha tests",
+          "build": "node scripts/prepublish.js"
+        },
+        "devDependencies": {
+          "codecov": "^3.8.3",
+          "nyc": "^15.1.0",
+          "mocha": "^10.2.0"
+        },
+        "jspm": {
+          "map": {
+            "./punycode.js": {
+              "node": "@node/punycode"
+            }
+          }
+        }
+      },
+      "files": {
+        "punycode.es6.js": {
+          "sha256": "8969ae1b78644a33574be197d1a7a9c85b031092f1c1a657d865b7b3c1edd77e",
+          "bytes": 12780
+        },
+        "punycode.js": {
+          "sha256": "6052a80eac47e46bd4de17ae0095e0192c336d3d7c387d292ad2176ebfc53d04",
+          "bytes": 12711
+        },
+        "package.json": {
+          "sha256": "e025033bd11110af671fb8eb62f0db8895073ccdca70b596aa94a27eb5bf9acb",
+          "bytes": 1227
+        },
+        "README.md": {
+          "sha256": "ab87f92cff7bfac2644eee44b469b263f7a147b6e5e8c15627164890a249c2be",
+          "bytes": 5719
+        },
+        "LICENSE-MIT.txt": {
+          "sha256": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a",
+          "bytes": 1077
+        }
+      }
+    },
+    "exodus-bytes-1.15.1": {
+      "metadata_url": "https://registry.npmjs.org/@exodus%2fbytes/1.15.1",
+      "metadata_sha256": "195037e444e49849c4255ad4da656dfeefe584097741ac102f55d338a6cf7d0a",
+      "archive_url": "https://registry.npmjs.org/@exodus/bytes/-/bytes-1.15.1.tgz",
+      "archive_sha256": "ba8fe0ce86fdb471bdb3556541019b8a77a74273d415103df944d7d6b54a85fd",
+      "archive_bytes": 144468,
+      "registry_sri": "sha512-S6mL0yNB/Abt9Ei4tq8gDhcczc4S3+vQ4ra7vxnAf+YHC02srtqxKKZghx2Dq6p0e66THKwR6r8N6P95wEty7Q==",
+      "gitHead": "c33d586715d461d0c6171e4cf7c71a06eda447ec",
+      "attestations": null,
+      "manifest": {
+        "name": "@exodus/bytes",
+        "version": "1.15.1",
+        "description": "Various operations on Uint8Array data",
+        "keywords": [
+          "encoding",
+          "Uint8Array",
+          "TextDecoder",
+          "TextEncoder",
+          "utf8",
+          "utf16",
+          "hex",
+          "base64",
+          "base32",
+          "base58",
+          "base58check",
+          "bech32",
+          "bech32m",
+          "wif"
+        ],
+        "scripts": {
+          "lint": "eslint .",
+          "typedoc": "typedoc && mkdir -p doc/assets && cp -r theme/styles doc/assets/",
+          "test:javascriptcore": "npm run test:jsc --",
+          "test:v8": "exodus-test --engine=v8:bundle",
+          "test:jsc": "exodus-test --engine=jsc:bundle",
+          "test:spidermonkey": "exodus-test --engine=spidermonkey:bundle",
+          "test:hermes": "exodus-test --engine=hermes:bundle",
+          "test:quickjs": "exodus-test --engine=quickjs:bundle",
+          "test:xs": "exodus-test --engine=xs:bundle",
+          "test:engine262": "exodus-test --engine=engine262:bundle",
+          "test:graaljs": "exodus-test --engine=graaljs:bundle",
+          "test:escargot": "exodus-test --engine=escargot:bundle",
+          "test:boa": "exodus-test --engine=boa:bundle",
+          "test:deno": "exodus-test --engine=deno:pure",
+          "test:bun": "exodus-test --engine=bun:pure",
+          "test:workerd": "exodus-test --engine=workerd:bundle",
+          "test:electron:bundle": "exodus-test --engine=electron:bundle",
+          "test:electron:as-node": "exodus-test --engine=electron-as-node:test",
+          "test:chrome:puppeteer": "exodus-test --engine=chrome:puppeteer",
+          "test:chromium:playwright": "exodus-test --engine=chromium:playwright",
+          "test:webkit:playwright": "exodus-test --engine=webkit:playwright",
+          "test:firefox:puppeteer": "exodus-test --engine=firefox:puppeteer --testTimeout=60000",
+          "test:firefox:playwright": "exodus-test --engine=firefox:playwright --testTimeout=60000",
+          "test:servo:bundle": "exodus-test --engine=servo:bundle",
+          "test": "exodus-test",
+          "size": "esbuild --minify --bundle",
+          "jsvu": "jsvu",
+          "playwright": "exodus-test --playwright",
+          "benchmark": "exodus-test --concurrency=1 benchmarks/*.bench.js",
+          "coverage": "exodus-test --coverage"
+        },
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/ExodusOSS/bytes.git"
+        },
+        "author": "Exodus Movement, Inc.",
+        "license": "MIT",
+        "bugs": {
+          "url": "https://github.com/ExodusOSS/bytes/issues"
+        },
+        "homepage": "https://github.com/ExodusOSS/bytes",
+        "engines": {
+          "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+        },
+        "type": "module",
+        "files": [
+          "/fallback/_utils.js",
+          "/fallback/base32.js",
+          "/fallback/base58check.js",
+          "/fallback/base64.js",
+          "/fallback/encoding.js",
+          "/fallback/encoding.api.js",
+          "/fallback/encoding.labels.js",
+          "/fallback/encoding.util.js",
+          "/fallback/hex.js",
+          "/fallback/latin1.js",
+          "/fallback/percent.js",
+          "/fallback/platform.js",
+          "/fallback/platform.browser.js",
+          "/fallback/platform.native.js",
+          "/fallback/multi-byte.encodings.cjs",
+          "/fallback/multi-byte.encodings.json",
+          "/fallback/multi-byte.js",
+          "/fallback/multi-byte.table.js",
+          "/fallback/single-byte.encodings.js",
+          "/fallback/single-byte.js",
+          "/fallback/utf16.js",
+          "/fallback/utf8.js",
+          "/fallback/utf8.auto.js",
+          "/fallback/utf8.auto.browser.js",
+          "/fallback/utf8.auto.native.js",
+          "/array.js",
+          "/array.d.ts",
+          "/assert.js",
+          "/base32.js",
+          "/base32.d.ts",
+          "/base58.js",
+          "/base58.d.ts",
+          "/base58check.js",
+          "/base58check.d.ts",
+          "/base58check.node.js",
+          "/base64.js",
+          "/base64.d.ts",
+          "/bech32.js",
+          "/bech32.d.ts",
+          "/bigint.js",
+          "/bigint.d.ts",
+          "/encoding-browser.js",
+          "/encoding-browser.browser.js",
+          "/encoding-browser.native.js",
+          "/encoding-browser.d.ts",
+          "/encoding.js",
+          "/encoding.d.ts",
+          "/encoding-lite.js",
+          "/encoding-lite.d.ts",
+          "/hex.js",
+          "/hex.d.ts",
+          "/hex.node.js",
+          "/index.js",
+          "/index.d.ts",
+          "/multi-byte.js",
+          "/multi-byte.d.ts",
+          "/multi-byte.node.js",
+          "/single-byte.js",
+          "/single-byte.d.ts",
+          "/single-byte.node.js",
+          "/utf16.js",
+          "/utf16.d.ts",
+          "/utf16.browser.js",
+          "/utf16.native.js",
+          "/utf16.node.js",
+          "/utf8.js",
+          "/utf8.d.ts",
+          "/utf8.node.js",
+          "/whatwg.js",
+          "/whatwg.d.ts",
+          "/wif.js",
+          "/wif.d.ts"
+        ],
+        "main": "index.js",
+        "module": "index.js",
+        "types": "index.d.ts",
+        "exports": {
+          ".": {
+            "types": "./index.d.ts",
+            "default": "./index.js"
+          },
+          "./array.js": {
+            "types": "./array.d.ts",
+            "default": "./array.js"
+          },
+          "./base32.js": {
+            "types": "./base32.d.ts",
+            "default": "./base32.js"
+          },
+          "./base58.js": {
+            "types": "./base58.d.ts",
+            "default": "./base58.js"
+          },
+          "./base58check.js": {
+            "types": "./base58check.d.ts",
+            "node": "./base58check.node.js",
+            "default": "./base58check.js"
+          },
+          "./base64.js": {
+            "types": "./base64.d.ts",
+            "default": "./base64.js"
+          },
+          "./bech32.js": {
+            "types": "./bech32.d.ts",
+            "default": "./bech32.js"
+          },
+          "./bigint.js": {
+            "types": "./bigint.d.ts",
+            "default": "./bigint.js"
+          },
+          "./hex.js": {
+            "types": "./hex.d.ts",
+            "node": "./hex.node.js",
+            "default": "./hex.js"
+          },
+          "./multi-byte.js": {
+            "types": "./multi-byte.d.ts",
+            "node": "./multi-byte.node.js",
+            "default": "./multi-byte.js"
+          },
+          "./single-byte.js": {
+            "types": "./single-byte.d.ts",
+            "node": "./single-byte.node.js",
+            "default": "./single-byte.js"
+          },
+          "./encoding.js": {
+            "types": "./encoding.d.ts",
+            "default": "./encoding.js"
+          },
+          "./encoding-lite.js": {
+            "types": "./encoding-lite.d.ts",
+            "default": "./encoding-lite.js"
+          },
+          "./encoding-browser.js": {
+            "types": "./encoding-browser.d.ts",
+            "node": "./encoding-browser.js",
+            "react-native": "./encoding-browser.native.js",
+            "browser": "./encoding-browser.browser.js",
+            "default": "./encoding-browser.js"
+          },
+          "./utf16.js": {
+            "types": "./utf16.d.ts",
+            "node": "./utf16.node.js",
+            "react-native": "./utf16.native.js",
+            "browser": "./utf16.browser.js",
+            "default": "./utf16.js"
+          },
+          "./utf8.js": {
+            "types": "./utf8.d.ts",
+            "node": "./utf8.node.js",
+            "default": "./utf8.js"
+          },
+          "./whatwg.js": {
+            "types": "./whatwg.d.ts",
+            "default": "./whatwg.js"
+          },
+          "./wif.js": {
+            "types": "./wif.d.ts",
+            "default": "./wif.js"
+          }
+        },
+        "browser": {
+          "./utf16.js": "./utf16.browser.js",
+          "./fallback/platform.js": "./fallback/platform.browser.js",
+          "./fallback/utf8.auto.js": "./fallback/utf8.auto.browser.js"
+        },
+        "react-native": {
+          "./encoding-browser.js": "./encoding-browser.native.js",
+          "./utf16.js": "./utf16.native.js",
+          "./fallback/platform.js": "./fallback/platform.native.js",
+          "./fallback/utf8.auto.js": "./fallback/utf8.auto.native.js"
+        },
+        "sideEffects": [
+          "./encoding.js"
+        ],
+        "peerDependencies": {
+          "@noble/hashes": "^1.8.0 || ^2.0.0"
+        },
+        "peerDependenciesMeta": {
+          "@noble/hashes": {
+            "optional": true
+          }
+        },
+        "devDependencies": {
+          "@ethersproject/strings": "^5.8.0",
+          "@exodus/crypto": "^1.0.0-rc.30",
+          "@exodus/eslint-config": "^5.24.0",
+          "@exodus/prettier": "^1.0.0",
+          "@exodus/test": "1.0.0-rc.115",
+          "@hexagon/base64": "^2.0.4",
+          "@noble/hashes": "^2.0.1",
+          "@oslojs/encoding": "^1.1.0",
+          "@petamoriken/float16": "^3.9.3",
+          "@scure/base": "^1.2.6",
+          "@stablelib/base64": "^2.0.1",
+          "@stablelib/hex": "^2.0.1",
+          "@types/node": "^22.12.0",
+          "base-x": "^5.0.1",
+          "base32.js": "^0.1.0",
+          "base58-js": "^3.0.3",
+          "base64-js": "^1.5.1",
+          "bech32": "^2.0.0",
+          "bs58": "^6.0.0",
+          "bs58check": "^4.0.0",
+          "bstring": "^0.3.9",
+          "buffer": "^6.0.3",
+          "c8": "^10.1.3",
+          "decode-utf8": "^1.0.1",
+          "electron": "39.4.0",
+          "encode-utf8": "^2.0.0",
+          "esbuild": "^0.27.3",
+          "eslint": "^8.44.0",
+          "fast-base64-decode": "^2.0.0",
+          "fast-base64-encode": "^1.0.0",
+          "hextreme": "^1.0.7",
+          "hi-base32": "^0.5.1",
+          "iconv-lite": "^0.7.0",
+          "jsvu": "^3.0.3",
+          "punycode": "^2.3.1",
+          "text-encoding": "^0.7.0",
+          "typedoc": "^0.28.16",
+          "typescript": "^5.9.3",
+          "uint8array-tools": "^0.0.9",
+          "utf8": "^3.0.0",
+          "web-streams-polyfill": "^4.2.0",
+          "wif": "^5.0.0",
+          "workerd": "^1.20260301.1"
+        },
+        "prettier": "@exodus/prettier",
+        "packageManager": "pnpm@10.12.1+sha256.889bac470ec93ccc3764488a19d6ba8f9c648ad5e50a9a6e4be3768a5de387a3"
+      },
+      "files": {
+        "LICENSE": {
+          "sha256": "dbffd380d59504ba19fcf87ff5a1a33c37edf66d5b09966b0ad5368ab87bc2af",
+          "bytes": 1077
+        },
+        "fallback/multi-byte.encodings.cjs": {
+          "sha256": "e78ba98ae4755b29fe40c6a394e33a92eaf5fdbe51e6ee6dc7932daa95cfc25e",
+          "bytes": 75
+        },
+        "fallback/_utils.js": {
+          "sha256": "b2e8fd666fbc6434dbcbe14867a8c3b7ad9530016c172dcfc25ee7f1f276e10d",
+          "bytes": 1936
+        },
+        "array.js": {
+          "sha256": "e347d841835925a22fb237125b1b41a392e0213cb516d4e6040d35ded81b6719",
+          "bytes": 991
+        },
+        "assert.js": {
+          "sha256": "f42df7d8cea8dda4cf0e257374a04392b9727f71d6c8f2798f7601df2d3c9ec8",
+          "bytes": 929
+        },
+        "base32.js": {
+          "sha256": "9e16b88cc3b23dbc61f5256bd61c1ad3a10c30c0819baa855fa2f15dec944528",
+          "bytes": 1492
+        },
+        "fallback/base32.js": {
+          "sha256": "53608487e8d1bf726db9e1995e5b14965ec093f2ae390d3146dc2154c9d9e165",
+          "bytes": 8548
+        },
+        "base58.js": {
+          "sha256": "9a2d285d95d6066f9476f5a85e75339ef0ccc5860af1a67838acbb251668615f",
+          "bytes": 6359
+        },
+        "base58check.js": {
+          "sha256": "2864c37237d610d04abdf5abb14566684081f176f77eb7473315762a775ad31f",
+          "bytes": 874
+        },
+        "fallback/base58check.js": {
+          "sha256": "3ef03811de1e72e756a8eab72034cacfcd13f540da25dec9ebd817c389dd0eb8",
+          "bytes": 1576
+        },
+        "base58check.node.js": {
+          "sha256": "2d7577903705b05665ee92cf411f18a5430758526f67618f50aa5d494a86dd6b",
+          "bytes": 496
+        },
+        "base64.js": {
+          "sha256": "218bad0d7710e440cee923b2ece2701422fb15676d7b71f61fc4555798f0e63e",
+          "bytes": 8495
+        },
+        "fallback/base64.js": {
+          "sha256": "3904505494baf3293b7ca1515e5fa72a9e18703a67c8682a03660457c8daed85",
+          "bytes": 6658
+        },
+        "bech32.js": {
+          "sha256": "2aff6b444e44bc4cf7ed4a1f3def034c0a07f6135a4e022366986f1400aa3242",
+          "bytes": 9556
+        },
+        "bigint.js": {
+          "sha256": "215559b9b6783ad83ae18f66ce84df663db98483210f00e35d40fb103e4a915d",
+          "bytes": 599
+        },
+        "encoding-browser.browser.js": {
+          "sha256": "4e8aae77779b44c91b6d00e8792e0c8c613be0cd60f2eeccd60490e2e9ded961",
+          "bytes": 1822
+        },
+        "encoding-browser.js": {
+          "sha256": "ab3d0bcff8c68d691be2cd7f3b04ab1725d34cc35ae552d2acea0d89b28854e4",
+          "bytes": 45
+        },
+        "encoding-browser.native.js": {
+          "sha256": "5eff8d5e1fc9e864d1fe2e3a91fb42ba50f400903429767e21a44b59dcb208bd",
+          "bytes": 178
+        },
+        "encoding-lite.js": {
+          "sha256": "4cc178165f6bbcd9043e4814789e6299635b31e0e9de46118cdc85d6f7c5e836",
+          "bytes": 227
+        },
+        "fallback/encoding.api.js": {
+          "sha256": "943ff3ad18392ff923c540ed70bc8a327fb0554b373293b38be2299624f09a2f",
+          "bytes": 1561
+        },
+        "encoding.js": {
+          "sha256": "ac2d6c023c4ea0155ec564d0268b9a8cc1af95f5518e33f3a98f2a931ca20a4b",
+          "bytes": 467
+        },
+        "fallback/encoding.js": {
+          "sha256": "ae6d790283a7356dfe98c65ffdca070106eeb04ed5137af23f39a4cf53fa6216",
+          "bytes": 13292
+        },
+        "fallback/encoding.labels.js": {
+          "sha256": "1d8da54e0f97f0d8d2f388c9764357e060111d2e9af949ffeb85533ec5227214",
+          "bytes": 2968
+        },
+        "fallback/encoding.util.js": {
+          "sha256": "a103b01f957def56087a2c5d18e069a1c20920f367a288bcb4745aa1e5fd4221",
+          "bytes": 2563
+        },
+        "fallback/hex.js": {
+          "sha256": "fbd7c11929acc324b4b3af690ccad283ea1669b14ee45fd0bac0771cd95e1546",
+          "bytes": 4345
+        },
+        "hex.js": {
+          "sha256": "ff8a50e4da916516a2c44fd666a95ecef694b9cd6152b39f061a944fd24a2f4b",
+          "bytes": 569
+        },
+        "hex.node.js": {
+          "sha256": "c86eaa9b221e86657f8d4dc34410ac47b6b602de4d7cd687728fefef44a739d4",
+          "bytes": 1664
+        },
+        "index.js": {
+          "sha256": "cdf202f752f2f07ac4fe3130863833ab78b6d3d407a69174a669fa696249a233",
+          "bytes": 191
+        },
+        "fallback/latin1.js": {
+          "sha256": "ef425fbb1cf7e38ec47072a73c2e00261998393644068bf08a4a9b4fb6026131",
+          "bytes": 5988
+        },
+        "fallback/multi-byte.js": {
+          "sha256": "09c96e8c3db3b1b5e93742d63e29bf18dbbf995f77da3ec3984b62ad1ce8961f",
+          "bytes": 28006
+        },
+        "multi-byte.js": {
+          "sha256": "5216b567b9fbe03a038254dc0bcf2a02dec26bc2b6b72663c257453c2e257ff4",
+          "bytes": 711
+        },
+        "multi-byte.node.js": {
+          "sha256": "55b040a99f3fa4e7e0e4262e5cf979ad50a56e84e03251b59e15a5c74076580a",
+          "bytes": 1088
+        },
+        "fallback/multi-byte.table.js": {
+          "sha256": "a8c0f7b204d3199a5c0a865c82de0f90f5826168922217fd85d073af70b8bf0d",
+          "bytes": 3392
+        },
+        "fallback/percent.js": {
+          "sha256": "3330346eb3f7d98ec4631d0130ab1ed2c74ebbcc2d9f22620f9e6a109934436b",
+          "bytes": 1315
+        },
+        "fallback/platform.browser.js": {
+          "sha256": "da768d067133cee6bc766f8f4dd37781dec69d8e742e6aba2481cea96ece6f64",
+          "bytes": 1028
+        },
+        "fallback/platform.js": {
+          "sha256": "cea341ed164f41efcd546a4d37ee6f432b2c5266d47882968165768b062193ea",
+          "bytes": 100
+        },
+        "fallback/platform.native.js": {
+          "sha256": "af44f6ab47599b7cb54607e9fd73bb3f93a229fdbf11fa8909286cbfe66a65de",
+          "bytes": 4004
+        },
+        "fallback/single-byte.encodings.js": {
+          "sha256": "bc05c07256368c3ddf78bb6978f867c76eed27f6d32a89b516428bf9aac1a7bc",
+          "bytes": 6133
+        },
+        "fallback/single-byte.js": {
+          "sha256": "33321ccd56c50ec2ca235608d434f5974f9cb932bbd5dcc9c528d8eed6653a17",
+          "bytes": 3967
+        },
+        "single-byte.js": {
+          "sha256": "bce4467fd6dd6a2db582bd7c0463a75624afd1ef607ba4f1f0f16f70f7a6be77",
+          "bytes": 4846
+        },
+        "single-byte.node.js": {
+          "sha256": "61e826074b2c3b62ea566502603a732e002517971372aea9b179e7585d2e70a2",
+          "bytes": 4609
+        },
+        "utf16.browser.js": {
+          "sha256": "2149084378cba1413439fffbc47cbf72f2f2d4d829fcd54958d508bd1c879f0a",
+          "bytes": 556
+        },
+        "fallback/utf16.js": {
+          "sha256": "23bbca46138fd72f40a07acf0e423c3875d41c863497172e27f5c9b0c9b84e34",
+          "bytes": 9358
+        },
+        "utf16.js": {
+          "sha256": "8a8c85daf9f7b821d0c2796deff03ef3ce6e1e1915d2c9b018a1fa028a0b5999",
+          "bytes": 34
+        },
+        "utf16.native.js": {
+          "sha256": "641ec9744d4ed4d817ae4e26bf8098303fc07f60d8208e503c7941225ee75e87",
+          "bytes": 1012
+        },
+        "utf16.node.js": {
+          "sha256": "831c201df9c87f1755d1bdc3196e6a73aa6140b3090a84aab09fd1648c53e459",
+          "bytes": 2822
+        },
+        "fallback/utf8.auto.browser.js": {
+          "sha256": "9769737e74f25dea49c76d85f7c02376fbc7baf6627d4dafedb540d4213c8aa9",
+          "bytes": 58
+        },
+        "fallback/utf8.auto.js": {
+          "sha256": "94f556cd4146a22704ab12950c2fe0284156a90f397f2f3dc38cb1e82303a2fc",
+          "bytes": 47
+        },
+        "fallback/utf8.auto.native.js": {
+          "sha256": "94f556cd4146a22704ab12950c2fe0284156a90f397f2f3dc38cb1e82303a2fc",
+          "bytes": 47
+        },
+        "fallback/utf8.js": {
+          "sha256": "26e8a3cd0d61bbc4532194002eb6b3f8e48400529b371515856fbfccad31bee9",
+          "bytes": 8630
+        },
+        "utf8.js": {
+          "sha256": "354c4b3399a68eefacee6fe37d36e9cc68f4e48870eb8ec3e89961f614c596be",
+          "bytes": 2608
+        },
+        "utf8.node.js": {
+          "sha256": "78d6e3138d72d25e2c2b5c6ba1861b95323240654ed9e049eab0dd42cd1e252b",
+          "bytes": 2841
+        },
+        "whatwg.js": {
+          "sha256": "2a3bf36ac9f545c3f6cc8e52f423a2bb0be31ba088d2739f3e14ca683ae264f4",
+          "bytes": 2780
+        },
+        "wif.js": {
+          "sha256": "2db477b478ba12f5a1cd9b8e0d2459bcdbb9eb7e6c91084f1116e4694dcc64df",
+          "bytes": 1931
+        },
+        "fallback/multi-byte.encodings.json": {
+          "sha256": "d8588e2933cdd19e407e37c27412ffb01ad141e8dc5e08e0d998c7c36215ab34",
+          "bytes": 153314
+        },
+        "package.json": {
+          "sha256": "2d202f6979a2f50f7a729481532f8589e4435d051be5097df8f4b9ed2b581cd3",
+          "bytes": 8600
+        },
+        "README.md": {
+          "sha256": "61b75a8bcc934528e1acb79b45b3c706d37cdb2a0d23148d589407f4c5da305a",
+          "bytes": 32528
+        },
+        "array.d.ts": {
+          "sha256": "388b22aa75ed0b04c9ee2664b3653b9bd3e77ba01134be08c2a78ada440f42be",
+          "bytes": 3528
+        },
+        "base32.d.ts": {
+          "sha256": "2fa7894d9c688b924ed6075bcb1dee2264afba3b265a62af49c4ae81a4268d18",
+          "bytes": 4064
+        },
+        "base58.d.ts": {
+          "sha256": "40f93c66ad9f80e71dc4a98777f396b84fe1f36c99b84368bb0c902c9bb2b604",
+          "bytes": 2072
+        },
+        "base58check.d.ts": {
+          "sha256": "55bf652e3c74be772a9201f1cfc3aa44646a02fbd8f9ca47b68e59f0abc5e4b1",
+          "bytes": 4985
+        },
+        "base64.d.ts": {
+          "sha256": "8a909111aa3b935ce027ad6c12e2e82aa05bce8b6eac6d1eff65e0702b734339",
+          "bytes": 3817
+        },
+        "bech32.d.ts": {
+          "sha256": "ebff172895f1756c7bc2b8f187afa475c0561d53de148237ee0a5a75b1b57587",
+          "bytes": 2409
+        },
+        "bigint.d.ts": {
+          "sha256": "637eaeb619ed3264572ded725cde71ad8e149705099398012b0be021205dd5d8",
+          "bytes": 1518
+        },
+        "encoding-browser.d.ts": {
+          "sha256": "030a267d06089c113bd1c477f64457a525db2fd1c737e8c652ace4e204a9a253",
+          "bytes": 1350
+        },
+        "encoding-lite.d.ts": {
+          "sha256": "ad69db8dc1b399179a5dc28dbea2bee818b6388bee5846d99071f85a3889be5f",
+          "bytes": 2675
+        },
+        "encoding.d.ts": {
+          "sha256": "5fa9ff52fe6f70e4c6d8ac2cd7b4e434a94a3c08eb8bd6d3069a0b64bf081155",
+          "bytes": 6880
+        },
+        "hex.d.ts": {
+          "sha256": "b2ab5d9084b32368fc949c7b98f73630653e253f01ff1c1720bb0af36d358f2d",
+          "bytes": 1129
+        },
+        "index.d.ts": {
+          "sha256": "ec507487ae6874e05c5bb05d7d226df3f6d3e5ae7896c4104061da6d6fc44a92",
+          "bytes": 2472
+        },
+        "multi-byte.d.ts": {
+          "sha256": "81863a70c78ebf0b19d2cae23a44f89660596b329cc24508697cdf1a0a0ca28f",
+          "bytes": 2910
+        },
+        "single-byte.d.ts": {
+          "sha256": "a2ca29acae2e5179a0a898130a6928b3eb2ba174d742c72bb06ad25ca354da81",
+          "bytes": 6952
+        },
+        "utf16.d.ts": {
+          "sha256": "d9ef016eb28c47bcba9d06c861676951dc264ae31e14d9a71e7818c3456a4b31",
+          "bytes": 3624
+        },
+        "utf8.d.ts": {
+          "sha256": "300272ea6f527c54cc10c4554ec408dad03e5662571aac7ac6ccf14fca75827d",
+          "bytes": 3526
+        },
+        "whatwg.d.ts": {
+          "sha256": "1cc2992997ad248e905a636c88eb72961f142f474cbd2c4434a1a3aa760a809a",
+          "bytes": 1839
+        },
+        "wif.d.ts": {
+          "sha256": "6d5c7b918970dbb4a9d2b9a5b31ca15095513b3c1539aa2709f3e25effed97a9",
+          "bytes": 2213
+        }
+      }
+    },
+    "webidl-conversions-8.0.1": {
+      "metadata_url": "https://registry.npmjs.org/webidl-conversions/8.0.1",
+      "metadata_sha256": "a8cbd4d60494094c4a7bcf418aa13e3ff7b1d74e66f2d99dbba051912baed8aa",
+      "archive_url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz",
+      "archive_sha256": "016809c2063e0f2066d11deec4fa7d563455b454fab66c3563ab5b52cccbb9e9",
+      "archive_bytes": 7326,
+      "registry_sri": "sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==",
+      "gitHead": "1c40227f0875ab17fbf5df0ea7590e837e4365c0",
+      "attestations": {
+        "url": "https://registry.npmjs.org/-/npm/v1/attestations/webidl-conversions@8.0.1",
+        "provenance": {
+          "predicateType": "https://slsa.dev/provenance/v1"
+        }
+      },
+      "manifest": {
+        "name": "webidl-conversions",
+        "version": "8.0.1",
+        "description": "Implements the WebIDL algorithms for converting to and from JavaScript values",
+        "main": "lib/index.js",
+        "scripts": {
+          "lint": "eslint .",
+          "test": "node --test",
+          "coverage": "c8 node --test --experimental-test-coverage test/*.js"
+        },
+        "repository": {
+          "type": "git",
+          "url": "git+https://github.com/jsdom/webidl-conversions.git"
+        },
+        "keywords": [
+          "webidl",
+          "web",
+          "types"
+        ],
+        "files": [
+          "lib/"
+        ],
+        "author": "Domenic Denicola <d@domenic.me> (https://domenic.me/)",
+        "license": "BSD-2-Clause",
+        "devDependencies": {
+          "@domenic/eslint-config": "^4.0.1",
+          "c8": "^10.1.3",
+          "eslint": "^9.39.2",
+          "globals": "^17.0.0"
+        },
+        "engines": {
+          "node": ">=20"
+        }
+      },
+      "files": {
+        "lib/index.js": {
+          "sha256": "f0a9d7c91298d8b0fa7d3dd24ac85e261689153d213b2eff37cba0bb5592a8cd",
+          "bytes": 12221
+        },
+        "package.json": {
+          "sha256": "2c964d3940c039d74fb1ebb5158969cf737e3e5d548d6620e5fb5258e34cfab7",
+          "bytes": 794
+        },
+        "LICENSE.md": {
+          "sha256": "a889cc4dbee2ae172c179856b25d75b0b7a5a136e1b97109b9b590b2ff1a879c",
+          "bytes": 1323
+        },
+        "README.md": {
+          "sha256": "d3a9d34bf598dc0956f746a67d74d148f5cca9cb03cd0bfa0f52f7c60a815782",
+          "bytes": 9156
+        }
+      }
+    }
+  },
+  "provenance": {
+    "tr46-generateMappingTable.js": {
+      "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateMappingTable.js",
+      "sha256": "fcbf0daede9610e3cb93ab6e02692b80ef0f1ef48a0f7a6cba18d67aeb69742e",
+      "bytes": 1728
+    },
+    "tr46-generateRegexes.js": {
+      "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateRegexes.js",
+      "sha256": "d7aab7d8dad32d2056a9e494b555c37d017b4c71c7160b223535769414c9e816",
+      "bytes": 5026
+    },
+    "Unicode17-IdnaMappingTable.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/idna/IdnaMappingTable.txt",
+      "sha256": "87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382",
+      "bytes": 787378
+    },
+    "Unicode17-DerivedJoiningType.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt",
+      "sha256": "f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d",
+      "bytes": 40635
+    },
+    "Unicode17-DerivedCombiningClass.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedCombiningClass.txt",
+      "sha256": "191463abfbd202703c6fd6776a92a23ac44ec65e0476a7f95aa91ca492cef29b",
+      "bytes": 182705
+    },
+    "Unicode17-DerivedGeneralCategory.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e",
+      "bytes": 277514
+    },
+    "Unicode17-DerivedBidiClass.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedBidiClass.txt",
+      "sha256": "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
+      "bytes": 173433
+    },
+    "Unicode17-ReadMe.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt",
+      "sha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+      "bytes": 740
+    },
+    "Unicode-license-current.txt": {
+      "url": "https://www.unicode.org/license.txt",
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "bytes": 1995
+    },
+    "Unicode-terms-current.html": {
+      "url": "https://www.unicode.org/copyright.html",
+      "sha256": "9f83fb0a046180c87d22c2678e79300475125611ac8dfc2da303db6c6b347251",
+      "bytes": 17115
+    }
+  },
+  "notices_sha256": "5923eef084a209fae6c831eb6565758e3a2bcf574a147dca3f7380f34af6aefc",
+  "policy": "Published generated distribution; no generator reproducibility or publisher signature verification claim. Original declared 5-package graph retained; reached graph deliberately replaces bytes and webidl wrapper edges with audited UTF8/Node facade."
+}

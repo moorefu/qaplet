@@ -17,3 +17,7 @@ Makefile text eol=lf
 # Preserve existing Markdown hard breaks and final spacing.
 *.md whitespace=-blank-at-eol,-blank-at-eof
 types/*.d.ts text eol=lf
+third_party/node-url/upstream/** -text
+third_party/node-url/provenance/** -text
+third_party/node-url/originals/** -text
+third_party/node-path/LICENSE -text

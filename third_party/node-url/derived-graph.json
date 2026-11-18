@@ -398,6 +398,11 @@
     }
   },
   "transformer_sha256": "93db5a0638c9831abb4a28661ab7ddf8f68e608d1d9ca91e7854e388056a9836",
+  "adapter_sources": {
+    "src/node_url_intrinsics.js": "304fda0709ea6d1a16edd57f9bb6d0d84942ae7d272415c5a65c9f6c21f0ea8a",
+    "src/node_url_facade.js": "c490aa2af7c95b433f934bf81693be491133c961d21749dfc2e636a281801def",
+    "scripts/node_url_bundle.py": "84e8c288049b12e468ae5adc8a3809351ca87f7da17ee062c00363adb768e1a6"
+  },
   "bundle_sha256": "74cfd62e1e48bab23d4f211b66c249dd128cd02577965720f04052599dc161d9",
   "bundle_bytes": 433672
 }
