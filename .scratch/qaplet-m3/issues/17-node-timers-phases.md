@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-19：本票仍not_started、依赖16未解锁，仅完成有界固定原版Node参考。索引 `out/qaplet-m3/17-timers-exploration/index.json`（SHA256 `a43ece9742b1a393904e7c056df85774af1d912b47c835da806abcdf7a51ffb8`），共享外部说明 `qaplet-m3-17-timers-exploration.md`。16组×CJS/ESM×Linux/Windows共64次实际执行，三flag及四项环境变量清理固定，全部退出0并完成监督回收；记录388项参考检查。顶层timer/immediate竞争保留宿主/格式差异，回调检查点及I/O后的因果偏序分开断言，覆盖已选参数、取消、ref/refresh/primitive/dispose和Promise/Abort分支。root核对327索引项、332个物理文件、20个固定Git blob及两宿主32份相同fixture，记录 `out/qaplet-m3/17-root-verification.json`。无Qaplet差分/验收；公开小quota续接、预算/真实OOM、stop/close/物理退役及其余平台等仍须本票实施，不由原版参考成绩替代。
