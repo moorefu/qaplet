@@ -15,3 +15,5 @@ assert(shared.slice(1, 2).buffer === original, 'slice shares');
 assert(Buffer.isBuffer(shared) && !Buffer.isBuffer(new Uint8Array(1)), 'brand');
 assert(Buffer.alloc(3, 5).join(',') === '5,5,5', 'fill allocation');
 assert(Buffer.concat([shared, copy], 5).join(',') === '1,9,3,4,1', 'concat');
+assert(Buffer.from(new DataView(new ArrayBuffer(4))).length===0,'DataView array-like copy');
+assert(Buffer.from({type:'Buffer',data:[257,-1]}).join(',')==='1,255','JSON Buffer copy');

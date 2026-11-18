@@ -20,7 +20,7 @@
   const len = v => apply(getLength,v,[]), backing = v => apply(getBuffer,v,[]), offset = v => apply(getOffset,v,[]);
   const byteLength = Object.getOwnPropertyDescriptor(ta,'byteLength').get;
   const lower=String.prototype.toLowerCase, codeAt=String.prototype.charCodeAt, fromCode=String.fromCharCode;
-  const trim=String.prototype.trim,stringSlice=String.prototype.slice,includes=Array.prototype.includes;
+  const stringSlice=String.prototype.slice,includes=Array.prototype.includes,toPrimitive=Symbol.toPrimitive;
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   function encoding(name,strict=true) {
     if(name===undefined || name==='')return 'utf8';
@@ -109,7 +109,14 @@
     if(value===null || typeof value!=='object')throw type('from input');
     if(typeof value.valueOf==='function'){const primitive=value.valueOf();if(primitive!==value)return Buffer.from(primitive,encoding,length);}
     if(value.type==='Buffer' && isArray(value.data))value=value.data;
-    const n=value.length;if(n===Infinity)throw new RangeError('Invalid typed array length');if(typeof n!=='number' || !isFinite(n) || n<=0){if(value[Symbol.toPrimitive])return Buffer.from(value[Symbol.toPrimitive]('string'),encoding,length);return fresh(0);}
+    const n=value.length;
+    if(n===undefined){
+      if(abSize(value.buffer)>=0)return fresh(0);
+      if(value[toPrimitive])return Buffer.from(value[toPrimitive]('string'),encoding,length);
+      throw type('from input');
+    }
+    if(n===Infinity)throw new RangeError('Invalid typed array length');
+    if(typeof n!=='number' || !isFinite(n) || n<=0)return fresh(0);
     const result=fresh(limit(trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
   };
   const hasInstance=Function.prototype[Symbol.hasInstance];
@@ -204,7 +211,11 @@
   }
   function decoderState(self){const s=apply(wmGet,codecStates,[self]);if(!s)throw type('Invalid TextDecoder receiver','ERR_INVALID_THIS');return s;}
   function decoderLabel(label){
-    label=apply(lower,apply(trim,''+label,[]),[]);
+    label=''+label;let start=0,end=label.length;
+    const space=c=>c===9||c===10||c===12||c===13||c===32;
+    while(start<end&&space(cc(label,start)))start++;
+    while(end>start&&space(cc(label,end-1)))end--;
+    label=apply(lower,apply(stringSlice,label,[start,end]),[]);
     if(apply(includes,['utf8','utf-8','unicode-1-1-utf-8','unicode11utf8','unicode20utf8','x-unicode20utf8'],[label]))return 'utf-8';
     if(apply(includes,['utf-16le','utf-16','unicode','unicodefeff','ucs-2','csunicode','iso-10646-ucs-2'],[label]))return 'utf-16le';
     const e=new RangeError('Unsupported encoding');e.code='ERR_ENCODING_NOT_SUPPORTED';throw e;
