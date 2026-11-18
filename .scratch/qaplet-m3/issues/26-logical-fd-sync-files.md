@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：依赖未解锁，仍not_started。现有具体资源/文件接缝已做只读梳理，固定原版Node同一fixture在Linux/Windows各运行20组观察；87项原件及引用输入在 `out/qaplet-m3/26-fd-seam-exploration/evidence-index.json`（SHA256 `508f46f93546c6970a5e71538d22fe2a64f2cf0dc37550a750e23c596ec8aace`）。参考提示正计数fd验证使用signed31-bit范围，某些无效fd零字节read短路返回0；已有fd高层调用沿用游标、不代关或强制append，O_APPEND打开后的positioned写另有真实OS行为；Windows/Linux Node errno不同。实施时按实际来源/平台及原始接缝验证，不能把宿主fd值或per-Runtime从3起计数当跨实例/旧token隔离。有限process-lifetime issuer＋本实例成员表仅为候选设计，未实现/验收，不新增依赖或提前领取本票。

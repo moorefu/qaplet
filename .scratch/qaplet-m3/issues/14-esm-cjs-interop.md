@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：仍not_started并等待12。有限原版参考21组×CJS/ESM roots×Linux/Windows共84个完成driver，各宿主116项公开观察/21项捕获负向；固定flags、清理Node环境键、子进程PATH仅指向固定Node目录、三路常规文件、15秒限时均明示。索引 `out/qaplet-m3/14-interop-exploration/evidence-index.json`（`b1f1e6c10c4b4de9f674dc76e7fa40e7b265070bcd7fda069ea08202806ba5ac`）封存822项文件及报告。实际固定Node为merve1.2.2原生C++20 lexer，来源/许可已固定；纯JS cjs-module-lexer2.1.1只取得原包并验证SRI，未选择或执行QuickJS/语法一致性。静态CJS names/reexports不能用运行后枚举代替；require(ESM)需在执行前检查整个静态图TLA，不能执行后看Promise或偷drain jobs。Namespace/default/module.exports/require facade、缓存与builtin同步的实测组合见原件；唯一root-profile差异为sloppy CJS忽略namespace赋值、strict ESM抛TypeError。109项canonical引擎与16项repo/lock输入未改，无产品/原生编译/SDK/新输入晋级或本票通过。

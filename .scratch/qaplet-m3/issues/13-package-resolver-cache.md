@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：仍not_started并等待12。有限原版参考22组×CJS/ESM driver×Linux/Windows共88次最终子进程，逐次公开fstat证实三路stdio为常规文件；每宿主304项观察含128项已选负向记录。仅 `*-regular-files-final` 是最终配方，preliminary pipes/intermediate原件不重标。索引 `out/qaplet-m3/13-package-cache-exploration/evidence-index.json`（`5926a6e5f377f880ad6b8b2e6d93f0882403b372c1afa2147bb813e905d632a2`）封存7132项自有文件及22项引用；历史主工作区源码有固定快照，映射 `out/qaplet-m3/13-exploration-source-retention-map.json`，后续正常修改不改写原索引。实际参考区分JSON语法失败修复可重试、成功读取后语义无效exports仍固定、普通缺目标文件可修复、CJS删除不清元数据或既有ESM namespace。条件key顺序及数组fallback、null、exact/search等由原件说明，不从错误code统一推断缓存层。无Qaplet运行/实现/包外C/新平台通过或依赖解锁声明。

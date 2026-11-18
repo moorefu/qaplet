@@ -1,5 +1,15 @@
 # M3 实施记录
 
+14有限互操作参考/来源已在票据Comments登记，84个原版driver及822项封存输入明确区分语法清单、root strictness和未验证lexer候选。实际固定Node使用merve1.2.2；静态TLA图判定与不drain jobs的私有接缝仍待实施。14保持not_started/等待12，没有Qaplet互操作通过声明。
+
+13有限条件/包配置缓存参考已在票据Comments登记：最终88次原版常规文件stdio运行、7132项自有文件和22项引用封存，语法重试/语义固定/缺目标修复分层。研究主源码有不可变快照及历史映射，不用正常后续文档/实现变化改写旧原件。13仍not_started并等待12，无产品成绩。
+
+16有限接缝/原版参考及后续v2所有权澄清已在票据Comments登记；两端各40个CJS/ESM因果模式是原版参考，不是QapletnextTick成绩。本次交付检查点与根Promise/累计账本保留独立，实际退出/join和native静默仍独立。16继续not_started/等待12，产品与锁未改。
+
+08进行期间完成12/26有限前置探索并在各票Comments登记原件：12的候选ESM语法探针解决临时注册污染，但CJS真实体界限和typed retry仍待实施；26的既有资源接缝及双宿主20组原版观察已留证。两票仍not_started/保持原依赖，无产品、输入锁或平台通过晋级；仅为后续fresh实施者提供可复核输入。
+
+已接收07原实施及tmpdir修复两个本次工作树已清理：删除前核对精确路径、干净状态、主祖先、忽略范围，并原字节保存112项输出/助手脚本，删除后再次核对SHA及分支。映射及实际回执为 `out/qaplet-m3/07-worktree-cleanup-retention.json`、`07-tmpdir-fix-worktree-cleanup-retention.json`、`07-worktree-cleanup.json`。旧脚本存于原工作树.cache的部分也完整保留为证据，不静默丢弃；主供应/raw/packet和分支未改写，活动08未动。
+
 07已以c8dab572合入并在63d0c390完成所有匹配检查，本票completed；01–07及09–11为已接收声明范围。当前领取08，由fresh实施者在独立分支推进双平台Path与WHATWG URL；候选输入必须正式选择/审计，已有35项可行性与70＋48项原版探索不当作产品通过。12继续等待08＋11，父M3与正式门禁未完成。
 
 07最终独立tmpdir修复及实际07＋09＋10组合7e1供给经fresh两轴零发现，以c8dab572无快进合入；原POSIX路径预算P2关闭，本票声明范围completed，见[07最终复审](review-07.md)及[合入验收](validation-07-merge.md)。根合入348配方/853快照/10661身份/291 SDK成员与主Ubuntu预检、process/events/Buffer嵌入、能力/类型生成及七项合同通过。根07/10聚合与父规格/设计原字节保持；旧618失败仍失败，逻辑关闭/owner交付/实际退出join/物理静默分离，NaN sign/payload仍为10已知partial。当前frontier仅08，12仍等待08＋11；没有签发正式M3/多平台/64K/耐久/发布门禁，未清理活动工作树。
