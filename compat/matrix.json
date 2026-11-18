@@ -539,6 +539,51 @@
       "id": "05-warning-retirement",
       "source": "tests/native/sdk_node_warning_retirement.c",
       "seam": "separately controlled public C helper-exit probe"
+    },
+    {
+      "id": "11-wrapper",
+      "source": "tests/fixtures/modules/cjs-entry.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-cycle",
+      "source": "tests/fixtures/modules/cjs-cycle.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-cache",
+      "source": "tests/fixtures/modules/cjs-cache.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-retry",
+      "source": "tests/fixtures/modules/cjs-retry.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-resources",
+      "source": "tests/native/sdk_m3_cjs.c",
+      "seam": "package-only public C"
+    },
+    {
+      "id": "11-core-first-cause",
+      "source": "tests/native/sdk_m3_cjs_faults.c",
+      "seam": "controlled native allocation; public C observations"
+    },
+    {
+      "id": "11-builtin-esm",
+      "source": "tests/fixtures/modules/cjs-builtin-esm.cjs",
+      "seam": "public CLI + unchanged Node Oracle"
+    },
+    {
+      "id": "11-close-uncertain-quota",
+      "source": "tests/native/sdk_m3_cjs_close_faults.c",
+      "seam": "separately controlled fclose failure; public SDK quota and retained ownership"
+    },
+    {
+      "id": "11-root-metadata",
+      "source": "tests/fixtures/modules/cjs-root.cjs",
+      "seam": "controlled owned POSIX root namespace; public CLI and unchanged Node Oracle fixture"
     }
   ],
   "entries": [
@@ -1567,6 +1612,91 @@
         "05-warning"
       ],
       "difference": "Initially10; accepts0/Infinity and changes soft warnings only. Shared finite listener hard caps remain immutable.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-explicit-files",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "explicit .cjs entry / exact relative .cjs require",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-wrapper",
+        "11-cycle",
+        "11-cache",
+        "11-retry",
+        "11-root-metadata"
+      ],
+      "difference": "Explicit .cjs files only in this increment. No extension inference, directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS node:module exposes the two actual provider members on a plain object; Oracle Module is a constructor.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-cache",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "require.cache / wrapper metadata",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-wrapper",
+        "11-cycle",
+        "11-cache",
+        "11-retry",
+        "11-builtin-esm"
+      ],
+      "difference": "Mutable ordinary file entries, partial cycle exports, bare builtin shadow and node: bypass. Positive exact-file aliases preserve chosen identity after unlink independently of execution cache; initially missing files are not cached. This is not a package resolver. Node ESM remains separate and frozen.",
+      "evidence": []
+    },
+    {
+      "id": "node-cjs-resources",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "CJS source/module/native/heap/active execution ownership",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "11-resources",
+        "11-core-first-cause",
+        "11-close-uncertain-quota"
+      ],
+      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
       "evidence": []
     }
   ],

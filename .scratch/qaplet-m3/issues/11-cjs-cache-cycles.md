@@ -5,7 +5,8 @@
 **Blocked by:** [04 内建发现、能力查询与真实 API 形状](04-builtin-capability-discovery.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
+**Pending:** independent re-review and root acceptance
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q8、Q9、Q33
 **User stories:** US-018、US-022、US-023、US-024
@@ -32,3 +33,11 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-18：CJS 实现已提交并固定产品源 `298614c6a8204ab4be51fc47a6b075b8a304c889`；Ubuntu 供应、包外公开 C、同字节 Windows、两端固定 Oracle 五场景及 engine 回归的实际原件见 [validation-11.md](../validation-11.md)。独立两轴及根接收尚未完成，[实现审计观察](../11-implementation-audit.md)仍待根协调者评估；因此本票保持 in_progress，不以局部通过关闭父规格或未跑平台。
+
+2026-11-18：按根协调者要求修正原审计中的 native 扫描、未证明 close 的共享 native 容量与首个 ERRNO 域/值，并修正 root dirname 分隔符。最终产品/配方固定 `3b49aac5e8e264bd666d0115feec3d688e673fa3`；最终 Ubuntu 供应、包外公开/受控 C、同字节 Windows、双端原 fixture Oracle、受控 POSIX root-path 正负闭环及相关回归见 [validation-11-final.md](../validation-11-final.md)。受控 close 负例保持 cleanup-incomplete/destroy BUSY；Windows drive-root 与正式未跑平台没有晋级。实现待独立两轴及根接收，本票仍为 in_progress。
+
+2026-11-18：新的独立实施者修复首次两轴的五个必修问题：FIFO 非阻塞打开、首个 realpath ENOMEM latch、dot-prefixed bare request 分类、Oracle 后代 writer 退役与保留输出预算。最终冻结源 `addd5d9ed320898322d825b16da2430fd2b4e7b3`；公开 red→green、Ubuntu 供应/包外 C、同字节 Windows、双端原版 Oracle、root metadata、156 项 supplied 回归及监督器完整自测见 [validation-11-review-fixes.md](../validation-11-review-fixes.md)。输出临时落盘的 polling overshoot 与最终严格 prefix 保留分开报告；close 负例仍 cleanup-incomplete/destroy BUSY。本分支已合入根集成 `dd9bff7` 的纯文档进展，等待独立复审与根接收，仍为 in_progress。
+
+2026-11-18：修正 delta Standards P2：未知 POSIX 进程组观测不再当作零后代签发成功，无法证明清理时 complete 保留 null。新工具固定 `6020188`；全 171 项产品配方 raw 字节核验相同，复用原 `addd5d9` SDK，独立绑定新工具身份并完成 Linux/Windows 监督合同和原五场景 Oracle 对照。四个受控未知观测 red→green、稳定有界日志、原件/命令及保留清理范围见 [validation-11-proc-observation.md](../validation-11-proc-observation.md)。等待独立复审与根接收，保持 ready-for-agent/in_progress，不关闭父 M3。
