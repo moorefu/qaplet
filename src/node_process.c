@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
+#include "node_process.h"
+#include "node_events.h"
+#include "version_generated.h"
+#include <string.h>
+#include <unistd.h>
+#include <sys/utsname.h>
+#include "libc/dce.h"
+
+static const char *platform(void){return IsWindows() ? "win32" : IsXnu() ? "darwin" : IsFreebsd() ? "freebsd" : IsOpenbsd() ? "openbsd" : IsNetbsd() ? "netbsd" : "linux";}
+static const char *architecture(void){
+#ifdef __aarch64__
+  return "arm64";
+#else
+  return "x64";
+#endif
+}
+static JSValue os_fact(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int kind){
+  (void)self;(void)argc;(void)argv;
+  if(kind==0)return JS_NewString(c,platform());
+  if(kind==1)return JS_NewString(c,architecture());
+  if(kind==4){const unsigned short probe=1;return JS_NewString(c,*(const unsigned char *)&probe ? "LE" : "BE");}
+  struct utsname facts;
+  if(uname(&facts))return JS_ThrowInternalError(c,"OS identity unavailable");
+  return JS_NewString(c,kind==2 ? (IsWindows() ? "Windows_NT" : facts.sysname) : facts.release);
+}
+static int property(JSContext *c,JSValueConst object,const char *name,JSValue value){return JS_IsException(value) ? -1 : JS_DefinePropertyValueStr(c,object,name,value,JS_PROP_C_W_E);}
+qaplet_code qaplet_node_process_init(qaplet_runtime *r){
+  JSContext *c=r->context;JSValue ctor=qaplet_node_events_value(r);
+  r->node_process_value=JS_CallConstructor(c,ctor,0,NULL);JS_FreeValue(c,ctor);
+  if(JS_IsException(r->node_process_value)){r->node_process_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
+  JSValue process=r->node_process_value,versions=JS_NewObject(c),release=JS_NewObject(c);
+  if(JS_IsException(versions) || JS_IsException(release))goto failed;
+  if(property(c,versions,"qaplet",JS_NewString(c,QAPLET_RUNTIME_VERSION))<0 ||
+     property(c,versions,"quickjs",JS_NewString(c,QAPLET_ENGINE_COMMIT))<0 ||
+     property(c,release,"name",JS_NewString(c,"qaplet"))<0)goto failed;
+  if(property(c,process,"versions",JS_DupValue(c,versions))<0 || property(c,process,"release",JS_DupValue(c,release))<0 ||
+     property(c,process,"version",JS_NewString(c,"v" QAPLET_RUNTIME_VERSION))<0 ||
+     property(c,process,"pid",JS_NewInt64(c,getpid()))<0 || property(c,process,"platform",JS_NewString(c,platform()))<0 ||
+     property(c,process,"arch",JS_NewString(c,architecture()))<0)goto failed;
+  JS_FreeValue(c,versions);JS_FreeValue(c,release);
+  r->node_os_value=JS_NewObject(c);if(JS_IsException(r->node_os_value)){r->node_os_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
+  const char *names[]={"platform","arch","type","release","endianness"};
+  for(unsigned i=0;i<5;++i)if(property(c,r->node_os_value,names[i],JS_NewCFunctionMagic(c,os_fact,names[i],0,JS_CFUNC_generic_magic,i))<0)return QAPLET_MEMORY_LIMIT;
+  if(property(c,r->node_os_value,"EOL",JS_NewString(c,IsWindows() ? "\r\n" : "\n"))<0)return QAPLET_MEMORY_LIMIT;
+  JSValue global=JS_GetGlobalObject(c);
+  int result=property(c,global,"process",JS_DupValue(c,process));JS_FreeValue(c,global);
+  return result<0 ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
+failed:
+  JS_FreeValue(c,versions);JS_FreeValue(c,release);return QAPLET_MEMORY_LIMIT;
+}
+void qaplet_node_process_release(qaplet_runtime *r){
+  JS_FreeValue(r->context,r->node_process_value);r->node_process_value=JS_UNDEFINED;
+  JS_FreeValue(r->context,r->node_os_value);r->node_os_value=JS_UNDEFINED;
+}
+JSValue qaplet_node_process_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_process_value);}
+JSValue qaplet_node_os_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_os_value);}
+static const char *process_exports[]={"pid","platform","arch","version","versions","release"};
+static const char *os_exports[]={"platform","arch","type","release","endianness","EOL"};
+static int initialize(JSContext *c,JSModuleDef *module,int os){
+  qaplet_runtime *r=JS_GetContextOpaque(c);JSValue object=os ? qaplet_node_os_value(r) : qaplet_node_process_value(r);
+  const char **names=os ? os_exports : process_exports;size_t count=os ? sizeof(os_exports)/sizeof(*os_exports) : sizeof(process_exports)/sizeof(*process_exports);
+  for(size_t i=0;i<count;++i){JSValue value=JS_GetPropertyStr(c,object,names[i]);if(JS_IsException(value) || JS_SetModuleExport(c,module,names[i],value)<0){JS_FreeValue(c,object);return -1;}}
+  return JS_SetModuleExport(c,module,"default",object);
+}
+static int initialize_process(JSContext *c,JSModuleDef *m){return initialize(c,m,0);}
+static int initialize_os(JSContext *c,JSModuleDef *m){return initialize(c,m,1);}
+JSModuleDef *qaplet_node_process_load(qaplet_runtime *r,const char *name){
+  int os=!strcmp(name,"node:os");JSModuleDef *module=JS_NewCModule(r->context,name,os ? initialize_os : initialize_process);if(!module)return NULL;
+  const char **names=os ? os_exports : process_exports;size_t count=os ? sizeof(os_exports)/sizeof(*os_exports) : sizeof(process_exports)/sizeof(*process_exports);
+  if(JS_AddModuleExport(r->context,module,"default")<0)return NULL;
+  for(size_t i=0;i<count;++i)if(JS_AddModuleExport(r->context,module,names[i])<0)return NULL;
+  return module;
+}

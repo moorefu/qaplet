@@ -2,6 +2,7 @@
 #include "io_internal.h"
 #include "capabilities_generated.h"
 #include "node_events.h"
+#include "node_process.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -99,6 +100,8 @@ failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   JSContext *context=r->context;
+  if(!strcmp(name,"node:process"))return qaplet_node_process_value(r);
+  if(!strcmp(name,"node:os"))return qaplet_node_os_value(r);
   if(!strcmp(name,"node:events"))return qaplet_node_events_value(r);
   if(strcmp(name,"node:module"))return JS_EXCEPTION;
   if(!JS_IsUndefined(r->node_module_value))return JS_DupValue(context,r->node_module_value);
@@ -121,6 +124,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:process") || !strcmp(name,"node:os"))return qaplet_node_process_load(r,name);
   if(!strcmp(name,"node:events"))return qaplet_node_events_load(r);
   if(strcmp(name,"node:module"))return NULL;
   JSModuleDef *module=JS_NewCModule(r->context,name,initialize_module);if(!module)return NULL;

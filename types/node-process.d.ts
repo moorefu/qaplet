@@ -1,0 +1,40 @@
+// Generated from compat/matrix.json; implemented members only.
+declare module "process" {
+  import {EventEmitter} from "node:events";
+  export interface Process extends EventEmitter {
+    pid: number;
+    platform: string;
+    arch: string;
+    version: string;
+    versions: Record<string, string>;
+    release: {name: string};
+  }
+  export const pid: number;
+  export const platform: string;
+  export const arch: string;
+  export const version: string;
+  export const versions: Record<string, string>;
+  export const release: {name: string};
+  const defaultExport: Process;
+  export default defaultExport;
+}
+declare module "node:process" {
+  import {EventEmitter} from "node:events";
+  export interface Process extends EventEmitter {
+    pid: number;
+    platform: string;
+    arch: string;
+    version: string;
+    versions: Record<string, string>;
+    release: {name: string};
+  }
+  export const pid: number;
+  export const platform: string;
+  export const arch: string;
+  export const version: string;
+  export const versions: Record<string, string>;
+  export const release: {name: string};
+  const defaultExport: Process;
+  export default defaultExport;
+}
+declare var process: import("node:process").Process;

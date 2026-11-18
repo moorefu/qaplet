@@ -214,7 +214,10 @@
               "array",
               "function",
               "absent",
-              "profile"
+              "profile",
+              "object",
+              "string",
+              "number"
             ]
           },
           "callable": {

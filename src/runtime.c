@@ -3,6 +3,7 @@
 #include "cjs.h"
 #include "node_resources.h"
 #include "node_events.h"
+#include "node_process.h"
 #include "node_warnings.h"
 #include <stddef.h>
 #include <limits.h>
@@ -395,6 +396,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->m2_enabled = m2 != NULL;
   runtime->node_enabled = node != NULL;
   runtime->node_events_value = JS_UNDEFINED;
+  runtime->node_process_value = runtime->node_os_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
   if(resources)runtime->node_resource_limits=*resources;
@@ -458,6 +460,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code) code = qaplet_timers_init(runtime);
   if (!code && node) code = qaplet_node_events_init(runtime);
   if (!code && node) code = qaplet_node_init(runtime);
+  if (!code && node) code = qaplet_node_process_init(runtime);
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
   if (code) {
@@ -604,6 +607,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     qaplet_node_events_shutdown(runtime);
+    qaplet_node_process_release(runtime);
     qaplet_node_events_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);

@@ -252,8 +252,8 @@
     {
       "id": "node:os",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "os"
     },
     {
       "id": "node:path",
@@ -282,8 +282,8 @@
     {
       "id": "node:process",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "process"
     },
     {
       "id": "node:punycode",
@@ -584,6 +584,11 @@
       "id": "11-root-metadata",
       "source": "tests/fixtures/modules/cjs-root.cjs",
       "seam": "controlled owned POSIX root namespace; public CLI and unchanged Node Oracle fixture"
+    },
+    {
+      "id": "07-identity",
+      "source": "tests/fixtures/modules/node-process-identity.mjs",
+      "seam": "public CLI and identical fixed raw Oracle"
     }
   ],
   "entries": [
@@ -1697,6 +1702,356 @@
         "11-close-uncertain-quota"
       ],
       "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-default",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Process",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-pid",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "pid",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-platform",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "platform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-arch",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "arch",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-version",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "version",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-versions",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "versions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, string>",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-release",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "release",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "{name: string}",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-default",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "OS",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-platform",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "platform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-arch",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "arch",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-type",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "type",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-release",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "release",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-endianness",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "endianness",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "evidence": []
+    },
+    {
+      "id": "node-os-EOL",
+      "module": "node:os",
+      "dimension": "export",
+      "path": "EOL",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
     }
   ],
