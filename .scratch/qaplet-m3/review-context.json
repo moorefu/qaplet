@@ -402,6 +402,11 @@
       "path": ".scratch/qaplet-m3/validation-26-review-fix.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-platform-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
