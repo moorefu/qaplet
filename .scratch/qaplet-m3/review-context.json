@@ -401,6 +401,11 @@
       "path": ".scratch/qaplet-m3/design.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
