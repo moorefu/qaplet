@@ -487,6 +487,12 @@ qaplet_code qaplet_node_process_capture(qaplet_runtime *r,qaplet_process_context
 }
 void qaplet_node_process_capture_release(qaplet_runtime *r,qaplet_process_context *copy){if(copy)qaplet_native_free(r,copy,copy->allocation_bytes);}
 JSValue qaplet_node_process_public_environment(qaplet_runtime *r){return JS_GetPropertyStr(r->context,r->node_process_value,"env");}
+JSValue qaplet_node_process_path_value(qaplet_runtime *r,int drive){
+  if(qaplet_get_lifecycle(r)!=QAPLET_OPEN)return JS_ThrowInternalError(r->context,"inactive process view");
+  process_view *view=r->node_process_state;
+  const char *value=drive==-1 ? view->cwd : drive>=0 && drive<26 ? view->drives[drive] : NULL;
+  return value ? JS_NewString(r->context,value) : JS_UNDEFINED;
+}
 
 static JSValue version_error(qaplet_runtime *r,int32_t status){
   JSContext *c=r->context;JSValue error=JS_NewObjectProtoClass(c,r->node_os_error_proto,r->node_os_error_class),info=JS_NewObject(c);

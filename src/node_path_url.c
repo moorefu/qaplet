@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "node_path_url.h"
 #include "node_path_source.h"
 #include "node_process.h"
@@ -7,22 +8,18 @@
 #include <string.h>
 
 static JSValue current_path(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
-  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);qaplet_process_context *view=NULL;
-  qaplet_code code=qaplet_node_process_capture(r,&view);
-  if(code)return code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_ThrowInternalError(c,"Current path view unavailable");
-  const char *path=view->cwd;
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);int selected=-1;
   if(argc && JS_IsString(argv[0])){
     size_t length;const char *key=JS_ToCStringLen(c,&length,argv[0]);
-    if(!key){qaplet_node_process_capture_release(r,view);return JS_EXCEPTION;}
-    path=NULL;
+    if(!key)return JS_EXCEPTION;
+    selected=-2;
     if(length==3 && key[0]=='=' && key[2]==':'){
       unsigned drive=(unsigned)(key[1]>='a' && key[1]<='z' ? key[1]-'a' : key[1]-'A');
-      if(drive<26)path=view->drive_cwd[drive];
+      if(drive<26)selected=(int)drive;
     }
     JS_FreeCString(c,key);
   }
-  JSValue result=path ? JS_NewString(c,path) : JS_UNDEFINED;
-  qaplet_node_process_capture_release(r,view);return result;
+  return qaplet_node_process_path_value(r,selected);
 }
 static JSValue bounded(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;if(!argc || !JS_IsString(argv[0]))return JS_UNDEFINED;
