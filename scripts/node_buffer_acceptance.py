@@ -15,7 +15,7 @@ import time
 
 ROOT=Path(__file__).resolve().parent.parent
 FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
-TEXT_CASES=['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint','fill-defaults','fill-overloads','fill-side-effects','fill-encoding-argument']
+TEXT_CASES=['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint','fill-defaults','fill-overloads','fill-side-effects','fill-encoding-argument','review-codec-private-state','review-decoder-volatile']
 NUMERIC_CASES=['numeric-integers','numeric-bigint','numeric-floats','numeric-errors','numeric-receivers','numeric-aliases','numeric-intrinsics','numeric-reference','numeric-coercion']
 def identity(path):
     path=Path(path).resolve();data=path.read_bytes()

@@ -114,7 +114,7 @@
   }
   // Array.from's specified iterator lookup must use our private iterable in the
   // core; application iterables are consumed separately by the public facade.
-  const nativeArrayFrom=Array.from;
-  const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,Array,[_qIterable(value),map,thisArg]));
+  const nativeArrayFrom=Array.from,NativeArray=Array;
+  const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,NativeArray,[_qIterable(value),map,thisArg]));
   const globals=create(null);
   for(const name of ['Object','Array','String','Number','Boolean','Math','Reflect','RegExp','Set','Map','WeakMap','WeakSet','Symbol','Uint8Array','ArrayBuffer','SharedArrayBuffer','DataView','TypeError','RangeError','Error','TextEncoder','TextDecoder','Promise','parseInt','isNaN'])globals[name]=snapshot(globalThis[name]);

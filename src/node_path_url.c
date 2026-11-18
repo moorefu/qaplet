@@ -25,6 +25,13 @@ static JSValue current_path(JSContext *c,JSValueConst self,int argc,JSValueConst
 static JSValue bounded(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;if(!argc || !JS_IsString(argv[0]))return JS_UNDEFINED;
   qaplet_runtime *r=JS_GetContextOpaque(c);size_t bytes;
+  /* UTF-16 length is a lower bound for strict UTF-8 bytes. Reject giant inputs
+   * before asking the engine for an encoded temporary; any remaining temporary
+   * is bounded by three times the effective path cap and remains heap-accounted.
+   * A primitive string's own length does not consult application prototypes. */
+  JSValue length=JS_GetPropertyStr(c,argv[0],"length");uint32_t units=0;
+  int failed=JS_IsException(length) || JS_ToUint32(c,&units,length);JS_FreeValue(c,length);
+  if(failed)return JS_EXCEPTION;if(units>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
   const char *text=JS_ToCStringLen(c,&bytes,argv[0]);if(!text)return JS_EXCEPTION;
   int valid=qaplet_utf8_valid(text,bytes);JS_FreeCString(c,text);
   if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);

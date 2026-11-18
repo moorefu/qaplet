@@ -36,9 +36,12 @@
   }
   for(const name of ['href','origin','protocol','username','password','host','hostname','port','pathname','search','hash']){
     const d=urlDescriptors[name];
-    define(URL.prototype,name,{get(){return apply(d.get,urlState(this),[]);},...(d.set?{set(value){const state=urlState(this);apply(d.set,state,[usv(value)]);}}:{}),enumerable:true,configurable:true});
+    const accessor={get(){return apply(d.get,urlState(this),[]);},...(d.set?{set(value){if(name==='href'){const input=usv(value);apply(d.set,urlState(this),[input]);}else{const state=urlState(this);apply(d.set,state,[usv(value)]);}}}:{}),enumerable:true,configurable:true};
+    define(accessor.get,'name',{value:'get '+name,configurable:true});if(d.set)define(accessor.set,'name',{value:'set '+name,configurable:true});
+    define(URL.prototype,name,accessor);
   }
-  define(URL.prototype,'searchParams',{get(){return makeParams(urlState(this)._query);},enumerable:true,configurable:true});
+  const searchParamsGetter=function(){return makeParams(urlState(this)._query);};define(searchParamsGetter,'name',{value:'get searchParams',configurable:true});
+  define(URL.prototype,'searchParams',{get:searchParamsGetter,enumerable:true,configurable:true});
   define(URL.prototype,tagSymbol,{value:'URL',configurable:true});
   function tuple(value){
     if(value===null || typeof value!=='object' && typeof value!=='function')throw error('ERR_INVALID_TUPLE');
@@ -107,13 +110,25 @@
   const decode=decodeURIComponent,encode=encodeURIComponent,startsWith=String.prototype.startsWith,indexOf=String.prototype.indexOf;
   const posixResolve=path.posix.resolve,winResolve=path.win32.resolve;
   const toUnicode=load('tr46/index.js').toUnicode;
+  const stateMachine=load('whatwg-url/lib/url-state-machine.js'),parseRecord=stateMachine.basicURLParse,serializeHost=stateMachine.serializeHost;
+  function unicodeHost(value){
+    const host=usv(value);
+    if(host[0]==='[' ? host[host.length-1]!==']' : apply(indexOf,host,[':'])!==-1)return '';
+    const record=parseRecord('http://'+host+'/');
+    if(!record||record.username!==''||record.password!==''||record.port!==null||record.query!==null||record.fragment!==null||record.path.length!==1||record.path[0]!=='')return '';
+    const ascii=serializeHost(record.host),result=toUnicode(ascii,_qObject({checkHyphens:false,checkBidi:true,checkJoiners:true,useSTD3ASCIIRules:false,transitionalProcessing:false,verifyDNSLength:false,ignoreInvalidPunycode:false}));
+    // The fixed Oracle preserves accepted ASCII ACE fallback hosts as well as
+    // canonical IPv4/IPv6 spellings, even when strict TR46 decoding fails.
+    return result.error?ascii:result.domain;
+  }
   function fileURLToPath(input,options=undefined){
     const windows=options?.windows ?? isWindows;
     const url=typeof input==='string'?new URL(input):input;
-    if(!get(urls,url))throw error('ERR_INVALID_ARG_TYPE');
+    if(!(url?.href && url.protocol && url.auth===undefined && url.path===undefined))throw error('ERR_INVALID_ARG_TYPE');
     if(url.protocol!=='file:')throw error('ERR_INVALID_URL_SCHEME');
-    const hostname=url.hostname;let pathname=url.pathname;
+    const hostname=url.hostname;
     if(!windows && hostname!=='')throw error('ERR_INVALID_FILE_URL_HOST');
+    let pathname=url.pathname;
     for(let i=0;i<pathname.length;i++)if(pathname[i]==='%'){
       const code=apply(stringCode,pathname,[i+2])|32;
       if(pathname[i+1]==='2'&&code===102 || windows&&pathname[i+1]==='5'&&code===99)throw error('ERR_INVALID_FILE_URL_PATH');
@@ -122,8 +137,7 @@
     if(apply(indexOf,pathname,['%'])!==-1)pathname=decode(pathname);
     if(windows){
       if(hostname!==''){
-        const result=toUnicode(hostname,_qObject({checkHyphens:false,checkBidi:true,checkJoiners:true,useSTD3ASCIIRules:false,transitionalProcessing:false,verifyDNSLength:false,ignoreInvalidPunycode:false}));
-        pathname='\\\\'+(result.error?'':result.domain)+pathname;
+        pathname='\\\\'+unicodeHost(hostname)+pathname;
       }else{
         const letter=apply(stringCode,pathname,[1])|32;
         if(letter<97||letter>122||pathname[2]!==':')throw error('ERR_INVALID_FILE_URL_PATH');
@@ -144,9 +158,9 @@
     return out;
   }
   function pathToFileURL(filepath,options=undefined){
+    if(typeof filepath!=='string')throw error('ERR_INVALID_ARG_TYPE');
     const windows=options?.windows ?? isWindows;
     const isUNC=windows && apply(startsWith,filepath,['\\\\']);
-    if(typeof filepath!=='string')throw error('ERR_INVALID_ARG_TYPE');
     bounded(filepath);
     let resolved=isUNC?filepath:apply(windows?winResolve:posixResolve,undefined,[filepath]);
     bounded(resolved);

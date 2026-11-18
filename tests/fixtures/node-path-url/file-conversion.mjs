@@ -10,3 +10,7 @@ eq(pathToFileURL('C:\\a b\\x#y',{windows:true}).href,'file:///C:/a%20b/x%23y');
 eq(pathToFileURL('\\\\server\\share\\a b',{windows:true}).href,'file://server/share/a%20b');
 eq(pathToFileURL('C:\\a\\',{windows:true}).href,'file:///C:/a/');
 eq(pathToFileURL('/a/\t\n\r',{windows:false}).href,'file:///a/%09%0A%0D');
+eq(fileURLToPath('file://[2001:0db8::1]/share/x',{windows:true}),'\\\\[2001:db8::1]\\share\\x');
+eq(fileURLToPath('file://bücher.example/share/x',{windows:true}),'\\\\bücher.example\\share\\x');
+eq(fileURLToPath('file://xn--/share/x',{windows:true}),'\\\\xn--\\share\\x');
+eq(fileURLToPath('file://xn--8i7caa.famitei.net/share/x',{windows:true}),'\\\\xn--8i7caa.famitei.net\\share\\x');

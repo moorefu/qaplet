@@ -9,6 +9,9 @@ def c_string(text):
 
 def path_source(root):
     raw=(root/'third_party/node-path/path.js').read_bytes()
+    lock=json.loads((root/'third_party/node-path/source.lock.json').read_bytes())
+    for name,item in lock['files'].items():
+        if hashlib.sha256((root/'third_party/node-path'/name).read_bytes()).hexdigest()!=item['sha256']:raise ValueError('Pinned Node path input drift: '+name)
     if hashlib.sha256(raw).hexdigest()!='dd326ecdc2d6ad2025c4991f4b480d76a9f1d52b7f6d0988a5dc0a1d02de5209':
         raise ValueError('Pinned Node path source drift')
     text=raw.decode()
@@ -29,7 +32,8 @@ def path_source(root):
       if(typeof result==='string')bounded(result);
       return result;
     }}[name];
-    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});flavor[name]=wrapped;
+    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});
+    define(wrapped,'name',{__proto__:null,value:method.name,configurable:true});flavor[name]=wrapped;
   }
   return isWindows ? win32 : posix;
 })

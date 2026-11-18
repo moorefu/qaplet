@@ -991,14 +991,139 @@
       "seam": "public file CLI known engine NaN representation profile; not differential parity"
     },
     {
+      "id": "09-review-codec-private-state",
+      "source": "tests/fixtures/node-buffer/review-codec-private-state.mjs",
+      "seam": "unchanged public codec fixture and fixed Node Oracle; dependent 08 hardening/semantic regression"
+    },
+    {
+      "id": "09-review-decoder-volatile",
+      "source": "tests/fixtures/node-buffer/review-decoder-volatile.mjs",
+      "seam": "unchanged public codec fixture and fixed Node Oracle; dependent 08 hardening/semantic regression"
+    },
+    {
+      "id": "08-controlled-intrinsics",
+      "source": "tests/fixtures/node-path-url/controlled-intrinsics.mjs",
+      "seam": "controlled public JS intrinsic hardening, separately labelled"
+    },
+    {
+      "id": "08-file-conversion",
+      "source": "tests/fixtures/node-path-url/file-conversion.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-file-errors",
+      "source": "tests/fixtures/node-path-url/file-errors.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-file-getters",
+      "source": "tests/fixtures/node-path-url/file-getters.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-identity-cjs",
+      "source": "tests/fixtures/node-path-url/identity-cjs.cjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-identity",
+      "source": "tests/fixtures/node-path-url/identity.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-params",
+      "source": "tests/fixtures/node-path-url/params.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-path-budgets",
+      "source": "tests/fixtures/node-path-url/path-budgets.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-path-errors",
+      "source": "tests/fixtures/node-path-url/path-errors.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-path-lexical",
+      "source": "tests/fixtures/node-path-url/path-lexical.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
       "id": "08-path-normalize",
       "source": "tests/fixtures/node-path-url/path-normalize.mjs",
-      "seam": "public file CLI and unchanged fixed Node Oracle"
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-path-resolution",
+      "source": "tests/fixtures/node-path-url/path-resolution.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
     },
     {
       "id": "08-url-construction",
       "source": "tests/fixtures/node-path-url/url-construction.mjs",
-      "seam": "public file CLI and unchanged fixed Node Oracle"
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-url-errors",
+      "source": "tests/fixtures/node-path-url/url-errors.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-url-mutators",
+      "source": "tests/fixtures/node-path-url/url-mutators.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-url-representative",
+      "source": "tests/fixtures/node-path-url/url-representative.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-windows-current",
+      "source": "tests/fixtures/node-path-url/windows-current.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
+      "id": "08-c-limits",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
+    },
+    {
+      "id": "08-c-native",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
+    },
+    {
+      "id": "08-c-isolation",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
+    },
+    {
+      "id": "08-c-pending",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
+    },
+    {
+      "id": "08-c-stop",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
+    },
+    {
+      "id": "08-c-precheck-heap",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
+    },
+    {
+      "id": "08-c-heap",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
+    },
+    {
+      "id": "08-c-gc",
+      "source": "tests/native/sdk_node_path_url.c",
+      "seam": "sealed package-only public header/archive; separately controlled GC/heap probe"
     }
   ],
   "entries": [
@@ -3573,9 +3698,11 @@
       "declaration": "boolean",
       "cases": [
         "09-text-codecs",
-        "09-review-edges"
+        "09-review-edges",
+        "09-review-codec-private-state",
+        "09-review-decoder-volatile"
       ],
-      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified. Fixed Oracle constructor getter sequence is fatal/ignoreBOM/ignoreBOM/fatal; queried flags use the first values, UTF-8 decoding the second, UTF-16LE decoding the first. Second-getter throws propagate. Private/default dictionaries have null prototypes; explicit option getters remain semantic.",
       "evidence": []
     },
     {
@@ -3599,9 +3726,11 @@
       "declaration": "boolean",
       "cases": [
         "09-text-codecs",
-        "09-review-edges"
+        "09-review-edges",
+        "09-review-codec-private-state",
+        "09-review-decoder-volatile"
       ],
-      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
+      "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified. Fixed Oracle constructor getter sequence is fatal/ignoreBOM/ignoreBOM/fatal; queried flags use the first values, UTF-8 decoding the second, UTF-16LE decoding the first. Second-getter throws propagate. Private/default dictionaries have null prototypes; explicit option getters remain semantic.",
       "evidence": []
     },
     {
@@ -5736,9 +5865,10 @@
       "callable": true,
       "declaration": "(path: string, suffix?: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5761,9 +5891,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5786,9 +5917,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5811,9 +5943,10 @@
       "callable": true,
       "declaration": "(pathObject: FormatInputPathObject) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5836,9 +5969,10 @@
       "callable": true,
       "declaration": "(path: string) => ParsedPath",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5861,9 +5995,10 @@
       "callable": true,
       "declaration": "(path: string) => boolean",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5886,9 +6021,10 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5911,9 +6047,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
+        "08-path-lexical",
+        "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5936,9 +6074,11 @@
       "callable": true,
       "declaration": "(from: string, to: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5961,9 +6101,11 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -5986,9 +6128,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6011,9 +6155,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6036,9 +6181,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6061,9 +6207,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6086,9 +6233,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6111,9 +6259,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6136,9 +6285,10 @@
       "callable": true,
       "declaration": "(path: string, suffix?: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6161,9 +6311,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6186,9 +6337,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6211,9 +6363,10 @@
       "callable": true,
       "declaration": "(pathObject: FormatInputPathObject) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6236,9 +6389,10 @@
       "callable": true,
       "declaration": "(path: string) => ParsedPath",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6261,9 +6415,10 @@
       "callable": true,
       "declaration": "(path: string) => boolean",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6286,9 +6441,10 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6311,9 +6467,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
+        "08-path-lexical",
+        "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6336,9 +6494,11 @@
       "callable": true,
       "declaration": "(from: string, to: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6361,9 +6521,11 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6386,9 +6548,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6411,9 +6575,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6436,9 +6601,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6461,9 +6627,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6486,9 +6653,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6511,9 +6679,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6536,9 +6705,10 @@
       "callable": true,
       "declaration": "(path: string, suffix?: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6561,9 +6731,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6586,9 +6757,10 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6611,9 +6783,10 @@
       "callable": true,
       "declaration": "(pathObject: FormatInputPathObject) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6636,9 +6809,10 @@
       "callable": true,
       "declaration": "(path: string) => ParsedPath",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6661,9 +6835,10 @@
       "callable": true,
       "declaration": "(path: string) => boolean",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6686,9 +6861,10 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6711,9 +6887,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
+        "08-path-lexical",
+        "08-path-errors",
         "08-path-normalize"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6736,9 +6914,11 @@
       "callable": true,
       "declaration": "(from: string, to: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6761,9 +6941,11 @@
       "callable": true,
       "declaration": "(...paths: string[]) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6786,9 +6968,11 @@
       "callable": true,
       "declaration": "(path: string) => string",
       "cases": [
-        "08-path-normalize"
+        "08-path-lexical",
+        "08-path-errors",
+        "08-path-resolution"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6811,9 +6995,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6836,9 +7021,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6861,9 +7047,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6886,9 +7073,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6911,9 +7099,10 @@
       "callable": false,
       "declaration": "Path",
       "cases": [
-        "08-path-normalize"
+        "08-identity",
+        "08-identity-cjs"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Pinned Node v24.21.0 lexical algorithms; selected methods only. Default UTF-8 path cap 32 KiB and effective configured cap apply; lone surrogate paths are rejected with TypeError/ERR_INVALID_ARG_VALUE. NUL remains lexical data. Current cwd/per-drive reads use the private instance view. Other-platform execution remains not_run.",
       "evidence": []
     },
     {
@@ -6936,9 +7125,11 @@
       "callable": true,
       "declaration": "URLConstructor",
       "cases": [
+        "08-identity",
+        "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -6961,9 +7152,11 @@
       "callable": true,
       "declaration": "URLSearchParamsConstructor",
       "cases": [
+        "08-identity",
+        "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -6986,9 +7179,11 @@
       "callable": false,
       "declaration": "URLModule",
       "cases": [
+        "08-identity",
+        "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7011,9 +7206,11 @@
       "callable": true,
       "declaration": "(url: string | URL, options?: { windows?: boolean }) => string",
       "cases": [
-        "08-url-construction"
+        "08-file-conversion",
+        "08-file-errors",
+        "08-file-getters"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7036,9 +7233,11 @@
       "callable": true,
       "declaration": "(path: string, options?: { windows?: boolean }) => URL",
       "cases": [
-        "08-url-construction"
+        "08-file-conversion",
+        "08-file-errors",
+        "08-file-getters"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7061,9 +7260,11 @@
       "callable": true,
       "declaration": "URLConstructor",
       "cases": [
+        "08-identity",
+        "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7086,9 +7287,11 @@
       "callable": true,
       "declaration": "URLSearchParamsConstructor",
       "cases": [
+        "08-identity",
+        "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7111,9 +7314,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7136,9 +7340,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7161,9 +7366,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7186,9 +7392,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7211,9 +7418,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7236,9 +7444,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7261,9 +7470,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7286,9 +7496,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7311,9 +7522,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7336,9 +7548,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7361,9 +7574,10 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7386,9 +7600,10 @@
       "callable": false,
       "declaration": "URLSearchParams",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7411,9 +7626,10 @@
       "callable": true,
       "declaration": "() => string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7436,9 +7652,10 @@
       "callable": true,
       "declaration": "() => string",
       "cases": [
-        "08-url-construction"
+        "08-url-mutators",
+        "08-url-representative"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7461,9 +7678,10 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7486,9 +7704,10 @@
       "callable": true,
       "declaration": "(name: string, value: string) => void",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7511,9 +7730,10 @@
       "callable": true,
       "declaration": "(name: string, value?: string) => void",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7536,9 +7756,10 @@
       "callable": true,
       "declaration": "(name: string) => string | null",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7561,9 +7782,10 @@
       "callable": true,
       "declaration": "(name: string) => string[]",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7586,9 +7808,10 @@
       "callable": true,
       "declaration": "(name: string, value?: string) => boolean",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7611,9 +7834,10 @@
       "callable": true,
       "declaration": "(name: string, value: string) => void",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7636,9 +7860,10 @@
       "callable": true,
       "declaration": "() => void",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7661,9 +7886,10 @@
       "callable": true,
       "declaration": "() => string",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7686,9 +7912,10 @@
       "callable": true,
       "declaration": "() => IterableIterator<[string, string]>",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7711,9 +7938,10 @@
       "callable": true,
       "declaration": "() => IterableIterator<string>",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7736,9 +7964,10 @@
       "callable": true,
       "declaration": "() => IterableIterator<string>",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
       "evidence": []
     },
     {
@@ -7761,9 +7990,123 @@
       "callable": true,
       "declaration": "(callback: (value: string, key: string, parent: URLSearchParams) => void, thisArg?: unknown) => void",
       "cases": [
-        "08-url-construction"
+        "08-params",
+        "08-url-errors"
       ],
-      "difference": "Selected lexical Path surface. UTF-8 path limit is enforced; current instance cwd and per-drive view are private native state. Platform execution remains case-specific.",
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "08-node-url-URLSearchParams-prototype-[Symbol-iterator]",
+      "module": "node:url",
+      "dimension": "method",
+      "path": "URLSearchParams.prototype.[Symbol.iterator]",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => IterableIterator<[string, string]>",
+      "cases": [
+        "08-params",
+        "08-url-errors"
+      ],
+      "difference": "Derived whatwg-url 17.1.2 / tr46 6.0.0 Unicode17 / punycode 2.3.1 private UTF-8 graph, own Node facade and 17.3 query synchronization fix. General URL/params use USVString and malformed form decoding replacement. No legacy/Blob registry/validation extras. Actual platform evidence is case-specific; unrun targets remain not_run.",
+      "evidence": []
+    },
+    {
+      "id": "08-path-data-budgets",
+      "module": "node:path",
+      "dimension": "profile",
+      "path": "finite strict path data",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "08-path-budgets",
+        "08-c-limits",
+        "08-c-native",
+        "08-c-precheck-heap"
+      ],
+      "difference": "Path prechecks throw recoverable RangeError/ERR_QAPLET_LIMIT; raw Buffer paths are rejected. UTF-16 lower-bound check precedes any bounded UTF-8 temporary. Native allocations retain the existing finite instance cap; SDK/engine allocator refusal is independently fatal. Helpers do not promise OS acceptance.",
+      "evidence": []
+    },
+    {
+      "id": "08-url-coupled-ownership",
+      "module": "node:url",
+      "dimension": "profile",
+      "path": "finite URL/query graphs and ownership",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "08-path-budgets",
+        "08-c-isolation",
+        "08-c-pending",
+        "08-c-stop",
+        "08-c-heap",
+        "08-c-gc",
+        "08-controlled-intrinsics"
+      ],
+      "difference": "No path-derived 32KiB query cap. Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Associated graphs use JS weak maps, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
+      "evidence": []
+    },
+    {
+      "id": "08-url-windows-options",
+      "module": "node:url",
+      "dimension": "option",
+      "path": "file conversion options.windows",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "08-file-conversion",
+        "08-file-errors",
+        "08-file-getters",
+        "08-windows-current"
+      ],
+      "difference": "Explicit style is distinct from the actual host/current instance cwd. Runtime nullish selection and semantic getter order follow the fixed Oracle. Existing Windows C/D/root-relative/localhost UNC are a separate actual-host case; lexical UNC alone proves no OS access.",
       "evidence": []
     }
   ],

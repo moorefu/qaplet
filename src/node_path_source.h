@@ -1673,7 +1673,8 @@ static const char node_path_source[] =
   "      if(typeof result==='string')bounded(result);\n"
   "      return result;\n"
   "    }}[name];\n"
-  "    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});flavor[name]=wrapped;\n"
+  "    define(wrapped,'length',{__proto__:null,value:method.length,configurable:true});\n"
+  "    define(wrapped,'name',{__proto__:null,value:method.name,configurable:true});flavor[name]=wrapped;\n"
   "  }\n"
   "  return isWindows ? win32 : posix;\n"
   "})\n";

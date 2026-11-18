@@ -30,6 +30,7 @@ declare module "node:url" {
     keys: () => IterableIterator<string>;
     values: () => IterableIterator<string>;
     forEach: (callback: (value: string, key: string, parent: URLSearchParams) => void, thisArg?: unknown) => void;
+    [Symbol.iterator]: () => IterableIterator<[string, string]>;
   }
   export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }
   export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }
