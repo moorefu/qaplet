@@ -102,8 +102,8 @@
   Buffer.allocUnsafe=function(n) {return fresh(size(n));};
   Buffer.from=function(value,encoding,length) {
     if(typeof value==='string')return fromText(value,encoding);
-    const total=abSize(value);
-    if(total>=0){let start=encoding===undefined ? 0 : +encoding;if(isNaN(start))start=0;start=trunc(start);
+    if(abSize(value)>=0){let start=encoding===undefined ? 0 : +encoding;if(isNaN(start))start=0;start=trunc(start);
+      const total=abSize(value);
       if(start<0 || start>total)throw range('offset','ERR_BUFFER_OUT_OF_BOUNDS');let n=length===undefined ? total-start : trunc(+length)||0;
       if(n<0 || n>total-start)throw range('length','ERR_BUFFER_OUT_OF_BOUNDS');limit(n);adopt(value);return brand(new U8(value,start,n));}
     if(value===null || typeof value!=='object')throw type('from input');

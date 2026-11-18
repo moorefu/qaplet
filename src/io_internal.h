@@ -8,6 +8,14 @@
 qaplet_code qaplet_io_pipe(qaplet_runtime *,int,qaplet_io_endpoint *,int *,int64_t *,qaplet_process_status *);
 void qaplet_stdio_classify(uint32_t,qaplet_stdio_info *,int *,int64_t *,uint32_t *);
 int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qaplet_stdio_info *);
+/* Concrete managed-warning payload handoff. Owner only, Runtime mutex free.
+ * prepare preflights metadata plus caller allocations and initializes only the
+ * existing operation table. The transferred buffer must be a whole allocation
+ * from qaplet_native_alloc. Failure leaves it caller-owned; success transfers
+ * ownership and its already-held operation-data reservation to the ordinary IO
+ * physical-retirement path, with no second copy or second data charge. */
+qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
+qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,qaplet_io_operation *);
 const char *qaplet_io_standard_backend_locked(qaplet_runtime *,uint32_t,qaplet_stdio_info *,int *,int *,const char **);
 int qaplet_io_ended_locked(qaplet_runtime *,const qaplet_io_endpoint *);
 void qaplet_io_detach_locked(qaplet_runtime *,const qaplet_io_endpoint *);

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,12 +16,43 @@ CLI = ROOT / "scripts/node_oracle.py"
 
 
 class NodeOracleContracts(unittest.TestCase):
-    def invoke_controlled(self, root, argv, timeout=30, extra=()):
+    def companion_probe(self, root, inputs):
+        (root / 'entry.cjs').write_bytes(b'original entry\r\n')
+        (root / 'child.cjs').write_bytes(b'original companion\x00\xff\r\n')
+        suite = root / 'suite.json'
+        suite.write_text(json.dumps({'cases':[{'id':'companions','api':'runner input seam','option':'unchanged originals',
+            'fixture':str(root / 'entry.cjs'),'inputs':inputs,'contract':{'exit_code':0,'stdout':'raw','stderr':'empty'}}]}),encoding='utf-8')
+        report=root/'report.json'
+        argv=[sys.executable,'-c',"from pathlib import Path;print(Path('child.cjs').read_bytes().hex())"]
+        run=subprocess.run([sys.executable,str(CLI),'run','--suite',str(suite),'--cache',str(root/'cache'),
+            '--target','linux-x64','--report',str(report),'--controlled-probe','--product-command',json.dumps(argv)],capture_output=True)
+        return run,json.loads(report.read_text(encoding='utf-8'))
+
+    def test_companions_are_original_bytes_with_independent_identities(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run,data=self.companion_probe(Path(temp),['child.cjs'])
+            product=data['cases'][0]['product']
+            self.assertEqual(product['command']['exit_code'],0,data)
+            self.assertEqual(Path(product['command']['stdout_log']).read_bytes().splitlines(),[b'6f726967696e616c20636f6d70616e696f6e00ff0d0a'])
+            item=product['inputs']['child.cjs']
+            self.assertEqual(item['source']['sha256'],item['before']['sha256'])
+            self.assertEqual(item['before']['sha256'],item['after']['sha256'])
+            self.assertEqual(data['status'],'not_run')
+
+    def test_companions_reject_traversal_absolute_logs_duplicates_and_entry(self):
+        for inputs in (['../child.cjs'],['/child.cjs'],['stdout.log'],['entry.cjs'],['child.cjs','child.cjs'],['x\\child.cjs'],[3]):
+            with self.subTest(inputs=inputs),tempfile.TemporaryDirectory() as temp:
+                run,data=self.companion_probe(Path(temp),inputs)
+                self.assertNotEqual(run.returncode,0)
+                self.assertEqual(data['status'],'failed')
+                self.assertIn('Companion input',data['error'])
+
+    def invoke_controlled(self, root, argv, timeout=30, extra=(), stdio='pipes'):
         fixture = root / "assert.mjs"
         fixture.write_text("if (6 * 7 !== 42) throw Error('arithmetic');\n", encoding="utf-8")
         suite = root / "suite.json"
         suite.write_text(json.dumps({"cases": [{"id": "assert", "api": "ESM", "option": "file-entry",
-            "fixture": str(fixture), "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
+            "fixture": str(fixture), "stdio":stdio, "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}}]}), encoding="utf-8")
         report = root / "report.json"
         subprocess.run([sys.executable, str(CLI), "run", "--suite", str(suite),
             "--cache", str(root / "cache"), "--target", "linux-x64", "--report", str(report),
@@ -70,6 +102,113 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(side["status"], "run_failed")
             self.assertEqual(side["command"]["supervisor_reason"], "output_limit")
             self.assertFalse(side["command"]["product_cleanup_claimed"])
+
+    def test_regular_capture_retains_only_budget_and_reports_overshoot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable, '-c',
+                "import os;os.write(1,b'x'*2000000);os.write(2,b'y'*2000000)"],
+                stdio='regular-files', extra=['--max-output-bytes', '1024'])
+            side = data['cases'][0]['product']; command = side['command']
+            self.assertEqual(side['status'], 'run_failed')
+            self.assertEqual(command['supervisor_reason'], 'output_limit')
+            self.assertTrue(command['capture']['truncated'])
+            self.assertGreater(command['capture']['observed_overshoot_bytes'], 0)
+            self.assertLessEqual(sum(Path(command[s+'_log']).stat().st_size for s in ('stdout','stderr')), 1024)
+
+    def test_inherited_writer_is_retired_before_logs_are_hashed(self):
+        for stdio in ('pipes', 'regular-files'):
+            with self.subTest(stdio=stdio), tempfile.TemporaryDirectory() as temp:
+                child = "import time,os;time.sleep(.4);os.write(1,b'late-child-output')"
+                argv = [sys.executable, '-c', 'import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                data = self.invoke_controlled(Path(temp), argv, timeout=.2, stdio=stdio)
+                self.assertIn('product',data['cases'][0],data)
+                command = data['cases'][0]['product']['command']
+                self.assertEqual(data['cases'][0]['product']['status'],'run_failed',data)
+                self.assertIn(command['supervisor_reason'],('retained_output_process','timeout'))
+                before = [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')]
+                time.sleep(.5)
+                self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
+                self.assertNotIn(b'late-child-output', before[0])
+
+    @unittest.skipIf(os.name == 'nt', 'controlled POSIX observation filesystem; not a Windows platform claim')
+    def test_unknown_owned_group_completion_fails_without_cleanup_certainty(self):
+        for fault in ('unavailable', 'inspection-refused'):
+            for stdio in ('pipes', 'regular-files'):
+                evidence = os.environ.get('QAPLET_NODE_ORACLE_EVIDENCE_ROOT')
+                retained = Path(evidence) / ('observation-' + fault + '-' + stdio) if evidence else None
+                if retained:
+                    retained.mkdir(parents=True, exist_ok=False)
+                context = nullcontext(str(retained)) if retained else tempfile.TemporaryDirectory()
+                with self.subTest(fault=fault, stdio=stdio), context as temp:
+                    root = Path(temp)
+                    proc_root = root / 'controlled-proc'
+                    proc_root.mkdir()
+                    if fault == 'inspection-refused':
+                        (proc_root / 'self').mkdir()
+                        (proc_root / 'self/stat').write_text('controlled observation source', encoding='utf-8')
+                        # A filesystem refusal at an actual stat read, not host /proc mutation.
+                        (proc_root / '123').mkdir()
+                        (proc_root / '123/stat').mkdir()
+                    child = "import time,os;time.sleep(.4);os.write(1,b'late-child-output')"
+                    argv = [sys.executable, '-c', 'import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                    data = self.invoke_controlled(root, argv, timeout=2, stdio=stdio,
+                        extra=['--controlled-proc-root', str(proc_root), '--max-output-bytes', '1024'])
+                    side = data['cases'][0]['product']; command = side['command']
+                    self.assertEqual(side['status'], 'run_failed', data)
+                    self.assertEqual(command['exit_code'], 0, data)
+                    self.assertEqual(command['supervisor_reason'], 'descendant_observation_unavailable', data)
+                    cleanup = command['supervisor_cleanup']
+                    self.assertIsNone(cleanup['complete'])
+                    self.assertIsNone(cleanup['retained_processes_before_cleanup'])
+                    self.assertIsNone(cleanup['live_group_members_after'])
+                    self.assertEqual(cleanup['scope'], 'owned POSIX process group')
+                    self.assertFalse(cleanup['escaped_sessions_claimed'])
+                    self.assertFalse(command['product_cleanup_claimed'])
+                    before = [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')]
+                    self.assertLessEqual(sum(map(len,before)), 1024)
+                    time.sleep(.5)
+                    self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
+                    self.assertNotIn(b'late-child-output', before[0])
+
+    def test_regular_capture_budget_does_not_change_fixture_file_semantics(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable,'-c',
+                "from pathlib import Path;Path('effect.bin').write_bytes(b'x'*2000000);print('ok')"],
+                stdio='regular-files',extra=['--max-output-bytes','1024'])
+            command = data['cases'][0]['product']['command']
+            self.assertIsNone(command['supervisor_reason'],data)
+            self.assertEqual(command['exit_code'],0)
+            self.assertEqual((Path(command['cwd'])/'effect.bin').stat().st_size,2000000)
+
+    def test_writer_finishing_within_deadline_is_captured_before_success(self):
+        for stdio in ('pipes','regular-files'):
+            with self.subTest(stdio=stdio),tempfile.TemporaryDirectory() as temp:
+                child="import time,os;time.sleep(.05);os.write(1,b'completed-child-output')"
+                argv=[sys.executable,'-c','import subprocess,sys;subprocess.Popen([sys.executable,"-c",'+repr(child)+'])']
+                data=self.invoke_controlled(Path(temp),argv,timeout=2,stdio=stdio)
+                command=data['cases'][0]['product']['command']
+                self.assertIsNone(command['supervisor_reason'],data)
+                self.assertEqual(Path(command['stdout_log']).read_bytes(),b'completed-child-output')
+
+    def test_regular_file_profile_is_explicit_and_captures_outside_fixture_cwd(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data=self.invoke_controlled(Path(temp),[sys.executable,'-c',"import json;from pathlib import Path;print(json.dumps(sorted(p.name for p in Path('.').iterdir())))"],stdio='regular-files')
+            side=data['cases'][0]['product'];command=side['command']
+            self.assertEqual(command['exit_code'],0)
+            self.assertEqual(command['stdio'],{'stdin':'empty regular file','stdout':'regular file','stderr':'regular file'})
+            self.assertEqual(json.loads(Path(command['stdout_log']).read_text(encoding='utf-8')),['assert.mjs'])
+            self.assertNotEqual(Path(command['stdout_log']).parent,Path(command['cwd']))
+            self.assertEqual(data['status'],'not_run')
+
+    def test_regular_file_output_and_timeout_limits_are_preserved(self):
+        for argv,timeout,reason in (([sys.executable,'-c',"print('x'*2000000)"],30,'output_limit'),
+                                    ([sys.executable,'-c','import time;time.sleep(5)'],.05,'timeout')):
+            with self.subTest(reason=reason),tempfile.TemporaryDirectory() as temp:
+                data=self.invoke_controlled(Path(temp),argv,timeout=timeout,stdio='regular-files',extra=['--max-output-bytes','1024'])
+                side=data['cases'][0]['product']
+                self.assertEqual(side['status'],'run_failed')
+                self.assertEqual(side['command']['supervisor_reason'],reason)
+                self.assertFalse(side['command']['product_cleanup_claimed'])
 
     def test_timeout_does_not_claim_product_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:

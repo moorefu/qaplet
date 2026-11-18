@@ -43,13 +43,13 @@ def main():
             'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
     product=([a.loader] if a.loader else [])+[a.artifact,'run','--compat=node']
-    for name in a.case or ['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics']:
-        fixture=ROOT/'tests/fixtures/node-buffer'/(name+'.mjs')
+    for name in a.case or ['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs']:
+        fixture=ROOT/'tests/fixtures/node-buffer'/(name if Path(name).suffix else name+'.mjs')
         x=run([*product,fixture],a.output_dir,name+'-qaplet')
         y=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle')
         passed=x['exit_code']==y['exit_code']==0 and not x['timed_out'] and not y['timed_out']
         passed=passed and x['stdout']['sha256']==y['stdout']['sha256'] and x['stderr']['size_bytes']==y['stderr']['size_bytes']==0
-        report['cases'].append({'id':'09-'+name,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
+        report['cases'].append({'id':'09-'+Path(name).stem,'fixture':identity(fixture),'product':x,'oracle':y,'status':'pass' if passed else 'fail'})
     if a.consumer_artifact:
         if not a.consumer_fixture:raise ValueError('Explicit supplied C consumer fixture required')
         command=run([*([a.loader] if a.loader else []),a.consumer_artifact,a.consumer_fixture],a.output_dir,'public-c')

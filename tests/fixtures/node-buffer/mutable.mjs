@@ -8,3 +8,5 @@ const fixed=moved.transferToFixedLength(20);assert(moved.detached&&!fixed.resiza
 const zero=fixed.transfer(0);assert(zero.byteLength===0&&fixed.detached,'transfer empty');
 const shared=new SharedArrayBuffer(4,{maxByteLength:16});b=Buffer.from(shared,1,2);b[0]=42;shared.grow(12);
 assert(b.buffer===shared&&b.length===2&&new Uint8Array(shared)[1]===42,'shared growth');
+const late=new ArrayBuffer(4,{maxByteLength:16});
+assert(Buffer.from(late,{valueOf(){late.resize(8);return 1;}}).length===7,'from offset coercion re-reads backing');
