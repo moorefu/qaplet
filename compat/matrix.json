@@ -1129,6 +1129,26 @@
       "id": "26-sync-files",
       "source": "tests/fixtures/node-fs/basic.mjs",
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
+    },
+    {
+      "id": "26-options",
+      "source": "tests/fixtures/node-fs/options.mjs",
+      "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
+    },
+    {
+      "id": "26-spans",
+      "source": "tests/fixtures/node-fs/spans.mjs",
+      "seam": "Identical fixed Node/reference SAB, resized backing, DataView and ordered public options getters"
+    },
+    {
+      "id": "26-public-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C ownership, instance isolation, finite limits and stop retirement"
+    },
+    {
+      "id": "26-product-isolation",
+      "source": "tests/fixtures/node-fs/product-isolation.mjs",
+      "seam": "Deliberate logical-fd isolation and eager pristine dependency capture; no Node parity claim"
     }
   ],
   "entries": [
@@ -8134,9 +8154,12 @@
       "callable": true,
       "declaration": "(path: PathLike, flags?: string | number, mode?: string | number) => number",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8159,9 +8182,12 @@
       "callable": true,
       "declaration": "(fd: number) => void",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8184,9 +8210,12 @@
       "callable": true,
       "declaration": "(fd: number, buffer: ArrayBufferView, offsetOrOptions?: number | ReadOptions, length?: number, position?: number | bigint | null) => number",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8209,9 +8238,12 @@
       "callable": true,
       "declaration": "(fd: number, data: string | ArrayBufferView, offsetOrPositionOrOptions?: number | null | WriteOptions, lengthOrEncoding?: number | string, position?: number | null) => number",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8234,9 +8266,12 @@
       "callable": true,
       "declaration": "(path: PathLike | number, options?: string | FileOptions | null) => import(\"node:buffer\").QapletBuffer | string",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8259,9 +8294,12 @@
       "callable": true,
       "declaration": "(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8284,9 +8322,12 @@
       "callable": true,
       "declaration": "(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     },
     {
@@ -8309,9 +8350,12 @@
       "callable": false,
       "declaration": "FS",
       "cases": [
-        "26-sync-files"
+        "26-sync-files",
+        "26-options",
+        "26-spans",
+        "26-public-c"
       ],
-      "difference": "Synchronous APIs block the Runtime owner. Only instance-managed logical fds are accepted. Process-lifetime tokens 3..INT32_MAX are issued once; exhaustion refuses admission. Managed file and whole-file limits apply. Other fs APIs remain absent. Platform execution is recorded separately.",
+      "difference": "Owner-blocking sync subset; logical fd and finite budgets apply. Raw-byte paths unsupported. Uncertain close retains ownership/BUSY. See FILES-README.md; platform execution is recorded separately.",
       "evidence": []
     }
   ],

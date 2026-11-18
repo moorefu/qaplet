@@ -16,7 +16,7 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
  report['artifacts'].append(audit(args,report,directory,tree,name,output))
  probe=work/'faults';probe.mkdir();(probe/'tmp').mkdir();probe_env=dict(env,TMPDIR=str(probe/'tmp'),BUILDLOG=str(output/'qaplet-node-files-faults.build-commands.log'))
  run(report,directory,'files-faults-compile',[tree/'bin/cosmocc','-Os','-D_GNU_SOURCE','-I'+str(sdk/'include'),'-I'+str(sdk),'-c',sdk/'host-node-files-faults.c','-o',probe/'host.o'],args.compile_timeout,probe,probe_env)
- name='qaplet-node-files-faults';link_portable(args,report,directory,tree,helpers,name,[probe/'host.o',sdk/'lib/libqaplet.a'],probe/(name+'.com'),probe,probe_env,libraries=('-Wl,--wrap=close','-Wl,--wrap=read','-Wl,--wrap=write','-lm','-lpthread'))
+ name='qaplet-node-files-faults';link_portable(args,report,directory,tree,helpers,name,[probe/'host.o',sdk/'lib/libqaplet.a'],probe/(name+'.com'),probe,probe_env,libraries=('-Wl,--wrap=close','-Wl,--wrap=read','-Wl,--wrap=pread','-Wl,--wrap=write','-lm','-lpthread'))
  publish_ape(probe,output,name,helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
  report['artifacts'].append(audit(args,report,directory,tree,name,output));shutil.copytree(sdk/'node-fs',output/'node-fs')
  report['node_files_fixtures']=[identity(p) for p in sorted((output/'node-fs').rglob('*')) if p.is_file()]

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-(function(native, path, urls, buffers, maximum, windows) {
+(function(native, path, urls, buffers, maximum, windows, block) {
   'use strict';
-  const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor;
+  const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
   const db=desc(DV.prototype,'buffer').get, doff=desc(DV.prototype,'byteOffset').get, dl=desc(DV.prototype,'byteLength').get;
@@ -56,7 +56,7 @@
     o=options(o);const enc=o.encoding;if(enc!==undefined&&enc!==null)encoding(enc);
     const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,o.flag??'r');
     let failed=false;
-    try{let total=0;const parts=[];for(;;){const chunk=apply(alloc,Buffer,[min(65536,maximum-total||1)]);const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
+    try{let total=0;const parts=[];for(;;){const chunk=apply(alloc,Buffer,[min(block,maximum-total||1)]);const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
       const out=apply(concat,Buffer,[parts,total]);return enc===undefined||enc===null?out:apply(stringify,out,[enc]);
     }catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
@@ -70,5 +70,6 @@
   }
   function writeFileSync(p,data,o){writeWhole(p,data,o,false);}
   function appendFileSync(p,data,o){writeWhole(p,data,o,true);}
+  for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
 })

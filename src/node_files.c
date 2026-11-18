@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-typedef struct file_record {struct file_record *next;int token,fd,uncertain;} file_record;
+typedef struct file_record {struct file_record *next;int token,fd,uncertain,streaming;} file_record;
 typedef struct {file_record *head;uint64_t count;} node_files;
 /* Tokens are issued once in the process lifetime, never host descriptor values.
  * Exhaustion refuses admission before the open (and possible truncation). */
@@ -22,7 +22,7 @@ static JSValue bad(JSContext *c,const char *code,int range){
 static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
 #define ERR(e,w) case e:name=#e;if(IsWindows())number=w;break
-  switch(error){ERR(ENOENT,-4058);ERR(EACCES,-4092);ERR(EPERM,-4048);ERR(EBADF,-4083);ERR(EINVAL,-4071);ERR(EEXIST,-4075);ERR(EISDIR,-4068);ERR(ENOTDIR,-4052);ERR(EMFILE,-4066);ERR(ENFILE,-4061);ERR(ENOSPC,-4055);ERR(EROFS,-4051);ERR(EIO,-4070);ERR(ELOOP,-4067);ERR(ENAMETOOLONG,-4064);ERR(EPIPE,-4047);ERR(EAGAIN,-4088);ERR(EINTR,-4072);ERR(EFBIG,-4036);}
+  switch(error){ERR(ENOENT,-4058);ERR(EACCES,-4092);ERR(EPERM,-4048);ERR(EBADF,-4083);ERR(EINVAL,-4071);ERR(EEXIST,-4075);ERR(EISDIR,-4068);ERR(ENOTDIR,-4052);ERR(EMFILE,-4066);ERR(ENFILE,-4061);ERR(ENOSPC,-4055);ERR(EROFS,-4043);ERR(EIO,-4070);ERR(ELOOP,-4067);ERR(ENAMETOOLONG,-4064);ERR(EPIPE,-4047);ERR(EAGAIN,-4088);ERR(EINTR,-4072);ERR(EFBIG,-4036);ERR(ENOMEM,-4057);ERR(ENODEV,-4063);ERR(ENXIO,-4033);ERR(ENOTEMPTY,-4051);ERR(EXDEV,-4037);ERR(ENOTSUP,-4049);ERR(EOVERFLOW,-4026);ERR(ETXTBSY,-4038);}
 #undef ERR
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
   JS_DefinePropertyValueStr(c,e,"message",JS_NewString(c,"File operation failed"),JS_PROP_C_W_E);
@@ -40,7 +40,8 @@ static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f
 static int flags(JSContext *c,JSValueConst value,int *out){
   if(JS_IsNumber(value)){double n;if(JS_ToFloat64(c,&n,value))return -1;if(n<INT_MIN||n>INT_MAX || (double)(int)n!=n){bad(c,"ERR_OUT_OF_RANGE",1);return -1;}*out=(int)n;return 0;}
   if(!JS_IsString(value)){bad(c,"ERR_INVALID_ARG_TYPE",0);return -1;}
-  const char *text=JS_ToCString(c,value);if(!text)return -1;
+  size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,value);if(!text)return -1;
+  if(memchr(text,0,bytes)){JS_FreeCString(c,text);bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}
   struct {const char *text;int flags;} known[]={
     {"r",O_RDONLY},{"r+",O_RDWR},{"rs",O_RDONLY|O_SYNC},{"sr",O_RDONLY|O_SYNC},{"rs+",O_RDWR|O_SYNC},{"sr+",O_RDWR|O_SYNC},
     {"w",O_WRONLY|O_CREAT|O_TRUNC},{"wx",O_WRONLY|O_CREAT|O_TRUNC|O_EXCL},{"xw",O_WRONLY|O_CREAT|O_TRUNC|O_EXCL},
@@ -88,12 +89,13 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw>=0){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}pthread_mutex_unlock(&r->mutex);
     if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",argv[4]);}
-    *f=(file_record){s->head,token,raw,0};s->head=f;++s->count;pthread_mutex_lock(&r->mutex);++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;pthread_mutex_unlock(&r->mutex);
+    struct stat status;int streaming=fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);
+    *f=(file_record){s->head,token,raw,0,streaming};s->head=f;++s->count;pthread_mutex_lock(&r->mutex);++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;pthread_mutex_unlock(&r->mutex);
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
   file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==3 ? "close" : op==1 ? "read" : "write",JS_UNDEFINED);
-  if(op==3){int error=close_record(r,f);return error ? os_error(c,error,"close",JS_UNDEFINED) : JS_UNDEFINED;}
+  if(op==3){int error=close_record(r,f);if(error)return os_error(c,error,"close",JS_UNDEFINED);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
   size_t offset,stale,element,backing;JSValue ab=JS_GetTypedArrayBuffer(c,argv[2],&offset,&stale,&element);if(JS_IsException(ab))return ab;
   JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
@@ -108,14 +110,19 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   /* No application code runs while the borrowed backing is used. The owned JS
    * reference stays alive through the native call. Positive short counts are
    * returned unchanged; whole-file wrappers alone loop. */
-  ssize_t got;void *span=data ? data+offset+start : NULL;
-  do {if(op==1)got=position<0 ? read(f->fd,span,length) : pread(f->fd,span,length,position);
-      else got=position<0 ? qaplet_pipe_write(f->fd,span,length) : pwrite(f->fd,span,length,position);
-  }while(got<0 && errno==EINTR && active(r));
-  int error=got<0 ? errno : 0;
+  ssize_t got=0;uint64_t done=0;int error=0;
+  do {
+    size_t chunk=length-done;if(chunk>r->m2_limits.io_block_bytes)chunk=r->m2_limits.io_block_bytes;
+    void *span=data ? data+offset+start+done : NULL;
+    do {if(op==1)got=position<0 ? read(f->fd,span,chunk) : pread(f->fd,span,chunk,position+done);
+        else got=position<0 ? qaplet_pipe_write(f->fd,span,chunk) : pwrite(f->fd,span,chunk,position+done);
+    }while(got<0 && errno==EINTR && active(r));
+    if(got<0){error=errno;break;}done+=got;
+    if(!active(r) || (uint64_t)got<chunk || f->streaming)break;
+  }while(done<length);
   pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);JS_FreeValue(c,ab);
   if(!active(r))return JS_EXCEPTION;
-  return error ? os_error(c,error,op==1 ? "read" : "write",JS_UNDEFINED) : JS_NewInt64(c,got);
+  return error && !done ? os_error(c,error,op==1 ? "read" : "write",JS_UNDEFINED) : JS_NewInt64(c,done);
 }
 qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSContext *c=r->context;r->node_files_value=JS_UNDEFINED;
@@ -125,8 +132,8 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSValue factory=JS_Eval(c,node_files_source,sizeof(node_files_source)-1,"<qaplet:node-fs>",JS_EVAL_TYPE_GLOBAL);if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   /* Eager initialization occurs before any application code can mutate the
    * public modules. The factory captures these exact function references. */
-  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows())};
-  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,6,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,factory);
+  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->node_resource_limits.buffer_bytes<65536 ? r->node_resource_limits.buffer_bytes : 65536)};
+  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,7,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,args[6]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_files_value) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_state;if(!s)return;file_record *f=s->head;while(f){file_record *next=f->next;if(f->fd>=0)close_record(r,f);f=next;}}

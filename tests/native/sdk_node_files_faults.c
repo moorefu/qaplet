@@ -7,9 +7,12 @@
 #include <time.h>
 static int armed,step,replacement=-1;
 extern ssize_t __real_read(int,void *,size_t);
+extern ssize_t __real_pread(int,void *,size_t,off_t);
 extern ssize_t __real_write(int,const void *,size_t);
 extern int __real_close(int);
-ssize_t __wrap_read(int fd,void *p,size_t n){if(armed==3){armed=0;if(n>2)n=2;}if(armed==4){armed=0;struct timespec delay={0,200000000};nanosleep(&delay,NULL);}return __real_read(fd,p,n);}
+static size_t read_count(size_t n){if(armed==3){armed=0;if(n>2)n=2;}if(armed==4){armed=0;struct timespec delay={0,200000000};nanosleep(&delay,NULL);}return n;}
+ssize_t __wrap_read(int fd,void *p,size_t n){return __real_read(fd,p,read_count(n));}
+ssize_t __wrap_pread(int fd,void *p,size_t n,off_t pos){return __real_pread(fd,p,read_count(n),pos);}
 ssize_t __wrap_write(int fd,const void *p,size_t n){if(armed==1){if(!step++){if(n>2)n=2;return __real_write(fd,p,n);}armed=0;errno=ENOSPC;return -1;}return __real_write(fd,p,n);}
 int __wrap_close(int fd){if(armed==2){armed=0;int r=__real_close(fd);if(r)return r;replacement=open("qaplet-fs-26-replacement.tmp",O_CREAT|O_RDWR,0600);errno=EIO;return -1;}return __real_close(fd);}
 static qaplet_code arm(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *unused){(void)r;(void)call;(void)unused;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;armed=argv[0].number;step=0;return QAPLET_OK;}

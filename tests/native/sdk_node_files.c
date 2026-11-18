@@ -10,6 +10,7 @@
 typedef struct {int token;unsigned seen;int stop;} observed;
 static qaplet_code capture(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
  (void)call;observed *o=opaque;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;
+ if(qaplet_close(r,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
  o->token=argv[0].number;++o->seen;return o->stop?qaplet_request_stop(r,NULL):QAPLET_OK;
 }
 static int register_host(qaplet_runtime *r,observed *o,int token){
@@ -30,7 +31,7 @@ static int isolation(const char *fixture){
  CHECK(!qaplet_get_m3_snapshot(a,&held,NULL)&&held.native_handles==before.native_handles+1);
  CHECK(!register_host(b,&y,x.token));char *other=leaf(fixture,"host-cross.mjs");CHECK(other);qaplet_progress q=QAPLET_PROGRESS_INIT;CHECK(!entry(b,other,&q)&&q.phase==QAPLET_PHASE_DONE&&y.seen==1&&y.token!=x.token);free(other);
  CHECK(qaplet_request_stop(a,NULL)==QAPLET_OK);qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(a,&d,NULL)==QAPLET_EXECUTION_STOPPED);
- CHECK(!qaplet_get_m3_snapshot(a,&stopped,NULL)&&stopped.native_handles==before.native_handles);
+ CHECK(!qaplet_get_m3_snapshot(a,&stopped,NULL)&&stopped.native_handles==0);
  CHECK(!finish(a)&&!finish(b));return 0;
 }
 static int limits(const char *fixture){
