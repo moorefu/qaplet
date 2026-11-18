@@ -411,6 +411,11 @@
       "path": ".scratch/qaplet-m3/design.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

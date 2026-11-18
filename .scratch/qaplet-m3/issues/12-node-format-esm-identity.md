@@ -36,3 +36,5 @@
 2026-11-18：依赖未解锁，仍not_started。新增有限受控探索原件在 `out/qaplet-m3/12-parser-boundary-exploration/evidence-index.json`（SHA256 `823074290b74717065d0121792c78156c8ea760805b5ce3199e93c9880dc940f`）：仅跳过resolve仍残留旧模块身份；不注册并立即销毁的候选语法接缝在128次同URL修复循环中无临时注册/loader/体副作用，但不是选定输入或本票通过。精确CJS体 `}); mark(15); (function(){` 被文本wrapper策略接受，而固定Node公开compileFunction及实际CJS加载均SyntaxError/无副作用；实施须解决真实函数体语法界限及不依赖可变JS字段/消息的typed retry/诊断来源，不能以Function构造器、伪loader、第二应用Context或执行后重试替代。私有引擎探针与原版公开参考分别留证，canonical引擎/锁/产品未改。
 
 2026-11-18：08以004525c7合入、e5a2514完成声明范围验收；本票直接前置已接收，由fresh实施者从该基线领取。保留Status ready-for-agent，Execution独立记为in_progress，沿用Q5／Q47／Q53及本票首次接入即执行的预算／错误／能力／实际退役边界。既有有限探索仅作输入，不晋级为本票实现或通过；不新增依赖、不触发CI／推送，父M3与正式门禁继续未完成。
+
+2026-11-19：完整声明范围实现已交付 root 独立审查，Status 仍 ready-for-agent、Execution 仍 in_progress。最终普通产品／夹具源 `6d6bd8f30b8a888dbe025bbf5112a9d61489ccf0` 的 Ubuntu matching SDK 供应、两宿主 CLI 各25项、包外 C Linux28／Windows26、实际 OS Linux6／Windowsjunction2 均通过；完整 SDK 目录 Linux235通过，Windows234通过及1个optional文件symlink权限blocked。v3输入晋级、受控差异、历史红色和消费者修正的实际范围见 [12验证聚合](../12-validation.md) 与其neutral索引；不表示已通过独立review或未运行平台。Requirements前缀及验收条款保持原文，勾选／接收由root后续记录。
