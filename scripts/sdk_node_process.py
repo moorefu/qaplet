@@ -35,7 +35,7 @@ def run_supplied(args,report,directory,output,loader,cli,modules):
             'controlled_environment_allocation':controlled,'platform_scope':report['host']['os'],'fixture':identity(next((value for value in argv if str(value).endswith('.mjs')),argv[-1])),
             'actual':{'exit_code':code,'stdout':out.decode('utf-8',errors='replace'),'stderr':err.decode('utf-8',errors='replace')},
             'native_cleanup_complete':passed if c_host else None})
-    for mode,fixture,controlled in [('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
+    for mode,fixture,controlled in [('default-budgets','default-budgets',False),('snapshot','snapshot',False),('listener-one','listener-one',False),('warning-ignore','warning-ignore',False),('isolation','isolation',False),('limits','env-limits',False),('native','native-limit',False),('safe-error','safe-error',False),
                                     ('fault','env-fault',True),('stop-first','env-fault',True)]:
         execute('07-c-'+mode,[*loader,output/('qaplet-node-process-fault.com' if controlled else 'qaplet-node-process.com'),'--'+mode,
             modules/('node-process-'+fixture+'.mjs'),*([loader[0]] if mode=='snapshot' and loader else [])],controlled=controlled)

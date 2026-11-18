@@ -56,10 +56,11 @@ static int run_case(const char *mode,const char *file){
   }
   qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
-  observation o={.baseline=baseline.listeners_current};qaplet_host_export exports[3]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  observation o={.baseline=baseline.listeners_current};qaplet_host_export exports[4]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
   const char *names[]={"check","stop","mark"};qaplet_host_function functions[]={observe,stop,mark};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=3;
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=4;
+  exports[3].name="baseline";exports[3].name_length=8;exports[3].kind=QAPLET_HOST_CONSTANT;exports[3].value.type=QAPLET_VALUE_DOUBLE;exports[3].value.number=o.baseline;
   CHECK(qaplet_register_host_module(r,&module,NULL)==QAPLET_OK);
   qaplet_progress p=QAPLET_PROGRESS_INIT;
   qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);

@@ -714,6 +714,61 @@
       "id": "07-argv",
       "source": "tests/fixtures/modules/node-process-argv.mjs",
       "seam": "public CLI literal arguments and identical fixed raw Oracle"
+    },
+    {
+      "id": "07-warning",
+      "source": "tests/fixtures/modules/node-process-warning.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; actual default listener and deferred warning fields"
+    },
+    {
+      "id": "07-warning-removal",
+      "source": "tests/fixtures/modules/node-process-warning-removal.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; removal before owner dispatch suppresses physical output"
+    },
+    {
+      "id": "07-warning-manual",
+      "source": "tests/fixtures/modules/node-process-warning-manual.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; actual default printer removal and re-registration"
+    },
+    {
+      "id": "07-warning-values",
+      "source": "tests/fixtures/modules/node-process-warning-values.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; non-Error values do not stringify"
+    },
+    {
+      "id": "07-warning-reentrant",
+      "source": "tests/fixtures/modules/node-process-warning-reentrant.mjs",
+      "seam": "public CLI and unchanged fixed Oracle; deferred nested warning queue and re-added default printer"
+    },
+    {
+      "id": "07-warning-proxy",
+      "source": "tests/fixtures/modules/node-process-warning-proxy.mjs",
+      "seam": "public CLI and fixed Oracle with explicit B20 diagnostic safety difference; both deliver the original argument to a prepended observer"
+    },
+    {
+      "id": "07-default-budgets",
+      "source": "tests/fixtures/modules/node-process-default-budgets.mjs",
+      "seam": "sealed public SDK C; exact default pair/byte/path caps and ordinary reuse"
+    },
+    {
+      "id": "07-listener-one",
+      "source": "tests/fixtures/modules/node-process-listener-one.mjs",
+      "seam": "sealed public SDK C; real process printer occupies the single global listener capacity"
+    },
+    {
+      "id": "07-warning-ignore",
+      "source": "tests/fixtures/modules/node-process-warning-ignore.mjs",
+      "seam": "sealed public SDK C; stderr IGNORE still delivers actual warning event"
+    },
+    {
+      "id": "07-isolation",
+      "source": "tests/fixtures/modules/node-process-isolation.mjs",
+      "seam": "sealed public SDK C; two live Runtimes, explicit argv and unchanged Host cwd/environment"
+    },
+    {
+      "id": "07-snapshot",
+      "source": "tests/fixtures/modules/node-process-snapshot.mjs",
+      "seam": "sealed public SDK C and actual direct child; accepted explicit current view and legacy default initial snapshot"
     }
   ],
   "entries": [
@@ -1160,7 +1215,7 @@
         "05-sdk-listeners",
         "05-warning-retirement"
       ],
-      "difference": "Declared EventEmitter subset only; every accepted registration shares immutable object/instance hard caps. Managed configured-stderr warnings; separate native/engine accounting; no async resource, captureRejections true or events.on async iterator.",
+      "difference": "Declared EventEmitter subset only; every accepted registration shares immutable object/instance hard caps. Managed configured-stderr warnings; separate native/engine accounting; no async resource, captureRejections true or events.on async iterator. The real process default warning printer consumes one shared registration; warning events and configured physical stderr are separate responsibilities.",
       "evidence": []
     },
     {
@@ -2068,9 +2123,19 @@
       "callable": false,
       "declaration": "Process",
       "cases": [
-        "07-identity"
+        "07-identity",
+        "07-warning",
+        "07-warning-removal",
+        "07-warning-manual",
+        "07-warning-values",
+        "07-warning-reentrant",
+        "07-warning-proxy",
+        "07-listener-one",
+        "07-warning-ignore",
+        "07-isolation",
+        "07-snapshot"
       ],
-      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Real process warning printer is an ordinary charged listener (one initial registration); stderr IGNORE suppresses only physical output. B20 safe bounded diagnostics do not invoke getters, Proxy traps or toString: unlike observed Node, a Proxy warning argument is ignored by the default printer, while actual user listeners still receive the original value. Physical output remains an owned managed IO operation until retirement.",
       "evidence": []
     },
     {
@@ -2425,9 +2490,12 @@
       "callable": false,
       "declaration": "Record<string, string | undefined>",
       "cases": [
-        "07-env"
+        "07-env",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot"
       ],
-      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback.",
+      "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback. Whole public env replacement is distinct from native backing. Future child defaults must read actual public env at owner acceptance; the internal current native context can be copied with owned storage.",
       "evidence": []
     },
     {
@@ -2501,7 +2569,10 @@
       "callable": true,
       "declaration": "() => string",
       "cases": [
-        "07-cwd"
+        "07-cwd",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot"
       ],
       "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. UNC positive context not run.",
       "evidence": []
@@ -2526,7 +2597,10 @@
       "callable": true,
       "declaration": "(directory: string) => void",
       "cases": [
-        "07-cwd"
+        "07-cwd",
+        "07-default-budgets",
+        "07-isolation",
+        "07-snapshot"
       ],
       "difference": "Current instance cwd and per-drive paths; no process-wide chdir. UTF-8 path budget and actual native path resolver constraints apply. UNC positive context not run.",
       "evidence": []

@@ -18,6 +18,8 @@
 #include "libc/runtime/runtime.h"
 /* Exact existing thunk declaration; pinned files.h duplicates a SID tag. */
 extern uint32_t GetFullPathName(const char16_t *,uint32_t,char16_t *,char16_t **);
+extern uint32_t GetFileAttributes(const char16_t *);
+#include "libc/nt/runtime.h"
 #include "libc/nt/shell32.h"
 #include "libc/nt/enum/knownfolder.h"
 
@@ -242,6 +244,8 @@ static JSValue cwd_error(JSContext *c,int error,const char *destination){
     case EINVAL:name="EINVAL";if(IsWindows())number=-4071;break;
     case ENAMETOOLONG:name="ENAMETOOLONG";if(IsWindows())number=-4064;break;
     case ELOOP:name="ELOOP";if(IsWindows())number=-4067;break;
+    case EBUSY:name="EBUSY";if(IsWindows())number=-4082;break;
+    case EIO:name="EIO";if(IsWindows())number=-4070;break;
   }
   if(error==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return JS_ThrowOutOfMemory(c);}
   JSValue value=JS_NewError(c);if(JS_IsException(value))return value;
@@ -249,6 +253,37 @@ static JSValue cwd_error(JSContext *c,int error,const char *destination){
   for(unsigned i=0;i<5;++i){JSValue text=JS_NewString(c,texts[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,value,names[i],text,JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}}
   if(JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return JS_Throw(c,value);
+}
+/* The pinned POSIX realpath boundary does not resolve UNC. These read-only
+ * Windows APIs operate on the already instance-anchored absolute path. They
+ * acquire no handle and never alter Host cwd or hidden per-drive variables. */
+static int windows_directory_error(uint32_t error){
+  switch(error){
+    case 2:case 3:case 15:case 53:case 67:case 123:return ENOENT;
+    case 5:return EACCES;case 8:case 14:return ENOMEM;case 32:return EBUSY;
+    case 87:return EINVAL;case 206:return ENAMETOOLONG;case 267:return ENOTDIR;
+    default:return EIO;
+  }
+}
+static qaplet_code windows_unc_resolve(qaplet_runtime *r,const char *path,char *canonical,size_t capacity,int *error){
+  *error=0;size_t bytes=2*32768*sizeof(char16_t);
+  if(strlen(path)>=32768){*error=ENAMETOOLONG;return QAPLET_OK;}
+  if(!room(r,bytes))return QAPLET_RESOURCE_LIMIT;
+  char16_t *input=qaplet_native_alloc(r,bytes);if(!input)return QAPLET_MEMORY_LIMIT;char16_t *output=input+32768;
+  tprecode8to16(input,32768,path);uint32_t n=GetFullPathName(input,32768,output,NULL);
+  if(!n)*error=windows_directory_error(GetLastError());
+  else if(n>=32768)*error=ENAMETOOLONG;
+  else{
+    uint32_t attributes=GetFileAttributes(output);
+    if(attributes==UINT32_MAX)*error=windows_directory_error(GetLastError());
+    else if(!(attributes&16))*error=ENOTDIR;
+    else{
+      tprecode16to8(canonical,capacity,output);size_t length=strlen(canonical);
+      /* Node cwd omits the trailing separator at a UNC share root. */
+      if(length && canonical[length-1]=='\\')canonical[length-1]=0;
+    }
+  }
+  qaplet_native_free(r,input,bytes);return QAPLET_OK;
 }
 static size_t root_length(const char *cwd){
   if(drive_index(cwd)>=0)return 2;
@@ -277,6 +312,7 @@ JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueC
   size_t n=strlen(tail);int separator=prefix && *tail && tail[0]!='/' && tail[0]!='\\' && base[prefix-1]!='/' && base[prefix-1]!='\\';
   if(prefix>SIZE_MAX-n-2){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
   size_t joined_size=prefix+n+separator+1,canonical_size=IsWindows() ? 98305 : PATH_MAX;
+  if(joined_size-1>r->node.limits.path_bytes){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
   if(joined_size>SIZE_MAX-canonical_size || !room(r,joined_size+canonical_size)){JS_FreeCString(c,input);return qaplet_node_limit_error(c);}
   char *joined=qaplet_native_alloc(r,joined_size),*canonical=NULL;JSValue result=JS_UNDEFINED;
   if(!joined){JS_FreeCString(c,input);return JS_EXCEPTION;}
@@ -290,9 +326,15 @@ JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueC
   }
   canonical=qaplet_native_alloc(r,canonical_size);
   if(!canonical){result=JS_EXCEPTION;goto end;}
-  if(!realpath(joined,canonical)){result=cwd_error(c,errno,input);goto end;}
-  struct stat status;if(stat(canonical,&status)){result=cwd_error(c,errno,input);goto end;}
-  if(!S_ISDIR(status.st_mode)){result=cwd_error(c,ENOTDIR,input);goto end;}
+  if(IsWindows() && joined[0]=='/' && joined[1]=='/'){
+    int error=0;qaplet_code resolved=windows_unc_resolve(r,joined,canonical,canonical_size,&error);
+    if(resolved){result=resolved==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_EXCEPTION;goto end;}
+    if(error){result=cwd_error(c,error,input);goto end;}
+  }else{
+    if(!realpath(joined,canonical)){result=cwd_error(c,errno,input);goto end;}
+    struct stat status;if(stat(canonical,&status)){result=cwd_error(c,errno,input);goto end;}
+    if(!S_ISDIR(status.st_mode)){result=cwd_error(c,ENOTDIR,input);goto end;}
+  }
   char *next=NULL,*drive_path=NULL;qaplet_code code=qaplet_node_process_display_path(r,canonical,&next);
   int drive=next && IsWindows() ? drive_index(next) : -1;
   if(!code && drive>=0)code=qaplet_node_process_display_path(r,next,&drive_path);

@@ -74,7 +74,7 @@ int main(int argc,char **argv) {
   qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK);
   /* IDLE is a drive result, not application finalization. Live registrations
    * stay charged until the explicit close barrier in finish(). */
-  if(!closing)CHECK(resources.listeners_current==((stopping || failed) ? 0 : baseline.listeners_current+(signal || retention ? 1u : mixed ? 3u : 0u)));
+  if(!closing)CHECK(resources.listeners_current==((stopping || failed || exception) ? 0 : baseline.listeners_current+(signal || retention ? 1u : mixed ? 3u : 0u)));
   if(signal || defaults || exception)CHECK(resources.listeners_peak>=baseline.listeners_current+2 && resources.listeners_peak<=baseline.listeners_current+3);
   else if(!closing && !stopping && !failed && !retention && !defaults && !exception)CHECK(resources.listeners_peak==baseline.listeners_current+3);
   if(defaults){

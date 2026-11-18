@@ -12,17 +12,22 @@ catch(error) {
   check(error instanceof Error && error.code === 'ENOENT' && error.syscall === 'chdir');
   check(error.errno === (process.platform === 'win32' ? -4058 : -2) && error.path === original && error.dest === 'qaplet-07-owned-missing');
 }
-const first=process.env.QAPLET_07_CWD_ONE,second=process.env.QAPLET_07_CWD_TWO;
+const separator=process.platform==='win32' ? '\\' : '/';
+const entry=process.argv[1],base=entry.slice(0,entry.lastIndexOf(separator));
+const first=process.env.QAPLET_07_CWD_ONE || base+separator+'07-cwd-one';
+const second=process.env.QAPLET_07_CWD_TWO || base+separator+'07-cwd-two';
+const childDirectory=process.env.QAPLET_07_CWD_CHILD || first+separator+'child';
 check(typeof first === 'string' && typeof second === 'string');
 chdir(first);check(cwd() === first);
-chdir('child');check(cwd() === process.env.QAPLET_07_CWD_CHILD);
+chdir('child');check(cwd() === childDirectory);
 chdir('..');check(cwd() === first);
 chdir(second);check(cwd() === second);
 if(process.platform === 'win32') {
-  chdir(first[0]+':');check(cwd() === first);
-  chdir('\\');check(cwd() === first.slice(0,3));
-  chdir(second[0]+':');check(cwd() === second);
+  if(first[0].toLowerCase()!==second[0].toLowerCase()){chdir(first[0]+':');check(cwd() === first);}
+  chdir(first);chdir('\\');check(cwd() === first.slice(0,3));
+  if(first[0].toLowerCase()!==second[0].toLowerCase()){chdir(second[0]+':');check(cwd() === second);}
   chdir(first);chdir(second);
-  chdir(first[0]+':child');check(cwd() === process.env.QAPLET_07_CWD_CHILD);
+  if(first[0].toLowerCase()===second[0].toLowerCase())chdir(first);
+  chdir(first[0]+':child');check(cwd() === childDirectory);
 }
 chdir(original);check(cwd() === original);

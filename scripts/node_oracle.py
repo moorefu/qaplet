@@ -398,6 +398,10 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     before = identity(local)
     # The raw fixture is copied without a wrapper or source transformation.
     argv = [part.replace("{fixture}", str(local)).replace("{cwd}", str(directory)) for part in argv]
+    arguments=case.get("arguments",[])
+    if not isinstance(arguments,list) or any(not isinstance(value,str) for value in arguments):
+        raise ValueError("Fixture arguments must be an array of literal strings")
+    argv.extend(arguments)
     record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"), proc_root)
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
               "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}

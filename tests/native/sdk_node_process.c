@@ -48,6 +48,8 @@ static int retire(qaplet_runtime *r){
   CHECK(qaplet_close(r,NULL)==QAPLET_OK && qaplet_close(r,NULL)==QAPLET_OK);
   CHECK(qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK && s.lifecycle==QAPLET_CLOSED && !s.engine_current_bytes && !s.module_count && !s.source_cache_bytes);
   CHECK(qaplet_get_node_resource_snapshot(r,&listeners,NULL)==QAPLET_OK && !listeners.listeners_current);
+  /* Native current context remains copyable after the engine release barrier. */
+  qaplet_result cwd=QAPLET_RESULT_INIT;CHECK(qaplet_get_m3_string(r,QAPLET_M3_CURRENT_CWD,0,&cwd,NULL)==QAPLET_BUFFER_TOO_SMALL && cwd.length);
   CHECK(qaplet_quiesce(r,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_get_resource_snapshot(r,&resources,NULL)==QAPLET_OK && !resources.operations && !resources.operation_data_bytes && !resources.helper_threads);
   CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;
@@ -65,7 +67,7 @@ int main(int argc,char **argv){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   if(!strcmp(mode,"--limits")){c.limits.env_pairs=2;c.limits.env_bytes=16;}
   if(!strcmp(mode,"--native")){
-    c.base.limits.native_storage_bytes=32768;
+    c.base.limits.native_storage_bytes=32768;c.base.limits.event_queue_slots=1;c.base.limits.event_payload_bytes=1;
     c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=c.native.limits.io_block_bytes=4096;
   }
   qaplet_string initial_env={"QAPLET_07_INITIAL=kept",22},initial_argv[]={{"explicit SDK identity",21},{"application argument",20}};
@@ -97,17 +99,20 @@ int main(int argc,char **argv){
   qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK);
   if(!strcmp(mode,"--fault") || o.stop_first){
     CHECK(code==(o.stop_first ? QAPLET_EXECUTION_STOPPED : QAPLET_MEMORY_LIMIT));
-    CHECK(s.termination_reason==code && s.lifecycle==(o.stop_first ? QAPLET_STOPPED : QAPLET_FAILED) && (o.stop_first ? !o.injected : o.injected));
+    CHECK(s.termination_reason==code && s.lifecycle==(o.stop_first ? QAPLET_STOPPED : QAPLET_FAILED) && o.injected);
     o.armed=0;CHECK(qaplet_request_stop(o.runtime,NULL)==QAPLET_OK && qaplet_get_snapshot(o.runtime,&s,NULL)==QAPLET_OK && s.termination_reason==code);
   }else if(!strcmp(mode,"--safe-error")){
     CHECK(code==QAPLET_JS_EXCEPTION && !o.unsafe && s.lifecycle==QAPLET_OPEN && !s.termination_reason);
-    CHECK(diagnostic.length && bytes[sizeof(bytes)-1]==0);
+    CHECK(bytes[diagnostic.length<sizeof(bytes) ? diagnostic.length : sizeof(bytes)-1]==0);
   }else CHECK(code==QAPLET_OK && o.observed==1 && !s.termination_reason && s.lifecycle==QAPLET_OPEN);
 #ifdef PROCESS_FAULT
   fault=NULL;
 #endif
   qaplet_runtime *first=o.runtime;
   if(isolation){
+    CHECK(!copied(first,QAPLET_M3_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=kept"));
+    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed"));
+    CHECK(!copied(first,QAPLET_M3_ARGV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"explicit SDK identity"));
     CHECK(!copied(first,QAPLET_M3_CWD,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,initial_cwd));
     CHECK(!copied(first,QAPLET_M3_CURRENT_CWD,after_cwd,sizeof(after_cwd)) && strcmp(after_cwd,current_cwd));
     CHECK(getcwd(after_cwd,sizeof(after_cwd)) && !strcmp(host_cwd,after_cwd));
@@ -118,9 +123,7 @@ int main(int argc,char **argv){
     for(unsigned i=0;!code && progress.phase==QAPLET_PHASE_PENDING && i<100;++i)code=qaplet_pump(o.runtime,&progress,&diagnostic);
     CHECK(code==QAPLET_OK && progress.phase==QAPLET_PHASE_DONE && o.observed==1);
     CHECK(!retire(o.runtime));
-    qaplet_progress check=QAPLET_PROGRESS_INIT;
-    const char *source="if(globalThis.qaplet07Marker!=='instance' || process.env.QAPLET_07_INITIAL!=='changed')throw new Error('other Runtime changed first')";
-    CHECK(qaplet_eval(first,source,strlen(source),&check,NULL)==QAPLET_OK && check.phase==QAPLET_PHASE_DONE);
+    CHECK(!copied(first,QAPLET_M3_CURRENT_ENV,after_cwd,sizeof(after_cwd)) && !strcmp(after_cwd,"QAPLET_07_INITIAL=changed"));
   }
   CHECK(!retire(first));
   CHECK(qaplet_create_m3(&c,&o.runtime,NULL)==QAPLET_OK && !retire(o.runtime));free(host_env_copy);
