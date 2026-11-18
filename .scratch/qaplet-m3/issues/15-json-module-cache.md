@@ -31,3 +31,7 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+原版参考索引SHA256：`666b85aa45b8339a6a5c84b653d382f8dca07601671e649bfd8576a45793e281`；root复核SHA256：`294d7e60dbfe9ba17d91a58a9540482ece1b24afcb47e863b2577b3753ba8361`。
+
+2026-11-18：仍not_started，等待12。有限固定原版参考见 `out/qaplet-m3/15-json-exploration/index.json`，外部报告为 `qaplet-m3-15-json-cache-exploration.md`；root独立复核见 `out/qaplet-m3/15-root-verification.json`。Linux/Windows各23个有效原版进程、各112行语义观察相同；548份原件／外部报告／原版输入身份及12份f328553源码blob复核通过，全部进程实际回收、无timeout。实测覆盖双向无后缀JSON缓存桥、cache替换／删除时序、query/hash隔离、属性/default、分层失败修复及双BOM解码差异。parse／未解析缺文件可修复重试，named-export实例化／求值失败保留，与12已有参考一致；不能笼统套用固定失败。初轮helper语法错误原件保留并排除，不构成产品验收；公开C、产品限额／实际分配失败／退役及新增平台保持not_run，不改变依赖或父规格。
