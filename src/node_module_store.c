@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "node_module_store.h"
+#include "node_process.h"
 #include "libc/dce.h"
+#include "libc/str/str.h"
+#include "libc/nt/dll.h"
+#include "libc/nt/runtime.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +14,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+/* Existing pinned scalar thunks avoid files.h's duplicate SID declaration. */
+extern int64_t CreateFile(const char16_t *,uint32_t,uint32_t,void *,uint32_t,uint32_t,int64_t);
 
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   static const char factory_source[]=
@@ -20,8 +26,9 @@ qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
     "href=a(d.href.get,u,[]),o=create(null);"
     "for(let i=0;i<4;i++){const k=keys[i];define(o,k,{__proto__:null,value:a(d[k].get,u,[])});}"
     "let invalid=false;for(let i=0;i<o.pathname.length;i++)if(o.pathname[i]==='%'){const x=a(code,o.pathname,[i+1])|32,y=a(code,o.pathname,[i+2])|32;if(x===50&&y===102||x===53&&y===99)invalid=true;}"
-    "const suffix=a(d.search.get,u,[])+a(d.hash.get,u,[]);"
-    "return {__proto__:null,href,protocol:o.protocol,invalid,path:o.protocol==='file:'&&!invalid?f(o):undefined,suffix};};})";
+    "const suffix=a(d.search.get,u,[])+a(d.hash.get,u,[]);let path;"
+    "if(o.protocol==='file:'&&!invalid)try{path=f(o);}catch(error){if(error!==null&&(typeof error==='object'||typeof error==='function')){define(error,'input',{__proto__:null,value:href,writable:true,configurable:true,enumerable:true});define(error,'module',{__proto__:null,value:base,writable:true,configurable:true,enumerable:true});}throw error;}"
+    "return {__proto__:null,href,protocol:o.protocol,invalid,path,suffix};};})";
   JSContext *c=r->context;JSValue factory=JS_Eval(c,factory_source,sizeof(factory_source)-1,"qaplet:module-url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   r->node_module_url_service=JS_Call(c,factory,JS_UNDEFINED,1,&r->node_url_value);JS_FreeValue(c,factory);
@@ -57,6 +64,90 @@ static int room(qaplet_runtime *r,size_t bytes) {
   pthread_mutex_unlock(&r->mutex);
   return ok ? 1 : (reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0),0);
 }
+#ifdef __x86_64__
+static pthread_once_t final_path_once=PTHREAD_ONCE_INIT;
+static uint32_t (__msabi *final_path)(int64_t,char16_t *,uint32_t,uint32_t);
+static void final_path_init(void) {
+  intptr_t module=GetModuleHandleW(u"kernel32.dll");
+  if(module)final_path=(void *)GetProcAddress(module,"GetFinalPathNameByHandleW");
+}
+static int windows_path_error(uint32_t error) {
+  switch(error){case 2:case 3:case 15:case 53:case 67:case 123:return ENOENT;
+    case 5:return EACCES;case 8:case 14:return ENOMEM;case 32:return EBUSY;
+    case 87:return EINVAL;case 206:return ENAMETOOLONG;case 1921:return ELOOP;default:return EIO;}
+}
+#endif
+qaplet_code qaplet_node_realpath(qaplet_runtime *r,const char *path,char **out,int *os_error) {
+  *out=NULL;*os_error=0;
+  if(!qaplet_utf8_valid(path,strlen(path))){reject(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);return QAPLET_INVALID_UTF8;}
+  if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return QAPLET_RESOURCE_LIMIT;}
+  *out=realpath(path,NULL);*os_error=*out ? 0 : errno;
+  if(*out){size_t bytes=strlen(*out)+1;char *temporary=*out;*out=NULL;
+    if(!room(r,bytes)){free(temporary);return QAPLET_RESOURCE_LIMIT;}
+    *out=qaplet_native_alloc(r,bytes);if(*out)memcpy(*out,temporary,bytes);free(temporary);
+    if(!*out){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}return QAPLET_OK;}
+  if(*os_error==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+#ifdef __x86_64__
+  int unc=(path[0]=='/'&&path[1]=='/')||(path[0]=='\\'&&path[1]=='\\');
+  if(IsWindows() && (*os_error==ENOLINK || unc)) {
+    /* The selected libc refuses directory junctions and UNC here. Query the
+     * actual target through a separately accounted metadata-only handle.
+     * https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew */
+    pthread_once(&final_path_once,final_path_init);
+    if(!final_path)return QAPLET_OK;
+    size_t units=r->node.limits.path_bytes<32760 ? (size_t)r->node.limits.path_bytes+8 : 32768;
+    size_t bytes=units*(2*sizeof(char16_t)+3)+1;
+    if(!room(r,bytes))return QAPLET_RESOURCE_LIMIT;
+    char16_t *input=qaplet_native_alloc(r,bytes);if(!input){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+    char16_t *canonical=input+units;char *text=(char *)(canonical+units);
+    char *display=NULL;qaplet_code code=qaplet_node_process_display_path(r,path,&display);
+    if(code){qaplet_native_free(r,input,bytes);reject(r,code,code==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return code;}
+    size_t input_units=unc?8:4;const unsigned char *scan=(const unsigned char *)display+(unc?2:0);
+    while(*scan){unsigned char lead=*scan;input_units+=lead>=0xf0?2:1;scan+=lead<0x80?1:lead<0xe0?2:lead<0xf0?3:4;}
+    if(input_units>=units){qaplet_native_free(r,display,strlen(display)+1);qaplet_native_free(r,input,bytes);*os_error=ENAMETOOLONG;return QAPLET_OK;}
+    /* Extended spelling keeps the normal user's actual long-path traversal. */
+    input[0]=input[1]=92;input[2]='?';input[3]=92;
+    if(unc){input[4]='U';input[5]='N';input[6]='C';input[7]=92;tprecode8to16(input+8,units-8,display+2);}
+    else tprecode8to16(input+4,units-4,display);
+    qaplet_native_free(r,display,strlen(display)+1);
+    pthread_mutex_lock(&r->mutex);qaplet_code admission=r->snapshot.termination_reason;
+    if(!admission && r->snapshot.lifecycle!=QAPLET_OPEN)admission=QAPLET_BAD_STATE;
+    int handles=!admission&&qaplet_native_handles_room_locked(r,1);
+    if(handles){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
+    pthread_mutex_unlock(&r->mutex);
+    if(!handles){if(!admission)admission=QAPLET_RESOURCE_LIMIT;qaplet_native_free(r,input,bytes);reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return admission;}
+    int64_t handle=CreateFile(input,0,7,NULL,3,0x02000000,0);
+    if(handle==-1){*os_error=windows_path_error(GetLastError());pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,input,bytes);return QAPLET_OK;}
+    uint32_t count=final_path(handle,canonical,(uint32_t)units,0),error=count ? 0 : GetLastError();
+    int closed=CloseHandle(handle);uint32_t close_error=closed ? 0 : GetLastError();
+    pthread_mutex_lock(&r->mutex);--r->native_handles;
+    if(close_error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=close_error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_WIN32;}}
+    pthread_mutex_unlock(&r->mutex);
+    if(close_error){qaplet_native_free(r,input,bytes);reject(r,QAPLET_IO_ERROR,"EIO",0);return QAPLET_IO_ERROR;}
+    if(error){*os_error=windows_path_error(error);qaplet_native_free(r,input,bytes);return QAPLET_OK;}
+    if(count>=units){qaplet_native_free(r,input,bytes);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return QAPLET_RESOURCE_LIMIT;}
+    for(uint32_t i=0;i<count;++i)if(canonical[i]>=0xd800&&canonical[i]<=0xdfff) {
+      if(canonical[i]>0xdbff || i+1==count || canonical[i+1]<0xdc00 || canonical[i+1]>0xdfff){qaplet_native_free(r,input,bytes);reject(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);return QAPLET_INVALID_UTF8;}
+      ++i;
+    }
+    tprecode16to8(text,units*3+1,canonical);
+    if(!strncmp(text,"\\\\?\\UNC\\",8)){memmove(text+2,text+8,strlen(text+8)+1);text[0]=text[1]='\\';}
+    else if(!strncmp(text,"\\\\?\\",4))memmove(text,text+4,strlen(text+4)+1);
+    if(isalpha((unsigned char)text[0])&&text[1]==':'){char drive=text[0];text[0]='/';text[1]=toupper((unsigned char)drive);}
+    for(char *p=text;*p;++p)if(*p=='\\')*p='/';
+    if(strlen(text)>r->node.limits.path_bytes){qaplet_native_free(r,input,bytes);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return QAPLET_RESOURCE_LIMIT;}
+    size_t result_size=strlen(text)+1;
+    if(!room(r,result_size)){qaplet_native_free(r,input,bytes);return QAPLET_RESOURCE_LIMIT;}
+    *out=qaplet_native_alloc(r,result_size);if(*out)memcpy(*out,text,result_size);qaplet_native_free(r,input,bytes);
+    if(!*out){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+    *os_error=0;
+  }
+#endif
+  return QAPLET_OK;
+}
+void qaplet_node_realpath_release(qaplet_runtime *r,char *path) {
+  if(path)qaplet_native_free(r,path,strlen(path)+1);
+}
 qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *r,qaplet_node_module_snapshot *out,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   code=qaplet_check_structure(out,sizeof(*out));if(!code && !r)code=QAPLET_INVALID_ARGUMENT;
@@ -74,6 +165,11 @@ void qaplet_node_resolver_snapshot_locked(qaplet_runtime *r) {
   if(s->resolver_current_bytes>s->resolver_peak_bytes)s->resolver_peak_bytes=s->resolver_current_bytes;
 }
 JSValue qaplet_node_filename(qaplet_runtime *r,const char *path) {
+  if(IsWindows() && path[0]=='/' && path[1]=='/') {
+    size_t length=strlen(path);char *copy=js_malloc(r->context,length+1);if(!copy)return JS_EXCEPTION;
+    for(size_t i=0;i<=length;++i)copy[i]=path[i]=='/' ? '\\' : path[i];
+    JSValue value=JS_NewStringLen(r->context,copy,length);js_free(r->context,copy);return value;
+  }
   if(IsWindows() && path[0]=='/' && isalpha((unsigned char)path[1]) && path[2]=='/') {
     size_t length=strlen(path);char *copy=js_malloc(r->context,length+1);if(!copy)return JS_EXCEPTION;
     copy[0]=toupper((unsigned char)path[1]);copy[1]=':';
@@ -118,16 +214,19 @@ static int close_file(qaplet_runtime *r,int fd,FILE *file) {
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
-  for(qaplet_package_snapshot *p=r->node_packages;p;p=p->next)if(!strcmp(path,p->path))return p;
+  uint64_t scanned=0;
+  for(qaplet_package_snapshot *p=r->node_packages;p;p=p->next){if(!(scanned++&255)&&check(r))return NULL;if(!strcmp(path,p->path))return p;}
   size_t key_size=strlen(path)+1,base=sizeof(qaplet_package_snapshot)+key_size;
   if(r->node_package_count>=r->node_resource_limits.package_scopes ||
      base>r->node_resource_limits.package_metadata_bytes-r->node_package_bytes || !room(r,base)) {
     reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   }
-  pthread_mutex_lock(&r->mutex);int handles=qaplet_native_handles_room_locked(r,1);
+  pthread_mutex_lock(&r->mutex);qaplet_code admission=r->snapshot.termination_reason;
+  if(!admission && r->snapshot.lifecycle!=QAPLET_OPEN)admission=QAPLET_BAD_STATE;
+  int handles=!admission&&qaplet_native_handles_room_locked(r,1);
   if(handles){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
   pthread_mutex_unlock(&r->mutex);
-  if(!handles){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
+  if(!handles){if(!admission)admission=QAPLET_RESOURCE_LIMIT;reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return NULL;}
   int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK),error=fd<0 ? errno : 0,present=fd>=0;
   struct stat st;size_t length=0;
   if(fd<0){pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);}
@@ -138,7 +237,7 @@ const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const 
     close_file(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   } else length=(size_t)st.st_size;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
-    reject(r,QAPLET_MODULE_LOAD,error==EACCES ? "EACCES" : "EIO",0);return NULL;
+    reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
   }
   if(!present)length=0;
   size_t bytes=base+(present ? length+1 : 0);
@@ -163,7 +262,14 @@ const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const 
       JSValue original=JS_GetException(c);JS_FreeValue(c,original);qaplet_native_free(r,p,bytes);
       if(check(r))return NULL;reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
     }
-    JSValue type=JS_IsObject(json) ? JS_GetPropertyStr(c,json,"type") : JS_UNDEFINED;
+    JSValue type=JS_UNDEFINED;
+    if(JS_IsObject(json)) {
+      JSAtom key=JS_NewAtom(c,"type");JSPropertyDescriptor descriptor;
+      int found=key==JS_ATOM_NULL ? -1 : JS_GetOwnProperty(c,&descriptor,json,key);
+      JS_FreeAtom(c,key);
+      if(found<0){JS_FreeValue(c,json);qaplet_native_free(r,p,bytes);return NULL;}
+      if(found){type=descriptor.value;JS_FreeValue(c,descriptor.getter);JS_FreeValue(c,descriptor.setter);}
+    }
     if(JS_IsString(type)) {
       size_t n;const char *value=JS_ToCStringLen(c,&n,type);
       if(value){if(n==6 && !memcmp(value,"module",6))p->format=QAPLET_NODE_ESM;

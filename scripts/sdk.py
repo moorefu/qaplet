@@ -119,8 +119,8 @@ RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
 RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h")
-RECIPE += ("scripts/node_format_acceptance.py", "scripts/sdk_node_format.py")
-RECIPE += ("types/node-format.d.ts",)
+RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/sdk_node_format.py")
+RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
 RECIPE += ("src/node_resources.c", "src/node_resources.h", "src/node_buffer.c", "src/node_buffer.h", "src/node_buffer.js", "src/node_buffer_js.h", "scripts/node_buffer_source.py")
 RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "scripts/node_buffer_types.py", "scripts/node_buffer_oracle_cases.mjs", "scripts/node_buffer_numeric_cases.mjs", "types/node-buffer.d.ts")
@@ -359,7 +359,7 @@ CLI_CASES = (
     ("eval-bool", ["eval", "--source", "true"], 0, "true\n", ""),
     ("eval-signed", ["eval", "--source", "-9223372036854775808n"], 0, "-9223372036854775808\n", ""),
     ("eval-unsigned", ["eval", "--source", "18446744073709551615n"], 0, "18446744073709551615\n", ""),
-    ("eval-string-nul", ["eval", "--source", "'a\\0馃榾'"], 0, "a\0馃榾\n", ""),
+    ("eval-string-nul", ["eval", "--source", "'a\\0😀'"], 0, "a\0😀\n", ""),
     ("eval-bytes", ["eval", "--source", "new Uint8Array([0,255,17])"], 0, "0x00ff11\n", ""),
     ("eval-object", ["eval", "--source", "({toString(){throw new Error('conversion ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
     ("eval-thenable", ["eval", "--source", "({get then(){throw new Error('getter ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
@@ -373,7 +373,7 @@ CLI_CASES = (
     ("eval-no-base", ["eval", "--source", "import('./entry.mjs')"], 1, "", "qaplet: code=14 MODULE_RESOLVE"),
     ("eval-runtime", ["eval", "--source", "import('qaplet:runtime').then(m=>Object.isFrozen(m.argv)&&m.argv.length===0&&typeof m.cwd==='string'&&m.cwd[0]==='/')"], 0, "true\n", ""),
     ("eval-unknown-builtin", ["eval", "--source", "import('qaplet:future')"], 1, "", "qaplet: code=6 UNSUPPORTED"),
-    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "鍙傛暟 绌烘牸", "--literal"], 0, "", ""),
+    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "参数 空格", "--literal"], 0, "", ""),
     ("run-cache-namespace", ["run", "{modules}/cli-cache.mjs"], 0, "", ""),
     ("run-rejection", ["run", "{modules}/cli-reject.mjs"], 1, "", "qaplet: code=7 "),
     ("run-unsettled", ["run", "{modules}/cli-unsettled.mjs"], 1, "", "qaplet: UNSETTLED_ENTRY"),

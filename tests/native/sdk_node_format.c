@@ -14,7 +14,7 @@ static qaplet_code act(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_
  state *s=opaque;if(argc!=1||argv[0].type!=QAPLET_VALUE_STRING)return QAPLET_HOST_ERROR;
  const char *word=argv[0].data;size_t n=argv[0].length;
  if(n==6&&!memcmp(word,"repair",6)){
-  if(write_file(s,"syntax.mjs","export const value=42;\n")||write_file(s,"missing-child.mjs","export const value=43;\n")||write_file(s,"named-child.mjs","export const missing=44;\n")||write_file(s,"evaluation.mjs","export const value=45;\n"))return QAPLET_HOST_ERROR;++s->repairs;
+  if(write_file(s,"syntax.js","export const value=42;\n")||write_file(s,"missing-child.mjs","export const value=43;\n")||write_file(s,"named-child.mjs","export const missing=44;\n")||write_file(s,"evaluation.mjs","export const value=45;\n"))return QAPLET_HOST_ERROR;++s->repairs;
  } else if(n==7&&!memcmp(word,"observe",7)){++s->observed;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;}
  else if(n==4&&!memcmp(word,"stop",4)){++s->stops;return qaplet_request_stop(r,NULL);}
  else if(n==6&&!memcmp(word,"unsafe",6))++s->unsafe;
@@ -40,15 +40,15 @@ static qaplet_code execute(qaplet_runtime *r,const char *path,qaplet_progress *p
 static int finish(qaplet_runtime *r){qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;qaplet_node_module_snapshot m=QAPLET_NODE_MODULE_SNAPSHOT_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_close(r,NULL)==QAPLET_OK&&qaplet_close(r,NULL)==QAPLET_OK);CHECK(qaplet_get_snapshot(r,&s,NULL)==QAPLET_OK&&!s.module_count&&!s.source_cache_bytes&&!s.engine_current_bytes);CHECK(qaplet_get_node_module_snapshot(r,&m,NULL)==QAPLET_OK&&!m.package_scopes_current&&!m.package_metadata_current_bytes&&!m.resolver_entries_current&&!m.resolver_current_bytes);CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;}
 static int repair(state *s){
  const char *source="import {act} from 'host:format';let syntax,missing,named,evaluation;"
- "try{await import('./syntax.mjs')}catch(e){syntax=e}if(!(syntax instanceof SyntaxError))throw Error('parse class');"
+ "try{await import('./syntax.js')}catch(e){syntax=e}if(!(syntax instanceof SyntaxError))throw Error('parse class');"
  "try{await import('./missing-parent.mjs')}catch(e){missing=e}if(missing?.code!=='ERR_MODULE_NOT_FOUND')throw Error('load stage');"
  "try{await import('./named-parent.mjs')}catch(e){named=e}if(!(named instanceof SyntaxError))throw Error('link stage');"
  "try{await import('./evaluation.mjs')}catch(e){evaluation=e}if(evaluation!==globalThis.failureMarker||globalThis.evalEffects!==1)throw Error('eval stage');"
- "act('repair');if((await import('./syntax.mjs')).value!==42||(await import('./missing-parent.mjs')).value!==43||globalThis.parentEffects!==1)throw Error('repair retry');"
+ "act('repair');if((await import('./syntax.js')).value!==42||(await import('./missing-parent.mjs')).value!==43||globalThis.parentEffects!==1)throw Error('repair retry');"
  "let namedAgain,evalAgain;try{await import('./named-parent.mjs')}catch(e){namedAgain=e}try{await import('./evaluation.mjs')}catch(e){evalAgain=e}"
  "if(namedAgain!==named||evalAgain!==evaluation||globalThis.evalEffects!==1||globalThis.errorReads!==undefined)throw Error('sticky jobs');"
  "if((await import('./evaluation.mjs?new#job')).value!==45)throw Error('new identity');act('observe');\n";
- CHECK(!write_file(s,"entry.mjs",source)&&!write_file(s,"syntax.mjs","export const value=;\n")&&!write_file(s,"missing-parent.mjs","import {value} from './missing-child.mjs';globalThis.parentEffects=(globalThis.parentEffects||0)+1;export {value};\n")&&!write_file(s,"named-child.mjs","export const existing=1;\n")&&!write_file(s,"named-parent.mjs","import {missing} from './named-child.mjs';export {missing};\n")&&!write_file(s,"evaluation.mjs","globalThis.evalEffects=(globalThis.evalEffects||0)+1;const error={};Object.defineProperty(error,'name',{get(){globalThis.errorReads=1;return 'SyntaxError'}});globalThis.failureMarker=error;throw error;\n"));
+ CHECK(!write_file(s,"entry.mjs",source)&&!write_file(s,"syntax.js","export const value=;\n")&&!write_file(s,"missing-parent.mjs","import {value} from './missing-child.mjs';globalThis.parentEffects=(globalThis.parentEffects||0)+1;export {value};\n")&&!write_file(s,"named-child.mjs","export const existing=1;\n")&&!write_file(s,"named-parent.mjs","import {missing} from './named-child.mjs';export {missing};\n")&&!write_file(s,"evaluation.mjs","globalThis.evalEffects=(globalThis.evalEffects||0)+1;const error={};Object.defineProperty(error,'name',{get(){globalThis.errorReads=1;return 'SyntaxError'}});globalThis.failureMarker=error;throw error;\n"));
  qaplet_runtime *r=NULL;qaplet_m3_config c=config();CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);qaplet_snapshot before=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&before,NULL)==QAPLET_OK&&!registration(r,s));char path[8192];snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&p);if(code){char text[1024];qaplet_result result=QAPLET_RESULT_INIT;qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=text;d.capacity=sizeof(text);qaplet_get_result(r,&result,&d);fprintf(stderr,"repair result=%u %s\n",code,text);}CHECK(code==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&s->repairs==1&&s->observed==1&&s->busy==1&&!s->unsafe);
  qaplet_snapshot after=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&after,NULL)==QAPLET_OK&&after.module_count==before.module_count+9); /* Host, entry and seven distinct complete file URLs; repair does not erase identities. */
  CHECK(!finish(r));return 0;
@@ -113,13 +113,17 @@ typedef struct {qaplet_runtime *runtime;int passed;} query_state;
 static void *foreign_query(void *opaque){query_state *state=opaque;qaplet_node_module_snapshot s=QAPLET_NODE_MODULE_SNAPSHOT_INIT;state->passed=qaplet_get_node_module_snapshot(state->runtime,&s,NULL)==QAPLET_OK;return NULL;}
 static int lifetime(state *s,const char *mode) {
  CHECK(!write_file(s,"package.json","{\"type\":\"module\"}\n")&&!write_file(s,"child.js","export const value=42;\n"));
- const char *source=!strcmp(mode,"pending") ? "import{act}from'host:format';import{value}from'./child.js';if(value!==42)throw Error('loaded');act('observe');await new Promise(()=>{});act('unsafe');" : "import{act}from'host:format';import'./child.js';try{act('stop')}catch{}act('unsafe');";
+ int entry_url=!strcmp(mode,"entry-url");
+ const char *source=entry_url ? "import{act}from'host:format';import{value}from'./child.js';if(value!==42||!import.meta.main||import.meta.url.length<50000||!import.meta.url.endsWith('#main')||!import.meta.filename.endsWith('entry.mjs'))throw Error('complete main URL');act('observe');" : !strcmp(mode,"pending") ? "import{act}from'host:format';import{value}from'./child.js';if(value!==42)throw Error('loaded');act('observe');await new Promise(()=>{});act('unsafe');" : "import{act}from'host:format';import'./child.js';try{act('stop')}catch{}act('unsafe');";
  CHECK(!write_file(s,"entry.mjs",source));qaplet_m3_config c=config();qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!registration(r,s));
- char path[8192];snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&progress);
+ char path[8192];snprintf(path,sizeof(path),"%s/entry.mjs",s->directory);char *url=NULL;
+ if(entry_url){url=malloc(strlen(path)+50032);CHECK(url);if(path[0]=='/'&&path[2]=='/'&&path[1]>='A'&&path[1]<='Z')sprintf(url,"file:///%c:%s?",path[1],path+2);else sprintf(url,"file://%s?",path);size_t n=strlen(url);memset(url+n,'q',50000);memcpy(url+n+50000,"#main",6);}
+ qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,url?url:path,&progress);free(url);
  qaplet_snapshot before=QAPLET_SNAPSHOT_INIT;qaplet_node_module_snapshot metadata=QAPLET_NODE_MODULE_SNAPSHOT_INIT;
  CHECK(qaplet_get_snapshot(r,&before,NULL)==QAPLET_OK&&qaplet_get_node_module_snapshot(r,&metadata,NULL)==QAPLET_OK&&metadata.package_scopes_current==1&&metadata.package_metadata_current_bytes>0&&before.source_cache_bytes>0);
  query_state query={r,0};pthread_t thread;CHECK(!pthread_create(&thread,NULL,foreign_query,&query)&&!pthread_join(thread,NULL)&&query.passed);
- if(!strcmp(mode,"pending")) {
+ if(entry_url)CHECK(code==QAPLET_OK&&progress.phase==QAPLET_PHASE_DONE&&s->observed==1&&s->busy==1);
+ else if(!strcmp(mode,"pending")) {
   CHECK(code==QAPLET_OK&&progress.phase==QAPLET_PHASE_PENDING&&s->observed==1&&s->busy==1);
   CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK);qaplet_snapshot retained=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&retained,NULL)==QAPLET_OK&&retained.source_cache_bytes==before.source_cache_bytes&&retained.module_count==before.module_count);
   qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED);
@@ -127,5 +131,5 @@ static int lifetime(state *s,const char *mode) {
  CHECK(!s->unsafe&&!finish(r));return 0;
 }
 int main(int argc,char **argv){CHECK(argc==3);state s={0};CHECK(strlen(argv[2])<sizeof(s.directory));strcpy(s.directory,argv[2]);const char *mode=argv[1];
- int code=!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"pending")||!strcmp(mode,"stop")?lifetime(&s,mode):resources(&s,mode);
+ int code=!strcmp(mode,"repair")?repair(&s):!strcmp(mode,"metadata")?metadata(&s):!strcmp(mode,"pending")||!strcmp(mode,"stop")||!strcmp(mode,"entry-url")?lifetime(&s,mode):resources(&s,mode);
  if(!code)puts("format public C: pass");return code;}

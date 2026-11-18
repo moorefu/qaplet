@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import shutil
 from build_ape import audit,identity,publish_ape,run
 from foundation import now
 from input_lock import consumption_purpose
@@ -12,13 +13,13 @@ from sdk_link import link_portable
 import ape_helpers
 
 MODES=('repair','metadata','package-count','package-json','package-bytes','module-count',
-       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','pending','stop')
+       'source-byte','source-cache','resolver-count','resolver-byte','native-byte','pending','stop','entry-url')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,source,wrapped in (
         ('qaplet-node-format-host','host-node-format.c',()),
         ('qaplet-node-format-faults','node-format-faults.c',('calloc','realpath')),
-        ('qaplet-node-format-close','node-format-close-faults.c',('fclose',))):
+        ('qaplet-node-format-close','node-format-close-faults.c',('fclose','CloseHandle'))):
         here=work/name;(here/'tmp').mkdir(parents=True)
         environment=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
         report.setdefault('node_format_consumers',[]).append({'source':identity(sdk/source),'archive':identity(sdk/'lib/libqaplet.a'),
@@ -59,3 +60,18 @@ def run_supplied(args,report,directory,output,loader,fixtures):
         regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/'host-allocation.mjs'],'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
     for mode in ('source','package'):
         regular_case(report,directory,'12-c-close-'+mode,[*loader,output/'qaplet-node-format-close.com',mode,fixtures/('host-close-'+mode+'.mjs')],'format controlled close ownership retained: pass\n',args.timeout,controlled=True,uncertain=True)
+    if os.name=='nt':
+        here=directory/'canonical-fixture';(here/'real').mkdir(parents=True)
+        for source,target in ((fixtures/'host-close-canonical.mjs',here/'entry.mjs'),(fixtures/'fault-target.mjs',here/'real/fault-target.mjs')):
+            shutil.copyfile(source,target)
+            if identity(source)['sha256']!=identity(target)['sha256']:raise ValueError('Canonical fixture copy changed')
+        link=here/'canonical-link';target=here/'real'
+        if not target.resolve().is_relative_to(here.resolve()):raise ValueError('Junction target must stay inside the owned fixture')
+        command=['cmd','/c','mklink','/J',str(link),str(target)]
+        result=subprocess.run(command,capture_output=True,timeout=10)
+        (here/'junction.stdout').write_bytes(result.stdout);(here/'junction.stderr').write_bytes(result.stderr)
+        if result.returncode or link.resolve()!=target.resolve():raise ValueError('Actual owned Windows junction creation failed')
+        report['canonical_junction']={'argv':command,'exit_code':result.returncode,'target':str(target),'link':str(link),'fixture':identity(here/'entry.mjs')}
+        regular_case(report,directory,'12-c-close-canonical',[*loader,output/'qaplet-node-format-close.com','canonical',here/'entry.mjs'],'format controlled close ownership retained: pass\n',args.timeout,controlled=True,uncertain=True)
+    else:
+        report.setdefault('not_run',[]).append({'case_id':'12-c-close-canonical','platform':'Windows','reason':'Actual Windows canonical-handle ownership is a separate platform run'})

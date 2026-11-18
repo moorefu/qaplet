@@ -48,6 +48,15 @@ int main(void) {
   JSValue promise=JS_EvalFunction(context,compiled);
   CHECK(!JS_IsException(promise));JS_FreeValue(context,promise);
   JSContext *job_context;while(JS_IsJobPending(runtime))CHECK(JS_ExecutePendingJob(runtime,&job_context)>=0);
+  promise=JS_LoadModule(context,"driver.mjs","same.mjs");CHECK(!JS_IsException(promise));
+  while(JS_IsJobPending(runtime))CHECK(JS_ExecutePendingJob(runtime,&job_context)>=0);
+  CHECK(JS_PromiseState(context,promise)==JS_PROMISE_FULFILLED && !loads);
+  JSValue space=JS_PromiseResult(context,promise),answer=JS_GetPropertyStr(context,space,"value");int32_t number=0;
+  CHECK(!JS_ToInt32(context,&number,answer)&&number==42);
+  JS_FreeValue(context,answer);JS_FreeValue(context,space);JS_FreeValue(context,promise);
+  const char observation[]="compiledModuleEffect===true && typeof syntaxProbeEffect==='undefined'";
+  JSValue observed=JS_Eval(context,observation,sizeof(observation)-1,"observe.js",JS_EVAL_TYPE_GLOBAL);
+  CHECK(!JS_IsException(observed)&&JS_ToBool(context,observed)==1);JS_FreeValue(context,observed);
   JSValue escaped=JS_Eval(context,"typeof escaped",14,"observe.js",JS_EVAL_TYPE_GLOBAL);
   const char *text=JS_ToCString(context,escaped);
   CHECK(text && !strcmp(text,"undefined"));

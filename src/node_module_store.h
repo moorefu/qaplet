@@ -16,7 +16,12 @@ typedef struct qaplet_package_snapshot {
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);
+char *qaplet_node_url_path(qaplet_runtime *,const char *);
 void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
+/* Native-ledger-owned physical pathname; ordinary filesystem errors are returned in
+ * os_error. Resource/termination failures return a typed code with exception. */
+qaplet_code qaplet_node_realpath(qaplet_runtime *,const char *,char **,int *);
+void qaplet_node_realpath_release(qaplet_runtime *,char *);
 void qaplet_node_package_release(qaplet_runtime *);
 JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);
