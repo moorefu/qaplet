@@ -1,5 +1,7 @@
 # M3 实施记录
 
+07最终独立tmpdir修复及实际07＋09＋10组合7e1供给通过，两轴fresh复审均零发现，原POSIX路径预算P2关闭。候选67a7f03待新鲜merger合入，见[07最终复审](review-07.md)；348配方/853快照/10661身份已复核，旧618失败仍失败，逻辑关闭/owner交付/实际退出join/物理静默分离。合入检查通过后才记录07completed并领取08。
+
 10已通过合入检查并以a3e7a3e记录本票completed。其本次实施工作树已在精确绝对路径、干净状态、主集成祖先和忽略文件范围复核后清理；仅有可再生Python字节码缓存，没有工作树out证据需迁移。分支babf5b4和全部主供给/索引/raw/packet保持，实际回执 `out/qaplet-m3/10-worktree-cleanup.json` 及preconditions留证；活动07及独立修复工作树未动。07实际组合7e1供给继续验证，08仍待07。
 
 10候选babf5b4/普通供应7975a1e经独立Standards/Spec均零发现，见[10审查聚合](review-10.md)。NaN符号/载荷保留精确已知表示差异，Spec独立判定冻结合同没有承诺经JS Number保持该编码；不把partial当豁免，不签发字节一致。交新鲜merger合入，07完整process继续独立tmpdir预算修复及实际组合供应，08仍待07。
