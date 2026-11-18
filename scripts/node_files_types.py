@@ -12,7 +12,7 @@ METHODS={
 IMPLEMENTED={('node:fs',k):('object' if k=='default' else 'function',v) for k,v in METHODS.items()}
 def declarations():
  lines=['// Generated from compat/matrix.json; synchronous logical files only.', 'declare module "node:fs" {',
- '  export type PathLike = string | Uint8Array | import("node:url").URL;',
+ '  export type PathLike = string | import("node:url").URL;',
  '  export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }',
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',
  '  export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }',

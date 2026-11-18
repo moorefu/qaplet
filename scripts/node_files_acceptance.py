@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Bounded identical assertion-only file cases with normal regular-file stdio."""
+import argparse,hashlib,json,os,platform,shutil,subprocess,time
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
+def identity(p):
+ p=Path(p).resolve();data=p.read_bytes();return {'path':str(p),'size_bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+def run(cmd,directory,label,cwd):
+ directory.mkdir(parents=True,exist_ok=True);streams=[directory/(label+'.'+k) for k in ('stdin','stdout','stderr')];streams[0].write_bytes(b'')
+ env=dict(os.environ);env.pop('NODE_OPTIONS',None);env.pop('NODE_PATH',None);start=time.monotonic()
+ with streams[0].open('rb') as inp,streams[1].open('wb') as out,streams[2].open('wb') as err:
+  try:r=subprocess.run(list(map(str,cmd)),cwd=cwd,env=env,stdin=inp,stdout=out,stderr=err,timeout=30);code=r.returncode;expired=False
+  except subprocess.TimeoutExpired:code=None;expired=True
+ return {'argv':list(map(str,cmd)),'cwd':str(cwd),'exit_code':code,'timed_out':expired,'reaped':True,'duration_seconds':time.monotonic()-start,**{k:identity(p) for k,p in zip(('stdin','stdout','stderr'),streams)}}
+def main():
+ p=argparse.ArgumentParser();p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--case',action='append');p.add_argument('--product-only',action='store_true');a=p.parse_args()
+ a.output_dir=a.output_dir.resolve();a.output_dir.mkdir(parents=True,exist_ok=False)
+ report={'schema':'qaplet.m3.files.public.v1','scope':'ordinary-product-logical-fd-isolation' if a.product_only else 'ordinary-public-file-differential','runner':identity(__file__),'host':{'os':platform.system(),'platform':platform.platform(),'uid':os.getuid() if hasattr(os,'getuid') else None},'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'cases':[]}
+ for name in a.case or ['basic','options']:
+  fixture=(ROOT/'tests/fixtures/node-fs'/(name+'.mjs')).resolve();row={'id':'26-'+name,'fixture':identity(fixture)}
+  for target,cmd in [('product',[*([a.loader] if a.loader else []),a.artifact,'run','--compat=node',fixture]),*([] if a.product_only else [('oracle',[a.oracle,*FLAGS,fixture])])]:
+   cwd=a.output_dir/(name+'-'+target+'-work');cwd.mkdir();row[target]=run(cmd,a.output_dir,name+'-'+target,cwd)
+   row[target]['created_files']=[identity(f) for f in sorted(cwd.rglob('*')) if f.is_file()];shutil.rmtree(cwd);row[target]['owned_case_directory_removed']=not cwd.exists()
+  row['status']='pass' if all(row[t]['exit_code']==0 and not row[t]['timed_out'] and row[t]['stdout']['size_bytes']==row[t]['stderr']['size_bytes']==0 for t in ['product']+([] if a.product_only else ['oracle'])) else 'fail';report['cases'].append(row)
+ report['status']='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail';(a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return int(report['status']!='pass')
+if __name__=='__main__':raise SystemExit(main())

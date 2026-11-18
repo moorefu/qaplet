@@ -101,6 +101,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   uint64_t start,length;int64_t position;
   if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || JS_ToInt64(c,&position,argv[5])){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   unsigned char *data=JS_GetArrayBuffer(c,&backing,ab);
+  if(!data && JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   if((!data && backing)||offset>backing||actual<0 || (uint64_t)actual>backing-offset || start>(uint64_t)actual || length>(uint64_t)actual-start){JS_FreeValue(c,ab);return bad(c,"ERR_OUT_OF_RANGE",1);}
   pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
   if(code){JS_FreeValue(c,ab);return qaplet_node_limit_error(c);}
