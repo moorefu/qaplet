@@ -2580,6 +2580,31 @@
       ],
       "difference": "CLI supplies its actual launcher and canonical entry; SDK argv is explicit. execPath is the detected actual Host image, independent of optional supplied descriptions, and does not imply an arbitrary SDK Host can launch JS.",
       "evidence": []
+    },
+    {
+      "id": "global-process",
+      "module": "global",
+      "dimension": "export",
+      "path": "process",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:process\").Process",
+      "cases": [
+        "07-identity"
+      ],
+      "difference": "Same actual per-Runtime process object as the default native builtin; only declared methods and fields exist.",
+      "evidence": []
     }
   ],
   "catalog_evidence": {

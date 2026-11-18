@@ -114,6 +114,7 @@ def validate(matrix, root=ROOT):
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
     if any(b['id']=='node:os' and b['registered'] for b in matrix['builtins']):actual.update({('node:os',k):v for k,v in os_implemented.items()})
     actual.update({('global',key):value for key,value in abort_implemented.items()})
+    if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
