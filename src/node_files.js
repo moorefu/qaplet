@@ -32,44 +32,86 @@
     return apply(fileURLToPath,undefined,[{__proto__:null,href,protocol,hostname,pathname}]);
   }
   function location(v){const p=filepath(v);return [p,p===''?'':windows?apply(resolve,undefined,[p]):p[0]==='/'?p:apply(resolve,undefined,[])+'/'+p];}
-  function options(v){if(v===undefined||v===null)return {__proto__:null};if(typeof v==='string')return {__proto__:null,encoding:v};if(typeof v!=='object')type();return v;}
+  function options(v,defaults){
+    if(v===undefined||v===null||typeof v==='function')return defaults;
+    if(typeof v==='string')v={__proto__:null,...defaults,encoding:v};
+    else if(typeof v!=='object')type();
+    if(v.encoding!=='buffer'){const enc=v.encoding;if(enc && !apply(isEncoding,Buffer,[enc]))type('ERR_INVALID_ARG_VALUE');}
+    return v;
+  }
   function mode(v){if(v===undefined)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
   function openSync(p,flags='r',m=438){const loc=location(p);m=mode(m);return native(0,loc[1],flags,m,loc[0]);}
   function closeSync(n){native(3,fd(n));}
-  function position(v,reading){if(v===undefined||v===null||v===-1)return -1;if(reading&&typeof v==='bigint'){if(v<0n||v>9007199254740991n)range();return Number(v);}if(typeof v!=='number')type();if(!safe(v)||v<0)range();return v;}
-  function readSync(n,b,offset=0,length,at=null){
-    if(offset!==null&&typeof offset==='object'){const o=offset;offset=o.offset??0;length=o.length;at=o.position??null;}
-    const data=bytes(b);offset=count(offset,size(data));length=length===undefined?size(data)-offset:count(length,size(data)-offset);
-    if(!length)return 0;
-    return native(1,fd(n),data,offset,length,position(at,true));
+  function position(v,reading){
+    if(v===undefined||v===null)return -1;
+    if(!reading)return typeof v==='number'&&integer(v)&&v>=-9223372036854775808&&v<9223372036854775808?v:-1;
+    if(typeof v==='bigint'){if(v< -1n||v>9223372036854775807n)range();return v;}
+    if(typeof v!=='number')type();if(!safe(v)||v< -1)range();return v;
   }
-  function writeSync(n,b,offset=0,length,at=null){
-    n=fd(n);
-    if(typeof b==='string'){
-      const pos=position(arguments.length<3?null:offset,false),enc=encoding(length);const data=apply(from,Buffer,[b,enc]);return native(2,n,data,0,size(data),pos);
+  function readSync(n,b,offset,length,at){
+    if(!apply(isView,AB,[b]))type();
+    if(arguments.length<=3||typeof offset==='object'){
+      if(offset!==undefined&&offset!==null&&typeof offset!=='object')type();
+      const o=offset??{__proto__:null};offset=o.offset;if(offset===undefined)offset=0;
+      length=o.length;if(length===undefined)length=b.byteLength-offset;
+      at=o.position;if(at===undefined)at=null;
     }
-    if(offset!==null&&typeof offset==='object'){const o=offset;offset=o.offset??0;length=o.length;at=o.position??null;}
-    const data=bytes(b);offset=count(offset,size(data));length=length===undefined?size(data)-offset:count(length,size(data)-offset);
-    return native(2,n,data,offset,length,position(at,false));
+    offset=offset===undefined?0:count(offset,9007199254740991);length|=0;
+    at=position(at,true);if(length===0)return 0;
+    if(b.byteLength===0)type('ERR_INVALID_ARG_VALUE');
+    const publicLength=b.byteLength;
+    if(length<0||length>publicLength-offset)range();
+    const data=bytes(b);return native(1,fd(n),data,offset,length,at);
+  }
+  function writeSync(n,b,offset,length,at){
+    if(!apply(isView,AB,[b])){
+      if(typeof b!=='string')type();
+      /* Native Node string writes default unknown/non-string codecs to UTF-8;
+       * position objects/BigInts are not coerced. */
+      let enc=typeof length==='string'&&apply(isEncoding,Buffer,[length])?length:'utf8';
+      if((enc==='hex'||enc==='HEX')&&(b.length&1))type('ERR_INVALID_ARG_VALUE');
+      const data=apply(from,Buffer,[b,enc]);return native(2,fd(n),data,0,size(data),position(offset,false));
+    }
+    if(typeof offset==='object'){
+      const o=offset??{__proto__:null};offset=o.offset;if(offset===undefined)offset=0;
+      length=o.length;if(length===undefined)length=b.byteLength-offset;
+      at=o.position;if(at===undefined)at=null;
+    }
+    offset=offset==null?0:count(offset,9007199254740991);
+    if(typeof length!=='number')length=b.byteLength-offset;
+    const publicLength=b.byteLength;
+    if(typeof length!=='number'||!integer(length)||length<0||offset>publicLength||length>publicLength-offset)range();
+    const data=bytes(b);return native(2,fd(n),data,offset,length,position(at,false));
   }
   function readFileSync(p,o){
-    o=options(o);const enc=o.encoding;if(enc!==undefined&&enc!==null)encoding(enc);
-    const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,o.flag??'r');
+    o=options(o,{__proto__:null,flag:'r'});
+    if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
+    const fast=o.encoding==='utf8'||o.encoding==='utf-8';
+    const borrowed=typeof p==='number';let flag;
+    if(fast){flag=o.flag;native(4,flag===undefined?'r':flag);}
+    const n=borrowed?fd(p):openSync(p,fast?flag:o.flag);
     let failed=false;
     try{let total=0;const parts=[];for(;;){const chunk=apply(alloc,Buffer,[min(block,maximum-total||1)]);const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
-      const out=apply(concat,Buffer,[parts,total]);return enc===undefined||enc===null?out:apply(stringify,out,[enc]);
+      const out=apply(concat,Buffer,[parts,total]);return fast?apply(stringify,out,['utf8']):o.encoding?apply(stringify,out,[o.encoding]):out;
     }catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
-  function writeWhole(p,data,o,append){
-    o=options(o);const enc=encoding(o.encoding);let b;
-    if(typeof data==='string'){if(apply(byteLength,Buffer,[data,enc])>maximum)limit();b=apply(from,Buffer,[data,enc]);}else b=bytes(data);
-    if(size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,o.flag??(append?'a':'w'),o.mode);
+  function writeFileSync(p,data,o){
+    o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'w',flush:false});
+    const flush=o.flush??false;if(typeof flush!=='boolean')type();if(flush)type('ERR_QAPLET_UNSUPPORTED');
+    const flag=o.flag||'w';let b,m;
+    const fast=typeof data==='string'&&(o.encoding==='utf8'||o.encoding==='utf-8');
+    if(fast){native(4,flag);m=mode(o.mode);if(apply(byteLength,Buffer,[data,'utf8'])>maximum)limit();b=apply(from,Buffer,[data,'utf8']);}
+    else if(typeof data==='string'){const enc=o.encoding||'utf8';if(apply(byteLength,Buffer,[data,enc])>maximum)limit();b=apply(from,Buffer,[data,enc]);}
+    else b=bytes(data);
+    if(size(b)>maximum)limit();const borrowed=typeof p==='number';const n=borrowed?fd(p):openSync(p,flag,fast?m:o.mode);
     let failed=false;
-    try{let offset=0;while(offset<size(b)){const got=native(2,n,b,offset,min(65536,size(b)-offset),-1);if(!got)throw new Error('File write made no progress');offset+=got;}}
+    try{let offset=0;while(offset<size(b)){const got=native(2,n,b,offset,min(block,size(b)-offset),-1);if(!got)throw new Error('File write made no progress');offset+=got;}}
     catch(e){failed=true;throw e;}finally{if(!borrowed){try{closeSync(n);}catch(e){if(!failed)throw e;}}}
   }
-  function writeFileSync(p,data,o){writeWhole(p,data,o,false);}
-  function appendFileSync(p,data,o){writeWhole(p,data,o,true);}
+  function appendFileSync(p,data,o){
+    o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'a'});
+    const copy={__proto__:null,...o};if(!copy.flag||typeof p==='number')copy.flag='a';writeFileSync(p,data,copy);
+  }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
 })

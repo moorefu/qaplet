@@ -63,6 +63,7 @@ static int close_record(qaplet_runtime *r,file_record *f){int old=f->fd;f->fd=-1
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op==4){int result;if(flags(c,argv[1],&result))return JS_EXCEPTION;return JS_UNDEFINED;}
   if(op==0){
     if(!active(r))return JS_EXCEPTION;int native_flags;if(flags(c,argv[2],&native_flags))return JS_EXCEPTION;
     uint32_t mode;if(JS_ToUint32(c,&mode,argv[3]))return JS_EXCEPTION;
@@ -88,7 +89,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(code){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
     int raw=open(physical,native_flags|O_CLOEXEC,mode),error=raw<0 ? errno : 0;qaplet_native_free(r,physical,n+2);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);if(raw>=0){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}pthread_mutex_unlock(&r->mutex);
-    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",argv[4]);}
+    if(raw<0){qaplet_native_free(r,f,sizeof(*f));return os_error(c,error,"open",IsWindows() ? argv[1] : argv[4]);}
     struct stat status;int streaming=fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);
     *f=(file_record){s->head,token,raw,0,streaming};s->head=f;++s->count;pthread_mutex_lock(&r->mutex);++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;pthread_mutex_unlock(&r->mutex);
     if(!active(r)){close_record(r,f);return JS_EXCEPTION;}return JS_NewInt32(c,token);
@@ -101,7 +102,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
   if(JS_IsException(size)||JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,ab);JS_FreeValue(c,size);return JS_EXCEPTION;}JS_FreeValue(c,size);
   uint64_t start,length;int64_t position;
-  if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || JS_ToInt64(c,&position,argv[5])){JS_FreeValue(c,ab);return JS_EXCEPTION;}
+  if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&position,argv[5]) : JS_ToInt64(c,&position,argv[5]))){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   unsigned char *data=JS_GetArrayBuffer(c,&backing,ab);
   if(!data && JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   if((!data && backing)||offset>backing||actual<0 || (uint64_t)actual>backing-offset || start>(uint64_t)actual || length>(uint64_t)actual-start){JS_FreeValue(c,ab);return bad(c,"ERR_OUT_OF_RANGE",1);}
@@ -111,6 +112,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
    * reference stays alive through the native call. Positive short counts are
    * returned unchanged; whole-file wrappers alone loop. */
   ssize_t got=0;uint64_t done=0;int error=0;
+  if(op==2 && position< -1 && IsWindows()){position=lseek(f->fd,0,SEEK_CUR);if(position<0)position=-1;}
   do {
     size_t chunk=length-done;if(chunk>r->m2_limits.io_block_bytes)chunk=r->m2_limits.io_block_bytes;
     void *span=data ? data+offset+start+done : NULL;

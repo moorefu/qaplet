@@ -21,6 +21,6 @@ err(()=>fs.writeFileSync(p,'x','invalid-encoding'),'ERR_INVALID_ARG_VALUE','Type
 err(()=>fs.openSync('bad\0name','r'),'ERR_INVALID_ARG_VALUE','TypeError');
 err(()=>fs.readSync(2147483648,Buffer.alloc(1),0,1,null),'ERR_OUT_OF_RANGE','RangeError');
 err(()=>fs.readSync('3',Buffer.alloc(1),0,1,null),'ERR_INVALID_ARG_TYPE','TypeError');
-const absent='qaplet-fs-26-absent/no';const e=err(()=>fs.openSync(absent),'ENOENT','Error');eq(e.syscall,'open');eq(e.path,absent);if(typeof e.errno!=='number')throw new Error('errno missing');
+const absent='qaplet-fs-26-absent/no';const e=err(()=>fs.openSync(absent),'ENOENT','Error');eq(e.syscall,'open');eq(e.path,process.platform==='win32'?path.resolve(absent):absent);if(typeof e.errno!=='number')throw new Error('errno missing');
 const a=fs.openSync(p,'a');fs.writeSync(a,'x',0,'ascii');fs.closeSync(a);
 eq(fs.readFileSync(p).at(-1),120);
