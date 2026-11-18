@@ -20,7 +20,7 @@ patched source inventory `808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff209
 
 已定位的 v2 问题是 rejection_tracker 在已知 native quota 不足时申请24B记录，未尝试 calloc
 即升级 MEMORY_LIMIT。完整受控 trace 与 root 重核在主 `out/qaplet-m3/12-native-quota-exploration/`
-和 `out/12-native-quota-root-verification.json`。own `out/12-held-native-buffer-v2-red/` 的公开
+和 `out/qaplet-m3/12-native-quota-root-verification.json`。own `out/12-held-native-buffer-v2-red/` 的公开
 持有 Buffer 配对为 caught PASS／相同 unhandled MEMORY_LIMIT 红；Host零参数快照已证明
 live backing与 import 前不足的 native headroom。不能将其表述为“双红”或真实 calloc NULL。
 
@@ -41,9 +41,9 @@ SDK `c94f00cbc41a66f1bb817a26dbe85728ab2c4a8d5417a4897daa7cd244c7962e`。
 
 独立 fresh validator 对该冻结输入在 Linux／Windows 各实际通过 engine45/45、loop68/68、
 每 profile1000生命周期、held executor 负向及真实 Unicode raw 两案。主工作区
-`out/12-v3-engine-regression/evidence-index.json` SHA
+`out/qaplet-m3/12-v3-engine-regression/evidence-index.json` SHA
 `e4f86a9790db6f0edd659910ac717b35ee9bd4c1a43f3a5c8e138793ad1ed18e`；
-root `out/12-v3-regression-root-verification.json` 重核2783唯一文件通过。该记录只覆盖
+root `out/qaplet-m3/12-v3-regression-root-verification.json` 重核2783唯一文件通过。该记录只覆盖
 精确53cf源码／282cdbfd输入；后续 typed URL guard 和格式警告变更不继承其源码验收。
 这些新源码已由精确 `1d95ae86d019f5a352528e28f50f9edb06375e01` matching controlled
 供应单独验证：主工作区 `out/qaplet-m3/12-v3-controlled-sdk-1d95ae8/`，recipe

@@ -1128,262 +1128,262 @@
     {
       "id": "12-plain",
       "source": "tests/fixtures/node-format/plain.js",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-lexical",
       "source": "tests/fixtures/node-format/lexical.js",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-runtime-once",
       "source": "tests/fixtures/node-format/runtime-once.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-type-module",
       "source": "tests/fixtures/node-format/type-module/entry.js",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-type-commonjs",
       "source": "tests/fixtures/node-format/type-commonjs/entry.js",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-body-boundary",
       "source": "tests/fixtures/node-format/body-boundary.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-identity",
       "source": "tests/fixtures/node-format/identity.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-dynamic",
       "source": "tests/fixtures/node-format/dynamic.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-resolution-errors",
       "source": "tests/fixtures/node-format/resolution-errors.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-handled-evaluation",
       "source": "tests/fixtures/node-format/handled-evaluation.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-unhandled-evaluation",
       "source": "tests/fixtures/node-format/unhandled-evaluation.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-source-utf8",
       "source": "tests/fixtures/node-format/source-utf8.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-bom-shebang",
       "source": "tests/fixtures/node-format/bom-shebang.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-c-metadata",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-package-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-package-json",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-package-bytes",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-native-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-source-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-source-cache",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-module-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-resolver-count",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-resolver-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-pending",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-stop",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-body-boundary-observer",
       "source": "tests/fixtures/node-format/body-boundary-observer.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-long-query",
       "source": "tests/fixtures/node-format/long-query.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-captured-url-service",
       "source": "tests/fixtures/node-format/captured-url-service.mjs",
-      "seam": "controlled URL profile"
+      "seam": "owned URL profile"
     },
     {
       "id": "12-c-allocation-calloc",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "C fault"
+      "seam": "fault C"
     },
     {
       "id": "12-c-allocation-realpath",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "C fault"
+      "seam": "fault C"
     },
     {
       "id": "12-c-close-source",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "C fault"
+      "seam": "fault C"
     },
     {
       "id": "12-c-close-package",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "C fault"
+      "seam": "fault C"
     },
     {
       "id": "12-metadata-own-fields",
       "source": "tests/fixtures/node-format/metadata-own-fields.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-source-nul-esm",
       "source": "tests/fixtures/node-format/source-nul.mjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-source-nul-cjs",
       "source": "tests/fixtures/node-format/source-nul.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-c-entry-url",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-os-alias",
       "source": "scripts/node_format_os_acceptance.py",
-      "seam": "actual OS; CLI + Node"
+      "seam": "OS/Node"
     },
     {
       "id": "12-os-permission",
       "source": "scripts/node_format_os_acceptance.py",
-      "seam": "actual OS; CLI + Node"
+      "seam": "OS/Node"
     },
     {
       "id": "12-c-close-canonical",
       "source": "tests/native/sdk_node_format_close_faults.c",
-      "seam": "C fault"
+      "seam": "fault C"
     },
     {
       "id": "12-c-native-held",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-native-held-unhandled",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-candidate-close",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-allocation-malloc",
       "source": "tests/native/sdk_node_format_faults.c",
-      "seam": "actual malloc fault"
+      "seam": "malloc fault"
     },
     {
       "id": "12-format-warnings",
       "source": "tests/fixtures/node-format/format-warnings.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-c-warning-byte",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-format-warning-order",
       "source": "tests/fixtures/node-format/format-warning-order.cjs",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     },
     {
       "id": "12-c-warning-throw",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-warning-drain",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "SDK C"
+      "seam": "C"
     },
     {
       "id": "12-c-warning-drain-stop",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "POSIX C"
+      "seam": "OS C"
     },
     {
       "id": "12-c-warning-drain-deadline",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "POSIX C"
+      "seam": "OS C"
     },
     {
       "id": "12-c-warning-drain-error",
       "source": "tests/native/sdk_node_format.c",
-      "seam": "POSIX C"
+      "seam": "OS C"
     },
     {
       "id": "12-default-format-warnings",
       "source": "scripts/node_format_acceptance.py",
-      "seam": "CLI + Node"
+      "seam": "CLI/Node"
     }
   ],
   "entries": [
@@ -8373,7 +8373,7 @@
       "id": "12-node-file-formats",
       "module": "node:module",
       "dimension": "profile",
-      "path": "mjs/cjs/package type/typeless js selection",
+      "path": "Node format selection",
       "modes": [
         "node"
       ],
@@ -8397,14 +8397,14 @@
         "12-body-boundary",
         "12-body-boundary-observer"
       ],
-      "difference": "Syntax-only selection; no runtime retry. No custom loader/conditions.",
+      "difference": "Typed syntax detection; no execution retry.",
       "evidence": []
     },
     {
       "id": "12-esm-url-identity",
       "module": "node:module",
       "dimension": "profile",
-      "path": "realpath file URL / dynamic import / TLA / import.meta",
+      "path": "Realpath ESM URL",
       "modes": [
         "node"
       ],
@@ -8429,14 +8429,14 @@
         "12-c-entry-url",
         "12-os-alias"
       ],
-      "difference": "Realpath URL query/hash. Parse/load retry; link/eval sticky.",
+      "difference": "Realpath URL jobs: load retry; link/eval retained.",
       "evidence": []
     },
     {
       "id": "12-source-and-metadata",
       "module": "node:module",
       "dimension": "profile",
-      "path": "source decoding / bounded package metadata",
+      "path": "Source and metadata budgets",
       "modes": [
         "node"
       ],
@@ -8489,14 +8489,14 @@
         "12-c-warning-drain-error",
         "12-default-format-warnings"
       ],
-      "difference": "UTF-8 replacement; strict paths. Fixed metadata/jobs. Search/JSON/interop separate.",
+      "difference": "Finite source/config; search/JSON/interop separate.",
       "evidence": []
     },
     {
       "id": "12-owned-loader-url-hardening",
       "module": "node:module",
       "dimension": "profile",
-      "path": "owned loader URL under href prototype mutation",
+      "path": "Loader href mutation",
       "modes": [
         "node"
       ],
@@ -8515,7 +8515,7 @@
       "cases": [
         "12-captured-url-service"
       ],
-      "difference": "Controlled Linux/Windows loader href mutation: Qaplet passes; Node24.21.0 fails. No parity or user-URL waiver.",
+      "difference": "Controlled loader href: Qaplet0/Node1; no parity or public URL waiver.",
       "evidence": []
     }
   ],
