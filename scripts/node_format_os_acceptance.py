@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from node_buffer_acceptance import FLAGS, identity, run
+from node_buffer_acceptance import FLAGS, NODE_ENVIRONMENT_VARIABLES, identity, run
 
 
 def main():
@@ -21,12 +21,14 @@ def main():
     fixture.mkdir(exist_ok=True);target=fixture/'real';target.mkdir();link=fixture/'linked'
     sources={
         'driver.mjs':"const a=await import('./real/target.mjs?one#part');const b=await import('./linked/target.mjs?one#part');const c=await import('./linked/target.mjs?two#part');if(a!==b||a.ordinal!==1||c.ordinal!==2||!b.filename.replaceAll('\\\\','/').endsWith('/real/target.mjs'))throw Error('realpath complete identity');\n",
+        'real/unknown.xyz':"globalThis.unknownCanonicalBody=true;export const value=44;\n",
+        'canonical-driver.mjs':"if((await import('./canonical-known.xyz')).ordinal!==1)throw Error('known canonical target extension');let error;try{await import('./canonical-unknown.mjs')}catch(e){error=e}if(error?.code!=='ERR_UNKNOWN_FILE_EXTENSION'||!(error instanceof TypeError)||globalThis.unknownCanonicalBody!==undefined)throw Error('unknown canonical target extension');\n",
         'real/target.mjs':"export const ordinal=globalThis.aliasExecutions=(globalThis.aliasExecutions||0)+1;export const filename=import.meta.filename;if(import.meta.main!==false)throw Error('dependency main');\n",
         'real/main.mjs':"if(import.meta.main!==true||!import.meta.filename.replaceAll('\\\\','/').endsWith('/real/main.mjs')||!import.meta.url.includes('/real/main.mjs'))throw Error('main realpath identity');\n",
         'real/main.cjs':"if(typeof require!=='function'||module!==require.main||!__filename.replaceAll('\\\\','/').endsWith('/real/main.cjs'))throw Error('canonical CJS format');\n",
     }
     for name,text in sources.items():(fixture/name).write_text(text,encoding='utf-8',newline='\n')
-    report={'scope':'actual-OS-module-files','runner':identity(Path(__file__)),'artifact':identity(args.artifact),'oracle':identity(args.oracle),'flags':FLAGS,'fixture_root':str(fixture),'cases':[],'inputs':[],'not_run':[]}
+    report={'scope':'actual-OS-module-files','runner':identity(Path(__file__)),'artifact':identity(args.artifact),'oracle':identity(args.oracle),'flags':FLAGS,'cleared_environment_variables':list(NODE_ENVIRONMENT_VARIABLES),'fixture_root':str(fixture),'cases':[],'inputs':[],'not_run':[]}
     try:os.symlink(target,link,target_is_directory=True);report['directory_alias']='symbolic link'
     except OSError as error:
         if os.name!='nt':raise
@@ -44,12 +46,17 @@ def main():
         try:os.symlink(destination,path);cases.append((name,path))
         except OSError as error:
             report['not_run'].append({'case_id':name,'reason':str(error),'optional_OS_fixture':True})
-    for key in ('NODE_OPTIONS','NODE_PATH'):os.environ.pop(key,None)
     def execute(name,path):
         product=run([*([args.loader] if args.loader else []),args.artifact,'run','--compat=node',path],out,name+'-product')
         oracle=run([args.oracle,*FLAGS,path],out,name+'-oracle')
         passed=all(x['exit_code']==0 and not x['timed_out'] and x['stdout']['size_bytes']==x['stderr']['size_bytes']==0 for x in (product,oracle))
         report['cases'].append({'id':name,'fixture':identity(path),'product':product,'oracle':oracle,'status':'pass' if passed else 'fail'})
+    try:
+        os.symlink(target/'target.mjs',fixture/'canonical-known.xyz')
+        os.symlink(target/'unknown.xyz',fixture/'canonical-unknown.mjs')
+        cases.append(('canonical-target-extensions',fixture/'canonical-driver.mjs'))
+    except OSError as error:
+        report['not_run'].append({'case_id':'canonical-target-extensions','reason':str(error),'optional_OS_fixture':True})
     for name,path in cases:execute(name,path)
     if os.name!='nt':
         (fixture/'package').mkdir()

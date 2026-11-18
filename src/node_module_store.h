@@ -2,6 +2,9 @@
 #ifndef QAPLET_NODE_MODULE_STORE_H
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
+#include <stdio.h>
+/* Caller owns one open source; Node callers have reserved one native handle. */
+int qaplet_source_close(qaplet_runtime *,int,FILE *);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT } qaplet_node_format;
 /* Immutable accepted/absent configuration snapshots outlive CJS entries;
  * typeless_warning is separate once-per-scope delivery state.
@@ -27,7 +30,9 @@ void qaplet_node_realpath_release(qaplet_runtime *,char *);
 void qaplet_node_package_release(qaplet_runtime *);
 JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);
-int qaplet_node_select_format(qaplet_runtime *,const char *,const char *,size_t,qaplet_node_format *,JSValue *);
+/* Filename is the canonical physical target, never the request alias. */
+int qaplet_node_check_esm_extension(qaplet_runtime *,const char *);
+int qaplet_node_select_format(qaplet_runtime *,const char *,const char *,size_t,int,qaplet_node_format *,JSValue *);
 /* Typed selection result: preserve the pending compile exception; CJS must
  * publish its provisional cache entry before synchronous warning listeners. */
 enum {QAPLET_NODE_CJS_SYNTAX_WARNING=-2};

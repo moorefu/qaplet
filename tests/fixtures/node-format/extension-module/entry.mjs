@@ -1,0 +1,1 @@
+let error;try{await import('./target.xyz')}catch(e){error=e}if(!(error instanceof TypeError)||error.code!=='ERR_UNKNOWN_FILE_EXTENSION'||error.path!==undefined||error.errno!==undefined||error.syscall!==undefined||globalThis.extensionBody!==undefined)throw Error('unknown ESM extension');if((await import('./extensionless')).value!==43)throw Error('extensionless ESM');

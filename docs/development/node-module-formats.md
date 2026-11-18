@@ -23,7 +23,7 @@ quiescence／destroy。应用异常保持首因，打印时的真实 IO 错误�
 私有接口后。成功和缺失配置都保留到实例关闭，JSON 语法失败可修复后重试；继承的
 `Object.prototype.type` 不参与配置读取。单配置 256 KiB、256 个已观察配置路径、
 累计配置 2 MiB 与共享 native storage 16 MiB 同时生效。解析结果不通过淘汰改变。
-这些配置路径额度与 resolver 的 1024 项／1 MiB 额度不同。
+这些配置路径额度与 resolver 的 1024 项／1 MiB 额度不同。package JSON 仅移除文件起始的单个UTF-8 BOM再解析；原始BOM字节仍计入单文件及累计配置额度，双BOM、内部BOM和无效JSON不被修复。
 
 文件 ESM 使用 exact relative／absolute 请求与真实路径后的完整 file URL；非空 query
 和 fragment 是独立 job 身份并各占模块额度。动态 import、TLA 及 `import.meta` 的
@@ -31,6 +31,8 @@ url/main/filename/dirname 使用同一 registry。parse／load 失败允许同 U
 已接受的 named link／evaluation 失败保持同一 job。执行失败不会通过读取用户错误
 的 name/message 分类。默认未处理 rejection 仍报告，内部同步 runner Promise 的已消费
 结果不会产生第二个无主 rejection。旧模式没有开启此 Node 策略。
+
+ESM加载在realpath之后检查实际目标扩展；未知扩展以TypeError／ERR_UNKNOWN_FILE_EXTENSION拒绝，正文不执行。extensionless目标仍参与package type判型；CJS require对extensionless及未注册扩展使用语法判定fallback，不把ESM import的扩展拒绝规则施加到CJS请求。主文件先按实际目标和package scope选择启动路径，再执行相应格式规则。
 
 Node Promise 在发布前把候选队列链接随自身存储计入 engine heap；拒绝、handled 移除和
 barrier drain 不再申请 native 记录，也不使用隐藏的固定候选数额度。真实未处理的候选
@@ -64,3 +66,5 @@ Qaplet 已捕获服务的内部 loader URL 仍可加载；固定 Node 24.21.0 �
 和编译器探针分别留证。Windows 消费 Ubuntu 生成的相同 APE／SDK，不在 Windows 构建。
 未运行的平台和文件 symlink privilege 不外推为成功。package search、JSON modules 与
 CJS/ESM interop 分别属于后续 13／15／14，未由本模块暗中实现。
+
+`scripts/node_format_oracle_mutation.py` 从公开C消费者的实际源码取得相同driver与目标模块字节；显式公共环境桥接 `QAPLET_FORMAT_HOST` 选择原版Node的本地Host shim，原版三flags和四项环境清理保持不变，无自定义loader。成功／缺失配置固定、无效配置重试、CJS删除不清配置，以及parse／load修复和link／evaluation job固定分别实跑。repair driver的 `QAPLET_FORMAT_ORACLE=1` 只关闭产品独有的用户getter不读断言：原版Node读取所抛对象的name getter，Qaplet的安全typed诊断不读取；此受控差异不签发该getter case的parity，其余缓存和错误字段断言保持相同。

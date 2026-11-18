@@ -211,12 +211,7 @@ JSValue qaplet_node_source_string(qaplet_runtime *r,const char *source,size_t le
   }
   decoded[out]=0;JSValue value=JS_NewStringLen(r->context,(char *)decoded,out);js_free(r->context,decoded);return value;
 }
-static int close_file(qaplet_runtime *r,int fd,FILE *file) {
-  int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
-  pthread_mutex_lock(&r->mutex);--r->native_handles;
-  if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
-  pthread_mutex_unlock(&r->mutex);return error;
-}
+
 static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
@@ -236,11 +231,11 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
   int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK),error=fd<0 ? errno : 0,present=fd>=0;
   struct stat st;size_t length=0;
   if(fd<0){pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);}
-  else if(fstat(fd,&st)){error=errno;close_file(r,fd,NULL);fd=-1;}
-  else if(!S_ISREG(st.st_mode)){error=EISDIR;close_file(r,fd,NULL);fd=-1;present=0;}
+  else if(fstat(fd,&st)){error=errno;qaplet_source_close(r,fd,NULL);fd=-1;}
+  else if(!S_ISREG(st.st_mode)){error=EISDIR;qaplet_source_close(r,fd,NULL);fd=-1;present=0;}
   else if(st.st_size<0 || (uint64_t)st.st_size>r->node_resource_limits.package_json_bytes ||
           (uint64_t)st.st_size>SIZE_MAX-base-1) {
-    close_file(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
+    qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   } else length=(size_t)st.st_size;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
     reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
@@ -248,19 +243,22 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
   if(!present)length=0;
   size_t bytes=base+(present ? length+1 : 0);
   if(bytes>r->node_resource_limits.package_metadata_bytes-r->node_package_bytes || !room(r,bytes)) {
-    if(fd>=0)close_file(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
+    if(fd>=0)qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   }
   qaplet_package_snapshot *p=qaplet_native_alloc(r,bytes);
-  if(!p){if(fd>=0)close_file(r,fd,NULL);reject(r,QAPLET_MEMORY_LIMIT,NULL,0);return NULL;}
+  if(!p){if(fd>=0)qaplet_source_close(r,fd,NULL);reject(r,QAPLET_MEMORY_LIMIT,NULL,0);return NULL;}
   p->storage_size=bytes;p->path=(char *)(p+1);memcpy((char *)p->path,path,key_size);
   p->format=QAPLET_NODE_DETECT;p->present=present;p->source_length=length;
   if(present) {
     p->source=p->path+key_size;
     FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-    if(file){actual=fread((char *)p->source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=close_file(r,fd,file) || bad;}
-    else close_file(r,fd,NULL);
+    if(file){actual=fread((char *)p->source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(r,fd,file) || bad;}
+    else qaplet_source_close(r,fd,NULL);
     if(!file || actual!=length || extra!=EOF || bad){qaplet_native_free(r,p,bytes);reject(r,QAPLET_MODULE_LOAD,"EIO",0);return NULL;}
-    JSContext *c=r->context;JSValue text=qaplet_node_source_string(r,p->source,length);
+    /* Node removes exactly one initial UTF-8 BOM from package JSON.
+     * Retain the original length/storage for both raw-byte quotas. */
+    size_t offset=length>=3 && !memcmp(p->source,"\xef\xbb\xbf",3) ? 3 : 0;
+    JSContext *c=r->context;JSValue text=qaplet_node_source_string(r,p->source+offset,length-offset);
     size_t decoded_length=0;const char *decoded=JS_IsException(text) ? NULL : JS_ToCStringLen(c,&decoded_length,text);
     JSValue json=decoded ? JS_ParseJSON(c,decoded,decoded_length,path) : JS_EXCEPTION;
     if(decoded)JS_FreeCString(c,decoded);JS_FreeValue(c,text);
@@ -333,12 +331,21 @@ static int format_warning(qaplet_runtime *r,int sync,qaplet_package_snapshot *sc
   return reject(r,code,code==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);
 }
 int qaplet_node_cjs_syntax_warning(qaplet_runtime *r){return format_warning(r,1,NULL);}
-int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_format *format,JSValue *compiled) {
+int qaplet_node_check_esm_extension(qaplet_runtime *r,const char *path) {
+  const char *base=strrchr(path,'/'),*extension=strrchr(base ? base+1 : path,'.');
+  if(!extension || !strcmp(extension,".js") || !strcmp(extension,".mjs") || !strcmp(extension,".cjs"))return 0;
+  return reject(r,QAPLET_MODULE_LOAD,"ERR_UNKNOWN_FILE_EXTENSION",1);
+}
+int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,int require_request,qaplet_node_format *format,JSValue *compiled) {
   JSContext *c=r->context;*compiled=JS_UNDEFINED;
   qaplet_package_snapshot *scope=NULL;
   const char *base=strrchr(path,'/'),*extension=strrchr(base ? base+1 : path,'.');
   if(extension && !strcmp(extension,".mjs")){*format=QAPLET_NODE_ESM;return 0;}
   if(extension && !strcmp(extension,".cjs"))*format=QAPLET_NODE_CJS;
+  /* Node's require fallback for extensionless and unregistered suffixes
+   * detects source syntax independently of package type. Main selection still
+   * uses package scope; ESM loading checks its canonical target extension. */
+  else if(require_request && (!extension || strcmp(extension,".js")))*format=QAPLET_NODE_DETECT;
   else if(package_format(r,path,format,&scope))return -1;
   if(*format==QAPLET_NODE_ESM)return 0;
   size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;

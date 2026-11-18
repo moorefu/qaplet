@@ -66,6 +66,20 @@ void qaplet_native_free(qaplet_runtime *runtime, void *value, size_t size) {
 }
 
 
+/* Consume the reader's one FILE/fd exactly once. A failed close leaves its
+ * ownership uncertain: transfer the reserved handle to the uncertainty ledger
+ * and preserve the first cleanup failure instead of claiming quiescence. */
+int qaplet_source_close(qaplet_runtime *r,int fd,FILE *file) {
+  int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
+  if(r->node_enabled) {
+    pthread_mutex_lock(&r->mutex);--r->native_handles;
+    if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
+    pthread_mutex_unlock(&r->mutex);
+  }
+  return error;
+}
+
+
 static char *native_string(qaplet_runtime *runtime, const char *value) {
   size_t size = strlen(value) + 1;
   if(runtime->node_enabled && runtime->execution_active && !module_room(runtime,size))return NULL;
@@ -478,13 +492,7 @@ static void save_failure(qaplet_runtime *runtime, qaplet_module *entry, JSValueC
   entry->failure = JS_DupValue(runtime->context, exception);
 }
 
-static int module_close_source(qaplet_runtime *r,int fd,FILE *file) {
-  int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
-  if(r->node_enabled){pthread_mutex_lock(&r->mutex);--r->native_handles;
-    if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
-    pthread_mutex_unlock(&r->mutex);}
-  return error;
-}
+
 
 static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if(runtime->node_enabled && entry->code && entry->failure_stage<=MODULE_FAILURE_LOAD) {
@@ -518,18 +526,18 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     struct stat status;
     if(fd<0){int error=errno;if(runtime->node_enabled){pthread_mutex_lock(&runtime->mutex);--runtime->native_handles;pthread_mutex_unlock(&runtime->mutex);node_open_error(runtime,entry->url,error);}else module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     if(fstat(fd,&status) || !S_ISREG(status.st_mode) || status.st_size<0) {
-      module_close_source(runtime,fd,NULL);module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;
+      qaplet_source_close(runtime,fd,NULL);module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;
     }
     uint64_t length=status.st_size;
     if(length>runtime->snapshot.limits.source_bytes || length>runtime->snapshot.limits.source_cache_bytes-runtime->snapshot.source_cache_bytes) {
-      module_close_source(runtime,fd,NULL);module_throw(runtime,QAPLET_SOURCE_TOO_LARGE);goto failure;
+      qaplet_source_close(runtime,fd,NULL);module_throw(runtime,QAPLET_SOURCE_TOO_LARGE);goto failure;
     }
     pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes+=length;pthread_mutex_unlock(&runtime->mutex);
     char *source=malloc((size_t)length+1);
-    if(!source){module_close_source(runtime,fd,NULL);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;qaplet_record_termination_locked(runtime,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&runtime->mutex);module_throw(runtime,QAPLET_MEMORY_LIMIT);goto failure;}
+    if(!source){qaplet_source_close(runtime,fd,NULL);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;qaplet_record_termination_locked(runtime,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&runtime->mutex);module_throw(runtime,QAPLET_MEMORY_LIMIT);goto failure;}
     FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-    if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=module_close_source(runtime,fd,file)||bad;}
-    else module_close_source(runtime,fd,NULL);
+    if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(runtime,fd,file)||bad;}
+    else qaplet_source_close(runtime,fd,NULL);
     entry->source=source;entry->source_length=length;
     if(!file || actual!=length || extra!=EOF || bad){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     source[length]=0;
@@ -539,7 +547,8 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if(runtime->node_enabled) {
     char *path=url_path(runtime,entry->url);qaplet_node_format format;JSValue function=JS_UNDEFINED;
     if(!path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
-    int selected=qaplet_node_select_format(runtime,path,source,length,&format,&function);
+    int selected=qaplet_node_check_esm_extension(runtime,path);
+    if(!selected)selected=qaplet_node_select_format(runtime,path,source,length,0,&format,&function);
     qaplet_native_free(runtime,path,strlen(path)+1);JS_FreeValue(runtime->context,function);
     if(selected)goto failure;
     if(format!=QAPLET_NODE_ESM){module_throw(runtime,QAPLET_UNSUPPORTED);goto failure;}

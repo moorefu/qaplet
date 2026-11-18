@@ -8,6 +8,7 @@ unrun targets, formal M3 gates, or controlled lifecycle/engine probes.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -15,20 +16,26 @@ import time
 
 ROOT=Path(__file__).resolve().parent.parent
 FLAGS=['--require-module','--no-addons','--unhandled-rejections=throw']
+NODE_ENVIRONMENT_VARIABLES = ('NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_ICU_DATA')
+def node_environment(environment=None):
+    return {key: value for key, value in (os.environ if environment is None else environment).items() if key not in NODE_ENVIRONMENT_VARIABLES}
+
 TEXT_CASES=['construction','text','text-codecs','errors','mutable','encoding-cases','intrinsics','identity-cjs.cjs','copy-edges','review-subarray','review-utf16','review-concat','review-from-shadow','review-decoder-options','review-edges','fill-bigint','fill-defaults','fill-overloads','fill-side-effects','fill-encoding-argument','review-codec-private-state','review-decoder-volatile']
 NUMERIC_CASES=['numeric-integers','numeric-bigint','numeric-floats','numeric-errors','numeric-receivers','numeric-aliases','numeric-intrinsics','numeric-reference','numeric-coercion']
 def identity(path):
     path=Path(path).resolve();data=path.read_bytes()
     return {'path':str(path),'sha256':hashlib.sha256(data).hexdigest(),'size_bytes':len(data)}
-def run(command,directory,name):
+def run(command,directory,name,*,env=None):
     stdout=directory/(name+'.stdout');stderr=directory/(name+'.stderr');stdin=directory/(name+'.stdin')
     stdin.write_bytes(b'');started=time.monotonic()
     with stdin.open('rb') as inp,stdout.open('wb') as out,stderr.open('wb') as err:
         try:
-            result=subprocess.run([str(a) for a in command],stdin=inp,stdout=out,stderr=err,timeout=60)
+            result=subprocess.run([str(a) for a in command],stdin=inp,stdout=out,stderr=err,timeout=60,env=node_environment(env))
             code=result.returncode;timed_out=False
         except subprocess.TimeoutExpired:code=None;timed_out=True
     return {'argv':[str(a) for a in command],'exit_code':code,'timed_out':timed_out,
+            'environment_profile':'sanitized-explicit' if env is not None else 'sanitized-node-oracle',
+            'cleared_environment_variables':list(NODE_ENVIRONMENT_VARIABLES),
             'duration_seconds':time.monotonic()-started,'stdin':identity(stdin),
             'stdout':identity(stdout),'stderr':identity(stderr)}
 def main():
