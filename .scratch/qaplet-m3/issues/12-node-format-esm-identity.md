@@ -40,3 +40,6 @@
 2026-11-19：最终候选9da0b67经完整独立两轴审查后仍待修复，见[12审查聚合](../review-12.md)。Standards为四项规范Node环境清理/记录缺口及source-close计量重复；Spec为BOM package元数据、未知ESM扩展执行以及所提供材料缺少实际原版配置/失败mutation参考。原报告/探针保持不变，本票仍in_progress，交由fresh修复者后对新head完整复审，不以原有通过成绩接收当前候选。
 
 2026-11-19：51801acf修复候选已作完整fresh双轴复审，见[修复复审聚合](../review-12-fix.md)。原BOM/任意扩展正文/实际Oracle探针缺口已解决；Spec仍发现已识别未提供的ESM格式应报ERR_QAPLET_UNSUPPORTED而非未知扩展，Standards提出source/native-handle准入重复的P3判断项。继续交fresh修复者收口，本票仍in_progress、未接收，既有原件保持各自scope。
+2026-11-19：完整声明范围实现已交付 root 独立审查，Status 仍 ready-for-agent、Execution 仍 in_progress。最终普通产品／夹具源 `6d6bd8f30b8a888dbe025bbf5112a9d61489ccf0` 的 Ubuntu matching SDK 供应、两宿主 CLI 各25项、包外 C Linux28／Windows26、实际 OS Linux6／Windowsjunction2 均通过；完整 SDK 目录 Linux235通过，Windows234通过及1个optional文件symlink权限blocked。v3输入晋级、受控差异、历史红色和消费者修正的实际范围见 [12验证聚合](../12-validation.md) 与其neutral索引；不表示已通过独立review或未运行平台。Requirements前缀及验收条款保持原文，勾选／接收由root后续记录。
+
+2026-11-19：fresh修复分支完成第一轮完整两轴发现的实现与实跑闭环，最终产品／fixture／recipe源fb6df11，最新集成23e7d83已UNION合入。四变量环境、source-close计量接缝、single-BOM原始预算、canonical ESM扩展与actual Node配置／失败mutation均留有红→绿及当前同字节证据，详见[12第一轮审查修复交付](../12-review-fixes.md)。CLI两宿主各41、包外C Linux30／Windows28、实际OS Linux8／Windows2、完整SDK Linux235／Windows234＋optional symlink privilege blocked；原失败／受控差异与未跑平台保持各自范围。Status ready-for-agent、Execution in_progress，等待root新head完整复审与合并验收。

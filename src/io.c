@@ -817,10 +817,11 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
 qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,0,0,o,d);}
 qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,1,0,o,d);}
 qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,1,o,NULL);}
-unsigned qaplet_io_pump(qaplet_runtime *r,uint64_t *budget) {
+static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operation *only) {
   unsigned progressed=0;pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
   if(p && p->operations && r->snapshot.lifecycle==QAPLET_OPEN)for(uint64_t i=0;i<r->m2_limits.operations && *budget;++i){
     io_operation *o=&p->operations[(p->cursor+i)%r->m2_limits.operations];
+    if(only && o!=operation_locked(r,only))continue;
     if(!o->active || o->state!=QAPLET_IO_PENDING || o->physical)continue;
     io_endpoint *e=o->endpoint;size_t n=o->size-(IsWindows() && e->terminal && o->writing ? o->input_consumed : o->length);if(n>*budget)n=*budget;
     if(e->regular){o->issued_size=n;o->physical=1;*budget-=n;progressed=1;pthread_cond_broadcast(&r->native_condition);continue;}
@@ -843,6 +844,38 @@ unsigned qaplet_io_pump(qaplet_runtime *r,uint64_t *budget) {
   if(p && r->m2_limits.operations)p->cursor=(p->cursor+1)%r->m2_limits.operations;
   qaplet_notification notification=progressed ? qaplet_notify_prepare_locked(r) : (qaplet_notification){0};
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);return progressed;
+}
+unsigned qaplet_io_pump(qaplet_runtime *r,uint64_t *budget){return pump(r,budget,NULL);}
+qaplet_code qaplet_io_finish_owned_write(qaplet_runtime *r,const qaplet_io_operation *token){
+  for(;;){
+    qaplet_code code=qaplet_execution_check(r);if(code)return code;
+    qaplet_io_collect(r);
+    uint64_t budget=r->m2_limits.pump_io_bytes;pump(r,&budget,token);
+    pthread_mutex_lock(&r->mutex);io_operation *o=operation_locked(r,token);
+    if(!o || !o->writing){pthread_mutex_unlock(&r->mutex);return QAPLET_INVALID_HANDLE;}
+    if(o->state!=QAPLET_IO_PENDING && !o->physical && !o->helper){
+      /* This token belongs to WarningHost, never the JS completion bridge.
+       * Logical handoff does not release a still-owned helper or its data. */
+      if(o->handoff==1){o->handoff=0;--r->io_pool->snapshot.pending_handoffs;--o->endpoint->handoffs;o->endpoint=NULL;}
+      code=o->code;pthread_mutex_unlock(&r->mutex);return code;
+    }
+    if(r->cleanup_reason){code=r->cleanup_reason;pthread_mutex_unlock(&r->mutex);return code;}
+    uint64_t before;
+    if(!qaplet_clock_locked(r,&before)){pthread_mutex_unlock(&r->mutex);return QAPLET_CONTROL_FAILURE;}
+    increment(&r->wait_calls);
+    int error=0;
+    if(!IsWindows() && o->state==QAPLET_IO_PENDING && !o->physical && !o->native_endpoint->regular){
+      struct pollfd fd={o->native_endpoint->fd,POLLOUT,0};
+      pthread_mutex_unlock(&r->mutex);int ready=poll(&fd,1,10);error=ready<0 && errno!=EINTR ? errno : 0;pthread_mutex_lock(&r->mutex);
+    }else{
+      uint64_t until=before>UINT64_MAX-10000000 ? UINT64_MAX : before+10000000;
+      struct timespec deadline={until/1000000000,until%1000000000};
+      error=pthread_cond_timedwait(&r->native_condition,&r->mutex,&deadline);
+      if(error==ETIMEDOUT || error==EINTR)error=0;
+    }
+    if(error)qaplet_control_failure_locked(r,error);
+    pthread_mutex_unlock(&r->mutex);
+  }
 }
 struct pollfd *qaplet_io_poll_locked(qaplet_runtime *r,nfds_t *count) {
   qaplet_io_pool *p=r->io_pool;if(!p){*count=0;return NULL;}

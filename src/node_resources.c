@@ -71,5 +71,7 @@ void qaplet_node_backing_retire(qaplet_runtime *r,uint64_t bytes){
 JSValue qaplet_node_limit_error(JSContext *ctx){
   JS_ThrowRangeError(ctx,"Node resource limit exceeded");JSValue e=JS_GetException(ctx);
   if(JS_IsObject(e) && JS_DefinePropertyValueStr(ctx,e,"code",JS_NewString(ctx,"ERR_QAPLET_LIMIT"),JS_PROP_C_W_E)<0){JS_FreeValue(ctx,e);return JS_EXCEPTION;}
+  qaplet_runtime *r=JS_GetContextOpaque(ctx);
+  if(r && r->node_module_url_active){JS_FreeValue(ctx,r->module_exception);r->module_exception=JS_DupValue(ctx,e);r->module_exception_code=QAPLET_RESOURCE_LIMIT;}
   return JS_Throw(ctx,e);
 }

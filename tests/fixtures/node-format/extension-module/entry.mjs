@@ -1,0 +1,3 @@
+let error;try{await import('./target.xyz')}catch(e){error=e}if(!(error instanceof TypeError)||error.code!=='ERR_UNKNOWN_FILE_EXTENSION'||error.path!==undefined||error.errno!==undefined||error.syscall!==undefined||globalThis.extensionBody!==undefined)throw Error('unknown ESM extension');if((await import('./extensionless')).value!==43)throw Error('extensionless ESM');
+if((await import('./.hidden')).value!==44)throw Error('leading dot extensionless');
+for(const [name,value]of [['.cjs',48],['.json',49],['.mjs',50]])if((await import('./'+name)).value!==value)throw Error('ESM dotfile extensionless '+name);

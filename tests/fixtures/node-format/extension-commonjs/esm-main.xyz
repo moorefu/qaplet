@@ -1,0 +1,1 @@
+if(import.meta.main!==true)throw Error('CJS bootstrap ESM main');export const value=47;

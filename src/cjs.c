@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "cjs.h"
+#include "node_module_store.h"
 #include "libc/dce.h"
 #include <ctype.h>
 #include <errno.h>
@@ -34,6 +35,7 @@ static void alias_snapshot(qaplet_runtime *r) {
   r->cjs_resolver_entries=r->cjs->alias_count;r->cjs_resolver_bytes=r->cjs->alias_bytes;
   if(r->cjs_resolver_entries>r->cjs_resolver_entries_peak)r->cjs_resolver_entries_peak=r->cjs_resolver_entries;
   if(r->cjs_resolver_bytes>r->cjs_resolver_bytes_peak)r->cjs_resolver_bytes_peak=r->cjs_resolver_bytes;
+  qaplet_node_resolver_snapshot_locked(r);
   pthread_mutex_unlock(&r->mutex);
 }
 
@@ -113,13 +115,7 @@ void qaplet_cjs_dispose(qaplet_runtime *r) {
 /* Native metadata uses the host's filename spelling; physical paths retain
  * Cosmopolitan's /C/... spelling and are never passed to JS as Windows paths. */
 static JSValue filename(JSContext *c,const char *path) {
-  if(IsWindows() && path[0]=='/' && isalpha((unsigned char)path[1]) && path[2]=='/'){
-    size_t n=strlen(path);char *copy=js_malloc(c,n+1);if(!copy)return JS_EXCEPTION;
-    copy[0]=toupper((unsigned char)path[1]);copy[1]=':';
-    for(size_t i=2;i<=n;++i)copy[i]=path[i]=='/' ? '\\' : path[i];
-    JSValue value=JS_NewStringLen(c,copy,n);js_free(c,copy);return value;
-  }
-  return JS_NewString(c,path);
+  return qaplet_node_filename(JS_GetContextOpaque(c),path);
 }
 static const char *resolved(qaplet_runtime *r,const char *request) {
   uint64_t scanned=0;
@@ -145,7 +141,7 @@ static int remember(qaplet_runtime *r,const char *request,const char *canonical)
   size_t bytes=sizeof(cjs_alias)+request_size+canonical_size;
   uint64_t count_limit=r->node_resource_limits.resolver_entries,byte_limit=r->node_resource_limits.resolver_bytes;
   if(bytes>byte_limit){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
-  while(r->cjs->alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes){
+  while(r->cjs->alias_count+r->node_module_alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes-r->node_module_alias_bytes){
     JS_RunGC(r->engine);
     if(check(r))return -1;
     cjs_alias *previous=NULL,*a=r->cjs->aliases;
@@ -190,17 +186,14 @@ static JSValue os_failure(qaplet_runtime *r,const char *path,int error) {
 }
 static int source_handle(qaplet_runtime *r) {
   pthread_mutex_lock(&r->mutex);
-  int room=qaplet_native_handles_room_locked(r,1);
+  qaplet_code code=r->snapshot.termination_reason;
+  if(!code && r->snapshot.lifecycle!=QAPLET_OPEN)code=QAPLET_BAD_STATE;
+  int room=!code&&qaplet_native_handles_room_locked(r,1);
   if(room){++r->native_handles;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
   pthread_mutex_unlock(&r->mutex);
-  if(!room)limit(r,QAPLET_RESOURCE_LIMIT);return room;
+  if(!room){if(code)failure(r,code,NULL,0);else limit(r,QAPLET_RESOURCE_LIMIT);}return room;
 }
-static int close_source(qaplet_runtime *r,int fd,FILE *file) {
-  int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
-  pthread_mutex_lock(&r->mutex);--r->native_handles;
-  if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
-  pthread_mutex_unlock(&r->mutex);return error;
-}
+
 static void source_retire(qaplet_runtime *r,char *source,size_t length) {
   free(source);pthread_mutex_lock(&r->mutex);r->snapshot.source_cache_bytes-=length;pthread_mutex_unlock(&r->mutex);
 }
@@ -221,7 +214,7 @@ static int add_child(JSContext *c,JSValueConst parent,JSValueConst module) {
   for(uint32_t i=0;!code && i<n;++i){if(!(i&255) && check(JS_GetContextOpaque(c))){code=-1;break;}JSValue child=JS_GetPropertyUint32(c,children,i);int same=JS_SameValue(c,child,module);JS_FreeValue(c,child);if(same){JS_FreeValue(c,children);return 0;}}
   if(!code)code=JS_SetPropertyUint32(c,children,n,JS_DupValue(c,module));JS_FreeValue(c,children);return code;
 }
-static JSValue load_file(qaplet_runtime *,const char *,JSValueConst,int);
+static JSValue load_file(qaplet_runtime *,const char *,JSValueConst,int,const char *);
 static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data) {
   (void)self;(void)magic;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r))return JS_EXCEPTION;
   if(!argc || !JS_IsString(argv[0]))return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);
@@ -251,8 +244,7 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(!native_room(r,size))goto done;
   char *path=qaplet_native_alloc(r,size);if(!path){result=failure(r,QAPLET_MEMORY_LIMIT,NULL,0);goto done;}
   if(name[0]=='/')memcpy(path,name,length+1);else {memcpy(path,base,directory);path[directory]='/';memcpy(path+directory+1,name,length+1);}
-  if(qaplet_cjs_path(name,length))result=load_file(r,path,data[0],0);
-  else {struct stat st;result=stat(path,&st) ? missing(r,data[0]) : failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
+  result=load_file(r,path,data[0],0,NULL);
   qaplet_native_free(r,path,size);
 done:JS_FreeCString(c,name);return result;
 }
@@ -263,57 +255,84 @@ static JSValue require_function(qaplet_runtime *r,JSValueConst module,int decora
     JS_SetPropertyStr(c,value,"main",JS_DupValue(c,r->cjs->main))<0)){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return value;
 }
-static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst parent,int main) {
+static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst parent,int main,const char *entry_url) {
   JSContext *c=r->context;if(check(r))return JS_EXCEPTION;
   const char *alias=resolved(r,request);
   if(check(r))return JS_EXCEPTION;
-  char *canonical=alias ? strdup(alias) : realpath(request,NULL);
+  char *canonical=NULL;int canonical_error=0;
+  if(alias){size_t bytes=strlen(alias)+1;if(!native_room(r,bytes))return JS_EXCEPTION;canonical=qaplet_native_alloc(r,bytes);if(canonical)memcpy(canonical,alias,bytes);}
+  else {qaplet_code code=qaplet_node_realpath(r,request,&canonical,&canonical_error);if(code)return JS_EXCEPTION;errno=canonical_error;}
   if(!canonical){
     if(alias || errno==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
     return missing(r,parent);
   }
+  /* Exact-file require uses the canonical target and Node's unregistered
+   * extension fallback. Recognized deferred formats must not execute as JS. */
+  const char *extension=qaplet_node_file_extension(canonical);
+  if(extension && (!strcmp(extension,".json") || !strcmp(extension,".node") || !strcmp(extension,".wasm") ||
+      !strcmp(extension,".ts") || !strcmp(extension,".mts") || !strcmp(extension,".cts"))) {
+    qaplet_node_realpath_release(r,canonical);return failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
+  }
   size_t path_size=strlen(canonical)+1;
-  if(path_size-1>r->node.limits.path_bytes){free(canonical);return limit(r,QAPLET_RESOURCE_LIMIT);}
-  if(!alias && remember(r,request,canonical)){free(canonical);return JS_EXCEPTION;}
+  if(path_size-1>r->node.limits.path_bytes){qaplet_node_realpath_release(r,canonical);return limit(r,QAPLET_RESOURCE_LIMIT);}
+  if(main && path_size>=5 && !strcmp(canonical+path_size-5,".mjs")) {
+    JSValue value=qaplet_node_esm_entry(r,entry_url?entry_url:canonical,NULL,0,0);qaplet_node_realpath_release(r,canonical);return value;
+  }
+  if(!main && !alias && remember(r,request,canonical)){qaplet_node_realpath_release(r,canonical);return JS_EXCEPTION;}
   JSValue key=filename(c,canonical);JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
-  if(atom==JS_ATOM_NULL){free(canonical);return JS_EXCEPTION;}
+  if(atom==JS_ATOM_NULL){qaplet_node_realpath_release(r,canonical);return JS_EXCEPTION;}
   JSValue cached=JS_GetProperty(c,r->cjs->cache,atom);
-  if(JS_IsException(cached)){free(canonical);JS_FreeAtom(c,atom);return cached;}
+  if(JS_IsException(cached)){qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return cached;}
   if(!JS_IsUndefined(cached)){
     JSValue result=add_child(c,parent,cached)<0 ? JS_EXCEPTION : JS_GetPropertyStr(c,cached,"exports");
-    JS_FreeValue(c,cached);free(canonical);JS_FreeAtom(c,atom);return result;
+    JS_FreeValue(c,cached);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;
   }
   JS_FreeValue(c,cached);
   if(r->snapshot.module_count>=r->snapshot.limits.module_count)JS_RunGC(r->engine);
-  if(check(r)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
-  if(r->snapshot.module_count>=r->snapshot.limits.module_count){free(canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_MODULE_LIMIT);}
-  if(!native_room(r,sizeof(cjs_record)+path_size)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
-  if(!source_handle(r)){free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
+  if(check(r)){qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
+  if(r->snapshot.module_count>=r->snapshot.limits.module_count){qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_MODULE_LIMIT);}
+  if(!native_room(r,sizeof(cjs_record)+path_size)){qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
+  if(!source_handle(r)){qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
   int fd=open(canonical,O_RDONLY|O_CLOEXEC|O_NONBLOCK);struct stat st;
-  if(fd<0){int error=errno;pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);JSValue result=os_failure(r,canonical,error);free(canonical);JS_FreeAtom(c,atom);return result;}
+  if(fd<0){int error=errno;pthread_mutex_lock(&r->mutex);--r->native_handles;pthread_mutex_unlock(&r->mutex);JSValue result=os_failure(r,canonical,error);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
   int stat_error=fstat(fd,&st) ? errno : !S_ISREG(st.st_mode) || st.st_size<0 ? EISDIR : 0;
-  if(stat_error){close_source(r,fd,NULL);JSValue result=os_failure(r,canonical,stat_error);free(canonical);JS_FreeAtom(c,atom);return result;}
+  if(stat_error){qaplet_source_close(r,fd,NULL);JSValue result=os_failure(r,canonical,stat_error);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
   uint64_t length=st.st_size;
   if(length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes)JS_RunGC(r->engine);
-  if(check(r)){close_source(r,fd,NULL);free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
-  if(length>r->snapshot.limits.source_bytes || length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes){close_source(r,fd,NULL);free(canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_SOURCE_TOO_LARGE);}
-  if(!native_room(r,sizeof(cjs_record)+path_size)){close_source(r,fd,NULL);free(canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
+  if(check(r)){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
+  if(length>r->snapshot.limits.source_bytes || length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_SOURCE_TOO_LARGE);}
+  if(!native_room(r,sizeof(cjs_record)+path_size)){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
   cjs_record *record=qaplet_native_alloc(r,sizeof(*record));
   char *path=record ? qaplet_native_alloc(r,path_size) : NULL;
-  if(!record || !path){close_source(r,fd,NULL);qaplet_native_free(r,record,sizeof(*record));free(canonical);JS_FreeAtom(c,atom);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
-  memcpy(path,canonical,path_size);free(canonical);
+  if(!record || !path){qaplet_source_close(r,fd,NULL);qaplet_native_free(r,record,sizeof(*record));qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
+  memcpy(path,canonical,path_size);qaplet_node_realpath_release(r,canonical);
   /* The buffer is reserved before allocation/read, including foreign POD
    * observations during synchronous native input. Finalization takes over the
    * same reservation only after the Module object owns this record. */
   pthread_mutex_lock(&r->mutex);r->snapshot.source_cache_bytes+=length;pthread_mutex_unlock(&r->mutex);
   char *source=malloc((size_t)length+1);
-  if(!source){source_retire(r,NULL,length);close_source(r,fd,NULL);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
+  if(!source){source_retire(r,NULL,length);qaplet_source_close(r,fd,NULL);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
   FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-  if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=close_source(r,fd,file) || bad;}else close_source(r,fd,NULL);
+  if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(r,fd,file) || bad;}else qaplet_source_close(r,fd,NULL);
   if(!file || actual!=length || extra!=EOF || bad){source_retire(r,source,length);JSValue result=os_failure(r,path,EIO);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;}
   source[length]=0;record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
+  qaplet_node_format format;JSValue function=JS_UNDEFINED;
+  int selection=qaplet_node_select_format(r,path,source,length,main?QAPLET_NODE_MAIN:QAPLET_NODE_REQUIRE,&format,&function);
+  if(selection && selection!=QAPLET_NODE_CJS_SYNTAX_WARNING) {
+    source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return JS_EXCEPTION;
+  }
+  if(format==QAPLET_NODE_ESM || format==QAPLET_NODE_CJS_MAIN_ESM) {
+    JSValue value;
+    if(main)value=qaplet_node_esm_entry(r,entry_url?entry_url:path,source,length,format==QAPLET_NODE_CJS_MAIN_ESM);
+    else {source_retire(r,source,length);value=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
+    qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return value;
+  }
+  JSValue compile_error=selection==QAPLET_NODE_CJS_SYNTAX_WARNING?JS_GetException(c):JS_UNDEFINED;
+  if(main && !alias && remember(r,request,path)) {
+    JS_FreeValue(c,compile_error);JS_FreeValue(c,function);source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return JS_EXCEPTION;
+  }
   JSValue module=JS_NewObjectClass(c,r->cjs->module_class);
-  if(JS_IsException(module)){source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return module;}
+  if(JS_IsException(module)){JS_FreeValue(c,compile_error);JS_FreeValue(c,function);source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return module;}
   JS_SetOpaque(module,record);pthread_mutex_lock(&r->mutex);++r->snapshot.module_count;pthread_mutex_unlock(&r->mutex);
   record->next=r->cjs->records;if(record->next)record->next->previous=record;r->cjs->records=record;
   if(main){JS_FreeValue(c,r->cjs->main);r->cjs->main=JS_DupValue(c,module);}
@@ -322,7 +341,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
    * the empty path or a drive-relative '/D' spelling. */
   if(slash && (!directory || (IsWindows() && directory==2 && path[0]=='/' && isalpha((unsigned char)path[1]))))++directory;
   char saved=path[directory];path[directory]=0;JSValue dirname=filename(c,path);path[directory]=saved;
-  JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=JS_UNDEFINED,result=JS_EXCEPTION;
+  JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=function,result=JS_EXCEPTION;
   if(JS_IsException(exports) || JS_IsException(require) || JS_IsException(dirname))goto failed;
   if(JS_SetPropertyStr(c,module,"id",main ? JS_NewString(c,".") : filename(c,path))<0 ||
     JS_SetPropertyStr(c,module,"filename",filename(c,path))<0 || JS_SetPropertyStr(c,module,"path",JS_DupValue(c,dirname))<0 ||
@@ -330,14 +349,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     JS_SetPropertyStr(c,module,"parent",JS_DupValue(c,parent))<0 || JS_SetPropertyStr(c,module,"children",JS_NewArray(c))<0 ||
     JS_SetPropertyStr(c,module,"require",require_function(r,module,0))<0 ||
     JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module))<0 || add_child(c,parent,module)<0)goto failed;
-  const char prefix[]="(function(exports,require,module,__filename,__dirname){";
-  const char suffix[]="\n})";
-  size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
-  if(length-offset>=2 && source[offset]=='#' && source[offset+1]=='!')while(offset<length && source[offset]!='\n' && source[offset]!='\r')++offset;
-  size_t size=sizeof(prefix)-1+(size_t)length-offset+sizeof(suffix);
-  char *wrapped=js_malloc(c,size);if(!wrapped)goto failed;
-  memcpy(wrapped,prefix,sizeof(prefix)-1);memcpy(wrapped+sizeof(prefix)-1,source+offset,length-offset);memcpy(wrapped+sizeof(prefix)-1+length-offset,suffix,sizeof(suffix));
-  wrapper=JS_Eval(c,wrapped,size-1,path,JS_EVAL_TYPE_GLOBAL);js_free(c,wrapped);
+  if(selection==QAPLET_NODE_CJS_SYNTAX_WARNING){if(!qaplet_node_cjs_syntax_warning(r)){JS_Throw(c,compile_error);compile_error=JS_UNDEFINED;}goto failed;}
   if(JS_IsException(wrapper) || check(r))goto failed;
   JSValue args[5]={exports,require,module,filename(c,path),dirname};
   result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);JS_FreeValue(c,args[3]);
@@ -352,18 +364,23 @@ failed:{
   JS_DeleteProperty(c,r->cjs->cache,atom,0);remove_child(c,parent,module);
   JS_Throw(c,error);
 }
-finished:JS_FreeValue(c,wrapper);JS_FreeValue(c,exports);JS_FreeValue(c,require);JS_FreeValue(c,dirname);JS_FreeValue(c,module);JS_FreeAtom(c,atom);return result;
+finished:JS_FreeValue(c,compile_error);JS_FreeValue(c,wrapper);JS_FreeValue(c,exports);JS_FreeValue(c,require);JS_FreeValue(c,dirname);JS_FreeValue(c,module);JS_FreeAtom(c,atom);return result;
 }
 JSValue qaplet_cjs_entry(qaplet_runtime *r,const char *path,size_t length) {
   if(state(r))return JS_EXCEPTION;
   size_t cwd=strlen(r->initial_cwd),size=cwd+length+2;
   if(size<length || !native_room(r,size))return JS_EXCEPTION;
   char *copy=qaplet_native_alloc(r,size);if(!copy)return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);
-  if(path[0]=='/' || (IsWindows() && length>2 && path[1]==':')){memcpy(copy,path,length);copy[length]=0;}
+  if((length>=5&&!memcmp(path,"file:",5)) || path[0]=='/' || (IsWindows() && length>2 && path[1]==':')){memcpy(copy,path,length);copy[length]=0;}
   else snprintf(copy,size,"%s/%.*s",r->initial_cwd,(int)length,path);
+  if(length>=5 && !memcmp(path,"file:",5)) {
+    char *native=qaplet_node_url_path(r,copy);
+    JSValue value=native?load_file(r,native,JS_NULL,1,copy):JS_EXCEPTION;
+    if(native)qaplet_native_free(r,native,strlen(native)+1);qaplet_native_free(r,copy,size);return value;
+  }
   if(IsWindows()){
     for(size_t i=0;copy[i];++i)if(copy[i]=='\\')copy[i]='/';
     if(isalpha((unsigned char)copy[0]) && copy[1]==':'){char drive=copy[0];copy[0]='/';copy[1]=toupper((unsigned char)drive);}
   }
-  JSValue value=load_file(r,copy,JS_NULL,1);qaplet_native_free(r,copy,size);return value;
+  JSValue value=load_file(r,copy,JS_NULL,1,NULL);qaplet_native_free(r,copy,size);return value;
 }

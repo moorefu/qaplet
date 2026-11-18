@@ -1,0 +1,217 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -321,6 +321,8 @@
+ 
+ /* end JS Malloc */
+ 
++typedef struct JSNodePromiseData JSNodePromiseData;
++
+ struct JSRuntime {
+     JSMallocContext malloc_ctx;
+     const char *rt_info;
+@@ -368,6 +370,7 @@
+ 
+     JSHostPromiseRejectionTracker *host_promise_rejection_tracker;
+     void *host_promise_rejection_tracker_opaque;
++    JSNodePromiseData *node_rejections_head, *node_rejections_tail;
+ 
+     struct list_head job_list; /* list of JSJobEntry.link */
+ 
+@@ -2466,11 +2469,15 @@
+         rt->rt_info = s;
+ }
+ 
++static void js_clear_node_rejections(JSRuntime *rt, JSContext *owner);
++
+ void JS_FreeRuntime(JSRuntime *rt)
+ {
+     struct list_head *el, *el1;
+     int i;
+ 
++    /* Candidate holds are external roots, released before Runtime GC. */
++    js_clear_node_rejections(rt, NULL);
+     JS_FreeValueRT(rt, rt->current_exception);
+ 
+     list_for_each_safe(el, el1, &rt->job_list) {
+@@ -38478,6 +38485,8 @@
+ 
+ void JS_SetNodeModulePolicy(JSContext *ctx, int enabled)
+ {
++    if (!enabled)
++        JS_ClearNodeUnhandledRejections(ctx);
+     ctx->node_module_policy = enabled != 0;
+ }
+ 
+@@ -56819,8 +56828,90 @@
+     /* 0=fulfill, 1=reject, list of JSPromiseReactionData.link */
+     struct list_head promise_reactions[2];
+     BOOL is_handled; /* Note: only useful to debug */
++    BOOL node_owned; /* extension allocated only with the opt-in policy */
+     JSValue promise_result;
+ } JSPromiseData;
++
++
++/* Opt-in candidate metadata is part of the Promise allocation, charged to the
++ * engine heap before publication. Reject/handle/drain never allocate. The
++ * Runtime queue owns one external Promise reference; do not mark held_promise
++ * as a self edge. Removing that external root precedes actual Promise release. */
++struct JSNodePromiseData {
++    JSPromiseData promise;
++    JSNodePromiseData *previous, *next;
++    JSValue held_promise;
++    JSContext *owner;
++};
++
++static void js_node_rejection_remove(JSRuntime *rt, JSNodePromiseData *node)
++{
++    JSValue held;
++    if (JS_IsUndefined(node->held_promise))
++        return;
++    if (node->previous)
++        node->previous->next = node->next;
++    else
++        rt->node_rejections_head = node->next;
++    if (node->next)
++        node->next->previous = node->previous;
++    else
++        rt->node_rejections_tail = node->previous;
++    held = node->held_promise;
++    node->held_promise = JS_UNDEFINED;
++    node->previous = node->next = NULL;
++    JS_FreeValueRT(rt, held);
++}
++
++static void js_node_rejection_add(JSContext *ctx, JSValueConst promise,
++                                  JSPromiseData *data)
++{
++    JSNodePromiseData *node;
++    JSRuntime *rt = ctx->rt;
++    if (!data->node_owned)
++        return;
++    node = (JSNodePromiseData *)data;
++    if (!node->owner->node_module_policy || !JS_IsUndefined(node->held_promise))
++        return;
++    node->held_promise = JS_DupValue(ctx, promise);
++    node->previous = rt->node_rejections_tail;
++    if (node->previous)
++        node->previous->next = node;
++    else
++        rt->node_rejections_head = node;
++    rt->node_rejections_tail = node;
++}
++
++static void js_clear_node_rejections(JSRuntime *rt, JSContext *owner)
++{
++    JSNodePromiseData *node = rt->node_rejections_head, *next;
++    while (node) {
++        next = node->next;
++        if (!owner || node->owner == owner)
++            js_node_rejection_remove(rt, node);
++        node = next;
++    }
++}
++
++int JS_GetNodeUnhandledRejection(JSContext *ctx, JSValue *reason)
++{
++    JSNodePromiseData *node;
++    if (!reason)
++        return 0;
++    *reason = JS_UNDEFINED;
++    for (node = ctx->rt->node_rejections_head; node; node = node->next) {
++        if (node->owner == ctx) {
++            *reason = JS_DupValue(ctx, node->promise.promise_result);
++            return 1;
++        }
++    }
++    return 0;
++}
++
++void JS_ClearNodeUnhandledRejections(JSContext *ctx)
++{
++    js_clear_node_rejections(ctx->rt, ctx);
++}
+ 
+ /* Only the synchronous module runner calls this after it takes ownership of
+  * the rejected result. No user Promise or public module job is suppressed. */
+@@ -56830,6 +56921,8 @@
+     JSRuntime *rt = ctx->rt;
+     if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
+         s->is_handled = TRUE;
++        if (s->node_owned)
++            js_node_rejection_remove(rt, (JSNodePromiseData *)s);
+         if (rt->host_promise_rejection_tracker)
+             rt->host_promise_rejection_tracker(ctx, promise, s->promise_result,
+                 TRUE, rt->host_promise_rejection_tracker_opaque);
+@@ -56948,6 +57041,7 @@
+ #endif
+     if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
+         JSRuntime *rt = ctx->rt;
++        js_node_rejection_add(ctx, promise, s);
+         if (rt->host_promise_rejection_tracker) {
+             rt->host_promise_rejection_tracker(ctx, promise, value, FALSE,
+                                                rt->host_promise_rejection_tracker_opaque);
+@@ -57142,8 +57236,12 @@
+             promise_reaction_data_free(rt, rd);
+         }
+     }
++    JSContext *owner = s->node_owned ? ((JSNodePromiseData *)s)->owner : NULL;
++    assert(!s->node_owned || JS_IsUndefined(((JSNodePromiseData *)s)->held_promise));
+     JS_FreeValueRT(rt, s->promise_result);
+     js_free_rt(rt, s);
++    if (owner)
++        JS_FreeContext(owner);
+ }
+ 
+ static void js_promise_mark(JSRuntime *rt, JSValueConst val,
+@@ -57165,6 +57263,8 @@
+         }
+     }
+     JS_MarkValue(rt, s->promise_result, mark_func);
++    if (s->node_owned)
++        mark_func(rt, &((JSNodePromiseData *)s)->owner->header);
+ }
+ 
+ static JSValue js_promise_constructor(JSContext *ctx, JSValueConst new_target,
+@@ -57182,9 +57282,15 @@
+     obj = JS_CreateFromConstructor(ctx, new_target, JS_CLASS_PROMISE);
+     if (JS_IsException(obj))
+         return JS_EXCEPTION;
+-    s = js_mallocz(ctx, sizeof(*s));
++    s = js_mallocz(ctx, ctx->node_module_policy ? sizeof(JSNodePromiseData) : sizeof(*s));
+     if (!s)
+         goto fail;
++    s->node_owned = ctx->node_module_policy;
++    if (s->node_owned) {
++        JSNodePromiseData *node = (JSNodePromiseData *)s;
++        node->owner = JS_DupContext(ctx);
++        node->held_promise = JS_UNDEFINED;
++    }
+     s->promise_state = JS_PROMISE_PENDING;
+     s->is_handled = FALSE;
+     for(i = 0; i < 2; i++)
+@@ -58028,6 +58134,8 @@
+         JSValueConst args[5];
+         if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
+             JSRuntime *rt = ctx->rt;
++            if (s->node_owned)
++                js_node_rejection_remove(rt, (JSNodePromiseData *)s);
+             if (rt->host_promise_rejection_tracker) {
+                 rt->host_promise_rejection_tracker(ctx, promise, s->promise_result,
+                                                    TRUE, rt->host_promise_rejection_tracker_opaque);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1076,6 +1076,14 @@
+ JSCompileOutcome JS_CheckModuleSyntax(JSContext *ctx, const char *input, size_t input_len,
+                                      const char *filename);
+ void JS_SetNodeModulePolicy(JSContext *ctx, int enabled);
++/* Enable policy before application Promise creation and keep it fixed while
++ * running. Node candidates are FIFO, engine-heap owned, and retained through
++ * GC until handled or cleared. Get duplicates the earliest reason (including
++ * undefined) without removing it; Clear drops only engine-owned C references,
++ * never executes JavaScript or allocates. Hosts clear at settled checkpoints
++ * and before Context close; Runtime destruction also clears remaining holds. */
++int JS_GetNodeUnhandledRejection(JSContext *ctx, JSValue *reason);
++void JS_ClearNodeUnhandledRejections(JSContext *ctx);
+ 
+ /* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
+    returns a module. */

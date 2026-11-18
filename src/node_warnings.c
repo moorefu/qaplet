@@ -134,14 +134,13 @@ qaplet_code qaplet_node_warnings_init(qaplet_runtime *r){
   JSValue result=JS_IsException(on) || JS_IsException(args[0]) ? JS_EXCEPTION : JS_Call(c,on,r->node_process_value,2,args);
   JS_FreeValue(c,on);JS_FreeValue(c,args[0]);int failed=JS_IsException(result);JS_FreeValue(c,result);return failed ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
-qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed){
-  *claimed=0;warning_record *w=r->node_warnings;while(w && !w->event_pending)w=w->next;if(!w)return QAPLET_OK;
+static qaplet_code deliver_record(qaplet_runtime *r,warning_record *w,unsigned *claimed,int sync){
   qaplet_code code=qaplet_execution_dispatch(r);if(code)return code;
-  *claimed=1;w->event_pending=0;r->node_warning_delivery=w;
+  *claimed=1;w->event_pending=0;warning_record *previous=r->node_warning_delivery;r->node_warning_delivery=w;
   JSContext *c=r->context;JSValue emit=JS_GetPropertyStr(c,r->node_process_value,"emit"),args[]={JS_NewString(c,"warning"),w->warning};
   JSValue result=JS_IsException(emit) || JS_IsException(args[0]) ? JS_EXCEPTION : JS_Call(c,emit,r->node_process_value,2,args);
-  JS_FreeValue(c,emit);JS_FreeValue(c,args[0]);r->node_warning_delivery=NULL;
-  if(JS_IsException(result)){JSValue error=JS_GetException(c);code=qaplet_execution_check(r);if(!code){qaplet_capture_exception(r,error);code=qaplet_module_exception_code(r,error);}JS_FreeValue(c,error);}
+  JS_FreeValue(c,emit);JS_FreeValue(c,args[0]);r->node_warning_delivery=previous;
+  if(JS_IsException(result)){JSValue error=JS_GetException(c);code=qaplet_execution_check(r);if(!code){if(!sync)qaplet_capture_exception(r,error);code=qaplet_module_exception_code(r,error);}if(sync)JS_Throw(c,error);else JS_FreeValue(c,error);}
   JS_FreeValue(c,result);JS_FreeValue(c,w->warning);w->warning=JS_UNDEFINED;
   if(r->node.stdio[2]==QAPLET_NODE_STDIO_IGNORE)w->print_requested=0;
   if(w->active && !w->print_requested){
@@ -149,11 +148,33 @@ qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed){
   }
   return code;
 }
-static void pop_warning(qaplet_runtime *r,warning_record *w){
-  r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;
+qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed){
+  *claimed=0;warning_record *w=r->node_warnings;while(w && !w->event_pending)w=w->next;if(!w)return QAPLET_OK;
+  return deliver_record(r,w,claimed,0);
+}
+static void retire_record(qaplet_runtime *r,warning_record *w){
   JS_FreeValue(r->context,w->warning);
   if(w->text){qaplet_native_free(r,w->text,w->bytes);release_queued_data(r,w->bytes);}
   qaplet_native_free(r,w,sizeof(*w));
+}
+static void retire_delivered(qaplet_runtime *r,warning_record *w){
+  if(!w->event_pending&&!w->active&&!w->print_requested){
+    warning_record *previous=NULL,*at=r->node_warnings;while(at&&at!=w){previous=at;at=at->next;}
+    if(previous)previous->next=w->next;else r->node_warnings=w->next;
+    if(r->node_warnings_tail==w)r->node_warnings_tail=previous;retire_record(r,w);
+  }
+}
+qaplet_code qaplet_node_warning_sync(qaplet_runtime *r,JSValueConst warning,const char *name,const char *message){
+  qaplet_code code=qaplet_node_warning(r,warning,name,message);if(code)return code;
+  warning_record *w=r->node_warnings_tail;unsigned claimed=0;code=deliver_record(r,w,&claimed,1);retire_delivered(r,w);
+  return code;
+}
+qaplet_code qaplet_node_format_warning_deliver(qaplet_runtime *r){
+  warning_record *w=r->node_warnings_tail;unsigned claimed=0;qaplet_code code=deliver_record(r,w,&claimed,0);retire_delivered(r,w);
+  if(code){r->execution_code=code;r->node_format_warning_failed=1;}return code;
+}
+static void pop_warning(qaplet_runtime *r,warning_record *w){
+  r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;retire_record(r,w);
 }
 qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
   if(!r->context || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;
@@ -177,4 +198,29 @@ qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
 void qaplet_node_warnings_shutdown(qaplet_runtime *r){
   warning_record *w=r->node_warnings;
   while(w){if(w->active){r->bridge_active=1;qaplet_io_cancel(r,&w->operation,NULL);qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;}pop_warning(r,w);w=r->node_warnings;}
+}
+void qaplet_node_warnings_finish(qaplet_runtime *r){
+  for(warning_record *w=r->node_warnings;w;w=w->next){
+    if(!w->print_requested){
+      if(w->active){r->bridge_active=1;qaplet_io_cancel(r,&w->operation,NULL);qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;w->active=0;}
+      continue;
+    }
+    qaplet_code code=w->active ? QAPLET_OK : submit_warning(r,w);
+    if(!code)code=qaplet_io_finish_owned_write(r,&w->operation);
+    if(code){
+      /* The application exception remains primary. A physical print failure
+       * during its teardown retains the existing cleanup diagnostic channel. */
+      if(code==QAPLET_IO_ERROR){
+        qaplet_io_status status=QAPLET_IO_STATUS_INIT;
+        if(!qaplet_get_io_status(r,&w->operation,&status,NULL)){
+          pthread_mutex_lock(&r->mutex);
+          if(!r->cleanup_reason){r->cleanup_reason=code;r->cleanup_error=status.error;r->process_cleanup_error_domain=status.error_domain;}
+          pthread_mutex_unlock(&r->mutex);
+        }
+      }
+      return;
+    }
+    r->bridge_active=1;code=qaplet_io_release(r,&w->operation,NULL);r->bridge_active=0;
+    if(code)return;w->active=w->print_requested=0;
+  }
 }
