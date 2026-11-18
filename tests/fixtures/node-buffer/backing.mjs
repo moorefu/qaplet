@@ -46,8 +46,8 @@ for(const make of [()=>1n,()=>Object(1n),()=>({valueOf(){check(8);return 1n;}})]
 // Empty default fill still performs user conversion. Any temporary backing it
 // creates belongs to that throwing frame until actual unwind.
 function rejectedEmptyFill(){
-  const empty=Buffer.alloc(0);let calls=0,error;
-  try{empty.fill({valueOf(){calls++;const temporary=Buffer.alloc(8);check(8);return 1n;}});}catch(e){error=e;}
+  const empty=Buffer.alloc(0),retainedEmpty=check();let calls=0,error;
+  try{empty.fill({valueOf(){calls++;const temporary=Buffer.alloc(8);check(retainedEmpty+8);return 1n;}});}catch(e){error=e;}
   assert(error instanceof TypeError&&error.code===undefined&&calls===1,'default empty conversion');
 }
 rejectedEmptyFill();check(0);
