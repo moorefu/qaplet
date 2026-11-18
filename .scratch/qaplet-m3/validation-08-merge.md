@@ -28,3 +28,7 @@ Execution state: completed，仅本票声明的双平台 Path、WHATWG URL/URLSe
 CLOSED、owner handoff、实际executor退出/join及native quiescence是不同屏障。重新核对原e916 sealed host-m3-cjs.c：11-package-c在1024循环前执行 retirement()，真实worker由条件变量保持；CLOSED仅验证engine/module/source释放，零等待quiesce仍非QUIESCENT、destroy为BUSY，释放后实际quiescence和退出才允许销毁。两宿主原常规文件stdio报告均为11-package-c通过，不以计数归零、提前free或逻辑完成冒充物理退出。Q5/Q47/Q53的公开CLI/纯C与受控probe边界保留。
 
 当前frontier为12与26，直接前置分别08＋11、08＋09均已接收；两票仍not_started且未领取。NaN sign/payload已知partial及其他架构not_run不变，没有父M3/正式平台/64K/soak/release完成声明。无CI、push、PR、环境/输入锁变更或任何原工作树清理。
+
+## 已接收实施工作树清理
+
+2026-11-18：原08及复审修复工作树均在干净、头部已合入主线且任务原件逐字保留后移除；分支04438ce／866c6e1、固定SDK／输入／raw／两轴packet均保留。两树out／cache共931文件（14,769,289字节）已复制并在删除后重核；两个封存索引中56项已删除原路径的引用有精确保留别名。只排除可再生Python缓存；12／26活动树和其他用户工作树未动。前置保留清单 `out/qaplet-m3/08-worktree-retention.json`，删除后收据 `out/qaplet-m3/08-worktree-cleanup.json`（SHA256 `2b7a6fd0e292e29038b5058197b7be365718292b41e1d721e329512b30d47665`）。这是工作区保留／清理事实，不是新增Runtime清理或正式M3成绩。
