@@ -22,3 +22,4 @@ third_party/node-url/provenance/** -text
 third_party/node-url/originals/** -text
 third_party/node-url/AUDITED-NOTICES.txt -text
 third_party/node-path/LICENSE -text
+src/node_files_windows.inc text eol=lf
