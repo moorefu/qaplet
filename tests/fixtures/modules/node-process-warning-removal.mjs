@@ -1,0 +1,10 @@
+import process from 'node:process';
+import EventEmitter from 'node:events';
+const printer=process.listeners('warning')[0];
+if(typeof printer!=='function')throw new Error('default warning printer');
+let resolve,received=0;
+process.on('warning',()=>{++received;resolve();});
+const pending=new Promise(r=>{resolve=r;});
+const emitter=new EventEmitter();emitter.setMaxListeners(1);emitter.on('event',()=>{});emitter.on('event',()=>{});
+process.removeListener('warning',printer);
+await pending;if(received!==1)throw new Error('removed printer still dispatches warning event');

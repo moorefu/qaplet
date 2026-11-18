@@ -100,6 +100,17 @@ static JSValue default_limit(JSContext *c,JSValueConst self,int argc,JSValueCons
   }
   qaplet_node_warning_default_set(r,value);return JS_UNDEFINED;
 }
+/* Process is an actual native EventEmitter holder. Its private state contains
+ * only our own data properties; this does not consult public listener methods. */
+int qaplet_node_events_has_listener(qaplet_runtime *r,JSValueConst object,const char *event,JSValueConst listener){
+  emitter *e=JS_GetOpaque(object,holder_class);if(!e || JS_IsUndefined(e->state))return 0;
+  JSContext *c=r->context;JSValue events=JS_GetPropertyStr(c,e->state,"events"),list=JS_GetPropertyStr(c,events,event);
+  JS_FreeValue(c,events);if(JS_IsUndefined(list)){JS_FreeValue(c,list);return 0;}
+  JSValue size=JS_GetPropertyStr(c,list,"length");uint32_t length=0;int found=0;
+  if(JS_ToUint32(c,&length,size)<0)found=-1;JS_FreeValue(c,size);
+  for(uint32_t i=0;i<length && !found;++i){JSValue value=JS_GetPropertyUint32(c,list,i);found=JS_StrictEq(c,value,listener);JS_FreeValue(c,value);}
+  JS_FreeValue(c,list);return found;
+}
 void qaplet_node_events_shutdown(qaplet_runtime *r){
   /* Freeing a state can finalize other emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */

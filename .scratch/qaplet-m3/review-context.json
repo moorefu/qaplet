@@ -312,6 +312,19 @@
       "path": ".scratch/qaplet-m3/review-07.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/07-process-view-implementation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07.json",
+      "audience": "aggregate"
+
     }
   ]
 }
