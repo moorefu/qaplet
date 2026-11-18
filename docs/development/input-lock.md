@@ -32,6 +32,18 @@ engine compatibility 为 `ca0f112ee82774eaa48aa1d2e646f6fb13d7862119e4797d819009
 pinned 的流程形成新 input_id；精确引擎/patch/toolchain 保持原值。新身份、晋级原字节与旧报告的
 历史范围见[审查修正验收](../../.scratch/qaplet-v15-alignment/review-fixes-validation.md)。
 
+## M3 存储观察 overlay
+
+M3 09 保留上述 Bellard Commit/Tree、VERSION、许可和两项旧 overlay，增加第三项具体
+ArrayBuffer 存储观察 patch。开发输入的新 patchset 为
+`b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b`，物理缓存后缀
+`b41422f0a5e074c7`，engine compatibility 为
+`5ca3f7ea484238e8fa07babcfb28979c384ea64d86676cd932ca6a63c607258f`，新 input_id 为
+`1fb84fe2700ecd0c97403a71bde8d0a7ce20e30458975b28963652deab1ead3a`。
+旧缓存与历史锁保持原身份。候选、实际受控引擎探针、Windows 未通过 profile 的具体边界与
+晋级依据见 [09 输入记录](../../.scratch/qaplet-m3/09-input-promotion.md)；新普通供应仍须单独
+构建验收，不能沿用受控或旧输入成绩。
+
 ## 字段与独立身份
 
 | 字段 | 合同 |
