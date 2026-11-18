@@ -488,14 +488,26 @@ qaplet_code qaplet_node_process_capture(qaplet_runtime *r,qaplet_process_context
 void qaplet_node_process_capture_release(qaplet_runtime *r,qaplet_process_context *copy){if(copy)qaplet_native_free(r,copy,copy->allocation_bytes);}
 JSValue qaplet_node_process_public_environment(qaplet_runtime *r){return JS_GetPropertyStr(r->context,r->node_process_value,"env");}
 
+static JSValue version_error(qaplet_runtime *r,int32_t status){
+  JSContext *c=r->context;JSValue error=JS_NewObjectProtoClass(c,r->node_os_error_proto,r->node_os_error_class),info=JS_NewObject(c);
+  if(JS_IsException(error) || JS_IsException(info)){JS_FreeValue(c,error);JS_FreeValue(c,info);return JS_EXCEPTION;}
+  const char *names[]={"name","message","code"},*values[]={"SystemError","OS identity unavailable","ERR_SYSTEM_ERROR"};
+  for(unsigned i=0;i<3;++i){JSValue text=JS_NewString(c,values[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,error,names[i],text,JS_PROP_C_W_E)<0)goto failed;}
+  const char *info_names[]={"nativeErrorDomain","syscall"},*info_values[]={"ntstatus","RtlGetVersion"};
+  for(unsigned i=0;i<2;++i){JSValue text=JS_NewString(c,info_values[i]);if(JS_IsException(text) || JS_DefinePropertyValueStr(c,info,info_names[i],text,JS_PROP_C_W_E)<0)goto failed;}
+  if(JS_DefinePropertyValueStr(c,info,"nativeError",JS_NewInt32(c,status),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,error,"info",JS_DupValue(c,info),JS_PROP_C_W_E)<0)goto failed;
+  JS_FreeValue(c,info);return JS_Throw(c,error);
+failed:JS_FreeValue(c,error);JS_FreeValue(c,info);return JS_EXCEPTION;
+}
 JSValue qaplet_node_process_os_release(qaplet_runtime *r){
 #ifdef __x86_64__
   if(!get_version || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return JS_ThrowInternalError(r->context,"OS identity unavailable");
   windows_version version={.size=sizeof(version)};int32_t status=get_version(&version);
-  if(status<0){
-    if((uint32_t)status==0xc0000017){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return JS_ThrowOutOfMemory(r->context);}
-    return JS_ThrowInternalError(r->context,"OS identity unavailable");
-  }
+  pthread_mutex_lock(&r->mutex);r->node_os_release_queried=1;r->node_os_release_status=status;pthread_mutex_unlock(&r->mutex);
+  /* This API writes caller-owned stack storage. Even STATUS_NO_MEMORY is an
+   * ordinary provider error, not an observed engine/SDK allocator refusal. */
+  if(status<0)return version_error(r,status);
   char text[64];snprintf(text,sizeof(text),"%u.%u.%u",version.major,version.minor,version.build);return JS_NewString(r->context,text);
 #else
   return JS_ThrowInternalError(r->context,"OS identity unavailable");

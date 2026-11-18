@@ -107,6 +107,7 @@ struct qaplet_runtime {
   JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer, node_os_error_proto;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
+  int node_os_release_queried;int32_t node_os_release_status;
   JSValue module_exception;
   qaplet_code module_exception_code;
   int module_execution;

@@ -839,6 +839,21 @@
       "id": "07-os-facts",
       "source": "tests/fixtures/modules/node-process-os-facts.mjs",
       "seam": "same raw fixed Oracle; actual OS values compared through bounded exception channel, including real Windows kernel build"
+    },
+    {
+      "id": "07-native-status",
+      "source": "tests/fixtures/modules/node-process-os-native-error.mjs",
+      "seam": "separately controlled Windows native provider; exact NTSTATUS in operation record/error info, primary NONE/0 and ordinary reuse"
+    },
+    {
+      "id": "07-native-status-no-memory",
+      "source": "tests/fixtures/modules/node-process-os-native-memory.mjs",
+      "seam": "separately controlled stack-output STATUS_NO_MEMORY is ordinary; it is not an engine/SDK allocator refusal"
+    },
+    {
+      "id": "07-stop-coercion",
+      "source": "tests/fixtures/modules/node-process-stop-coercion.mjs",
+      "seam": "ordinary public Host stop during mandatory env coercion, no allocation refusal; current native-view query retains pre-stop sideeffect and rejects late target admission"
     }
   ],
   "entries": [
@@ -2496,9 +2511,11 @@
       "declaration": "() => string",
       "cases": [
         "07-identity",
-        "07-os-facts"
+        "07-os-facts",
+        "07-native-status",
+        "07-native-status-no-memory"
       ],
-      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Windows reads actual major/minor/build from borrowed system RtlGetVersion, rather than the shortened compatibility uname release.",
+      "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Windows reads actual major/minor/build from borrowed system RtlGetVersion, rather than the shortened compatibility uname release. Provider NTSTATUS failures are ordinary SystemErrors with exact native domain/status in info and the last-query instance POD record. STATUS_NO_MEMORY from this stack-output API alone does not latch core allocation failure.",
       "evidence": []
     },
     {
@@ -2582,7 +2599,8 @@
         "07-facade",
         "07-facade-cjs",
         "07-empty-env",
-        "07-safe-diagnostics"
+        "07-safe-diagnostics",
+        "07-stop-coercion"
       ],
       "difference": "Instance-local environment; finite pair, byte and native storage limits. Current environment precedes actual OS directory fallback. Whole public env replacement is distinct from native backing. Future child defaults must read actual public env at owner acceptance; the internal current native context can be copied with owned storage. Native Windows keys enumerate in case-insensitive OS ordinal order, retaining first spelling; POSIX native and whole ordinary object replacement retain their respective insertion order.",
       "evidence": []
