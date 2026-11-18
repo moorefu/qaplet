@@ -12,6 +12,17 @@
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
+  /* The pinned engine returns zero for an out-of-bounds DataView length.
+   * Node's observable getter throws TypeError. Keep ordinary property lookup
+   * (including user overrides) and correct only this intrinsic in Node mode. */
+  const getByte=DV.prototype.getUint8, rangePrototype=RangeError.prototype;
+  const checkedDataViewLength=function(){
+    const n=apply(dl,this,[]);
+    if(n===0){try{apply(getByte,this,[0]);}catch(e){if(!native(7,e)||getProto(e)!==rangePrototype)throw e;}}
+    return n;
+  };
+  define(checkedDataViewLength,'name',{__proto__:null,value:'get byteLength',configurable:true});
+  define(DV.prototype,'byteLength',{__proto__:null,get:checkedDataViewLength,configurable:true});
   function type(code='ERR_INVALID_ARG_TYPE'){const e=new TypeError('Invalid file argument');e.code=code;throw e;}
   function range(){const e=new RangeError('File argument out of range');e.code='ERR_OUT_OF_RANGE';throw e;}
   function limit(){const e=new RangeError('File data limit');e.code='ERR_QAPLET_LIMIT';throw e;}

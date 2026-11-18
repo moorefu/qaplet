@@ -59,4 +59,9 @@ static int native_limits(const char *fixture,int storage){
  char *path=leaf(fixture,storage?"host-native-storage.mjs":"host-native-handles.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(!entry(r,path,&p)&&p.phase==QAPLET_PHASE_DONE&&o.seen==1);free(path);
  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&core,NULL)&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason);CHECK(!finish(r));return 0;
 }
-int main(int argc,char **argv){CHECK(argc==2);CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));puts("logical file ownership and retirement: pass");return 0;}
+static int legacy_control(void){
+ qaplet_config c=QAPLET_CONFIG_INIT;qaplet_runtime *r=NULL;CHECK(!qaplet_create(&c,&r,NULL));
+ const char source[]="(()=>{const b=new ArrayBuffer(4),v=new DataView(b);b.transfer();if(v.byteLength!==0)throw new Error('legacy intrinsic changed');return 1;})()";
+ qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(!qaplet_eval(r,source,sizeof(source)-1,&p,NULL)&&p.phase==QAPLET_PHASE_DONE);CHECK(!qaplet_close(r,NULL));CHECK(!qaplet_destroy(r,NULL));return 0;
+}
+int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());puts("logical file ownership and retirement: pass");return 0;}
