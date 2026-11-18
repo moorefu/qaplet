@@ -40,7 +40,10 @@ def run_supplied(args, report, directory, output, loader):
 
     artifact=output/'qaplet-node-abort-gc.com'
     for case,fixture in [('06-controlled-engine-retention','retention-probe.mjs'),
-                         ('06-independent-timeout-retention','composite-timeout-retention.mjs')]:
+                         ('06-independent-timeout-retention','composite-timeout-retention.mjs'),
+                         ('06-shared-timeout-observer','shared-timeout-observer.mjs'),
+                         ('06-observer-diamond-timeout','observer-diamond-timeout.mjs'),
+                         ('06-observer-removal-recovery','observer-removal-recovery.mjs')]:
         command,stdout,stderr=run(report,directory,case,[*loader,artifact,output/'node-abort'/fixture,'retention'],args.timeout,expected=None)
         passed=command['exit_code']==0 and not command['timed_out'] and stdout.endswith('owner delivery and retired cleanup: pass\n') and not stderr
         report['cases'].append({'case_id':case,'required':True,'status':'pass' if passed else 'fail','commands':[command],
