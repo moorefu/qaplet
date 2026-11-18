@@ -52,6 +52,12 @@
 
 06 的首次两轴已收齐，Spec 复现 signal-option composite 未跟随和独立 timeout 保留被误清两项问题；Standards 无规范违反，另有可选跨语言操作命名建议，见[06 审查聚合](review-06.md)。由新的独立实施者修复，不将旧组件通过晋级为合入。07 从已验 05 进入实施，先提供自身 process 事件基座所需的具体共享 EventEmitter constructor-value 接缝，并与 06 修复者共享独立稳定提交；实际组合供应仍待验证。
 
+## 05／11 原件保存与工作树清理
+
+05 原实施与审查修复两个工作树的 9,179 个输出已原字节保存、删除前后复核 SHA；原目录、WSL 路径与保留目录映射见 `out/qaplet-m3/05-worktree-retention.json`、`05-review-fix-worktree-retention.json`，实际清理回执为 `05-worktree-cleanup.json`。11 原实施、首轮修复与 unknown 观察修复三个工作树的 1,703 个输出同样保存并复核，映射和实际清理回执见 `out/qaplet-m3/11-worktree-cleanup.json`。
+
+仅删除上述五个本次任务所有、干净且头提交已为主集成祖先的工作树；分支、主工作区供应与所有失败原件继续保留，未重写 raw JSON 或清理其他历史任务。06 原实施与新修复、07、09 及独立输入验证工作树继续保留各自职责。组件供应原件仍分别对应 05 `dbc7610`、11 `addd5d9`；当前组合与后续新输入成绩按实际固定源码单独记录。
+
 ## 05 EventEmitter 已交付，07 解锁
 
 2026-11-18，最终交接 `0204757e3fe3157f79525eb35a71d218f329b1a1` 经独立两轴 delta 复审均零发现，由新鲜 merger 以 `eec8b230d44fcf89425e60afb1374a322e251d89` 无快进合入。原警告队列 operation-data 额度、remove-all 通知重入、once 通知身份与可选重复提交判断已收口；[复审聚合](review-05.md)和[最终定向验收](validation-05-review-fix.md)保留各自原件。实际供应源码 `dbc761063f3eeca9eaca28a73b18805756e2a82c`，配方 `a31ecf82fa80847727e4cdad1c49637b8dc3ac53c1b4201d75fdf6e63741b600`，SDK `8b7315a2c78ca2240a579c7001c511ab56d667877380ad0a438d377a6f75ac53`；188 个配方文件的主工作区 raw/Git、候选、产品和供应快照字节一致。生成能力表与嵌入 events 源保持相同输入，未手工拼接生成头。
