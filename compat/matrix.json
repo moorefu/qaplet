@@ -276,8 +276,8 @@
     {
       "id": "node:perf_hooks",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "performance"
     },
     {
       "id": "node:process",
@@ -1599,6 +1599,16 @@
       "id": "16-c-cjs-handled-export",
       "source": "tests/native/sdk_node_checkpoints.c",
       "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
+      "id": "18-performance.cjs",
+      "source": "tests/fixtures/node-execution/performance.cjs",
+      "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-performance.mjs",
+      "source": "tests/fixtures/node-execution/performance.mjs",
+      "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
     }
   ],
   "entries": [
@@ -9241,6 +9251,110 @@
         "16-c-cjs-handled-export"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-perf_hooks-default",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "PerfHooks",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-perf_hooks-performance",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "performance",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Performance",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-perf_hooks-performance.now",
+      "module": "node:perf_hooks",
+      "dimension": "method",
+      "path": "performance.now",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => number",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": []
+    },
+    {
+      "id": "18-global-performance",
+      "module": "global",
+      "dimension": "export",
+      "path": "performance",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:perf_hooks\").Performance",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
       "evidence": []
     }
   ],

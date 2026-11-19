@@ -3,6 +3,7 @@
 #define QAPLET_RUNTIME_INTERNAL_H
 #include "qaplet.h"
 #include "quickjs.h"
+#include "node_execution.h"
 #include <pthread.h>
 
 typedef union qaplet_allocation qaplet_allocation;
@@ -49,6 +50,9 @@ struct qaplet_runtime {
   double node_default_max_listeners;
   void *node_abort_state;
   void *node_checkpoints;
+  qaplet_node_execution_state node_execution;
+  JSValue node_performance_exports;
+  JSClassID node_performance_class;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
