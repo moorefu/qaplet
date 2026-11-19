@@ -15,5 +15,5 @@ check(process.emit('qaplet:identity') && receiver === process && !process.emit('
 if (versions.qaplet) {
   check(release.name === 'qaplet' && version === 'v' + versions.qaplet && typeof versions.quickjs === 'string');
   check(!('node' in versions) && !('v8' in versions) && !('modules' in versions));
-  for (const future of ['exit','nextTick','stdin','stdout','stderr']) check(!(future in process));
+  for (const future of ['exit','stdin','stdout','stderr']) check(!(future in process));
 }

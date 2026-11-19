@@ -511,6 +511,10 @@
       "path": ".scratch/qaplet-m3/issues/16-nexttick-checkpoints.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/16-validation.md",
+      "audience": "aggregate"
     }
   ]
 }

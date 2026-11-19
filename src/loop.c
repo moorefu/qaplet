@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#include "node_checkpoints.h"
 #include "node_abort.h"
 #include "node_warnings.h"
 #include "io_internal.h"
@@ -512,7 +513,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     if (code) { if(qaplet_get_lifecycle(runtime)!=QAPLET_OPEN)qaplet_process_shutdown(runtime); reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR; break; }
     if (entry_only && progress.phase == QAPLET_PHASE_DONE) { reason = QAPLET_DRIVE_PROGRESS; break; }
     if (!continuous && progress.progressed) { reason = QAPLET_DRIVE_PROGRESS; break; }
-    if (JS_IsJobPending(runtime->engine) || qaplet_events_pending(runtime) || qaplet_node_warnings_ready(runtime)) continue;
+    if (JS_IsJobPending(runtime->engine) || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime)) || qaplet_events_pending(runtime) || qaplet_node_warnings_ready(runtime)) continue;
     pthread_mutex_lock(&runtime->mutex);
     /* Drain and clear the coalescing flag under the same acceptance lock used
      * by every publisher. Recheck authoritative state before unlocking to poll.

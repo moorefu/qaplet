@@ -1,0 +1,10 @@
+import {stop,mark} from 'host:checkpoints';
+import {submit} from 'qaplet:work';
+import {onEvent} from 'qaplet:events';
+onEvent(()=>mark('forbidden-event'));
+const input=new Uint8Array([17]);
+const task=submit('held',input);input[0]=99;
+process.nextTick(()=>{queueMicrotask(()=>mark('forbidden-job'));throw new TypeError('held ordinary callback failure');});
+process.nextTick(()=>mark('forbidden-tick'));
+task.promise.then(()=>mark('forbidden-work'));
+await task.promise;

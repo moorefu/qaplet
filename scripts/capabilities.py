@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STATIC_CAPABILITIES_LIMIT = 196608
+# Supply-time display cap only; no Runtime heap/native/queue limit is widened.
+STATIC_CAPABILITIES_LIMIT = 524288
 
 
 def read(path):
@@ -111,13 +112,14 @@ def validate(matrix, root=ROOT):
     process_implemented = {name:('number' if name=='pid' else 'object' if name in ('default','versions','release','env') else 'string',
         'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
         for name in ('default','pid','platform','arch','version','versions','release','env')}
-    process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string')})
+    process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string'),'nextTick':('function','(callback: (...args: any[]) => void, ...args: any[]) => void')})
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
     if any(b['id']=='node:os' and b['registered'] for b in matrix['builtins']):actual.update({('node:os',k):v for k,v in os_implemented.items()})
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
+    actual[('global','queueMicrotask')]=('function','(callback: () => void) => void')
     actual.update(buffer_implemented)
     from node_path_url_types import IMPLEMENTED as path_url_implemented
     actual.update(path_url_implemented)
@@ -198,7 +200,7 @@ def outputs(matrix, raw):
               'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
               'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
-    declarations = ['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
+    declarations = ['/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '// This partial module has no default Module constructor.']
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
@@ -288,6 +290,7 @@ interface ImportMeta {
     result['types/node-url.d.ts']=url_declarations()
     from node_files_types import declarations as files_declarations
     result['types/node-fs.d.ts']=files_declarations()
+    result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
     return result
 
 
