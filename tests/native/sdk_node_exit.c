@@ -15,18 +15,21 @@ void *__wrap_malloc(size_t size){
   return __real_malloc(size);
 }
 #endif
-typedef struct {qaplet_runtime *other;const char *mode;uint64_t before;unsigned observed,hooks,busy;} state;
+typedef struct {qaplet_runtime *other;const char *mode;uint64_t before;unsigned observed,hooks,busy,root_before;} state;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;state *s=opaque;if(!argc||argv[0].type!=QAPLET_VALUE_STRING)return QAPLET_HOST_ERROR;
   if(argv[0].length==6&&!memcmp(argv[0].data,"before",6)){
     qaplet_snapshot snap=QAPLET_SNAPSHOT_INIT;if(qaplet_get_snapshot(r,&snap,NULL))return QAPLET_HOST_ERROR;
-    s->before=snap.engine_current_bytes;++s->observed;
+    qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;if(qaplet_get_m3_snapshot(r,&app,NULL))return QAPLET_HOST_ERROR;
+    s->root_before=app.root_settled;s->before=snap.engine_current_bytes;++s->observed;
     if(!strcmp(s->mode,"stop"))return qaplet_request_stop(r,NULL);
 #ifdef QAPLET_EXIT_ALLOCATOR_PROBE
     if(!strcmp(s->mode,"allocation"))allocator_armed=1;
 #endif
   }else if(argv[0].length==4&&!memcmp(argv[0].data,"exit",4)){
     if(argc!=2||argv[1].type!=QAPLET_VALUE_DOUBLE||argv[1].number!=(!strcmp(s->mode,"signed")?-1:31))return QAPLET_HOST_ERROR;
+    qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;if(qaplet_get_m3_snapshot(r,&app,NULL))return QAPLET_HOST_ERROR;
+    s->root_before=app.root_settled;
     ++s->hooks;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;
     qaplet_progress p=QAPLET_PROGRESS_INIT;
     if(qaplet_eval(r,"1",1,&p,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
@@ -103,8 +106,14 @@ int main(int argc,char **argv){
     qaplet_m3_snapshot settled=QAPLET_M3_SNAPSHOT_INIT;
     CHECK(!code&&qaplet_get_m3_snapshot(r,&settled,NULL)==QAPLET_OK&&settled.root_settled&&settled.application==QAPLET_APP_RUNNING);
     CHECK(qaplet_post_event(r,1,0,NULL,0,NULL)==QAPLET_OK);
+    /* AbortSignal.timeout(0) uses a real minimum 1ms unreferenced timer.
+     * A finite Host keepalive lets the owner wait for it; terminal shutdown
+     * retires the token before the ordinary close/quiescence checks below. */
+    qaplet_keepalive keepalive;
+    if(!strcmp(mode,"abort"))CHECK(qaplet_keepalive_create(r,&keepalive,NULL)==QAPLET_OK);
     for(unsigned i=0;!code&&i<20;++i){
-      code=qaplet_pump(r,&p,NULL);
+      if(!strcmp(mode,"abort")){qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&drive,NULL);}
+      else code=qaplet_pump(r,&p,NULL);
       CHECK(qaplet_get_m3_snapshot(r,&settled,NULL)==QAPLET_OK);
       if(settled.application==QAPLET_APP_FINISHED)break;
     }
@@ -116,14 +125,15 @@ int main(int argc,char **argv){
     qaplet_code expected=!strcmp(mode,"stop")?QAPLET_EXECUTION_STOPPED:QAPLET_MEMORY_LIMIT;
     CHECK(code==expected&&core.termination_reason==expected&&!s.hooks);
     CHECK(core.lifecycle==(!strcmp(mode,"stop")?QAPLET_STOPPED:QAPLET_FAILED));
-    CHECK(app.application==QAPLET_APP_FINISHED&&app.application_reason==(!strcmp(mode,"stop")?QAPLET_APP_REASON_STOP:QAPLET_APP_REASON_CORE_FAILURE)&&!app.root_settled);
+    CHECK(app.application==QAPLET_APP_FINISHED&&app.application_reason==(!strcmp(mode,"stop")?QAPLET_APP_REASON_STOP:QAPLET_APP_REASON_CORE_FAILURE)&&!app.root_settled&&app.root_settled==s.root_before);
     CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK);qaplet_snapshot after=QAPLET_SNAPSHOT_INIT;
     CHECK(qaplet_get_snapshot(r,&after,NULL)==QAPLET_OK&&after.termination_reason==expected);
 #ifdef QAPLET_EXIT_ALLOCATOR_PROBE
     if(!strcmp(mode,"allocation"))CHECK(allocator_refused==1);
 #endif
-  }else if(closing)CHECK(!code&&!s.hooks&&p.phase==QAPLET_PHASE_PENDING&&app.application==QAPLET_APP_RUNNING&&!app.root_settled);
-  else CHECK(code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==(!strcmp(mode,"signed")?-1:31)&&app.root_settled==(unsigned)callback&&s.hooks==1&&s.busy==1);
+  }else if(closing)CHECK(!code&&!s.hooks&&p.phase==QAPLET_PHASE_PENDING&&app.application==QAPLET_APP_RUNNING&&!s.root_before&&!app.root_settled);
+  else CHECK(code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==(!strcmp(mode,"signed")?-1:31)&&app.root_settled==(unsigned)callback&&app.root_settled==s.root_before&&s.hooks==1&&s.busy==1);
+  if(!strncmp(mode,"pending-",8))CHECK(!s.root_before&&!app.root_settled);
   if(!closing){
     qaplet_progress denied=QAPLET_PROGRESS_INIT;
     CHECK(qaplet_run_entry(r,path,strlen(path),&denied,NULL)==QAPLET_BAD_STATE);
@@ -156,6 +166,6 @@ int main(int argc,char **argv){
 #ifdef QAPLET_EXIT_ALLOCATOR_PROBE
   refused=allocator_refused;
 #endif
-  printf("{\"mode\":\"%s\",\"engine_bytes_after_drive_minus_pre_exit\":%lld,\"exit_hooks\":%u,\"core_reason\":%u,\"application_reason_before_close\":%u,\"application_exit_code\":%d,\"actual_allocator_null\":%s,\"host_and_second_runtime_alive\":true,\"native_quiescent_after_actual_release\":true}\n",mode,(long long)delta,s.hooks,core.termination_reason,app.application_reason,app.exit_code,refused?"true":"false");
+  printf("{\"mode\":\"%s\",\"engine_bytes_after_drive_minus_pre_exit\":%lld,\"exit_hooks\":%u,\"core_reason\":%u,\"application_reason_before_close\":%u,\"application_exit_code\":%d,\"root_before_terminal\":%u,\"root_after_terminal\":%u,\"actual_allocator_null\":%s,\"host_and_second_runtime_alive\":true,\"native_quiescent_after_actual_release\":true}\n",mode,(long long)delta,s.hooks,core.termination_reason,app.application_reason,app.exit_code,s.root_before,app.root_settled,refused?"true":"false");
   return 0;
 }
