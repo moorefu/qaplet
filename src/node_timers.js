@@ -1,6 +1,6 @@
-(function(native) {
+(function(native,abort) {
 'use strict';
-const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error, trunc=Math.trunc;
+const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error, trunc=Math.trunc, isArray=Array.isArray, PromiseType=Promise;
 const states=new WeakMap(), get=WeakMap.prototype.get, set=WeakMap.prototype.set;
 const state=value=>apply(get,states,[value]);
 const bad=()=>{const e=new Type('Invalid timer callback');e.code='ERR_INVALID_ARG_TYPE';return e;};
@@ -42,5 +42,34 @@ function clearInterval(handle){return clearTimeout(handle);}
 function clearImmediate(handle){return clearTimeout(handle);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
 for(const name of Object.keys(timers))define(globalThis,name,{value:timers[name],writable:true,configurable:true,enumerable:true});
-return {timers};
+function invalid(message){const error=new Type(message);error.code='ERR_INVALID_ARG_TYPE';return error;}
+function abortError(reason){const error=new ErrorType('The operation was aborted',{cause:reason});error.name='AbortError';error.code='ABORT_ERR';return error;}
+async function promiseTimer(ms,value,options,kind){
+  if(kind!==2 && typeof ms!=='number')throw invalid('Invalid delay');
+  if(options===undefined)options={};
+  if(options===null || typeof options!=='object' || isArray(options))throw invalid('Invalid options');
+  // Validation and use are separate Oracle reads. A getter may throw or return
+  // a new value each time; do not collapse these into one destructuring read.
+  if(options.signal!==undefined){const signal=options.signal;if(signal===null || typeof signal!=='object' || !('aborted' in signal))throw invalid('Invalid signal');}
+  if(options.ref!==undefined && typeof options.ref!=='boolean')throw invalid('Invalid ref');
+  const {signal,ref=true}=options;
+  if(signal?.aborted)throw abortError(signal.reason);
+  let handle,onAbort,subscribed=false;
+  const promise=new PromiseType((resolve,reject)=>{
+    handle=create(()=>resolve(value),ms,[],kind);
+    if(!ref){const d=state(handle);d.ref=false;native(2,d.token,false);}
+    if(signal){
+      onAbort=()=>{clearTimeout(handle);reject(abortError(signal.reason));};
+      try{abort.listen(signal,onAbort);subscribed=true;}
+      catch(error){clearTimeout(handle);throw error;}
+    }
+  });
+  try{return await promise;}
+  finally{if(subscribed)abort.remove(signal,onAbort);}
+}
+const promises={
+  setTimeout:function setTimeout(ms=1,value,options){return promiseTimer(ms,value,options,0);},
+  setImmediate:function setImmediate(value,options){return promiseTimer(0,value,options,2);}
+};
+return {timers,promises};
 })

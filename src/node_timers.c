@@ -54,7 +54,8 @@ qaplet_code qaplet_node_timers_init(qaplet_runtime *r){
   JSValue factory=JS_Eval(c,source,sizeof(source)-1,"<qaplet:node-timers>",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   JSValue native=JS_NewCFunction(c,perform,"",4);
-  r->node_timers_value=JS_IsException(native)?JS_EXCEPTION:JS_Call(c,factory,JS_UNDEFINED,1,&native);
+  JSValue args[]={native,r->node_abort_service};
+  r->node_timers_value=JS_IsException(native)?JS_EXCEPTION:JS_Call(c,factory,JS_UNDEFINED,2,args);
   JS_FreeValue(c,native);JS_FreeValue(c,factory);return JS_IsException(r->node_timers_value)?QAPLET_MEMORY_LIMIT:QAPLET_OK;
 }
 void qaplet_node_timers_release(qaplet_runtime *r){JS_FreeValue(r->context,r->node_timers_value);r->node_timers_value=JS_UNDEFINED;}
@@ -63,4 +64,9 @@ JSValue qaplet_node_timers_value(qaplet_runtime *r,const char *name){
 }
 static const char *names[]={"setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate"};
 static int initialize(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);JSValue o=qaplet_node_timers_value(r,"node:timers");for(unsigned i=0;i<6;++i)if(JS_SetModuleExport(c,m,names[i],JS_GetPropertyStr(c,o,names[i]))<0){JS_FreeValue(c,o);return -1;}return JS_SetModuleExport(c,m,"default",o);}
-JSModuleDef *qaplet_node_timers_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<6;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}
+static int initialize_promises(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);JSValue o=qaplet_node_timers_value(r,"node:timers/promises");
+  const char *exports[]={"setTimeout","setImmediate"};for(unsigned i=0;i<2;++i)if(JS_SetModuleExport(c,m,exports[i],JS_GetPropertyStr(c,o,exports[i]))<0){JS_FreeValue(c,o);return -1;}return JS_SetModuleExport(c,m,"default",o);
+}
+JSModuleDef *qaplet_node_timers_load(qaplet_runtime *r,const char *name){
+  if(!strcmp(name,"node:timers/promises")){JSModuleDef *m=JS_NewCModule(r->context,name,initialize_promises);if(!m||JS_AddModuleExport(r->context,m,"default")<0||JS_AddModuleExport(r->context,m,"setTimeout")<0||JS_AddModuleExport(r->context,m,"setImmediate")<0)return NULL;return m;}
+  JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<6;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}

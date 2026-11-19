@@ -1,0 +1,41 @@
+import timers from 'node:timers/promises';
+import {setTimeout as sleep,setImmediate as immediate} from 'node:timers/promises';
+const check=(ok,label)=>{if(!ok)throw new Error(label);};
+check(timers.setTimeout===sleep && timers.setImmediate===immediate,'Promise exports');
+const value={};
+check(await sleep(1,value)===value && await immediate(value)===value,'Promise value identity');
+check(await sleep()===undefined && await immediate()===undefined,'omitted value');
+async function rejected(call,name,code,identity){
+  let promise;try{promise=call();}catch{throw new Error('Promise validation synchronously threw');}
+  check(promise instanceof Promise && !('ref' in promise),'Promise return shape');
+  let error;try{await promise;}catch(e){error=e;}
+  check(error && (identity?error===identity:error.name===name && error.code===code),'Promise rejection');
+}
+for(const delay of ['1',null,1n,Symbol('delay')])await rejected(()=>sleep(delay),'TypeError','ERR_INVALID_ARG_TYPE');
+for(const options of [null,[],true,17,()=>{}])for(const call of [()=>sleep(1,0,options),()=>immediate(0,options)])await rejected(call,'TypeError','ERR_INVALID_ARG_TYPE');
+for(const ref of [null,0,1,'yes',{}])for(const call of [()=>sleep(1,0,{ref}),()=>immediate(0,{ref})])await rejected(call,'TypeError','ERR_INVALID_ARG_TYPE');
+for(const signal of [null,{},17])await rejected(()=>sleep(1,0,{signal}),'TypeError','ERR_INVALID_ARG_TYPE');
+for(const call of [options=>sleep(1,0,options),options=>immediate(0,options)]){
+  const trace=[],signal=new AbortController().signal;
+  await call({get signal(){trace.push('signal');return signal;},get ref(){trace.push('ref');return true;}});
+  check(trace.join(',')==='signal,signal,ref,ref,signal,ref','option getter order');
+  const thrown={};await rejected(()=>call({get signal(){throw thrown;}}),null,null,thrown);
+  const duckTrace=[];
+  await call({signal:{aborted:false,addEventListener(type,callback,options){check(type==='abort' && options && typeof options==='object','duck registration');duckTrace.push('add');},removeEventListener(type,callback){check(type==='abort' && typeof callback==='function','duck removal');duckTrace.push('remove');}}});
+  check(duckTrace.join(',')==='add,remove','duck signal accepted protocol');
+}
+const early=new AbortController(),reason={why:'early'};early.abort(reason);
+let error;try{await sleep(1,0,{signal:early.signal});}catch(e){error=e;}
+check(error?.name==='AbortError' && error.code==='ABORT_ERR' && error.cause===reason,'already aborted cause');
+const pending=new AbortController(),pendingReason={why:'pending'};
+pending.signal.addEventListener('abort',event=>event.stopImmediatePropagation(),{once:true});
+const cancelled=sleep(50,value,{signal:pending.signal});
+pending.abort(pendingReason);pending.abort({why:'second'});
+try{await cancelled;throw new Error('abort fulfilled');}catch(e){check(e.name==='AbortError' && e.code==='ABORT_ERR' && e.cause===pendingReason,'pending resistant abort');}
+const after=new AbortController();let fulfilled=0,rejectedCount=0;
+const done=immediate(value,{signal:after.signal}).then(v=>{fulfilled++;return v;},e=>{rejectedCount++;throw e;});
+check(await done===value,'immediate result');after.abort(reason);await Promise.resolve();
+check(fulfilled===1 && rejectedCount===0,'settlement at most once');
+const keeper=setTimeout(()=>{},50);
+check(await sleep(1,value,{ref:false})===value && await immediate(value,{ref:false})===value,'unref Promise with keeper');
+clearTimeout(keeper);

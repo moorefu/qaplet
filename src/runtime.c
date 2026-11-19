@@ -459,6 +459,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_path_value = JS_UNDEFINED;
   runtime->node_files_value = JS_UNDEFINED;
   runtime->node_timers_value = JS_UNDEFINED;
+  runtime->node_abort_service = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
@@ -684,6 +685,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_node_process_release(runtime);
     qaplet_node_path_url_release(runtime);
     qaplet_node_events_release(runtime);
+    qaplet_node_abort_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     qaplet_node_abort_dispose(runtime);

@@ -158,7 +158,7 @@ qaplet_code qaplet_node_abort_init(qaplet_runtime *runtime) {
   JSValue native=JS_NewCFunction(runtime->context,abort_operation_dispatch,"",3);
   JSValue result=JS_IsException(native) ? JS_EXCEPTION : JS_Call(runtime->context,function,JS_UNDEFINED,1,&native);
   JS_FreeValue(runtime->context,native);JS_FreeValue(runtime->context,function);
-  int failed=JS_IsException(result);JS_FreeValue(runtime->context,result);
+  int failed=JS_IsException(result);runtime->node_abort_service=result;
   return failed ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_abort_shutdown(qaplet_runtime *runtime) {
@@ -172,6 +172,9 @@ void qaplet_node_abort_shutdown(qaplet_runtime *runtime) {
    * rather than retaining a raw next pointer across engine finalization. */
   for(;;){abort_target *target=state->targets;while(target && JS_IsUndefined(target->records))target=target->next;
     if(!target)break;JSValue records=target->records;target->records=JS_UNDEFINED;JS_FreeValue(runtime->context,records);}
+}
+void qaplet_node_abort_release(qaplet_runtime *runtime) {
+  JS_FreeValue(runtime->context,runtime->node_abort_service);runtime->node_abort_service=JS_UNDEFINED;
 }
 void qaplet_node_abort_dispose(qaplet_runtime *runtime) {
   abort_state *state=runtime->node_abort_state;if(!state)return;

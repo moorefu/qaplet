@@ -360,8 +360,8 @@
     {
       "id": "node:timers/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "timers"
     },
     {
       "id": "node:tls",

@@ -48,6 +48,7 @@ struct qaplet_runtime {
   int node_enabled;
   double node_default_max_listeners;
   void *node_abort_state;
+  JSValue node_abort_service;
   void *node_checkpoints;
   JSValue node_timers_value;
   qaplet_m3_snapshot node;
