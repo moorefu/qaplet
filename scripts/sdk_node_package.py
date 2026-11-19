@@ -8,7 +8,7 @@ from sdk_link import link_portable
 from input_lock import consumption_purpose
 import ape_helpers
 from sdk_node_format import regular_case
-MODES=('cache','isolation','arguments','esm-held','count','json','metadata','resolver-count','legacy-held','resolver-byte','native','retention','pending','stop','held')
+MODES=('cache','isolation','arguments','esm-held','esm-selection','esm-selection-held','count','json','metadata','resolver-count','legacy-held','resolver-byte','native','retention','pending','stop','held')
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
  for name,probe in [('qaplet-node-package-host',False),('qaplet-node-package-fault',True)]:
   here=work/name;(here/'tmp').mkdir(parents=True);env=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))
@@ -19,4 +19,5 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
 def run_supplied(args,report,directory,output,loader,fixtures):
  for mode in MODES:
   fixture=directory/('fixture-'+mode);fixture.mkdir();regular_case(report,directory,'13-c-'+mode,[*loader,output/'qaplet-node-package-host.com',mode,fixtures,fixture],'package public C: pass\n',args.timeout)
- fixture=directory/'fixture-fault';fixture.mkdir();regular_case(report,directory,'13-c-fault',[*loader,output/'qaplet-node-package-fault.com','fault',fixtures,fixture],'package public C: pass\n',args.timeout,controlled=True)
+ for mode in ('fault','esm-selection-fault'):
+  fixture=directory/('fixture-'+mode);fixture.mkdir();regular_case(report,directory,'13-c-'+mode,[*loader,output/'qaplet-node-package-fault.com',mode,fixtures,fixture],'package public C: pass\n',args.timeout,controlled=True)

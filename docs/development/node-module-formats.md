@@ -83,3 +83,5 @@ locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_
 CJS logical caller-directory／request／固定选项组成无碰撞的长度帧key；已加载cache快径不重新stat已删除源码。legacy正解析保留已选canonical路径，exports/imports在执行cache删除后重新finalize，不能共用永久成功／失败结论。`node_package_cache_mutation.py`在CJS bootstrap完成后的同进程窗口验证这些层；Node bootstrap临时stat缓存的开发观察保留原窗口，不把该结果外推到后续checkpoint。
 
 所有成功且已对外可见的CJS canonical／legacy别名独立于可变CJS对象持有到实例关闭；删除cache／children并GC不会使它可淘汰。此固定路径仍占resolver count/bytes和Native；满额拒绝新增别名，既有路径可复用，避免新增优先级文件改变已选路径。miss／普通失败不写成功alias；CJS source／cache对象仍独立按实际引用退休。`legacy-pressure-driver.mjs`以公开C有限resolver额度和真实写文件验证此边界，原版Node用同driver及仅completion Host桥接；原版无Qaplet有限额度，不签发quota parity。
+
+ESM 的成功包选择另按调用者完整 URL／specifier／实例固定 import profile 保留，独立于 canonical URL job 与 CJS cache；各字段分开比较，合法路径标点不会碰撞。逻辑选择和 URL alias 都占 resolver count/bytes 及 Native，固定至 close；满额拒绝新选择仍允许原 namespace 复用。CJS source／cache 退役不释放此选择。相对／绝对 CJS lookup、legacy main 及 bare subpath 在任何文件／扩展／目录探测前先按本机路径词法归一化，再做 realpath；旧模式不改写为此 Node 搜索规则。`node_package_review_regression.py` 保留两条独立审查反例的公开 CLI／同字节 Oracle 闭环，sealed C 的 esm-selection／held／fault 分别验证有限预算、source 退役、OPEN／首因及实际执行者退出前的负向屏障。

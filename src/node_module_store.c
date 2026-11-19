@@ -124,6 +124,26 @@ static int room(qaplet_runtime *r,size_t bytes) {
   pthread_mutex_unlock(&r->mutex);
   return ok ? 1 : (reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0),0);
 }
+void qaplet_node_native_path(char *path) {
+  if(!IsWindows())return;
+  for(char *p=path;*p;++p)if(*p=='\\')*p='/';
+  if(isalpha((unsigned char)path[0])&&path[1]==':'){char drive=path[0];path[0]='/';path[1]=toupper((unsigned char)drive);}
+}
+char *qaplet_node_normalize_lookup(qaplet_runtime *r,const char *path) {
+  if(check(r))return NULL;
+  JSContext *c=r->context;JSValue display=qaplet_node_filename(r,path);
+  const char *native=JS_IsException(display)?NULL:JS_ToCString(c,display);JS_FreeValue(c,display);
+  JSValue normalized=native?qaplet_node_module_url(r,native,NULL,5):JS_EXCEPTION;
+  if(native)JS_FreeCString(c,native);
+  JSValue value=JS_IsException(normalized)?JS_EXCEPTION:JS_GetPropertyStr(c,normalized,"path");JS_FreeValue(c,normalized);
+  size_t length=0;const char *text=JS_IsException(value)?NULL:JS_ToCStringLen(c,&length,value);JS_FreeValue(c,value);char *out=NULL;
+  if(text){
+    if(length>r->node.limits.path_bytes)reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);
+    else if(room(r,length+1)){out=qaplet_native_alloc(r,length+1);if(out){memcpy(out,text,length+1);qaplet_node_native_path(out);}else JS_ThrowOutOfMemory(c);}
+    JS_FreeCString(c,text);
+  }
+  return out;
+}
 /* createRequire owns a synthetic parent, not an execution job. Keep its
  * observable filename spelling while separately normalizing the private lookup
  * base. URL branding/conversion and all Native admission stay in this owner. */
@@ -161,7 +181,7 @@ char *qaplet_node_create_require_base(qaplet_runtime *r,JSValueConst input,JSVal
   if(!room(r,length+1)){JS_FreeValue(c,path);goto done;}
   result=qaplet_native_alloc(r,length+1);if(!result){JS_FreeValue(c,path);JS_ThrowOutOfMemory(c);goto done;}
   memcpy(result,value,length+1);
-  if(IsWindows()){for(char *p=result;*p;++p)if(*p=='\\')*p='/';if(result[1]==':'){char drive=result[0];result[0]='/';result[1]=toupper((unsigned char)drive);}}
+  qaplet_node_native_path(result);
   *display=JS_DupValue(c,trailing?path:name);JS_FreeValue(c,path);goto done;
  invalid:
   if(!qaplet_execution_check(r)){

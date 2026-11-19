@@ -56,10 +56,13 @@ static int run_mode(state *s,const char *fixtures){
  CHECK(!make_dir(s,"node_modules")&&!write_file(s,"package.json","{}")&&!write_file(s,"plain.mjs","export const value=42;"));
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
  if(!strcmp(s->mode,"native")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
- int cache=!strcmp(s->mode,"cache"),retention=!strcmp(s->mode,"retention"),pending=!strcmp(s->mode,"pending")||!strcmp(s->mode,"stop")||!strcmp(s->mode,"held"),fault=!strcmp(s->mode,"fault");
+ int cache=!strcmp(s->mode,"cache"),retention=!strcmp(s->mode,"retention"),pending=!strcmp(s->mode,"pending")||!strcmp(s->mode,"stop")||!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held"),fault=!strcmp(s->mode,"fault")||!strcmp(s->mode,"esm-selection-fault"),selection=!strncmp(s->mode,"esm-selection",13),worker_held=!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held");
  if(cache){CHECK(!cache_files(s)&&!copy_driver(s,fixtures,"cache-driver.mjs"));}
  else {CHECK(!package(s,"one","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL)&&!package(s,"two","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL));
-  if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
+  if(selection){CHECK(!write_file(s,"node_modules/one/package.json","{\"type\":\"module\",\"main\":\"a\"}")&&!write_file(s,"node_modules/one/a.js","export const value=42;")&&!write_file(s,"retire.cjs","module.exports={value:42};"));
+   if(fault)CHECK(!write_file(s,"entry.mjs","import{act}from'host:package';act('arm');try{await import('one')}catch{}act('unsafe');"));
+   else CHECK(!copy_driver(s,fixtures,"esm-selection-pressure.mjs"));}
+  else if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
   else if(pending)CHECK(!copy_driver(s,fixtures,"pending-driver.mjs"));
   else if(!strcmp(s->mode,"legacy-held"))CHECK(!copy_driver(s,fixtures,"legacy-pressure-driver.mjs"));
   else if(!strcmp(s->mode,"arguments"))CHECK(!write_file(s,"one.json","globalThis.deferredBody=true;")&&!copy_driver(s,fixtures,"arguments-driver.mjs"));
@@ -70,13 +73,14 @@ static int run_mode(state *s,const char *fixtures){
  if(!strcmp(s->mode,"json"))limits.package_json_bytes=64;
  if(!strcmp(s->mode,"metadata"))limits.package_metadata_bytes=1;
  if(!strcmp(s->mode,"resolver-count")||!strcmp(s->mode,"legacy-held"))limits.resolver_entries=2;
- if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=3;
+ if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=4;
+ if(selection&&!fault)limits.resolver_entries=4;
  if(!strcmp(s->mode,"resolver-byte"))limits.resolver_bytes=1;
  if(!strcmp(s->mode,"native")){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)&&!register_host(r,s));
  gate g={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
- if(!strcmp(s->mode,"held")){qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held_work;h.userdata=&g;h.input_bytes=h.output_bytes=1;qaplet_work_task task=QAPLET_WORK_TASK_INIT;unsigned char in=42;CHECK(!qaplet_register_work_handler(r,&h,NULL)&&!qaplet_work_submit(r,"held",4,&in,1,&task,NULL));pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);}
- char path[8192];snprintf(path,sizeof(path),"%s/entry.%s",s->directory,retention||fault?"cjs":"mjs");qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&p);
+ if(worker_held){qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held_work;h.userdata=&g;h.input_bytes=h.output_bytes=1;qaplet_work_task task=QAPLET_WORK_TASK_INIT;unsigned char in=42;CHECK(!qaplet_register_work_handler(r,&h,NULL)&&!qaplet_work_submit(r,"held",4,&in,1,&task,NULL));pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);}
+ char path[8192];snprintf(path,sizeof(path),"%s/entry.%s",s->directory,retention||(fault&&!selection)?"cjs":"mjs");qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=execute(r,path,&p);
  qaplet_snapshot snap=QAPLET_SNAPSHOT_INIT;qaplet_node_module_snapshot m=QAPLET_NODE_MODULE_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&snap,NULL)&&!qaplet_get_node_module_snapshot(r,&m,NULL));
  if(fault){
 #ifdef PACKAGE_ALLOCATOR_PROBE
@@ -86,13 +90,13 @@ static int run_mode(state *s,const char *fixtures){
 #endif
  }else if(!strcmp(s->mode,"resolver-byte")){CHECK(code==QAPLET_RESOURCE_LIMIT&&!snap.termination_reason&&!s->observed);}
  else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes&&snap.native_peak_bytes<=snap.limits.native_storage_bytes);
-  if(!strcmp(s->mode,"arguments")||!strcmp(s->mode,"legacy-held"))CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
-  if(!strcmp(s->mode,"legacy-held"))CHECK(s->quota==1&&s->observed==3&&s->busy==1&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
+  if(!strcmp(s->mode,"arguments")||!strcmp(s->mode,"legacy-held")||selection)CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
+  if(!strcmp(s->mode,"legacy-held")||selection)CHECK(s->quota==1&&s->observed==3&&s->busy==1&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(cache)CHECK(s->changed==1&&s->observed==1&&s->busy==1);
   if(retention)CHECK(s->observed==2&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(pending){CHECK(p.phase==QAPLET_PHASE_PENDING&&m.package_metadata_current_bytes>0&&snap.source_cache_bytes>0);if(!strcmp(s->mode,"stop")){CHECK(!qaplet_request_stop(r,NULL));qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED&&!s->unsafe);}}
  }
- if(!strcmp(s->mode,"held")){qaplet_work_snapshot w=QAPLET_WORK_SNAPSHOT_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(!qaplet_get_work_snapshot(r,&w,NULL)&&w.running==1&&w.operations==1&&w.worker_threads&&w.data_bytes);CHECK(!qaplet_close(r,NULL)&&!qaplet_get_node_module_snapshot(r,&m,NULL)&&!m.package_metadata_current_bytes);CHECK(!qaplet_quiesce(r,0,&d,NULL)&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT&&qaplet_destroy(r,NULL)==QAPLET_BUSY);CHECK(!qaplet_get_work_snapshot(r,&w,NULL)&&w.worker_threads&&w.operations&&w.data_bytes);pthread_mutex_lock(&g.mutex);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);}
+ if(worker_held){qaplet_work_snapshot w=QAPLET_WORK_SNAPSHOT_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(!qaplet_get_work_snapshot(r,&w,NULL)&&w.running==1&&w.operations==1&&w.worker_threads&&w.data_bytes);CHECK(!qaplet_close(r,NULL)&&!qaplet_get_node_module_snapshot(r,&m,NULL)&&!m.package_metadata_current_bytes);CHECK(!qaplet_quiesce(r,0,&d,NULL)&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT&&qaplet_destroy(r,NULL)==QAPLET_BUSY);CHECK(!qaplet_get_work_snapshot(r,&w,NULL)&&w.worker_threads&&w.operations&&w.data_bytes);pthread_mutex_lock(&g.mutex);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);}
  CHECK(!finish(r)&&!s->unsafe&&!pthread_cond_destroy(&g.condition)&&!pthread_mutex_destroy(&g.mutex));return 0;
 }
 static int isolation(state *s){
