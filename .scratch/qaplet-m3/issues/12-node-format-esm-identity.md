@@ -5,7 +5,7 @@
 **Blocked by:** [08 Path 与 WHATWG URL](08-path-whatwg-url.md)、[11 CJS 文件加载、循环与可变缓存](11-cjs-cache-cycles.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q7、Q10、Q34、Q35
 **User stories:** US-015、US-016、US-017、US-021
@@ -52,3 +52,5 @@
 2026-11-19：第三轮两项finding在fresh分支收口，最终普通源1b9d1df取得新SDK及当前两宿主公开／包外C／SDK目录验证；实际Windows ACL EPERM与sharing EBUSY、Native errno独立保存，OS ENOMEM与真实allocator NULL、Native预算回收分别留证。SDK descriptor保留顺序／case IDs；中间7b两项新回归及工具routing失败保留身份，详见[第三轮修复交付](../12-windows-errors-fixes.md)。Status ready-for-agent、Execution in_progress，仍待root独立审计及完整fresh双轴接收；未修改父规格／设计／ADR或晋级历史／未跑平台。
 
 2026-11-19：候选94ab619（产品1b9d1df）完整第四轮两轴均零发现，Windows实际错误身份及SDK消费者登记问题关闭，见[最终Windows修复完整复审](../review-12-windows-errors.md)。真实OS／受控分配／原生探针／当前SDK消费各保留身份，7b回归与旧失败不重签。本票待fresh merger完成根合入核对，仍in_progress；父M3与正式门禁未提前完成。
+
+2026-11-19：fresh merger以f7360e99接收完整第四轮已审候选94ab619／产品1b9d1df；647项MAIN raw/index/Git/冻结recipe、完整索引及适用Ubuntu入口通过，详见[根合入验收](../validation-12-merge.md)。Execution completed仅为本票声明范围，Status保持ready-for-agent；01–12及26已接收，13／14／15／16／19现在解锁但尚未领取，父M3及正式未跑门禁不变。旧失败和各生产者身份保留，未重建SDK、重跑已通过profiles或清理工作树。

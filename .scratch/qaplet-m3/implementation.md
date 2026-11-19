@@ -157,3 +157,13 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 ## 12／26 从已接收08基线领取
 
 2026-11-18：08以004525c7无快进合入并在e5a2514完成本票声明范围验收，01–11均已接收各自范围。12（08＋11）及26（08＋09）直接前置均已接收，分别交给fresh实施上下文／独立工作树并行推进，Execution为in_progress；原Status和DAG保持。Q5／Q47／Q53、Ubuntu供应、同字节消费及首次资源预算／错误／实际退休边界继续适用；有限探索不算产品结果。父M3、五原生／实际64K／耐久／严格证据及旧M2／发布欠项不晋级。
+
+## 12 已审完整组合接收，frontier解锁
+
+2026-11-19：完整候选94ab619（产品1b9d1df）经过fresh Standards／Spec对29提交／169个非journal文件的完整复审均零发现，以f7360e99无快进合入；本票Execution completed，Status仍ready-for-agent。无产品冲突，issue12保留完整候选journal与根第四轮comment，context保留双方唯一路径分类和全部根聚合，见[根合入验收](validation-12-merge.md)及[完整复审](review-12-windows-errors.md)。
+
+647项MAIN raw／index／Git／候选／产品／冻结recipe相同；1189冻结源、472 SDK组件、501分发文件、500 ZIP成员及11237当前索引文件已核对。新24处checkout CRLF先保存actual preimage并证明精确LF等价后定点规范化。父spec／design／全部ADR保持规划原字节，coverage相对合前MAIN未改。Ubuntu主入口及生成一致性、七项能力／十六项input-lock／两项recipe合同通过。没有重建供应或重复已有完整check、SDK全目录或engine／loop profiles；当前1b、历史53cf、7b失败均保持各自source／recipe／执行身份。
+
+新普通供应recipe d1611904／SDK2987cedd，canonical input ec399c55及版本化patchset282cdbfd随12接收；精确编译、Node候选存储、Windows错误身份、OS ENOMEM恢复与实际allocator NULL、owner GC live aliases及source actual／reserved handle边界保留已审合同。managed CLOSED、owner handoff、实际exit／join和native quiescence独立，unknown close仍BUSY。
+
+01–12及26已接收各自声明范围；frontier为13／14／15／16／19，仅解锁、未由merger领取，其他状态按原DAG。父M3、正式五宿主／实际64K／耐久／严格证据、旧M2和发布未完成；未运行CI、push、PR、设置变更或工作树清理。

@@ -62,11 +62,11 @@
 
 ## 当前 frontier
 
-2026-11-19：26完整候选d4a75bb经fresh两轴零发现，以be09b92无快进合入；本票声明范围completed，见[26合入验收](validation-26-merge.md)。01–11及26已接收各自范围；当前frontier仅[12](issues/12-node-format-esm-identity.md)，继续in_progress。26单独不解锁后续票，仍需16；Status继续ready-for-agent，直接依赖不变。
+2026-11-19：12完整候选94ab619经fresh完整两轴零发现，以f7360e99无快进合入并完成声明范围验收，见[12合入验收](validation-12-merge.md)。01–12及26已接收各自范围；当前frontier为[13](issues/13-package-resolver-cache.md)、[14](issues/14-esm-cjs-interop.md)、[15](issues/15-json-module-cache.md)、[16](issues/16-nexttick-checkpoints.md)、[19](issues/19-strong-process-exit.md)，仅解锁、尚未领取。Status继续ready-for-agent，直接依赖不变；13–25与父M3及正式门禁未由此完成。26的既有验收见[26合入记录](validation-26-merge.md)，其后续票仍需16。
 
 初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。
 
-07完整process实例视图及OS身份以c8dab572无快进合入，本票声明范围completed，见[07合入验收](validation-07-merge.md)。01–11均已接收各自声明范围；10的NaN sign/payload差异仍为精确partial/not_run，不声称Oracle字节一致。12继续独立推进，26已接收声明范围并保留表列直接依赖；其余票按各自直接前置推进。父M3与正式五平台/耐久/严格证据/实际64K/发布门禁保持未完成。
+07完整process实例视图及OS身份以c8dab572无快进合入，本票声明范围completed，见[07合入验收](validation-07-merge.md)。01–11均已接收各自声明范围；10的NaN sign/payload差异仍为精确partial/not_run，不声称Oracle字节一致。12与26均已接收声明范围并保留表列直接依赖；其余票按各自直接前置推进。父M3与正式五平台/耐久/严格证据/实际64K/发布门禁保持未完成。
 
 40/41按其真实能力前置推进，43/44/45/46在42交接固定供应输入后可并行；47汇总严格判定，48完成独立审查与最终集成。M2旧欠项不是虚构的统一开发阻塞，也不由M3成绩抹除。
 

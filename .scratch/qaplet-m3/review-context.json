@@ -496,6 +496,11 @@
       "path": ".scratch/qaplet-m3/review-12-windows-errors.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-12-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
