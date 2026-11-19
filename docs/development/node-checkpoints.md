@@ -9,3 +9,5 @@ Node 模式提供 `process.nextTick(callback, ...args)`（包含 `node:process` 
 nextTick 的 callback/argument 根按实际保留期持有，每个 FIFO 记录与参数槽计入原生总额；可预检的总额不足只同步拒绝本次操作为 RangeError / ERR_QAPLET_LIMIT。queueMicrotask 使用引擎 job trampoline，与 Promise 共用一条队列，根及引擎存储仍计入引擎堆总额。实际 calloc/malloc 或引擎分配拒绝、累计调度耗尽保留永久核心首因。stop/FAILED 不领取后续用户工作；终止与 close 在 Context 存活时丢弃 FIFO 根，物理在用的数据继续保留并可使 destroy 返回 BUSY。
 
 公开断言文件见 `tests/fixtures/node-checkpoints/`，固定 Node 同字节差分入口为 `scripts/node_checkpoints_acceptance.py`，三个 flags 与四个环境变量（包括哨兵剔除）均显式记录。包外纯 C 入口为 `scripts/sdk.py node-checkpoints-consume`，仅交付 header/archive 编译；覆盖一单位 quota、FIFO/饱和、累计/精确上限、同步 Host 返回、根 pending 的 handoff 复用、17 字节原生推进对应单次逻辑 I/O 交付，以及真实受控 worker 未退出的负向屏障。命名 allocator-family 故障探针独立标记，不推断普通 OS 或未实跑平台通过。
+
+默认未捕获 nextTick/queueMicrotask 回调异常立即结束当前 Node 应用，后续 ticks、jobs 与 ready 交付均不执行；普通异常不写核心 FAILED 首因，其他 Runtime 保持可用。Promise reaction 抛错形成 rejection，仍等完整检查点允许同检查点补加处理。异常结束不会将仍 pending 的根 TLA 标成 settled，也不会免除尚在真实执行的 worker 数据；未捕获异常的监听/恢复框架继续由21实现。受控 allocator-family 用例显式观测实际 NULL 布尔事实后，才断言永久 Memory 首因；不依赖分配序号。

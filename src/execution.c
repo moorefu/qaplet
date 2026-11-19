@@ -213,8 +213,13 @@ void qaplet_application_shutdown(qaplet_runtime *runtime) {
 qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
                                        qaplet_progress *progress, unsigned progressed) {
   int pending = 0;
+  int root_pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
   if(runtime->node_format_warning_failed)goto finished;
+  /* Node default uncaught callback failure ends the application now. Legacy
+   * retains its ordinary-error job settlement; Promise rejections are only
+   * classified below after the complete tick/job checkpoint. */
+  if(runtime->node_enabled && runtime->execution_code)goto finished;
   pending = runtime->node_enabled ? qaplet_node_checkpoint_pending(runtime) : JS_IsJobPending(runtime->engine);
   if ((runtime->node_enabled ? qaplet_node_checkpoint_runnable(runtime) : pending) && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
     pthread_mutex_lock(&runtime->mutex);
@@ -269,6 +274,8 @@ finished:
   qaplet_execution_check(runtime);
   if(runtime->node_enabled && runtime->execution_code && !runtime->snapshot.termination_reason)
     qaplet_node_warnings_finish(runtime);
+  root_pending=!JS_IsUndefined(runtime->entry_promise) &&
+      JS_PromiseState(runtime->context,runtime->entry_promise)==JS_PROMISE_PENDING;
   pthread_mutex_lock(&runtime->mutex);
   if (runtime->snapshot.termination_reason) {
     if (runtime->snapshot.lifecycle == QAPLET_STOP_REQUESTED)
@@ -278,7 +285,7 @@ finished:
   }
   runtime->snapshot.phase = pending ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
   if(runtime->node_enabled && runtime->node.application==QAPLET_APP_RUNNING && !pending){
-    if(!runtime->snapshot.termination_reason&&!runtime->node_format_warning_failed)runtime->node.root_settled=1;
+    if(!runtime->snapshot.termination_reason&&!runtime->node_format_warning_failed&&!root_pending)runtime->node.root_settled=1;
     if(runtime->execution_code){
       runtime->node.application=QAPLET_APP_FINISHED;
       runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :

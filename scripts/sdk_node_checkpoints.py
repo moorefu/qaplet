@@ -7,7 +7,7 @@ from input_lock import consumption_purpose
 from sdk_link import link_portable
 from sdk_node_format import regular_case
 import ape_helpers
-CASES={'quota-small':'quota-mixed.mjs','quota-roomy':'quota-mixed.mjs','infinite':'infinite.cjs','delivery-ledger':'delivery-ledger.mjs','exact':'exact.cjs','over-limit':'exact.cjs','held-stop':'held-stop.mjs','reuse':'reuse-work.mjs','cross-ledger':'reuse-work.mjs','native-queue':'native-queue.mjs','logical-io':'held-io.mjs','limits':'exact.cjs'}
+CASES={'quota-small':'quota-mixed.mjs','quota-roomy':'quota-mixed.mjs','infinite':'infinite.cjs','delivery-ledger':'delivery-ledger.mjs','exact':'exact.cjs','over-limit':'exact.cjs','held-stop':'held-stop.mjs','held-exception':'held-exception.mjs','reuse':'reuse-work.mjs','cross-ledger':'reuse-work.mjs','native-queue':'native-queue.mjs','logical-io':'held-io.mjs','limits':'exact.cjs','uncaught-tick':'host-uncaught-tick.mjs','uncaught-microtask':'host-uncaught-microtask.mjs','handled-rejection':'handled-rejection.mjs'}
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
  for name,source,wrapped in [('qaplet-node-checkpoints','host-node-checkpoints.c',()),('qaplet-node-checkpoint-faults','node-checkpoint-faults.c',('calloc','malloc'))]:
   here=work/name;(here/'tmp').mkdir(parents=True)
@@ -20,6 +20,6 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
 def run_supplied(args,report,directory,output,loader,fixtures):
  for mode,fixture in CASES.items():
   expected=('\x11'*65536 if mode=='logical-io' else '')+'checkpoint public C: pass\n'
-  regular_case(report,directory,'16-c-'+mode,[*loader,output/'qaplet-node-checkpoints.com',mode,fixtures/fixture],expected,args.timeout,controlled=mode=='held-stop')
+  regular_case(report,directory,'16-c-'+mode,[*loader,output/'qaplet-node-checkpoints.com',mode,fixtures/fixture],expected,args.timeout,controlled=mode in ('held-stop','held-exception'))
  for mode in ('native','engine'):
-  regular_case(report,directory,'16-c-allocation-'+mode,[*loader,output/'qaplet-node-checkpoint-faults.com',mode,fixtures/('allocation-'+mode+'.mjs')],'checkpoint controlled allocation first cause: pass\n',args.timeout,controlled=True)
+  regular_case(report,directory,'16-c-allocation-'+mode,[*loader,output/'qaplet-node-checkpoint-faults.com',mode,fixtures/('allocation-'+mode+'.mjs')],'checkpoint controlled allocation first cause; observed NULL: pass\n',args.timeout,controlled=True)

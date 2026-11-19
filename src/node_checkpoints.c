@@ -116,6 +116,12 @@ qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,u
       if(result<0)capture_job_error(r,c);if(!result)continue;
     }else{s->open=0;return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);}
     --*allowance;*progressed=1;
+    /* A returned job exception is an uncaught callback throw. Promise reaction
+     * throws settle their Promise instead and still reach the full REPORT.
+     * Future exception listeners can resolve this typed state; the current
+     * declared default stops user work without making an ordinary error core
+     * FAILED or executing cleanup jobs. */
+    if(r->execution_code)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_EXCEPTION);
     if(r->node_format_warning_failed)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
   }
   return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);

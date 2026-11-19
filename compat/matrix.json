@@ -1539,6 +1539,36 @@
       "id": "16-c-allocation-engine",
       "source": "tests/native/sdk_node_checkpoints_faults.c",
       "seam": "separate controlled named allocator-family probe, no private state or allocation ordinal"
+    },
+    {
+      "id": "16-uncaught-tick-mjs",
+      "source": "tests/fixtures/node-checkpoints/uncaught-tick.mjs",
+      "seam": "same fixed Node/public CLI; ordinary uncaught failure and absent owned forbidden filesystem effect"
+    },
+    {
+      "id": "16-uncaught-microtask-mjs",
+      "source": "tests/fixtures/node-checkpoints/uncaught-microtask.mjs",
+      "seam": "same fixed Node/public CLI; ordinary uncaught failure and absent owned forbidden filesystem effect"
+    },
+    {
+      "id": "16-c-uncaught-tick",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-uncaught-microtask",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-handled-rejection",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-held-exception",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
     }
   ],
   "entries": [
@@ -9050,7 +9080,13 @@
         "16-c-logical-io",
         "16-c-limits",
         "16-c-allocation-native",
-        "16-c-allocation-engine"
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception"
       ],
       "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
       "evidence": []
@@ -9096,7 +9132,13 @@
         "16-c-logical-io",
         "16-c-limits",
         "16-c-allocation-native",
-        "16-c-allocation-engine"
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception"
       ],
       "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
       "evidence": []
@@ -9142,7 +9184,13 @@
         "16-c-logical-io",
         "16-c-limits",
         "16-c-allocation-native",
-        "16-c-allocation-engine"
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
       "evidence": []
