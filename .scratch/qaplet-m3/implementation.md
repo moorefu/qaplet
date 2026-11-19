@@ -201,3 +201,6 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 新收据out/qaplet-m3/19-merge-4ca040a/含合并、byte/bindings/main验证及最终postcommit身份。01–12、16、19及26已接收声明local范围；13／17／18仍in_progress，14／15仍not_started，20仍等17，原DAG不变。父M3及正式五原生／64KiB／耐久／严格证据／旧M2／发布欠项未完成；无CI、push、PR、设置变更或工作树清理。
 
 2026-11-19：19声明范围已在8ea4374接收后，正式领取14的ESM/CJS互操作。fresh implement_14_interop在独立工作树从该已验基线实施，先固定公开red再逐纵向green；有限原版语法清单、8-patch源码准备与未选lexer候选保持参考身份。13继续新的19组合供包，17／18仍in_progress；不改变依赖或父规格，不将未编译源码与准备记录签发为当前通过。
+
+
+2026-11-19：13正常合入已接收19（8ea4374/input405）为组合产品d585a2d，新供应4ed6fc45／cdd0ea0b，后合最新586d275三份领取docs为00c3629且918 recipe逐字不变。定向双host及235目录实际通过并退出；完整native两次CIreuse valid失败、bootstrap未run，focused23 metadata subcases通过不是完整native成绩。见[13组合验证](validation-13-composed-19.md)；partial索引688bbcf3及原失败原件保留，等待native缺口与fresh完整两轴。13仍in_progress、AC全未勾选，不解锁14／15或自接收；不采用未接收14／17／18产品。
