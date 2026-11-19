@@ -354,8 +354,8 @@
     {
       "id": "node:timers",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "timers"
     },
     {
       "id": "node:timers/promises",

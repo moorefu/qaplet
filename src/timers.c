@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "node_checkpoints.h"
+#include "node_timers.h"
 #include "runtime_internal.h"
 #include <string.h>
 #include <math.h>
@@ -91,6 +92,15 @@ static qaplet_timer_slot *lookup(qaplet_runtime *runtime, const qaplet_timer *ti
     return NULL;
   qaplet_timer_slot *slot = &runtime->timers[timer->slot];
   return slot->state && slot->state != 3 && slot->generation == timer->generation ? slot : NULL;
+}
+void qaplet_timer_bind(qaplet_runtime *r,const qaplet_timer *token,JSValueConst function) {
+  qaplet_timer_slot *slot=lookup(r,token);if(slot)slot->function=JS_DupValue(r->context,function);
+}
+qaplet_code qaplet_timer_refresh(qaplet_runtime *r,const qaplet_timer *token,uint64_t delay) {
+  pthread_mutex_lock(&r->mutex);qaplet_timer_slot *slot=lookup(r,token);uint64_t now;
+  qaplet_code code=!slot?QAPLET_INVALID_HANDLE:!qaplet_clock_locked(r,&now)?QAPLET_CONTROL_FAILURE:QAPLET_OK;
+  if(!code){slot->deadline=now+delay*1000000;slot->state=1;}
+  pthread_mutex_unlock(&r->mutex);return code;
 }
 static qaplet_code change(qaplet_runtime *runtime, const qaplet_timer *timer, int referenced, int cancel, qaplet_diagnostic *diagnostic) {
   qaplet_code code = qaplet_check_diagnostic(diagnostic);
