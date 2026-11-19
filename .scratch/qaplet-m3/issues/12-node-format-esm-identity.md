@@ -42,3 +42,5 @@
 2026-11-19：51801acf修复候选已作完整fresh双轴复审，见[修复复审聚合](../review-12-fix.md)。原BOM/任意扩展正文/实际Oracle探针缺口已解决；Spec仍发现已识别未提供的ESM格式应报ERR_QAPLET_UNSUPPORTED而非未知扩展，Standards提出source/native-handle准入重复的P3判断项。继续交fresh修复者收口，本票仍in_progress、未接收，既有原件保持各自scope。
 
 2026-11-19：候选f5bbd07（组合产品44c9085）完整第三轮两轴已收齐，见[组合复审聚合](../review-12-combined.md)。Standards零规范违反、SDK消费者登记重复P3判断；Spec一项P2：真实Windows ACL拒绝源读取时，候选EACCES/-13与固定Node EPERM/-4048不符。8个公开CLI原版对照进程均实际回收、ACL恢复；旧六类延后格式问题和83处说明语义均已关闭。继续fresh修复／新供应／完整复审，本票仍in_progress，不晋级旧source执行或父M3。
+
+2026-11-19：候选94ab619（产品1b9d1df）完整第四轮两轴均零发现，Windows实际错误身份及SDK消费者登记问题关闭，见[最终Windows修复完整复审](../review-12-windows-errors.md)。真实OS／受控分配／原生探针／当前SDK消费各保留身份，7b回归与旧失败不重签。本票待fresh merger完成根合入核对，仍in_progress；父M3与正式门禁未提前完成。
