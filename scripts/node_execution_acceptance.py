@@ -12,7 +12,7 @@ def main():
  if identity(a.oracle)['sha256']!=executable['sha256'] or FLAGS!=lock['flags']:raise ValueError('Fixed original Oracle/profile required')
  sentinels={key:'qaplet-execution-sentinel-'+key for key in NODE_ENVIRONMENT_VARIABLES};environment=dict(os.environ,**sentinels)
  report={'scope':'18-execution-public-cli','runner':identity(Path(__file__)),'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,'oracle_original_archive':archive,'oracle_original_executable':executable,'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'environment_sentinels_before_sanitizing':sentinels,'cleared_environment_variables':list(NODE_ENVIRONMENT_VARIABLES),'host':platform.platform(),'cases':[]}
- for name in a.case or ['performance.cjs','performance.mjs']:
+ for name in a.case or ['performance.cjs','performance.mjs','performance-shape.cjs']:
   fixture=ROOT/'tests/fixtures/node-execution'/name
   product=run([*([a.loader] if a.loader else []),a.artifact,'run','--compat=node',fixture],a.output_dir,name+'-product',env=environment)
   oracle=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle',env=environment)

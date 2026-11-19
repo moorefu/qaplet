@@ -1609,6 +1609,11 @@
       "id": "18-performance.mjs",
       "source": "tests/fixtures/node-execution/performance.mjs",
       "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-performance-shape.cjs",
+      "source": "tests/fixtures/node-execution/performance-shape.cjs",
+      "seam": "same public descriptor/symbol/receiver/trap fixture on fixed original Node and Qaplet"
     }
   ],
   "entries": [
@@ -9274,7 +9279,8 @@
       "declaration": "PerfHooks",
       "cases": [
         "18-performance.cjs",
-        "18-performance.mjs"
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
       "evidence": []
@@ -9300,7 +9306,8 @@
       "declaration": "Performance",
       "cases": [
         "18-performance.cjs",
-        "18-performance.mjs"
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
       "evidence": []
@@ -9326,7 +9333,8 @@
       "declaration": "() => number",
       "cases": [
         "18-performance.cjs",
-        "18-performance.mjs"
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
       "evidence": []
@@ -9352,7 +9360,8 @@
       "declaration": "import(\"node:perf_hooks\").Performance",
       "cases": [
         "18-performance.cjs",
-        "18-performance.mjs"
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
       "evidence": []

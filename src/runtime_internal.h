@@ -52,7 +52,7 @@ struct qaplet_runtime {
   void *node_checkpoints;
   qaplet_node_execution_state node_execution;
   JSValue node_performance_exports;
-  JSClassID node_performance_class;
+  JSAtom node_performance_brand;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
