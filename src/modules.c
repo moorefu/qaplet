@@ -27,7 +27,9 @@ struct qaplet_module {
   qaplet_module *next;
 };
 struct qaplet_module_alias {
-  char *url;
+  /* parent distinguishes fixed import-profile logical selections from URL aliases.
+   * The two strings are separate fields, so legal punctuation cannot collide. */
+  char *url, *parent;
   qaplet_module *module;
   qaplet_module_alias *next;
 };
@@ -309,10 +311,24 @@ static char *node_property_string(qaplet_runtime *r,JSValueConst object,const ch
   }
   if(text)JS_FreeCString(r->context,text);JS_FreeValue(r->context,value);return copy;
 }
+static size_t node_alias_bytes(const qaplet_module_alias *alias) {
+  return sizeof(*alias)+strlen(alias->url)+1+(alias->parent?strlen(alias->parent)+1:0);
+}
+static void node_alias_free(qaplet_runtime *r,qaplet_module_alias *alias) {
+  if(!alias)return;
+  if(alias->url)qaplet_native_free(r,alias->url,strlen(alias->url)+1);
+  if(alias->parent)qaplet_native_free(r,alias->parent,strlen(alias->parent)+1);
+  qaplet_native_free(r,alias,sizeof(*alias));
+}
+static void node_alias_publish(qaplet_runtime *r,qaplet_module_alias *alias,qaplet_module *entry) {
+  alias->module=entry;alias->next=r->module_aliases;r->module_aliases=alias;
+  pthread_mutex_lock(&r->mutex);++r->node_module_alias_count;r->node_module_alias_bytes+=node_alias_bytes(alias);
+  qaplet_node_resolver_snapshot_locked(r);pthread_mutex_unlock(&r->mutex);
+}
 static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const char *name,int root) {
   JSContext *c=r->context;JSValue normalized=JS_UNDEFINED;
   char *input=NULL,*request=NULL,*path=NULL,*suffix=NULL,*url=NULL;char *real=NULL;
-  qaplet_module *entry=NULL;
+  qaplet_module *entry=NULL;qaplet_module_alias *logical=NULL;size_t logical_bytes=0;
   if(root && strncmp(name,"file:",5)) {
     if(IsWindows() && isalpha((unsigned char)name[0]) && name[1]==':') {
       input=native_string(r,name);
@@ -323,9 +339,19 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     normalized=qaplet_node_module_url(r,input,NULL,0);
   } else {
     if(!root && name[0]!='/' && strncmp(name,"./",2) && strncmp(name,"../",3) && !strchr(name,':')) {
+      uint64_t scanned=0;
+      for(qaplet_module_alias *a=r->module_aliases;a;a=a->next){
+        if(!(scanned++&255)&&qaplet_execution_check(r)){module_throw(r,qaplet_execution_check(r));goto done;}
+        if(a->parent&&!strcmp(a->parent,base)&&!strcmp(a->url,name)){entry=a->module;goto done;}
+      }
+      logical_bytes=sizeof(*logical)+strlen(base)+strlen(name)+2;
+      if(!module_room(r,logical_bytes))goto done;
+      logical=qaplet_native_alloc(r,sizeof(*logical));if(!logical)goto done;
+      logical->parent=native_string(r,base);logical->url=native_string(r,name);
+      if(!logical->parent||!logical->url)goto done;
       char *parent=qaplet_node_url_path(r,base);if(!parent)goto done;
       char *selected=qaplet_node_package_resolve(r,name,parent,0,NULL);qaplet_native_free(r,parent,strlen(parent)+1);if(!selected)goto done;
-      if(!strncmp(selected,"node:",5)){entry=find_module(r,selected);qaplet_node_realpath_release(r,selected);if(!entry)node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;}
+      if(!strncmp(selected,"node:",5)){entry=find_module(r,selected);qaplet_node_realpath_release(r,selected);if(!entry)node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);else goto remember;goto done;}
       input=!strncmp(selected,"file:",5)?native_string(r,selected):path_url(r,selected);qaplet_node_realpath_release(r,selected);if(!input)goto done;
       normalized=qaplet_node_module_url(r,input,NULL,0);
     } else normalized=qaplet_node_module_url(r,name,base,0);
@@ -346,7 +372,7 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     char drive=path[0];path[0]='/';path[1]=toupper((unsigned char)drive);for(size_t i=2;path[i];++i)if(path[i]=='\\')path[i]='/';
   }
   uint64_t scanned=0;
-  for(qaplet_module_alias *a=r->module_aliases;a;a=a->next){if(!(scanned++&255)&&qaplet_execution_check(r)){module_throw(r,qaplet_execution_check(r));goto done;}if(!strcmp(a->url,request)){entry=a->module;goto done;}}
+  for(qaplet_module_alias *a=r->module_aliases;a;a=a->next){if(!(scanned++&255)&&qaplet_execution_check(r)){module_throw(r,qaplet_execution_check(r));goto done;}if(!a->parent&&!strcmp(a->url,request)){entry=a->module;goto remember;}}
   int real_error=0;qaplet_code canonical_code=qaplet_node_realpath(r,path,&real,&real_error);
   if(canonical_code)goto done;
   if(!real){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);node_error_url(r,request);goto done;}
@@ -361,8 +387,8 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
   qaplet_native_free(r,canonical,canonical_length+1);if(!url)goto done;
   entry=find_module(r,url);
   size_t alias_bytes=sizeof(qaplet_module_alias)+strlen(request)+1;
-  if(r->node_module_alias_count+r->cjs_resolver_entries>=r->node_resource_limits.resolver_entries ||
-     alias_bytes>r->node_resource_limits.resolver_bytes-r->node_module_alias_bytes-r->cjs_resolver_bytes ||
+  if(1+(logical!=NULL)>r->node_resource_limits.resolver_entries-r->node_module_alias_count-r->cjs_resolver_entries ||
+     alias_bytes+logical_bytes>r->node_resource_limits.resolver_bytes-r->node_module_alias_bytes-r->cjs_resolver_bytes ||
      !module_room(r,alias_bytes+(entry ? 0 : sizeof(*entry)))){module_throw(r,QAPLET_RESOURCE_LIMIT);entry=NULL;goto done;}
   if(!entry) {
     if(r->snapshot.module_count>=r->snapshot.limits.module_count){module_throw(r,QAPLET_MODULE_LIMIT);goto done;}
@@ -371,9 +397,15 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     entry->next=r->modules;r->modules=entry;pthread_mutex_lock(&r->mutex);++r->snapshot.module_count;pthread_mutex_unlock(&r->mutex);
   }
   qaplet_module_alias *alias=qaplet_native_alloc(r,sizeof(*alias));if(!alias){entry=NULL;goto done;}
-  alias->url=request;request=NULL;alias->module=entry;alias->next=r->module_aliases;r->module_aliases=alias;
-  pthread_mutex_lock(&r->mutex);++r->node_module_alias_count;r->node_module_alias_bytes+=alias_bytes;qaplet_node_resolver_snapshot_locked(r);pthread_mutex_unlock(&r->mutex);
+  alias->url=request;request=NULL;node_alias_publish(r,alias,entry);
+remember:
+  if(logical){
+    if(r->node_module_alias_count+r->cjs_resolver_entries>=r->node_resource_limits.resolver_entries ||
+       logical_bytes>r->node_resource_limits.resolver_bytes-r->node_module_alias_bytes-r->cjs_resolver_bytes){module_throw(r,QAPLET_RESOURCE_LIMIT);entry=NULL;goto done;}
+    node_alias_publish(r,logical,entry);logical=NULL;
+  }
 done:
+  node_alias_free(r,logical);
   JS_FreeValue(c,normalized);qaplet_node_realpath_release(r,real);
   if(input)qaplet_native_free(r,input,strlen(input)+1);
   if(request)qaplet_native_free(r,request,strlen(request)+1);
@@ -449,7 +481,7 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
     return canonical;
   }
   for (qaplet_module_alias *alias = runtime->module_aliases; alias; alias = alias->next) {
-    if (!strcmp(alias->url, alias_url)) {
+    if (!alias->parent && !strcmp(alias->url, alias_url)) {
       qaplet_module *entry = alias->module;
       qaplet_native_free(runtime, alias_url, strlen(alias_url) + 1);
       qaplet_native_free(runtime, path, strlen(path) + 1);
@@ -782,8 +814,7 @@ void qaplet_modules_dispose(qaplet_runtime *runtime) {
   while (runtime->module_aliases) {
     qaplet_module_alias *alias = runtime->module_aliases;
     runtime->module_aliases = alias->next;
-    qaplet_native_free(runtime, alias->url, strlen(alias->url) + 1);
-    qaplet_native_free(runtime, alias, sizeof(*alias));
+    node_alias_free(runtime,alias);
   }
   pthread_mutex_lock(&runtime->mutex);runtime->node_module_alias_count=runtime->node_module_alias_bytes=0;qaplet_node_resolver_snapshot_locked(runtime);pthread_mutex_unlock(&runtime->mutex);
   /* The immutable factory cwd snapshot belongs to the handle, like the limits.
