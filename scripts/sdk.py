@@ -49,12 +49,14 @@ CONSUMERS = {
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
+    "node-timers-consume": ("sdk_node_timers", ("timers",), True),
     "node-files-consume": ("sdk_node_files", (), True),
 }
 
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_timers.c", "host-node-timers.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
@@ -134,7 +136,7 @@ RECIPE = ("include/qaplet.h", "src/runtime_internal.h", "src/io_internal.h", "sr
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/modules").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
 RECIPE += ("scripts/sdk_node_abort.py", "scripts/node_abort_types.py", "types/node-abort.d.ts")
-RECIPE += ("scripts/node_timers_types.py", "types/node-timers.d.ts")
+RECIPE += ("scripts/node_timers_types.py", "types/node-timers.d.ts", "scripts/sdk_node_timers.py")
 RECIPE += ("src/node_timers.c", "src/node_timers.h", "src/node_timers.js", "src/node_timers_source.h", "scripts/embed_node_timers.py", "scripts/node_timers_acceptance.py")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-timers").rglob("*")) if path.is_file())
 RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
@@ -553,7 +555,7 @@ def package_consume(args, report, directory):
         module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints"}
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "timers": external / "sdk/node-timers"}
         module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
