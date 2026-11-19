@@ -4,3 +4,4 @@ for(const [name,value] of [['require','require'],['node','node'],['module-sync',
 check(require('cjs-patterns')==='a','root');check(require('cjs-patterns/x')==='b','exact');check(require('cjs-patterns/features/item')==='a','specific pattern');check(require('cjs-patterns/item')==='b','general pattern');check(require('cjs-query')==='a','query strips for require');
 check(require('#local')==='self'&&require('#external')==='node'&&require('#pattern/item')==='pattern','imports');check(require('fixture-self/self')==='self','self reference');
 if(require('@scope/selected')!==51)throw Error('scoped package');
+if(require('#array')!=='self'||require('#builtin')!==require('node:path'))throw Error('external imports selection');

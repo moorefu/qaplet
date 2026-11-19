@@ -8,12 +8,16 @@
 #include <pthread.h>
 #include <unistd.h>
 #define CHECK(x)do{if(!(x)){fprintf(stderr,"package C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct{char directory[4096];const char *mode;unsigned observed,unsafe,busy,changed; qaplet_snapshot held,released;} state;
+typedef struct{char directory[4096];const char *mode;unsigned observed,unsafe,busy,changed,writes; qaplet_snapshot held,released;} state;
 #ifdef PACKAGE_ALLOCATOR_PROBE
 static unsigned armed,refused;void *__real_calloc(size_t,size_t);
 void *__wrap_calloc(size_t n,size_t size){if(armed){armed=0;refused=1;return NULL;}return __real_calloc(n,size);}
 #endif
-static int write_file(state *s,const char *name,const char *text){char path[8192];snprintf(path,sizeof(path),"%s/%s",s->directory,name);FILE *f=fopen(path,"wb");if(!f)return -1;size_t n=strlen(text);int bad=fwrite(text,1,n,f)!=n;return fclose(f)||bad?-1:0;}
+static int write_file(state *s,const char *name,const char *text){
+ char path[8192];snprintf(path,sizeof(path),"%s/%s",s->directory,name);FILE *f=fopen(path,"wb");if(!f)return -1;size_t n=strlen(text);int bad=fwrite(text,1,n,f)!=n;if(fclose(f)||bad)return -1;
+ snprintf(path,sizeof(path),"%s/fixture-history/%04u.bin",s->directory,s->writes);f=fopen(path,"wb");if(!f)return -1;bad=fwrite(text,1,n,f)!=n;if(fclose(f)||bad)return -1;
+ snprintf(path,sizeof(path),"%s/fixture-history/writes.jsonl",s->directory);f=fopen(path,"ab");if(!f)return -1;bad=fprintf(f,"{\"ordinal\":%u,\"path\":\"%s\",\"length\":%zu}\n",s->writes++,name,n)<0;return fclose(f)||bad?-1:0;
+}
 static int make_dir(state *s,const char *name){char path[8192];snprintf(path,sizeof(path),"%s/%s",s->directory,name);return mkdir(path,0700);}
 static int package(state *s,const char *name,const char *json,const char *a,const char *b){char dir[256],path[512];snprintf(dir,sizeof(dir),"node_modules/%s",name);CHECK(!make_dir(s,dir));if(json){snprintf(path,sizeof(path),"%s/package.json",dir);CHECK(!write_file(s,path,json));}if(a){snprintf(path,sizeof(path),"%s/a.cjs",dir);CHECK(!write_file(s,path,a));}if(b){snprintf(path,sizeof(path),"%s/b.cjs",dir);CHECK(!write_file(s,path,b));}return 0;}
 static qaplet_code act(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *args,void *opaque){
@@ -40,7 +44,7 @@ static qaplet_code execute(qaplet_runtime *r,const char *path,qaplet_progress *p
 static int copy_driver(state *s,const char *fixtures,const char *name){char path[8192];snprintf(path,sizeof(path),"%s/%s",fixtures,name);FILE *f=fopen(path,"rb");CHECK(f);char bytes[8192];size_t n=fread(bytes,1,sizeof(bytes)-1,f);CHECK(n<sizeof(bytes)-1&&!ferror(f)&&!fclose(f));bytes[n]=0;CHECK(!write_file(s,strstr(name,".cjs")?"entry.cjs":"entry.mjs",bytes));return 0;}
 static int cache_files(state *s){
  CHECK(!package(s,"fixed","{\"exports\":{\".\":\"./a.cjs\",\"./fresh\":\"./a.cjs\"}}","module.exports=10;","module.exports=99;"));
- CHECK(!package(s,"fixed-esm","{\"exports\":{\".\":\"./a.mjs\",\"./fresh\":\"./a.mjs\"}}",NULL,NULL));CHECK(!write_file(s,"node_modules/fixed-esm/a.mjs","export const value=10;")&&!write_file(s,"node_modules/fixed-esm/b.mjs","export const value=99;"));
+ CHECK(!package(s,"fixed-esm","{\"exports\":{\".\":\"./a.mjs\",\"./fresh\":\"./a.mjs\"}}",NULL,NULL));CHECK(!write_file(s,"node_modules/fixed-esm/a.mjs","export const value=10;export const ordinal=globalThis.fixedESMRuns=(globalThis.fixedESMRuns||0)+1;")&&!write_file(s,"node_modules/fixed-esm/b.mjs","export const value=99;"));
  CHECK(!package(s,"absent",NULL,NULL,"module.exports=99;")&&!write_file(s,"node_modules/absent/index.js","module.exports=20;")&&!write_file(s,"node_modules/absent/new.js","module.exports=21;"));
  CHECK(!package(s,"syntax","{","module.exports=30;",NULL));CHECK(!package(s,"semantic","{\"exports\":\"../bad\"}","module.exports=31;",NULL));CHECK(!package(s,"mixed","{\"exports\":{\".\":\"./a.cjs\",\"default\":\"./a.cjs\"}}","module.exports=32;",NULL));CHECK(!package(s,"late","{\"exports\":\"./a.cjs\"}",NULL,NULL));
  CHECK(!package(s,"job","{\"exports\":\"./a.mjs\"}",NULL,NULL)&&!write_file(s,"node_modules/job/a.mjs","globalThis.jobEffects=(globalThis.jobEffects||0)+1;throw(globalThis.jobMarker={marker:50});"));return 0;
@@ -50,18 +54,21 @@ static qaplet_code held_work(qaplet_work_context *c,const void *in,size_t n,qapl
 static int run_mode(state *s,const char *fixtures){
  CHECK(!make_dir(s,"node_modules")&&!write_file(s,"package.json","{}")&&!write_file(s,"plain.mjs","export const value=42;"));
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
+ if(!strcmp(s->mode,"native")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
  int cache=!strcmp(s->mode,"cache"),retention=!strcmp(s->mode,"retention"),pending=!strcmp(s->mode,"pending")||!strcmp(s->mode,"stop")||!strcmp(s->mode,"held"),fault=!strcmp(s->mode,"fault");
  if(cache){CHECK(!cache_files(s)&&!copy_driver(s,fixtures,"cache-driver.mjs"));}
  else {CHECK(!package(s,"one","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL)&&!package(s,"two","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL));
   if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
   else if(pending)CHECK(!copy_driver(s,fixtures,"pending-driver.mjs"));
+  else if(!strcmp(s->mode,"arguments"))CHECK(!write_file(s,"one.json","globalThis.deferredBody=true;")&&!copy_driver(s,fixtures,"arguments-driver.mjs"));
   else if(fault)CHECK(!write_file(s,"entry.cjs","import('host:package').then(({act})=>{act('arm');try{require('one')}catch{}act('unsafe')});"));
-  else {char large[200001];size_t n=!strcmp(s->mode,"native")?200000:128;memset(large,' ',n);memcpy(large,"{\"exports\":\"./a.cjs\"}",21);large[n]=0;CHECK(!package(s,"large",large,"globalThis.largeBody=true;module.exports=42;",NULL)&&!copy_driver(s,fixtures,"budget-driver.mjs"));}
+  else {if(!strcmp(s->mode,"esm-held"))CHECK(!package(s,"esm","{\"exports\":\"./a.mjs\"}",NULL,NULL)&&!write_file(s,"node_modules/esm/a.mjs","export const value=42;export const ordinal=globalThis.esmHeldRuns=(globalThis.esmHeldRuns||0)+1;"));char large[200001];size_t n=!strcmp(s->mode,"native")?200000:128;memset(large,' ',n);memcpy(large,"{\"exports\":\"./a.cjs\"}",21);large[n]=0;CHECK(!package(s,"large",large,"globalThis.largeBody=true;module.exports=42;",NULL)&&!copy_driver(s,fixtures,"budget-driver.mjs"));}
  }
  if(!strcmp(s->mode,"count"))limits.package_scopes=2;
  if(!strcmp(s->mode,"json"))limits.package_json_bytes=64;
  if(!strcmp(s->mode,"metadata"))limits.package_metadata_bytes=1;
  if(!strcmp(s->mode,"resolver-count"))limits.resolver_entries=2;
+ if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=3;
  if(!strcmp(s->mode,"resolver-byte"))limits.resolver_bytes=1;
  if(!strcmp(s->mode,"native")){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)&&!register_host(r,s));
@@ -76,7 +83,7 @@ static int run_mode(state *s,const char *fixtures){
   CHECK(0);
 #endif
  }else if(!strcmp(s->mode,"resolver-byte")){CHECK(code==QAPLET_RESOURCE_LIMIT&&!snap.termination_reason&&!s->observed);}
- else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes);
+ else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes&&snap.native_peak_bytes<=snap.limits.native_storage_bytes);
   if(cache)CHECK(s->changed==1&&s->observed==1&&s->busy==1);
   if(retention)CHECK(s->observed==2&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(pending){CHECK(p.phase==QAPLET_PHASE_PENDING&&m.package_metadata_current_bytes>0&&snap.source_cache_bytes>0);if(!strcmp(s->mode,"stop")){CHECK(!qaplet_request_stop(r,NULL));qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED&&!s->unsafe);}}
@@ -95,4 +102,4 @@ static int isolation(state *s){
  CHECK(!qaplet_create_m3(&c,&two,NULL)&&!register_host(two,&other));snprintf(path,sizeof(path),"%s/second.mjs",s->directory);p=(qaplet_progress)QAPLET_PROGRESS_INIT;CHECK(!execute(two,path,&p)&&p.phase==QAPLET_PHASE_PENDING&&other.observed==1);
  CHECK(!qaplet_get_snapshot(one,&after,NULL)&&after.source_cache_bytes==before.source_cache_bytes&&after.module_count==before.module_count&&!s->unsafe&&!other.unsafe);CHECK(!qaplet_get_snapshot(two,&before,NULL)&&!finish(one));CHECK(!qaplet_get_snapshot(two,&after,NULL)&&after.lifecycle==QAPLET_OPEN&&after.source_cache_bytes==before.source_cache_bytes&&after.module_count==before.module_count&&!finish(two)&&!s->unsafe&&!other.unsafe);return 0;
 }
-int main(int argc,char **argv){CHECK(argc==4);for(int fd=0;fd<3;++fd){struct stat st;CHECK(!fstat(fd,&st)&&S_ISREG(st.st_mode));}state s={.mode=argv[1]};CHECK(strlen(argv[3])<sizeof(s.directory));strcpy(s.directory,argv[3]);int code=!strcmp(s.mode,"isolation")?isolation(&s):run_mode(&s,argv[2]);if(!code)puts("package public C: pass");return code;}
+int main(int argc,char **argv){CHECK(argc==4);for(int fd=0;fd<3;++fd){struct stat st;CHECK(!fstat(fd,&st)&&S_ISREG(st.st_mode));}state s={.mode=argv[1]};CHECK(strlen(argv[3])<sizeof(s.directory));strcpy(s.directory,argv[3]);CHECK(!make_dir(&s,"fixture-history"));int code=!strcmp(s.mode,"isolation")?isolation(&s):run_mode(&s,argv[2]);if(!code)puts("package public C: pass");return code;}

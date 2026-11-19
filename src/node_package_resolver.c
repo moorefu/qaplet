@@ -169,7 +169,9 @@ static int target(qaplet_runtime *r,const char *dir,JSValueConst initial,const c
         const char *text=JS_ToCString(c,value);char *expanded=text?substitute(r,text,match?match:""):NULL;if(text)JS_FreeCString(c,text);
         if(!expanded)result=-1;
         else if(strncmp(expanded,"./",2)){
-          if(!imports||expanded[0]=='/'||relative(expanded)||!strncmp(expanded,"../",3)||!strncmp(expanded,"file:",5)){fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
+          int url=imports?qaplet_node_url_can_parse(r,expanded):0;
+          if(url<0)result=-1;
+          else if(!imports||expanded[0]=='/'||!strncmp(expanded,"../",3)||url){fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
           else {*out=expanded;expanded=NULL;result=3;}
         }else if(segment_bad(expanded+2)||(match&&segment_bad(match))){fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
         else if(encoded_separator(expanded)){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);result=-1;}
@@ -230,30 +232,38 @@ static JSValue scope(qaplet_runtime *r,const char *parent,char **dir) {
     if(!strcmp(p,"/"))break;char *next=directory(r,p);drop(r,p);p=next;if(!p)return JS_EXCEPTION;
   }drop(r,p);return JS_UNDEFINED;
 }
-static char *finish(qaplet_runtime *r,char *out,int require,const char *origin) {
+static JSValue origin_filename(qaplet_runtime *r,const char *origin,int namespaced) {
+  JSContext *c=r->context;JSValue display=qaplet_node_filename(r,origin);if(!IsWindows()||!namespaced||JS_IsException(display))return display;
+  const char *p=JS_ToCString(c,display);JS_FreeValue(c,display);if(!p)return JS_EXCEPTION;size_t n=strlen(p);int unc=n>1&&p[0]=='\\'&&p[1]=='\\';
+  char *text=js_malloc(c,n+9);if(!text){JS_FreeCString(c,p);return JS_EXCEPTION;}
+  if(unc){memcpy(text,"\\\\?\\UNC\\",8);memcpy(text+8,p+2,n-1);}else {memcpy(text,"\\\\?\\",4);memcpy(text+4,p,n+1);}
+  JS_FreeCString(c,p);JSValue value=JS_NewString(c,text);js_free(c,text);return value;
+}
+static char *finish(qaplet_runtime *r,char *out,int require,const char *origin,int namespaced) {
   if(!out)return NULL;if(!strncmp(out,"node:",5))return out;
   char *path=!strncmp(out,"file:",5)?qaplet_node_url_path(r,out):copy(r,out);
   if(!path){drop(r,out);return NULL;}int k=kind(r,path);drop(r,path);if(k==1)return out;
   if(k>=0){fail(r,require?"MODULE_NOT_FOUND":k==2?"ERR_UNSUPPORTED_DIR_IMPORT":"ERR_MODULE_NOT_FOUND",0);
-    if(require){r->node_package_not_found=2;JSValue e=JS_GetException(r->context);if(origin)JS_DefinePropertyValueStr(r->context,e,"path",qaplet_node_filename(r,origin),JS_PROP_C_W_E);JS_Throw(r->context,e);}
+    if(require){r->node_package_not_found=2;JSValue e=JS_GetException(r->context);if(origin)JS_DefinePropertyValueStr(r->context,e,"path",origin_filename(r,origin,namespaced),JS_PROP_C_W_E);JS_Throw(r->context,e);}
     else {JSValue e=JS_GetException(r->context),url;
       if(!strncmp(out,"file:",5))url=JS_NewString(r->context,out);
       else {JSValue display=qaplet_node_filename(r,out);const char *native=JS_IsException(display)?NULL:JS_ToCString(r->context,display);JS_FreeValue(r->context,display);JSValue u=native?qaplet_node_module_url(r,native,NULL,1):JS_EXCEPTION;if(native)JS_FreeCString(r->context,native);url=JS_IsException(u)?JS_UNDEFINED:JS_GetPropertyStr(r->context,u,"href");JS_FreeValue(r->context,u);}
       JS_DefinePropertyValueStr(r->context,e,"url",url,JS_PROP_C_W_E);JS_Throw(r->context,e);}}
   drop(r,out);return NULL;
 }
-static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,int require,char **redirect_parent) {
+static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,int require,int external,char **redirect_parent) {
   unsigned depth=0;
   if(!active(r))return NULL;
+  if(external&&name[0]=='#'){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(require)r->node_package_not_found=2;return NULL;}
   JSContext *c=r->context;int registered=0;const char *builtin=qaplet_node_builtin(name,strlen(name),&registered);
   if(builtin||!strncmp(name,"node:",5))return copy(r,builtin?builtin:name);
   if(require&&(relative(name)||name[0]=='/')){char *dir=directory(r,parent),*path=name[0]=='/'?copy(r,name):dir?join(r,dir,name):NULL;drop(r,dir);
     char *out=path?search(r,path):NULL;drop(r,path);if(!out&&active(r))fail(r,"MODULE_NOT_FOUND",0);return out;}
   char *scope_dir=NULL;JSValue json=scope(r,parent,&scope_dir);if(JS_IsException(json))return NULL;char *out=NULL;
-  if(name[0]=='#') {
+  if(name[0]=='#'&&!external) {
     if(!name[1]||name[1]=='/'){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
     JSValue imports=own(c,json,"imports");int result=JS_IsException(imports)?-1:scope_dir?mapping(r,scope_dir,imports,name,1,require,depth+1,&out):0;JS_FreeValue(c,imports);
-    if(!result||result==4)fail(r,"ERR_PACKAGE_IMPORT_NOT_DEFINED",1);if(result<0){drop(r,out);out=NULL;}else if(result==3){*redirect_parent=join(r,scope_dir,"package.json");if(!*redirect_parent){drop(r,out);out=NULL;}}else if(out)out=finish(r,out,require,scope_dir);goto done;
+    if(!result||result==4)fail(r,"ERR_PACKAGE_IMPORT_NOT_DEFINED",1);if(result<0){drop(r,out);out=NULL;}else if(result==3){*redirect_parent=join(r,scope_dir,"package.json");if(!*redirect_parent){drop(r,out);out=NULL;}}else if(out){char *origin=join(r,scope_dir,"package.json");if(origin)out=finish(r,out,require,origin,1);else {drop(r,out);out=NULL;}drop(r,origin);}goto done;
   }
   size_t package_length=strcspn(name,"/");if(name[0]=='@'){const char *first=strchr(name,'/');if(!first||!first[1]){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}const char *second=strchr(first+1,'/');package_length=second?(size_t)(second-name):strlen(name);}
   if(!package_length||name[0]=='.'||strchr(name,'\\')||strchr(name,':')||(!require&&strchr(name,'%'))){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
@@ -262,19 +272,19 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
   JSValue own_name=own(c,json,"name"),exports=own(c,json,"exports");int self=0;
   if(JS_IsString(own_name)&&!JS_IsUndefined(exports)&&!JS_IsNull(exports)){const char *n=JS_ToCString(c,own_name);if(n){self=!strcmp(n,package);JS_FreeCString(c,n);}}
   JS_FreeValue(c,own_name);
-  if(self){int result=mapping(r,scope_dir,exports,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out)out=finish(r,out,require,scope_dir);}
+  if(self){int result=mapping(r,scope_dir,exports,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out&&!external)out=finish(r,out,require,scope_dir,1);}
   JS_FreeValue(c,exports);
   if(!self){char *dir=directory(r,parent);
     while(dir){if(!active(r))break;const char *last=strrchr(dir,'/');char *modules=last&&!strcmp(last+1,"node_modules")?NULL:join(r,dir,"node_modules");char *candidate=modules?join(r,modules,package):NULL;drop(r,modules);
       if(candidate&&kind(r,candidate)==2){int present=0;JSValue pkg=config(r,candidate,&present);
         if(!JS_IsException(pkg)){JSValue exp=own(c,pkg,"exports");
           if(JS_IsException(exp)){}
-          else if(!JS_IsUndefined(exp)&&!JS_IsNull(exp)){int result=mapping(r,candidate,exp,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out)out=finish(r,out,require,candidate);}
-          else if(!*sub) {out=legacy(r,candidate,pkg,require);if(!out&&active(r))fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);}
-          else {char *p=join(r,candidate,sub+1);if(p){out=require?search(r,p):finish(r,copy(r,p),0,NULL);drop(r,p);}if(!out&&require&&active(r))fail(r,"MODULE_NOT_FOUND",0);}
+          else if(!JS_IsUndefined(exp)&&!JS_IsNull(exp)){int result=mapping(r,candidate,exp,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out&&!external)out=finish(r,out,require,candidate,0);}
+          else if(!*sub) {out=legacy(r,candidate,pkg,require&&!external);if(!out&&active(r)){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(external&&require)r->node_package_not_found=2;}}
+          else {char *p=join(r,candidate,sub+1);if(p){out=external?copy(r,p):require?search(r,p):finish(r,copy(r,p),0,NULL,0);drop(r,p);}if(!out&&require&&active(r))fail(r,"MODULE_NOT_FOUND",0);}
           JS_FreeValue(c,exp);JS_FreeValue(c,pkg);
         }drop(r,candidate);break;
-      }drop(r,candidate);if(!strcmp(dir,"/")){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);break;}
+      }drop(r,candidate);if(!strcmp(dir,"/")){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(external&&require)r->node_package_not_found=2;break;}
       char *next=directory(r,dir);drop(r,dir);dir=next;
     }drop(r,dir);
   }drop(r,key);drop(r,package);
@@ -282,16 +292,17 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
 }
 typedef struct redirect_frame {struct redirect_frame *next;size_t size;char *name,*parent;} redirect_frame;
 char *qaplet_node_package_resolve(qaplet_runtime *r,const char *name,const char *parent,int require) {
-  r->node_package_not_found=0;redirect_frame *seen=NULL;char *request=copy(r,name),*base=copy(r,parent),*out=NULL;
+  r->node_package_not_found=0;redirect_frame *seen=NULL;char *request=copy(r,name),*base=copy(r,parent),*out=NULL,*origin=NULL;int external=0;
   while(request&&base){
     int cycle=0;for(redirect_frame *f=seen;f;f=f->next){if(!active(r)){cycle=-1;break;}if(!strcmp(f->name,request)&&!strcmp(f->parent,base)){cycle=1;break;}}
     if(cycle){if(cycle>0)JS_ThrowRangeError(r->context,"Package imports cycle");break;}
     size_t x=strlen(request)+1,y=strlen(base)+1,size=sizeof(redirect_frame)+x+y;redirect_frame *f=alloc(r,size);if(!f)break;
     f->size=size;f->name=(char *)(f+1);f->parent=f->name+x;memcpy(f->name,request,x);memcpy(f->parent,base,y);f->next=seen;seen=f;
-    char *next_parent=NULL;out=resolve_once(r,request,base,require,&next_parent);
-    if(!next_parent)break;drop(r,request);drop(r,base);request=out;out=NULL;base=next_parent;
+    char *next_parent=NULL;out=resolve_once(r,request,base,require,external,&next_parent);
+    if(!next_parent){if(external&&out)out=finish(r,out,require,origin,1);break;}
+    if(!origin)origin=copy(r,next_parent);external=1;drop(r,request);drop(r,base);request=out;out=NULL;base=next_parent;
   }
-  drop(r,request);drop(r,base);while(seen){redirect_frame *f=seen;seen=f->next;qaplet_native_free(r,f,f->size);}return out;
+  drop(r,request);drop(r,base);drop(r,origin);while(seen){redirect_frame *f=seen;seen=f->next;qaplet_native_free(r,f,f->size);}return out;
 }
 JSValue qaplet_node_lookup_paths(qaplet_runtime *r,const char *name,const char *parent) {
   int registered=0;if(qaplet_node_builtin(name,strlen(name),&registered)||!strncmp(name,"node:",5))return JS_NULL;

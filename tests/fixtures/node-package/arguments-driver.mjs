@@ -1,0 +1,8 @@
+import {createRequire} from 'node:module';import {act} from 'host:package';
+const r=createRequire(import.meta.url);
+function rejected(fn,code,type){let e;try{fn()}catch(error){e=error}if(!(e instanceof type)||e.code!==code)throw Error('argument '+code)}
+for(const fn of [()=>r(),()=>r.resolve(),()=>r.resolve.paths(),()=>r.resolve('one',{paths:[1]})])rejected(fn,'ERR_INVALID_ARG_TYPE',TypeError);
+for(const fn of [()=>createRequire(),()=>createRequire(1),()=>createRequire('relative'),()=>r(''),()=>r.resolve('')])rejected(fn,'ERR_INVALID_ARG_VALUE',TypeError);
+for(const fn of [()=>createRequire('/'+'x'.repeat(32768)),()=>r('x'.repeat(32769)),()=>r.resolve('x'.repeat(32769)),()=>r.resolve.paths('x'.repeat(32769))])rejected(fn,'ERR_QAPLET_LIMIT',RangeError);
+for(const fn of [()=>r('node:crypto'),()=>r.resolve('node:crypto'),()=>r('./one.json')])rejected(fn,'ERR_QAPLET_UNSUPPORTED',TypeError);
+if(r('one')!==42||globalThis.deferredBody!==undefined||!r.resolve('./one.json').endsWith('one.json'))throw Error('argument recovery and deferred resolution');act('observe');

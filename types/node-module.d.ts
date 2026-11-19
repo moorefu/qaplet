@@ -8,10 +8,10 @@
 declare module "module" {
   export const builtinModules: readonly string[];
   export const isBuiltin: (specifier: unknown) => boolean;
-  export const createRequire: (filename: string | URL) => QapletCommonJSRequire;
+  export const createRequire: (filename: string | import("node:url").URL) => QapletCommonJSRequire;
 }
 declare module "node:module" {
   export const builtinModules: readonly string[];
   export const isBuiltin: (specifier: unknown) => boolean;
-  export const createRequire: (filename: string | URL) => QapletCommonJSRequire;
+  export const createRequire: (filename: string | import("node:url").URL) => QapletCommonJSRequire;
 }

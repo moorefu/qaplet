@@ -382,6 +382,16 @@ done:
   return entry;
 }
 
+/* An existing ESM job owns its physical identity independently of CJS cache
+ * roots. A CJS resolver acceleration alias cannot change that identity during
+ * eviction just because no CJS Module object owns the same path. */
+int qaplet_node_esm_holds_path(qaplet_runtime *r,const char *path) {
+  char *url=path_url(r,path);if(!url)return -1;size_t length=strlen(url);int held=0;uint64_t scanned=0;
+  for(qaplet_module *m=r->modules;m;m=m->next){if(!(scanned++&255)&&qaplet_execution_check(r)){module_throw(r,qaplet_execution_check(r));held=-1;break;}
+    if(!strncmp(m->url,url,length)&&(m->url[length]==0||m->url[length]=='?'||m->url[length]=='#')){held=1;break;}}
+  qaplet_native_free(r,url,length+1);return held;
+}
+
 static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const char *name, int root) {
   char *path = NULL, *directory = NULL;
   qaplet_code code = QAPLET_MODULE_RESOLVE;

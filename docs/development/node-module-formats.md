@@ -64,11 +64,18 @@ Qaplet 已捕获服务的内部 loader URL 仍可加载；固定 Node 24.21.0 �
 `scripts/node_format_os_acceptance.py`（真实 OS alias／权限）及 sealed SDK 的
 `scripts/sdk.py node-format-consume`（包外公开 C）。受控 allocator、FILE／Win32 close
 和编译器探针分别留证。Windows 消费 Ubuntu 生成的相同 APE／SDK，不在 Windows 构建。
-未运行的平台和文件 symlink privilege 不外推为成功。package search、JSON modules 与
-CJS/ESM interop 分别属于后续 13／15／14，未由本模块暗中实现。
+未运行的平台和文件 symlink privilege 不外推为成功。package search 由13接入，JSON modules 与 CJS/ESM interop 仍分别属于15／14。
 
 `scripts/node_format_oracle_mutation.py` 从公开C消费者的实际源码取得相同driver与目标模块字节；显式公共环境桥接 `QAPLET_FORMAT_HOST` 选择原版Node的本地Host shim，原版三flags和四项环境清理保持不变，无自定义loader。成功／缺失配置固定、无效配置重试、CJS删除不清配置，以及parse／load修复和link／evaluation job固定分别实跑。repair driver的 `QAPLET_FORMAT_ORACLE=1` 只关闭产品独有的用户getter不读断言：原版Node读取所抛对象的name getter，Qaplet的安全typed诊断不读取；此受控差异不签发该getter case的parity，其余缓存和错误字段断言保持相同。
 
 模块源 open 在任何计量／释放前捕获失败 Win32 值：access denied 为 Node EPERM，sharing violation 为 EBUSY；两者都可能有 libc errno 13，不能仅凭 errno 推断。ESM／CJS 与同步 FS 共用 Node errno 身份表，Native 历史仍保存独立 errno。package 元数据继续遵循配置错误身份，realpath 失败与 source open 分开。真实 Windows ACL 夹具和已恢复读取由公开 CLI 对照；named Win32 受控拒绝另行验证资源及 native 历史，不冒充真实 ACL／junction。
 
 locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_MAX1024结果缓冲保持此合同，Windows junction／UNC 后备转换仍沿原路径预算。缓冲先按 Native 额度预检，再由原分配器取得；额度拒绝可恢复，实际 NULL 保留核心首因。OS 单独返回 ENOMEM 为可恢复文件错误，不据此认定分配失败。历史名 `12-c-allocation-realpath` 的新执行验证这一 OS 错误来源，旧成绩保持旧source身份。
+
+13 的私有 package resolver 共享上述不可变配置所有者；成功与缺失配置不因 CJS 删除而改变，语法／OS读取失败不发布配置，语义 exports 错误保留已接受原始字节。条件对象依次检查 own key，区分 null、未匹配与无效目标的数组回退。目标与外部 imports 的 exact finalization、相对 require 的 .js/.json/.node 及目录搜索、bare legacy-main 回退分别处理。源码判型和 CJS／ESM job 所有者不被 resolver 合并。JSON／addon 等已识别但未提供的格式只能解析文件位置，加载仍在正文前明确拒绝。
+
+`node:module.createRequire` 接受绝对本机文件名及真正 file URL 对象／字符串；目录尾分隔符创建 `noop.js` 合成 parent。公开 parent 文件名与私有规范 lookup base 分开保留。`require.resolve` 提供 `paths?: string[]`，`resolve.paths` 返回本地 node_modules 搜索路径或内建的 null；全局 NODE_PATH／home 搜索不在所声明子集中。固定 node/import/require/module-sync/default profile 不提供 node-addons、preserve-symlinks、自定义 conditions、loader hooks、隐式网络安装或原生 addon。输入类型与 getter 抛出值保留各自通道，不从任意错误属性推断核心失败。
+
+固定 metadata 不能淘汰；CJS resolver acceleration 只在对应 CJS 对象／缓存项与 ESM job 都不持有身份时淘汰。配置256作用域／2MiB、单文件256KiB、resolver1024项／1MiB仍是16MiB Native总额的子额；临时目标遍历及外部重定向记录也实际计入 Native，JSON树／keys／合成parent等由真实engine堆计量。遍历使用迭代记录，无另设的64层resolver额度。关闭托管模块不会证明仍持有的工作执行者已退出；公开C负向用例在实际join前继续要求WAIT_TIMEOUT／BUSY。
+
+13 的入口为 `node_package_acceptance.py`、`node_package_os_acceptance.py` 与 sealed SDK `node-package-consume`。CLI只断言公开结果，权限修复由受约束的外部观察者完成；配置读取失败在同一实例重试成功。原版Node变更测试使用完全相同driver字节及显式环境选择的本地Host shim。纯C消费者保存实际fixture写入历史并通过公开POD验证预算、保留、首因与退役；named calloc真实NULL故障与OS/额度窗口分开。开发red与旧供应成绩保持各自source/recipe范围，未执行的平台或缺少file-symlink权限不签发成功。

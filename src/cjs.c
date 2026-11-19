@@ -131,7 +131,7 @@ static int alias_held(qaplet_runtime *r,cjs_alias *alias) {
   JSPropertyDescriptor descriptor;
   int held=JS_GetOwnProperty(r->context,&descriptor,r->cjs->cache,atom);JS_FreeAtom(r->context,atom);
   if(held>0){JS_FreeValue(r->context,descriptor.value);JS_FreeValue(r->context,descriptor.getter);JS_FreeValue(r->context,descriptor.setter);}
-  return held;
+  return held ? held : qaplet_node_esm_holds_path(r,alias->canonical);
 }
 /* Evict only a recomputable alias whose chosen module/cache object has retired.
  * Failed resolutions never enter this cache. Later package resolution extends
@@ -209,6 +209,7 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(!length){result=failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);goto done;}
   if(memchr(name,0,length)){result=missing(r,data[0]);goto done;}
   if(length>r->node.limits.path_bytes){result=limit(r,QAPLET_RESOURCE_LIMIT);goto done;}
+  if(!qaplet_utf8_valid(name,length)){result=failure(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);goto done;}
   int registered=0;const char *builtin=qaplet_node_builtin(name,length,&registered);
   if(builtin || !strncmp(name,"node:",5)){
     if(strncmp(name,"node:",5)){
@@ -239,23 +240,28 @@ static char *require_base(qaplet_runtime *r,JSValue *data) {
 }
 static JSValue resolve_call(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data) {
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r))return JS_EXCEPTION;
+  r->node_package_not_found=0;
   if(!argc||!JS_IsString(argv[0]))return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);
   size_t length;const char *name=JS_ToCStringLen(c,&length,argv[0]);if(!name)return JS_EXCEPTION;
-  JSValue result=JS_EXCEPTION;char *base=require_base(r,data),*path=NULL;
-  if(!base)goto done;
+  JSValue result=JS_EXCEPTION;char *base=NULL,*path=NULL;
+  if(length>r->node.limits.path_bytes){result=limit(r,QAPLET_RESOURCE_LIMIT);goto done;}
+  if(!qaplet_utf8_valid(name,length)){result=failure(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);goto done;}
+  base=require_base(r,data);if(!base)goto done;
   if(magic){result=qaplet_node_lookup_paths(r,name,base);goto done;}
   if(!length){result=failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);goto done;}
   if(memchr(name,0,length)){result=missing(r,data[0]);goto done;}
   if(length>r->node.limits.path_bytes){result=limit(r,QAPLET_RESOURCE_LIMIT);goto done;}
+  if(!qaplet_utf8_valid(name,length)){result=failure(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);goto done;}
   int registered=0;const char *builtin=qaplet_node_builtin(name,length,&registered);
   if(builtin||!strncmp(name,"node:",5)){result=registered?JS_NewString(c,name):failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;}
   JSValue paths=argc>1&&!JS_IsUndefined(argv[1])&&!JS_IsNull(argv[1])?JS_GetPropertyStr(c,argv[1],"paths"):JS_UNDEFINED;
   if(JS_IsException(paths))goto done;
   if(!JS_IsUndefined(paths)){
     if(!JS_IsArray(c,paths)){JS_FreeValue(c,paths);result=failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);goto done;}
-    JSValue size=JS_GetPropertyStr(c,paths,"length");uint32_t n=0;int invalid=JS_ToUint32(c,&n,size);JS_FreeValue(c,size);
+    JSValue size=JS_GetPropertyStr(c,paths,"length");if(JS_IsException(size)){JS_FreeValue(c,paths);goto done;}uint32_t n=0;int invalid=JS_ToUint32(c,&n,size);JS_FreeValue(c,size);
     if(invalid){JS_FreeValue(c,paths);goto done;}
     for(uint32_t i=0;i<n&&!path;++i){if(check(r))break;JSValue item=JS_GetPropertyUint32(c,paths,i);
+      if(JS_IsException(item))break;
       if(!JS_IsString(item)){JS_FreeValue(c,item);failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);break;}
       const char *p=JS_ToCString(c,item);JS_FreeValue(c,item);if(!p)break;
       JSValue normalized=qaplet_node_module_url(r,p,NULL,1);JS_FreeCString(c,p);
@@ -269,7 +275,7 @@ static JSValue resolve_call(JSContext *c,JSValueConst self,int argc,JSValueConst
         /* Only the selected public MODULE_NOT_FOUND branch may continue paths.
          * Resolver errors are owned, never arbitrary user error properties. */
         if(r->node_package_not_found!=1)break;
-        JSValue e=JS_GetException(c);JS_FreeValue(c,e);
+        JSValue e=JS_GetException(c);JS_FreeValue(c,e);r->node_package_not_found=0;
       }
     }
     JS_FreeValue(c,paths);
@@ -288,44 +294,39 @@ static JSValue resolve_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   }else if(r->node_package_not_found==1&&JS_HasException(c)){JS_FreeValue(c,JS_GetException(c));result=missing(r,data[0]);}
  done:qaplet_node_realpath_release(r,path);qaplet_node_realpath_release(r,base);JS_FreeCString(c,name);return result;
 }
-static JSValue require_function(qaplet_runtime *r,JSValueConst module,int decorated) {
+static JSValue require_function(qaplet_runtime *r,JSValueConst module,int decorated,const char *base) {
   JSContext *c=r->context;JSValue data[2]={module,JS_UNDEFINED};
-  if(!JS_IsNull(module)&&!JS_GetOpaque(module,r->cjs->module_class))data[1]=JS_GetPropertyStr(c,module,"filename");
+  if(base){data[1]=JS_NewString(c,base);if(JS_IsException(data[1]))return JS_EXCEPTION;}
   JSValue value=JS_NewCFunctionData(c,require_call,1,0,2,data);
+  if(!JS_IsException(value)&&JS_DefinePropertyValueStr(c,value,"name",JS_NewString(c,"require"),JS_PROP_CONFIGURABLE)<0){JS_FreeValue(c,value);value=JS_EXCEPTION;}
   if(!JS_IsException(value)&&decorated){
-    JSValue resolver=JS_NewCFunctionData(c,resolve_call,1,0,2,data),paths=JS_NewCFunctionData(c,resolve_call,1,1,2,data);
+    JSValue resolver=JS_NewCFunctionData(c,resolve_call,2,0,2,data),paths=JS_NewCFunctionData(c,resolve_call,1,1,2,data);
+    if(!JS_IsException(resolver)&&JS_DefinePropertyValueStr(c,resolver,"name",JS_NewString(c,"resolve"),JS_PROP_CONFIGURABLE)<0){JS_FreeValue(c,resolver);resolver=JS_EXCEPTION;}
+    if(!JS_IsException(paths)&&JS_DefinePropertyValueStr(c,paths,"name",JS_NewString(c,"paths"),JS_PROP_CONFIGURABLE)<0){JS_FreeValue(c,paths);paths=JS_EXCEPTION;}
     if(JS_IsException(resolver)||JS_IsException(paths)){JS_FreeValue(c,resolver);JS_FreeValue(c,paths);JS_FreeValue(c,value);value=JS_EXCEPTION;}
-    else if(JS_SetPropertyStr(c,resolver,"paths",paths)<0||JS_SetPropertyStr(c,value,"resolve",resolver)<0||
+    else if(JS_SetPropertyStr(c,resolver,"paths",paths)<0){JS_FreeValue(c,resolver);JS_FreeValue(c,value);value=JS_EXCEPTION;}
+    else if(JS_SetPropertyStr(c,value,"resolve",resolver)<0||
       JS_SetPropertyStr(c,value,"cache",JS_DupValue(c,r->cjs->cache))<0||JS_SetPropertyStr(c,value,"main",JS_DupValue(c,r->cjs->main))<0){JS_FreeValue(c,value);value=JS_EXCEPTION;}
   }
   JS_FreeValue(c,data[1]);return value;
 }
 JSValue qaplet_cjs_create_require(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
-  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r)||state(r))return JS_EXCEPTION;
-  if(!argc)return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);
-  JSValue text=JS_UNDEFINED;
-  if(JS_IsString(argv[0]))text=JS_DupValue(c,argv[0]);
-  else if(JS_IsObject(argv[0])){
-    JSValue args[]={JS_DupValue(c,argv[0]),JS_UNDEFINED,JS_NewInt32(c,2)};
-    JSValue url=JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);JS_FreeValue(c,args[0]);
-    if(JS_IsException(url)){if(check(r))return JS_EXCEPTION;JS_FreeValue(c,JS_GetException(c));return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);}
-    text=JS_GetPropertyStr(c,url,"href");JS_FreeValue(c,url);
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r))return JS_EXCEPTION;
+  JSValue display=JS_UNDEFINED;char *base=qaplet_node_create_require_base(r,argc?argv[0]:JS_UNDEFINED,&display);if(!base)return JS_EXCEPTION;
+  if(state(r)){JS_FreeValue(c,display);qaplet_node_realpath_release(r,base);return JS_EXCEPTION;}
+  JSValue parent=JS_NewObjectProto(c,JS_NULL),result=JS_EXCEPTION;
+  if(!JS_IsException(parent)){
+    const char *name=JS_ToCString(c,display);JSValue directory=JS_UNDEFINED;
+    if(!name){JS_FreeValue(c,parent);JS_FreeValue(c,display);qaplet_node_realpath_release(r,base);return JS_EXCEPTION;}
+    if(name){const char *slash=strrchr(name,'/'),*back=IsWindows()?strrchr(name,'\\'):NULL;if(back&&(!slash||back>slash))slash=back;
+      size_t n=slash?(size_t)(slash-name):0;if(slash==name)++n;if(IsWindows()&&n==2&&name[1]==':')++n;
+      directory=JS_NewStringLen(c,name,n);JS_FreeCString(c,name);}
+    JSValue values[]={JS_DupValue(c,display),JS_DupValue(c,display),directory,JS_UNDEFINED,JS_NewArray(c),JS_FALSE,qaplet_node_lookup_paths(r,"",base)};
+    const char *keys[]={"filename","id","path","parent","children","loaded","paths"};int bad=0;
+    for(unsigned i=0;i<7;++i){if(bad||JS_IsException(values[i])){bad=1;JS_FreeValue(c,values[i]);}else if(JS_SetPropertyStr(c,parent,keys[i],values[i])<0)bad=1;}
+    if(!bad)result=require_function(r,parent,1,base);
   }
-  if(JS_IsException(text))return JS_EXCEPTION;
-  if(!JS_IsString(text)){JS_FreeValue(c,text);return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);}
-  size_t n;const char *input=JS_ToCStringLen(c,&n,text);JS_FreeValue(c,text);if(!input)return JS_EXCEPTION;
-  char *native=NULL;
-  if(memchr(input,0,n)||!n){JS_FreeCString(c,input);return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);}
-  if(!strncmp(input,"file:",5))native=qaplet_node_url_path(r,input);
-  else if(input[0]=='/'||(IsWindows()&&isalpha((unsigned char)input[0])&&input[1]==':'&&(input[2]=='/'||input[2]=='\\'))){
-    if(native_room(r,n+1)){native=qaplet_native_alloc(r,n+1);if(native)memcpy(native,input,n+1);}
-  }else failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);
-  JS_FreeCString(c,input);if(!native)return JS_EXCEPTION;
-  if(IsWindows()){for(char *p=native;*p;++p)if(*p=='\\')*p='/';if(native[1]==':'){char drive=native[0];native[0]='/';native[1]=toupper((unsigned char)drive);}}
-  if(strlen(native)>r->node.limits.path_bytes){qaplet_node_realpath_release(r,native);return limit(r,QAPLET_RESOURCE_LIMIT);}
-  JSValue parent=JS_NewObjectProto(c,JS_NULL);JS_SetPropertyStr(c,parent,"filename",JS_NewString(c,native));
-  JS_SetPropertyStr(c,parent,"parent",JS_NULL);JS_SetPropertyStr(c,parent,"children",JS_NewArray(c));qaplet_node_realpath_release(r,native);
-  JSValue result=require_function(r,parent,1);JS_FreeValue(c,parent);return result;
+  JS_FreeValue(c,parent);JS_FreeValue(c,display);qaplet_node_realpath_release(r,base);return result;
 }
 static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst parent,int main,const char *entry_url) {
   JSContext *c=r->context;if(check(r))return JS_EXCEPTION;
@@ -413,13 +414,13 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
    * the empty path or a drive-relative '/D' spelling. */
   if(slash && (!directory || (IsWindows() && directory==2 && path[0]=='/' && isalpha((unsigned char)path[1]))))++directory;
   char saved=path[directory];path[directory]=0;JSValue dirname=filename(c,path);path[directory]=saved;
-  JSValue exports=JS_NewObject(c),require=require_function(r,module,1),wrapper=function,result=JS_EXCEPTION;
+  JSValue exports=JS_NewObject(c),require=require_function(r,module,1,NULL),wrapper=function,result=JS_EXCEPTION;
   if(JS_IsException(exports) || JS_IsException(require) || JS_IsException(dirname))goto failed;
   if(JS_SetPropertyStr(c,module,"id",main ? JS_NewString(c,".") : filename(c,path))<0 ||
     JS_SetPropertyStr(c,module,"filename",filename(c,path))<0 || JS_SetPropertyStr(c,module,"path",JS_DupValue(c,dirname))<0 ||
     JS_SetPropertyStr(c,module,"exports",JS_DupValue(c,exports))<0 || JS_SetPropertyStr(c,module,"loaded",JS_FALSE)<0 ||
     JS_SetPropertyStr(c,module,"parent",JS_DupValue(c,parent))<0 || JS_SetPropertyStr(c,module,"children",JS_NewArray(c))<0 ||
-    JS_SetPropertyStr(c,module,"require",require_function(r,module,0))<0 ||
+    JS_SetPropertyStr(c,module,"require",require_function(r,module,0,NULL))<0 ||
     JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module))<0 || add_child(c,parent,module)<0)goto failed;
   if(selection==QAPLET_NODE_CJS_SYNTAX_WARNING){if(!qaplet_node_cjs_syntax_warning(r)){JS_Throw(c,compile_error);compile_error=JS_UNDEFINED;}goto failed;}
   if(JS_IsException(wrapper) || check(r))goto failed;

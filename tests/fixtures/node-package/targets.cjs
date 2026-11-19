@@ -19,3 +19,15 @@ rejected("cjs-condition-null","ERR_PACKAGE_PATH_NOT_EXPORTED");
 rejected("cjs-invalid-unmatched","ERR_INVALID_PACKAGE_TARGET");
 rejected("cjs-invalid-null","ERR_PACKAGE_PATH_NOT_EXPORTED");
 if(require('cjs-deep')!=='deep')throw Error('nested target');
+const path=require('node:path');
+for(const [name,code,type,expectedPath]of [
+ ['#missing-file','MODULE_NOT_FOUND',Error,path.toNamespacedPath(path.join(__dirname,'package.json'))],
+ ['#external-missing','MODULE_NOT_FOUND',Error,undefined],['#hash','MODULE_NOT_FOUND',Error,undefined],
+ ['#external-exact','MODULE_NOT_FOUND',Error,path.toNamespacedPath(path.join(__dirname,'package.json'))],
+ ['#scheme','ERR_INVALID_PACKAGE_TARGET',Error,undefined],['#dot','ERR_INVALID_MODULE_SPECIFIER',TypeError,undefined],
+ ['fixture-self/missing','MODULE_NOT_FOUND',Error,path.toNamespacedPath(__dirname)],
+ ['cjs-exact','MODULE_NOT_FOUND',Error,path.join(__dirname,'node_modules/cjs-exact')],
+ ['cjs-directory','MODULE_NOT_FOUND',Error,path.join(__dirname,'node_modules/cjs-directory')]]){
+ let e;try{require(name)}catch(error){e=error}check(e instanceof type&&e.code===code&&e.path===expectedPath&&e.requireStack===undefined,'target fields '+name);for(const key of ['errno','syscall','dest'])check(e[key]===undefined,'target field '+key)
+}
+check(globalThis.externalExtensionBody===undefined,'external imports target is exact');

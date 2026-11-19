@@ -87,7 +87,7 @@ def validate(matrix, root=ROOT):
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean'),
-                   'createRequire': ('function', '(filename: string | URL) => QapletCommonJSRequire')}
+                   'createRequire': ('function', '(filename: string | import("node:url").URL) => QapletCommonJSRequire')}
     events_implemented = {
         'EventEmitter': ('function','EventEmitterConstructor'),
         'default': ('function','EventEmitterConstructor'),

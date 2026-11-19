@@ -29,9 +29,10 @@ def main():
  report=dict(scope='13 ordinary public package resolution; unchanged assertion-only fixtures',runner=identity(__file__),host=platform.platform(),artifact=identity(a.artifact),oracle=identity(a.oracle),oracle_flags=FLAGS,oracle_lock=identity(ROOT/'toolchains/node-oracle.lock.json'),inputs=[identity(x)for x in sorted(a.fixture_root.rglob('*'))if x.is_file()],cases=[])
  for name in a.case or CASES:
   f=(a.fixture_root/name).resolve();x=run([*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',f],a.output_dir,name+'-product');y=run([a.oracle,*FLAGS,f],a.output_dir,name+'-oracle')
-  warning='DEP0128'if name=='legacy.cjs'else None
+  warning='DEP0128'if name=='legacy.cjs'else'DEP0151'if name=='legacy.mjs'else None
+  warning_count=2 if name=='legacy.mjs'else 1
   def passed(v):
-   stderr=Path(v['stderr']['path']).read_bytes();return v['reaped']and not v['timed_out']and v['exit_code']==0 and not v['stdout']['size_bytes']and (stderr.count(warning.encode())==1 if warning else not stderr)
+   stderr=Path(v['stderr']['path']).read_bytes();return v['reaped']and not v['timed_out']and v['exit_code']==0 and not v['stdout']['size_bytes']and (stderr.count(warning.encode())==warning_count if warning else not stderr)
   report['cases'].append(dict(id='13-'+name,fixture=identity(f),product=x,oracle=y,status='pass'if passed(x)and passed(y)else'fail',expected_warning=warning))
  report['status']='pass'if all(x['status']=='pass'for x in report['cases'])else'fail';(a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return 0 if report['status']=='pass'else 1
 if __name__=='__main__':raise SystemExit(main())

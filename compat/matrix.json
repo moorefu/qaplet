@@ -1544,6 +1544,21 @@
       "id": "13-c-isolation",
       "source": "tests/native/sdk_node_package.c",
       "seam": "two concurrently live public SDK runtimes, independent configuration and physical close"
+    },
+    {
+      "id": "13-c-arguments",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C; declared invalid/bounded option recovery and protected execution ownership"
+    },
+    {
+      "id": "13-c-esm-held",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C; declared invalid/bounded option recovery and protected execution ownership"
+    },
+    {
+      "id": "13-os-packages",
+      "source": "scripts/node_package_os_acceptance.py",
+      "seam": "actual OS aliases/permissions and unchanged public file CLI/Oracle; file symlinks optional only when actual privilege absent"
     }
   ],
   "entries": [
@@ -1665,7 +1680,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(filename: string | URL) => QapletCommonJSRequire",
+      "declaration": "(filename: string | import(\"node:url\").URL) => QapletCommonJSRequire",
       "cases": [
         "13-entry"
       ],
@@ -9040,7 +9055,8 @@
         "13-targets.cjs",
         "13-targets.mjs",
         "13-legacy.cjs",
-        "13-legacy.mjs"
+        "13-legacy.mjs",
+        "13-os-packages"
       ],
       "difference": "Ordered node/import/require/module-sync/default branches; no node-addons. Exact exports/imports finalization is separate from legacy main fallback and relative require search."
     },
@@ -9104,7 +9120,9 @@
         "13-c-stop",
         "13-c-held",
         "13-c-fault",
-        "13-c-isolation"
+        "13-c-isolation",
+        "13-c-arguments",
+        "13-c-esm-held"
       ],
       "difference": "Accepted/absent metadata fixed; JSON syntax errors retry; semantic errors retain accepted bytes. Missing files retry; existing ESM jobs remain separate. Native paths and iterative target/redirect frames, configuration and aliases stay within shared finite ledgers. No graph reset; escaped CJS owners remain charged."
     }

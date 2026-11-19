@@ -118,6 +118,7 @@ struct qaplet_runtime {
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
+  JSValue node_url_can_parse_service;
   JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer, node_os_error_proto, node_path_value, node_url_value;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;

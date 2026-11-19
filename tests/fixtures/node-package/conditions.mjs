@@ -4,3 +4,4 @@ for(const [name,value] of [['require','import'],['node','node'],['module-sync','
 check((await import('esm-patterns')).value==='a','root');check((await import('esm-patterns/x')).value==='b','exact');check((await import('esm-patterns/features/item')).value==='a','specific pattern');check((await import('esm-patterns/item')).value==='b','general pattern');check((await import('esm-query')).value==='a','target URL query');
 check((await import('#local')).value==='self'&&(await import('#external')).value==='node'&&(await import('#pattern/item')).value==='pattern','imports');check((await import('fixture-self/self')).value==='self','self reference');
 if((await import('@scope/selected')).value!==51)throw Error('scoped package');
+if((await import('#array')).value!=='self'||await import('#builtin')!==await import('node:path'))throw Error('external imports selection');

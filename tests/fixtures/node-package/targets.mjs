@@ -18,3 +18,5 @@ await rejected(()=>import("esm-condition-null"),"ERR_PACKAGE_PATH_NOT_EXPORTED")
 await rejected(()=>import("esm-invalid-unmatched"),"ERR_INVALID_PACKAGE_TARGET");
 await rejected(()=>import("esm-invalid-null"),"ERR_PACKAGE_PATH_NOT_EXPORTED");
 if((await import('esm-deep')).value!=='deep')throw Error('nested target');
+await rejected(()=>import('#missing-file'),'ERR_MODULE_NOT_FOUND');await rejected(()=>import('#external-missing'),'ERR_MODULE_NOT_FOUND');await rejected(()=>import('#external-exact'),'ERR_MODULE_NOT_FOUND');await rejected(()=>import('#scheme'),'ERR_INVALID_PACKAGE_TARGET');await rejected(()=>import('#dot'),'ERR_INVALID_MODULE_SPECIFIER',TypeError);await rejected(()=>import('fixture-self/missing'),'ERR_MODULE_NOT_FOUND');await rejected(()=>import('esm-exact'),'ERR_MODULE_NOT_FOUND');await rejected(()=>import('esm-directory'),'ERR_UNSUPPORTED_DIR_IMPORT');if(globalThis.externalExtensionBody!==undefined)throw Error('external imports exact');
+await rejected(()=>import('#hash'),'ERR_MODULE_NOT_FOUND');
