@@ -11,7 +11,8 @@ for(const options of [{get paths(){++reads;throw marker}},{paths:new Proxy([],{g
 check(reads===3,'option getters once');
 check(r.cache[r.resolve('entry-pkg')].parent.filename===import.meta.filename,'synthetic parent filename');
 let missing;try{r.resolve('missing-package')}catch(e){missing=e}check(missing.code==='MODULE_NOT_FOUND'&&missing.requireStack[0]===import.meta.filename,'synthetic require stack');
-for(const input of ['file:///bad%2fpath','file:///bad%5cpath'])await rejected(()=>createRequire(input),'ERR_INVALID_ARG_VALUE',TypeError);
+await rejected(()=>createRequire('file:///bad%2fpath'),'ERR_INVALID_ARG_VALUE',TypeError);
+if(process.platform==='win32')await rejected(()=>createRequire('file:///bad%5cpath'),'ERR_INVALID_ARG_VALUE',TypeError);else check(typeof createRequire('file:///bad%5cpath')==='function','POSIX encoded backslash file URL');
 let conversions=0;const custom=new URL(import.meta.url);custom.toString=()=>{++conversions;return import.meta.url};check(createRequire(custom)('entry-pkg')===42&&conversions===1,'URL conversion once');
 const subRequire=createRequire(sub);let subMissing;try{subRequire.resolve('missing-package')}catch(e){subMissing=e}check(subMissing.requireStack[0].replaceAll('\\','/').endsWith('/sub/noop.js'),'directory proxy filename');
 const processView=(await import('node:process')).default,oldCwd=processView.cwd();try{processView.chdir(fileURLToPath(sub));check(r.resolve('entry-pkg',{paths:['.']}).replaceAll('\\','/').endsWith('/sub/node_modules/entry-pkg/index.js'),'relative lookup paths use current instance cwd')}finally{processView.chdir(oldCwd)}

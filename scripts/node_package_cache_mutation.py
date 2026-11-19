@@ -23,12 +23,15 @@ def main():
      before=identity(target);target.unlink();row=dict(marker=identity(f/marker),removed=before)
      if create:
       path=f/create[0];path.write_bytes(create[1].encode());saved=history/'priority-created';saved.write_bytes(path.read_bytes());row['created']=identity(path);row['retained']=identity(saved)
-     (f/done).write_text('done',encoding='utf-8',newline='\n');row['completion']=identity(f/done);events.append(row)
+     (f/done).write_text('done',encoding='utf-8',newline='\n');row['completion_path']=str(f/done);events.append(row)
    except Exception as e:errors.append(str(e))
   observer=threading.Thread(target=observe);observer.start()
   try:row=run([*command,f/'entry.cjs'],out,kind)
   finally:stop.set();observer.join(timeout=20)
   if observer.is_alive():raise RuntimeError('Owned mutation observer did not exit')
+  # The child has been reaped and the observer joined; no owned reader can
+  # retain a Windows share-denying handle to the completion publication.
+  for event in events:event['completion']=identity(event.pop('completion_path'))
   passed=row['exit_code']==0 and row['reaped']and not row['timed_out']and not row['stdout']['size_bytes']and not row['stderr']['size_bytes']and len(events)==2 and not errors
   report['cases'].append(dict(id=kind,status='pass'if passed else'fail',inputs=inputs,retained=[identity(p)for p in sorted(history.iterdir())],events=events,observer_errors=errors,command=row))
  report['status']='pass'if all(c['status']=='pass'for c in report['cases'])else'fail';(out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return 0 if report['status']=='pass'else 1
