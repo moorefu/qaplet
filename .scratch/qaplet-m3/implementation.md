@@ -188,3 +188,5 @@ Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型�
 2026-11-19：16已在85c99ce完成声明范围验收；当前01–12、16、26已接收。直接解锁17／18／22／23／27／28，其中17由fresh implement_17_timers从已验集成基线正式领取，Execution为in_progress，其他新解锁票仍not_started；13／19继续独立实施，14／15仍not_started。Status和原DAG保持，父M3及正式门禁未完成。
 
 2026-11-19：从已接收c1030f3（产品d089）解锁领取18，fresh独立工作树实施活跃预算／可选总deadline与performance；参见[18](issues/18-active-budget-performance.md)。此时13修整、19完整两轴、17第三检查点均不是新增接收；先以既有公开供应和原版参考取得red并实现源码，新生产由root协调。未新增产品／平台成功声明。
+
+2026-11-19：13 fresh审查修整交接，供应bfd3e296311f0009a0d5fd479d1b42bada62519f，已合入最新跟踪ed8db32并完成新双host/定向/native原件；见[修整验证](validation-13-review-fix.md)。等待root重新固定完整base/head独立两轴，非自接收；Status ready-for-agent／Execution in_progress，14／15不解锁。
