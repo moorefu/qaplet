@@ -98,3 +98,5 @@
 2026-11-19：16通过完整独立两轴及根合入验收，Execution completed。当前已接收01–12、16、26；13／19继续独立in_progress，14／15及新解锁17／18／22／23／27／28未领取。其余状态和原DAG保持，参见[16根验收](validation-16-merge.md)。
 
 2026-11-19：16已在85c99ce完成声明范围验收；当前01–12、16、26已接收。直接解锁17／18／22／23／27／28，其中17由fresh implement_17_timers从已验集成基线正式领取，Execution为in_progress，其他新解锁票仍not_started；13／19继续独立实施，14／15仍not_started。Status和原DAG保持，父M3及正式门禁未完成。
+
+2026-11-19：18的直接前置16已完成声明范围接收，fresh implement_18_active_budget正式领取，Execution为in_progress。当前已接收01–12、16、26；13处于独立修整，19最终候选处于完整两轴审查，17保存第三检查点仍in_progress。14／15及其他解锁未领取票不由此推进；新18先源码／公开red，编译由root协调。原DAG、Status、父spec与正式门禁保持。
