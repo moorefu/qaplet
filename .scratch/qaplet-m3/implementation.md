@@ -184,3 +184,5 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型生成及七能力合同通过；未重建SDK或重复既有完整check/profile。普通recipe2dcd0daf／SDK19291696及已接收12引擎输入不变。当前双宿主CLI13／C21／Abort14、formats33Linux／35Windows、SDK235Linux／234Windows＋optional symlink blocked和527／248skip bootstrap保持原生产者身份。默认Host26对象／52CPU是producer退出后观察；八消费者链为执行退出前对象保存，events.o旧临时SHA仍UNKNOWN、sealed成员另有身份，ARM只编译／重打包。managed CLOSED／owner handoff／actual exit-join／native quiescence分开，held worker保持charged／BUSY，unknown cleanup不签零。
 
 01–12、16及26已接收各自声明范围。13／19仍in_progress，14／15仍not_started；16新解锁17／18／22／23／27／28，适用06／09／26前置已满足，均只解锁未领取。父M3、正式五原生／实际64KiB／耐久／严格证据、旧M2／发布欠项不晋级；没有CI、push、PR、设置变更或工作树清理。
+
+2026-11-19：16已在85c99ce完成声明范围验收；当前01–12、16、26已接收。直接解锁17／18／22／23／27／28，其中17由fresh implement_17_timers从已验集成基线正式领取，Execution为in_progress，其他新解锁票仍not_started；13／19继续独立实施，14／15仍not_started。Status和原DAG保持，父M3及正式门禁未完成。
