@@ -17,6 +17,7 @@ module.exports=(async()=>{
     controller.abort(reason);controller.abort({});
     await Promise.all(pending);
     check(aborted===256,'abort settlement count');
+    for(const handle of fillers)clearImmediate(handle);fillers.length=0;
     const recovered=await timers.setTimeout(1,99,{signal:new AbortController().signal});
     check(recovered===99,'reservation recovery');
   }finally{
