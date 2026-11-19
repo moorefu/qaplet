@@ -199,3 +199,5 @@ Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型�
 Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wait／实际reap。canonical input405c79cb随显式八补丁接收，recipe c4962e4b／SDK edaaa414；当前index28bc8136及独立mechanical proof105eea54重核，13464文件／722861780B沿用已独立全重放proof，不递归复制旧多GB证据。4ca双host CLI28／tick13／format41、C26／21／6、235Linux／234Windows加optional symlink blocked和527／248skip bootstrap保留原source身份，未重建或重复已有runtime/M0。旧M0 causal17不是4ca新成绩；weak8/Coreweak5只为expected sensitivity red。managed CLOSED／owner handoff／actual exit-join／native quiescence独立，held executor保持charged／WAIT_TIMEOUT／BUSY至实际屏障，缺失reap及旧events.o临时身份仍缺失。
 
 新收据out/qaplet-m3/19-merge-4ca040a/含合并、byte/bindings/main验证及最终postcommit身份。01–12、16、19及26已接收声明local范围；13／17／18仍in_progress，14／15仍not_started，20仍等17，原DAG不变。父M3及正式五原生／64KiB／耐久／严格证据／旧M2／发布欠项未完成；无CI、push、PR、设置变更或工作树清理。
+
+2026-11-19：19声明范围已在8ea4374接收后，正式领取14的ESM/CJS互操作。fresh implement_14_interop在独立工作树从该已验基线实施，先固定公开red再逐纵向green；有限原版语法清单、8-patch源码准备与未选lexer候选保持参考身份。13继续新的19组合供包，17／18仍in_progress；不改变依赖或父规格，不将未编译源码与准备记录签发为当前通过。
