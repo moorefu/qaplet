@@ -14,6 +14,9 @@ void qaplet_record_termination_locked(qaplet_runtime *runtime, qaplet_code code)
   runtime->snapshot.termination_reason = code;
   if (code == QAPLET_CONTROL_FAILURE) runtime->primary_error = runtime->control_error;
   runtime->snapshot.lifecycle = code == QAPLET_EXECUTION_STOPPED ? QAPLET_STOP_REQUESTED : QAPLET_FAILED;
+  /* All fatal/stop paths publish here under the mutex. The engine guard needs
+   * only this irrevocable fact, not a fresh clock sample for every intrinsic. */
+  atomic_store_explicit(&runtime->published_core_reason,code,memory_order_release);
 }
 
 qaplet_code qaplet_request_stop(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic) {
@@ -94,7 +97,7 @@ qaplet_code qaplet_execution_begin(qaplet_runtime *runtime, const qaplet_executi
 
 static qaplet_code execution_check_locked(qaplet_runtime *runtime) {
   uint64_t now;
-  if (!runtime->snapshot.termination_reason && runtime->execution_active) {
+  if (!runtime->snapshot.termination_reason && runtime->execution_active && !runtime->node_exit_requested) {
     /* Clock failure cannot permit unbounded execution. It is an independent
      * control failure, never inferred from an engine exception. */
     if (runtime->m2_enabled ? !qaplet_clock_locked(runtime, &now) : !monotonic_ns(&now))
@@ -115,6 +118,11 @@ qaplet_code qaplet_execution_check(qaplet_runtime *runtime) {
 static int interrupt_handler(JSRuntime *engine, void *opaque) {
   (void)engine;
   return qaplet_execution_check(opaque) != QAPLET_OK;
+}
+static JSTerminationReason termination_handler(JSRuntime *engine,void *opaque){
+  (void)engine;
+  qaplet_runtime *runtime=opaque;
+  return atomic_load_explicit(&runtime->published_core_reason,memory_order_acquire) ? JS_TERMINATION_CORE : JS_TERMINATION_NONE;
 }
 
 /* Claim exactly one ready job/event before invoking it. Exact-quota completion
@@ -187,11 +195,13 @@ void qaplet_execution_init(qaplet_runtime *runtime) {
   runtime->entry_promise = JS_UNDEFINED;
   JS_SetHostPromiseRejectionTracker(runtime->engine, rejection_tracker, runtime);
   JS_SetInterruptHandler(runtime->engine, interrupt_handler, runtime);
+  if(runtime->node_enabled)JS_SetHostTerminationHandler(runtime->engine,termination_handler,runtime);
 }
 
 void qaplet_execution_dispose(qaplet_runtime *runtime) {
   qaplet_node_checkpoints_dispose(runtime);
   JS_SetHostPromiseRejectionTracker(runtime->engine, NULL, NULL);
+  JS_SetHostTerminationHandler(runtime->engine,NULL,NULL);
   clear_rejections(runtime);
   JS_FreeValue(runtime->context, runtime->entry_promise);
   runtime->entry_promise = JS_UNDEFINED;
@@ -215,6 +225,7 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   int pending = 0;
   int root_pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
+  if(runtime->node_exit_requested){runtime->execution_code=QAPLET_OK;goto finished;}
   if(runtime->node_format_warning_failed)goto finished;
   /* Node default uncaught callback failure ends the application now. Legacy
    * retains its ordinary-error job settlement; Promise rejections are only
@@ -290,7 +301,7 @@ finished:
       runtime->node.application=QAPLET_APP_FINISHED;
       runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
         runtime->snapshot.termination_reason ? QAPLET_APP_REASON_CORE_FAILURE : QAPLET_APP_REASON_EXCEPTION;
-      if(!runtime->snapshot.termination_reason)runtime->node.exit_code=1;
+      if(!runtime->snapshot.termination_reason&&!runtime->node_exit_listener_failed)runtime->node.exit_code=1;
       runtime->event_accepting=0;
     }
   }
@@ -349,6 +360,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }else{pthread_mutex_lock(&runtime->mutex);runtime->snapshot.phase=QAPLET_PHASE_RUNNING;pthread_mutex_unlock(&runtime->mutex);}
     unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
     deliveries+=claimed;progressed|=claimed;
+    if(runtime->node_exit_requested)return qaplet_execution_checkpoint(runtime,progress,progressed);
     if(!code)code=qaplet_node_warnings_checkpoint(runtime);
     if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,progressed);return qaplet_report_result(runtime,diagnostic,code);}
   }
@@ -377,7 +389,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
         progressed = 1;
         if (status < 0) {
           JSValue exception = JS_GetException(context);
-          if (!qaplet_execution_check(runtime) && !runtime->execution_code) {
+          if (!qaplet_execution_check(runtime) && !runtime->node_exit_requested && !runtime->execution_code) {
             qaplet_capture_exception(runtime, exception);
             runtime->execution_code = qaplet_module_exception_code(runtime, exception);
           }
@@ -386,7 +398,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
         if(runtime->node_format_warning_failed)break;
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
-      if (code || JS_IsJobPending(runtime->engine) || node_checkpoint_held || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
+      if (runtime->node_exit_requested || code || JS_IsJobPending(runtime->engine) || node_checkpoint_held || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
       if (automatic == 2 && !runtime->execution_active) break;
     }
     if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){

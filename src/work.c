@@ -509,7 +509,7 @@ unsigned qaplet_work_handoff(qaplet_runtime *runtime,uint64_t maximum) {
       JS_FreeValue(context,value);
       if (JS_IsException(settled)) {
         JSValue exception=JS_GetException(context);
-        if (!qaplet_execution_check(runtime) && !runtime->execution_code) {
+        if (!qaplet_execution_check(runtime) && !runtime->node_exit_requested && !runtime->execution_code) {
           qaplet_capture_exception(runtime,exception);
           runtime->execution_code=qaplet_module_exception_code(runtime,exception);
         }
