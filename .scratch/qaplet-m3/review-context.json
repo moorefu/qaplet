@@ -486,6 +486,11 @@
       "path": ".scratch/qaplet-m3/12-combined-validation.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-windows-errors-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

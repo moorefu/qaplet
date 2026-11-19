@@ -48,3 +48,5 @@
 
 2026-11-19：accepted26主集成230022已机械并入本票，组合源44c9085新普通SDK及12／26交汇真实消费完成，见[组合验证](../12-combined-validation.md)。两票hooks/catalog保留、共享pending容量只一份；matrix cap196608和全部case IDs保留，展示重复文字压缩至实际196112。12仍ready-for-agent／in_progress，等待root基于accepted26后的完整第三轮fresh双轴及合并验收；9394及旧26供应不改签。
 2026-11-19：候选f5bbd07（组合产品44c9085）完整第三轮两轴已收齐，见[组合复审聚合](../review-12-combined.md)。Standards零规范违反、SDK消费者登记重复P3判断；Spec一项P2：真实Windows ACL拒绝源读取时，候选EACCES/-13与固定Node EPERM/-4048不符。8个公开CLI原版对照进程均实际回收、ACL恢复；旧六类延后格式问题和83处说明语义均已关闭。继续fresh修复／新供应／完整复审，本票仍in_progress，不晋级旧source执行或父M3。
+
+2026-11-19：第三轮两项finding在fresh分支收口，最终普通源1b9d1df取得新SDK及当前两宿主公开／包外C／SDK目录验证；实际Windows ACL EPERM与sharing EBUSY、Native errno独立保存，OS ENOMEM与真实allocator NULL、Native预算回收分别留证。SDK descriptor保留顺序／case IDs；中间7b两项新回归及工具routing失败保留身份，详见[第三轮修复交付](../12-windows-errors-fixes.md)。Status ready-for-agent、Execution in_progress，仍待root独立审计及完整fresh双轴接收；未修改父规格／设计／ADR或晋级历史／未跑平台。
