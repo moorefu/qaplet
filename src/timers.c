@@ -8,7 +8,7 @@
 
 struct qaplet_timer_slot {
   uint64_t generation, deadline, sequence, period;
-  int state, referenced, immediate;
+  int state, referenced, immediate, refresh_pending;
   qaplet_timer_callback callback;
   void *userdata;
   JSValue function;
@@ -65,6 +65,7 @@ static qaplet_code create(qaplet_runtime *runtime, uint64_t delay, uint64_t peri
       slot->immediate = immediate;
       slot->sequence = ++runtime->timer_sequence;
       slot->state = slot->referenced = 1;
+      slot->refresh_pending = 0;
       slot->callback = callback; slot->userdata = userdata;
       *output = (qaplet_timer){runtime->runtime_id, i, slot->generation};
       if (++runtime->timer_count > runtime->timer_peak) runtime->timer_peak = runtime->timer_count;
@@ -99,7 +100,13 @@ void qaplet_timer_bind(qaplet_runtime *r,const qaplet_timer *token,JSValueConst 
 qaplet_code qaplet_timer_refresh(qaplet_runtime *r,const qaplet_timer *token,uint64_t delay) {
   pthread_mutex_lock(&r->mutex);qaplet_timer_slot *slot=lookup(r,token);uint64_t now;
   qaplet_code code=!slot?QAPLET_INVALID_HANDLE:!qaplet_clock_locked(r,&now)?QAPLET_CONTROL_FAILURE:QAPLET_OK;
-  if(!code){slot->deadline=now+delay*1000000;slot->state=1;}
+  if(!code){
+    slot->deadline=now+delay*1000000;
+    /* Refresh cannot turn an executing borrow into a reclaimable queued slot.
+     * Cancellation must still leave this record charged through return. */
+    if(slot->state==2)slot->refresh_pending=1;
+    else slot->state=1;
+  }
   pthread_mutex_unlock(&r->mutex);return code;
 }
 static qaplet_code change(qaplet_runtime *runtime, const qaplet_timer *timer, int referenced, int cancel, qaplet_diagnostic *diagnostic) {
@@ -201,6 +208,7 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   } else code = QAPLET_CONTROL_FAILURE;
   if (!selected || code) { pthread_mutex_unlock(&runtime->mutex); return code; }
   selected->state = 2;
+  selected->refresh_pending = 0;
   qaplet_timer timer = {runtime->runtime_id, index, selected->generation};
   qaplet_timer_callback callback = selected->callback;
   void *userdata = selected->userdata;
@@ -224,6 +232,10 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   runtime->timer_callback_active = 0;
   pthread_mutex_lock(&runtime->mutex);
   JSValue released = JS_UNDEFINED;
+  if(selected->state==2 && selected->refresh_pending){
+    selected->state=1;
+    selected->refresh_pending=0;
+  }
   if (selected->period && selected->state == 2 && qaplet_clock_locked(runtime, &now)) {
     /* Keep the accepted origin, skipping missed periods without a catch-up
      * burst. Callback return values never participate in rearming. */
