@@ -154,7 +154,8 @@ RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "s
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
-RECIPE += ("src/node_warnings.c", "src/node_warnings.h")
+RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "types/node-checkpoints.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
 RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
 RECIPE += ("scripts/sdk_cjs.py", "scripts/sdk_node_path_url.py")
@@ -1103,7 +1104,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)

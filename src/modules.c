@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "runtime_internal.h"
+#include "node_checkpoints.h"
 #include "cjs.h"
 #include "node_module_store.h"
 #include "node_os_error.h"
@@ -616,6 +617,7 @@ JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *sou
   entry->cjs_main_esm=cjs_main_esm;
   runtime->active_module=entry;
   if(compile_module(runtime,entry))return JS_EXCEPTION;
+  qaplet_node_checkpoint_root(runtime,QAPLET_NODE_ESM_ROOT);
   return JS_EvalFunction(runtime->context,JS_DupValue(runtime->context,entry->compiled));
 }
 
@@ -847,6 +849,7 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
   if(runtime->node_enabled){
     runtime->module_execution=1;
     runtime->active_module=NULL;
+    qaplet_node_checkpoint_root(runtime,QAPLET_NODE_CJS_ROOT);
     JSValue value=qaplet_cjs_entry(runtime,path,length);
     code=qaplet_execution_check(runtime);
     if(JS_IsException(value)){

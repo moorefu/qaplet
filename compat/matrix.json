@@ -1429,6 +1429,16 @@
       "id": "26-windows-filemap",
       "source": "tests/fixtures/node-fs/windows-filemap.mjs",
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
+    },
+    {
+      "id": "16-root-order-cjs",
+      "source": "tests/fixtures/node-checkpoints/root-order.cjs",
+      "seam": "public file CLI with fixed original Node"
+    },
+    {
+      "id": "16-root-order-mjs",
+      "source": "tests/fixtures/node-checkpoints/root-order.mjs",
+      "seam": "public file CLI with fixed original Node"
     }
   ],
   "entries": [
@@ -8897,6 +8907,58 @@
         "26-numeric-extensions-negative"
       ],
       "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "16-nextTick",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "nextTick",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (...args: any[]) => void, ...args: any[]) => void",
+      "cases": [
+        "16-root-order-cjs",
+        "16-root-order-mjs"
+      ],
+      "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
+      "evidence": []
+    },
+    {
+      "id": "16-queueMicrotask",
+      "module": "global",
+      "dimension": "export",
+      "path": "queueMicrotask",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: () => void) => void",
+      "cases": [
+        "16-root-order-cjs",
+        "16-root-order-mjs"
+      ],
+      "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
       "evidence": []
     }
   ],

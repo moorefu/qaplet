@@ -1,3 +1,4 @@
+#include "node_checkpoints.h"
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include <string.h>
@@ -98,6 +99,7 @@ qaplet_code qaplet_events_deliver(qaplet_runtime *runtime, unsigned *claimed) {
   --runtime->snapshot.queue_depth;
   if (runtime->snapshot.events_consumed != UINT64_MAX) ++runtime->snapshot.events_consumed;
   *claimed = 1;
+  qaplet_node_checkpoint_delivery(runtime);
   pthread_mutex_unlock(&runtime->mutex);
 
   JSContext *context = runtime->context;

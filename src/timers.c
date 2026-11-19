@@ -1,3 +1,4 @@
+#include "node_checkpoints.h"
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include <string.h>
@@ -190,6 +191,7 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   qaplet_timer_callback callback = selected->callback;
   void *userdata = selected->userdata;
   *claimed = 1;
+  if(!JS_IsUndefined(selected->function))qaplet_node_checkpoint_delivery(runtime);
   pthread_mutex_unlock(&runtime->mutex);
   runtime->timer_callback_active = 1;
   if (!JS_IsUndefined(selected->function)) {

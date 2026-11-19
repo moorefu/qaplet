@@ -4,6 +4,7 @@
 #include "node_files.h"
 #include "node_events.h"
 #include "node_warnings.h"
+#include "node_checkpoints.h"
 #include "io_internal.h"
 #include <stdlib.h>
 #include <time.h>
@@ -189,6 +190,7 @@ void qaplet_execution_init(qaplet_runtime *runtime) {
 }
 
 void qaplet_execution_dispose(qaplet_runtime *runtime) {
+  qaplet_node_checkpoints_dispose(runtime);
   JS_SetHostPromiseRejectionTracker(runtime->engine, NULL, NULL);
   clear_rejections(runtime);
   JS_FreeValue(runtime->context, runtime->entry_promise);
@@ -197,6 +199,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
 }
 
 void qaplet_application_shutdown(qaplet_runtime *runtime) {
+  qaplet_node_checkpoints_discard(runtime);
   if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   qaplet_node_files_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
@@ -212,8 +215,8 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   int pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
   if(runtime->node_format_warning_failed)goto finished;
-  pending = JS_IsJobPending(runtime->engine);
-  if (pending && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
+  pending = runtime->node_enabled ? qaplet_node_checkpoint_pending(runtime) : JS_IsJobPending(runtime->engine);
+  if ((runtime->node_enabled ? qaplet_node_checkpoint_runnable(runtime) : pending) && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
     pthread_mutex_lock(&runtime->mutex);
     qaplet_record_termination_locked(runtime, QAPLET_DISPATCH_LIMIT);
     pthread_mutex_unlock(&runtime->mutex);
@@ -233,7 +236,7 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
       JS_FreeValue(runtime->context, value);
     }
   }
-  if (!JS_IsJobPending(runtime->engine)) {
+  if (!JS_IsJobPending(runtime->engine) && (!runtime->node_enabled || !qaplet_node_checkpoint_pending(runtime))) {
     qaplet_work_checkpoint(runtime);
     qaplet_js_io_checkpoint(runtime);
     qaplet_js_async_checkpoint(runtime);
@@ -327,7 +330,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
   code=qaplet_node_warnings_checkpoint(runtime);
   if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,0);return qaplet_report_result(runtime,diagnostic,code);}
   unsigned progressed=0;
-  if(qaplet_node_warnings_ready(runtime)){
+  if(!runtime->node_enabled && qaplet_node_warnings_ready(runtime)){
     if(!runtime->execution_active){
       qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);
       if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;
@@ -340,13 +343,18 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
   if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,&io_budget);
   /* One driver slice is an immediate round. Registrations during this slice
    * remain live but cannot be claimed until a later slice. */
-  uint64_t immediate_cutoff = runtime->timer_sequence;
+  uint64_t immediate_cutoff = runtime->node_enabled ? qaplet_node_checkpoint_round(runtime) : runtime->timer_sequence;
   for (;;) {
     if (runtime->execution_active) {
       pthread_mutex_lock(&runtime->mutex);
       runtime->snapshot.phase = QAPLET_PHASE_RUNNING;
       pthread_mutex_unlock(&runtime->mutex);
-      while (jobs < runtime->snapshot.limits.pump_jobs && JS_IsJobPending(runtime->engine) &&
+      if(runtime->node_enabled){
+        uint64_t remaining=runtime->snapshot.limits.pump_jobs-jobs;
+        qaplet_node_checkpoint_advance(runtime,&remaining,&progressed);
+        jobs=runtime->snapshot.limits.pump_jobs-remaining;
+      }
+      while (!runtime->node_enabled && jobs < runtime->snapshot.limits.pump_jobs && JS_IsJobPending(runtime->engine) &&
              !qaplet_execution_dispatch(runtime)) {
         JSContext *context = NULL;
         int status = JS_ExecutePendingJob(runtime->engine, &context);
@@ -364,8 +372,15 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
         if(runtime->node_format_warning_failed)break;
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
-      if (code || JS_IsJobPending(runtime->engine)) break;
+      if (code || JS_IsJobPending(runtime->engine) || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
       if (automatic == 2 && !runtime->execution_active) break;
+    }
+    if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){
+      if(!runtime->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;}
+      unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
+      deliveries+=claimed;progressed|=claimed;
+      if(code){runtime->execution_code=code;code=qaplet_execution_checkpoint(runtime,progress,progressed);break;}
+      if(claimed)continue;
     }
     qaplet_process_collect(runtime);
     if(runtime->m2_enabled)qaplet_js_io_poll(runtime);
@@ -388,7 +403,8 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
      * returned halfway through its jobs checkpoint. Empty categories skip. */
     int ready[4]={work_ready || process_ready || io_ready,timer_ready,immediate_ready,event_ready};
     unsigned selected=runtime->ready_cursor;
-    while (!ready[selected]) selected=(selected+1)%4;
+    if(runtime->node_enabled)selected=ready[0] ? 0 : ready[3] ? 3 : ready[1] ? 1 : 2;
+    else while (!ready[selected]) selected=(selected+1)%4;
     if (selected==0) {
       unsigned provider=runtime->completion_cursor;
       int providers[3]={work_ready,process_ready,io_ready};
@@ -424,5 +440,6 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
    * Confirm it at this owner boundary without scheduling another job/event. */
   if (qaplet_execution_check(runtime))
     code = qaplet_execution_checkpoint(runtime, progress, progressed);
+  if(runtime->node_enabled)qaplet_node_checkpoint_yield(runtime);
   return qaplet_report_result(runtime, diagnostic, code);
 }
