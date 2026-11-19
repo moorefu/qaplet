@@ -11,7 +11,7 @@ from input_lock import consumption_purpose
 from sdk_link import link_portable
 import ape_helpers
 
-MODES=('sync','signed','async','executor','then','await','async-generator','generator-await','esm','tla','dynamic','event','warning','timer','abort','tick','microtask','pending-tick','pending-microtask','held','stop','heap','close')
+MODES=('sync','signed','async','executor','then','await','async-generator','generator-await','esm','tla','dynamic','event','warning','timer','abort','tick','microtask','pending-tick','pending-microtask','held','stop','stop-thread','host-deadline','heap','close')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,fault in (('qaplet-node-exit',False),('qaplet-node-exit-allocation',True)):
@@ -49,5 +49,5 @@ def run_supplied(args,report,directory,output,loader):
         actual=json.loads(stdout) if p.returncode==0 and not timed_out and stdout else None
         passed=p.returncode==0 and not timed_out and not stderr and actual is not None
         report['cases'].append({'case_id':'19-c-'+mode,'required':True,'status':'pass' if passed else 'fail','commands':[command],
-            'artifact':identity(binary),'fixture_sources':[identity(p) for p in sorted(fixture.rglob('*')) if p.is_file()],'actual':actual,'controlled_allocator_fixture':mode=='allocation','controlled_engine_quota_fixture':mode=='heap',
+            'artifact':identity(binary),'fixture_sources':[identity(p) for p in sorted(fixture.rglob('*')) if p.is_file()],'actual':actual,'controlled_allocator_fixture':mode=='allocation','controlled_engine_quota_fixture':mode=='heap','controlled_external_stop_fixture':mode=='stop-thread','real_host_deadline_wait_fixture':mode=='host-deadline',
             'native_cleanup_complete':passed,'scope':'Public C snapshots observe retained pure-JS storage; held executor requires actual release and native join before destroy'})

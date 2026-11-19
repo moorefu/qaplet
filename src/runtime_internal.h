@@ -4,6 +4,7 @@
 #include "qaplet.h"
 #include "quickjs.h"
 #include <pthread.h>
+#include <stdatomic.h>
 
 typedef union qaplet_allocation qaplet_allocation;
 typedef struct qaplet_rejection qaplet_rejection;
@@ -25,6 +26,9 @@ typedef struct {
 } qaplet_execution_budget;
 struct qaplet_runtime {
   pthread_t owner;
+  /* Central first-cause publication, read by the non-JS engine guard. Never reset.
+   * This is not a completed owner phase or a native retirement barrier. */
+  atomic_uint published_core_reason;
   pthread_mutex_t mutex;
   pthread_cond_t native_condition;
   uint64_t native_retained;

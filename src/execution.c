@@ -14,6 +14,9 @@ void qaplet_record_termination_locked(qaplet_runtime *runtime, qaplet_code code)
   runtime->snapshot.termination_reason = code;
   if (code == QAPLET_CONTROL_FAILURE) runtime->primary_error = runtime->control_error;
   runtime->snapshot.lifecycle = code == QAPLET_EXECUTION_STOPPED ? QAPLET_STOP_REQUESTED : QAPLET_FAILED;
+  /* All fatal/stop paths publish here under the mutex. The engine guard needs
+   * only this irrevocable fact, not a fresh clock sample for every intrinsic. */
+  atomic_store_explicit(&runtime->published_core_reason,code,memory_order_release);
 }
 
 qaplet_code qaplet_request_stop(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic) {
@@ -118,7 +121,8 @@ static int interrupt_handler(JSRuntime *engine, void *opaque) {
 }
 static JSTerminationReason termination_handler(JSRuntime *engine,void *opaque){
   (void)engine;
-  return qaplet_execution_check(opaque) ? JS_TERMINATION_CORE : JS_TERMINATION_NONE;
+  qaplet_runtime *runtime=opaque;
+  return atomic_load_explicit(&runtime->published_core_reason,memory_order_acquire) ? JS_TERMINATION_CORE : JS_TERMINATION_NONE;
 }
 
 /* Claim exactly one ready job/event before invoking it. Exact-quota completion
