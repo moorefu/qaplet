@@ -1431,6 +1431,176 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "16-root-order-cjs",
+      "source": "tests/fixtures/node-checkpoints/root-order.cjs",
+      "seam": "public file CLI with fixed original Node"
+    },
+    {
+      "id": "16-root-order-mjs",
+      "source": "tests/fixtures/node-checkpoints/root-order.mjs",
+      "seam": "public file CLI with fixed original Node"
+    },
+    {
+      "id": "16-validation-mjs",
+      "source": "tests/fixtures/node-checkpoints/validation.mjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-manual-abort-cjs",
+      "source": "tests/fixtures/node-checkpoints/manual-abort.cjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-manual-abort-mjs",
+      "source": "tests/fixtures/node-checkpoints/manual-abort.mjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-abort-callback-mjs",
+      "source": "tests/fixtures/node-checkpoints/abort-callback.mjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-callback-error-mjs",
+      "source": "tests/fixtures/node-checkpoints/callback-error.mjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-microtask-error-mjs",
+      "source": "tests/fixtures/node-checkpoints/microtask-error.mjs",
+      "seam": "public file CLI with fixed original Node; qaplet timer adapter explicit where used"
+    },
+    {
+      "id": "16-c-quota-small",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-quota-roomy",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-infinite",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-delivery-ledger",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-exact",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-over-limit",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-held-stop",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-reuse",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-cross-ledger",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-native-queue",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-logical-io",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-limits",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "package-external pure C public header/archive; held-stop is controlled real executor gate"
+    },
+    {
+      "id": "16-c-allocation-native",
+      "source": "tests/native/sdk_node_checkpoints_faults.c",
+      "seam": "separate controlled named allocator-family probe, no private state or allocation ordinal"
+    },
+    {
+      "id": "16-c-allocation-engine",
+      "source": "tests/native/sdk_node_checkpoints_faults.c",
+      "seam": "separate controlled named allocator-family probe, no private state or allocation ordinal"
+    },
+    {
+      "id": "16-uncaught-tick-mjs",
+      "source": "tests/fixtures/node-checkpoints/uncaught-tick.mjs",
+      "seam": "same fixed Node/public CLI; ordinary uncaught failure and absent owned forbidden filesystem effect"
+    },
+    {
+      "id": "16-uncaught-microtask-mjs",
+      "source": "tests/fixtures/node-checkpoints/uncaught-microtask.mjs",
+      "seam": "same fixed Node/public CLI; ordinary uncaught failure and absent owned forbidden filesystem effect"
+    },
+    {
+      "id": "16-c-uncaught-tick",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-uncaught-microtask",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-handled-rejection",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-c-held-exception",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-cjs-promise-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-promise-export.cjs",
+      "seam": "same fixed Node/public CLI; an arbitrary CJS Promise export is not root/TLA"
+    },
+    {
+      "id": "16-c-cjs-promise-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C actual typed root origin, settled root and IDLE despite unresolved exported Promise"
+    },
+    {
+      "id": "16-cjs-rejected-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-rejected-export.cjs",
+      "seam": "fixed original Node same CJS export fixture; normal complete-checkpoint rejection policy retained"
+    },
+    {
+      "id": "16-c-cjs-rejected-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
+      "id": "16-cjs-handled-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-handled-export.cjs",
+      "seam": "fixed original Node same CJS export fixture; normal complete-checkpoint rejection policy retained"
+    },
+    {
+      "id": "16-c-cjs-handled-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
       "id": "19-strong-exit",
       "source": "tests/fixtures/node-exit/sync.cjs",
       "seam": "public CLI and unchanged fixed Oracle; SDK pure-JS retained backing observer"
@@ -8917,6 +9087,180 @@
         "26-numeric-extensions-negative"
       ],
       "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "16-nextTick",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "nextTick",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (...args: any[]) => void, ...args: any[]) => void",
+      "cases": [
+        "16-root-order-cjs",
+        "16-root-order-mjs",
+        "16-validation-mjs",
+        "16-manual-abort-cjs",
+        "16-manual-abort-mjs",
+        "16-abort-callback-mjs",
+        "16-callback-error-mjs",
+        "16-microtask-error-mjs",
+        "16-c-quota-small",
+        "16-c-quota-roomy",
+        "16-c-infinite",
+        "16-c-delivery-ledger",
+        "16-c-exact",
+        "16-c-over-limit",
+        "16-c-held-stop",
+        "16-c-reuse",
+        "16-c-cross-ledger",
+        "16-c-native-queue",
+        "16-c-logical-io",
+        "16-c-limits",
+        "16-c-allocation-native",
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
+      ],
+      "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
+      "evidence": []
+    },
+    {
+      "id": "16-queueMicrotask",
+      "module": "global",
+      "dimension": "export",
+      "path": "queueMicrotask",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: () => void) => void",
+      "cases": [
+        "16-root-order-cjs",
+        "16-root-order-mjs",
+        "16-validation-mjs",
+        "16-manual-abort-cjs",
+        "16-manual-abort-mjs",
+        "16-abort-callback-mjs",
+        "16-callback-error-mjs",
+        "16-microtask-error-mjs",
+        "16-c-quota-small",
+        "16-c-quota-roomy",
+        "16-c-infinite",
+        "16-c-delivery-ledger",
+        "16-c-exact",
+        "16-c-over-limit",
+        "16-c-held-stop",
+        "16-c-reuse",
+        "16-c-cross-ledger",
+        "16-c-native-queue",
+        "16-c-logical-io",
+        "16-c-limits",
+        "16-c-allocation-native",
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
+      ],
+      "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
+      "evidence": []
+    },
+    {
+      "id": "16-checkpoint-profile",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node tick/job checkpoints",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "16-root-order-cjs",
+        "16-root-order-mjs",
+        "16-validation-mjs",
+        "16-manual-abort-cjs",
+        "16-manual-abort-mjs",
+        "16-abort-callback-mjs",
+        "16-callback-error-mjs",
+        "16-microtask-error-mjs",
+        "16-c-quota-small",
+        "16-c-quota-roomy",
+        "16-c-infinite",
+        "16-c-delivery-ledger",
+        "16-c-exact",
+        "16-c-over-limit",
+        "16-c-held-stop",
+        "16-c-reuse",
+        "16-c-cross-ledger",
+        "16-c-native-queue",
+        "16-c-logical-io",
+        "16-c-limits",
+        "16-c-allocation-native",
+        "16-c-allocation-engine",
+        "16-uncaught-tick-mjs",
+        "16-uncaught-microtask-mjs",
+        "16-c-uncaught-tick",
+        "16-c-uncaught-microtask",
+        "16-c-handled-rejection",
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
+      ],
+      "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
       "evidence": []
     },
     {

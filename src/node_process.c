@@ -129,7 +129,7 @@ void qaplet_node_process_release(qaplet_runtime *r){
 }
 JSValue qaplet_node_process_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_process_value);}
 JSValue qaplet_node_os_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_os_value);}
-static const char *process_exports[]={"pid","platform","arch","version","versions","release","env","cwd","chdir","argv","execPath","exit","exitCode"};
+static const char *process_exports[]={"pid","platform","arch","version","versions","release","env","cwd","chdir","argv","execPath","nextTick","exit","exitCode"};
 static const char *os_exports[]={"platform","arch","type","release","endianness","EOL","homedir","tmpdir"};
 static int initialize(JSContext *c,JSModuleDef *module,int os){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue object=os ? qaplet_node_os_value(r) : qaplet_node_process_value(r);

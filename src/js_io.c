@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "js_io.h"
 #include "io_internal.h"
 #include <math.h>
@@ -85,6 +86,7 @@ static int deliver_control(qaplet_runtime *r) {
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(r,NULL,&budget);if(!code)code=qaplet_execution_begin(r,&budget);if(!code)r->module_execution=0;}
   if(code || qaplet_execution_dispatch(r))return -1;
+  qaplet_node_checkpoint_delivery(r);
   e->control=2;refresh_closed(r,e);control_counts(r);return 1;
 }
 static JSValue tty_value(JSContext *c,const qaplet_tty_status *s) {
@@ -103,6 +105,7 @@ static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(r,NULL,&budget);if(!code)code=qaplet_execution_begin(r,&budget);if(!code)r->module_execution=0;}
   if(code || qaplet_execution_dispatch(r))return -1;
+  qaplet_node_checkpoint_delivery(r);
   JSValue function=JS_DupValue(r->context,e->resize_callback);
   settle(r,function,status->error ? error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0) : tty_value(r->context,status));
   JS_FreeValue(r->context,function);return 1;
@@ -173,6 +176,7 @@ static int deliver_io(qaplet_runtime *r,const qaplet_io_operation *token) {
   js_io_task *t=r->js_io_tasks;for(;t;t=t->next)if(t->token.slot==token->slot && t->token.generation==token->generation)break;if(!t)return 0;
   qaplet_code code=QAPLET_OK;if(!r->execution_active){qaplet_execution_budget b;code=qaplet_execution_prepare(r,NULL,&b);if(!code)code=qaplet_execution_begin(r,&b);if(!code)r->module_execution=0;}
   if(code || qaplet_execution_dispatch(r))return -1;
+  qaplet_node_checkpoint_delivery(r);
   qaplet_io_status status=QAPLET_IO_STATUS_INIT;if(qaplet_get_io_status(r,token,&status,NULL))return -1;
   JSContext *c=r->context;unsigned char *data=NULL;
   if(!t->endpoint->writing && status.length){data=js_malloc(c,status.length);if(!data){settle(r,t->reject,JS_EXCEPTION);t->terminal=t->checkpoint=1;t->code=QAPLET_MEMORY_LIMIT;return 1;}}

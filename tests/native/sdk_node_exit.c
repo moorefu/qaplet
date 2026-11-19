@@ -59,8 +59,8 @@ static int source_file(const char *path,const char *body,int module){
 }
 int main(int argc,char **argv){
   CHECK(argc==3);state s={.mode=argv[1]};const char *mode=argv[1];char path[8192];
-  int callback=!strcmp(mode,"event")||!strcmp(mode,"warning")||!strcmp(mode,"timer")||!strcmp(mode,"abort");
-  int module=callback||!strcmp(mode,"tla")||!strcmp(mode,"dynamic")||!strcmp(mode,"esm")||!strcmp(mode,"close");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
+  int callback=!strcmp(mode,"event")||!strcmp(mode,"warning")||!strcmp(mode,"timer")||!strcmp(mode,"abort")||!strcmp(mode,"tick")||!strcmp(mode,"microtask");
+  int module=callback||!strncmp(mode,"pending-",8)||!strcmp(mode,"tla")||!strcmp(mode,"dynamic")||!strcmp(mode,"esm")||!strcmp(mode,"close");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
   const char *allocate="globalThis.kept=new Uint8Array(3*1024*1024);";
   char body[4096];
   if(!strcmp(mode,"executor"))snprintf(body,sizeof(body),"new Promise(()=>process.exit(31));%s",allocate);
@@ -73,6 +73,8 @@ int main(int argc,char **argv){
   else if(!strcmp(mode,"timer"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';import{setImmediate}from'qaplet:timers';onEvent(()=>setImmediate(()=>{(async()=>process.exit(31))();%s}));",allocate);
   else if(!strcmp(mode,"abort"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';onEvent(()=>{globalThis.signal=AbortSignal.timeout(0);signal.addEventListener('abort',()=>{(async()=>process.exit(31))();%s})});",allocate);
   else if(!strcmp(mode,"warning"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';import{EventEmitter}from'node:events';process.removeAllListeners('warning');process.on('warning',()=>{(async()=>process.exit(31))();%s});const emitter=new EventEmitter();emitter.setMaxListeners(1);onEvent(()=>{emitter.on('x',()=>{});emitter.on('x',()=>{})});",allocate);
+  else if(!strcmp(mode,"tick")||!strcmp(mode,"microtask"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';onEvent(()=>%s(()=>{(async()=>process.exit(31))();%s}));",!strcmp(mode,"tick")?"process.nextTick":"queueMicrotask",allocate);
+  else if(!strncmp(mode,"pending-",8))snprintf(body,sizeof(body),"%s(()=>{(async()=>process.exit(31))();%s});await new Promise(()=>{});",!strcmp(mode,"pending-tick")?"process.nextTick":"queueMicrotask",allocate);
   else if(!strcmp(mode,"dynamic")){
     char child[8192];snprintf(child,sizeof(child),"%s/child.mjs",argv[2]);FILE *f=fopen(child,"wb");CHECK(f);
     CHECK(fputs("await 0;(async()=>process.exit(31))();globalThis.kept=new Uint8Array(3*1024*1024);\n",f)>=0&&!fclose(f));

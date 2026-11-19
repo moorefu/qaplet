@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "runtime_internal.h"
 #include "js_io.h"
 #include <math.h>
@@ -45,7 +46,8 @@ static void settle(qaplet_runtime *r,JSValue function,JSValue value) {
 static int begin_delivery(qaplet_runtime *r) {
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget b;code=qaplet_execution_prepare(r,NULL,&b);if(!code)code=qaplet_execution_begin(r,&b);if(!code)r->module_execution=0;}
-  return !code && !qaplet_execution_dispatch(r);
+  if(code || qaplet_execution_dispatch(r))return 0;
+  qaplet_node_checkpoint_delivery(r);return 1;
 }
 static void free_process_values(qaplet_runtime *r,js_process *p) {
   JS_FreeValue(r->context,p->exit_resolve);JS_FreeValue(r->context,p->exit_reject);

@@ -10,6 +10,7 @@
 #include "node_path_url.h"
 #include "node_module_store.h"
 #include "node_warnings.h"
+#include "node_checkpoints.h"
 #include <stddef.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -255,6 +256,8 @@ static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resourc
      c->mode!=QAPLET_MODE_NODE || (!c->env && c->env_count) || (!c->base.argv && c->base.argc))
     return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
   for(unsigned i=0;i<3;++i)if(c->stdio[i]!=QAPLET_NODE_STDIO_ATTACH && c->stdio[i]!=QAPLET_NODE_STDIO_IGNORE)
+    return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  if(c->base.limits.pump_jobs>256 || c->base.limits.pump_events>32 || c->native.limits.pump_io_bytes>256u*1024)
     return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
   qaplet_m3_limits l=node_limits(&c->limits);
   if(l.env_pairs>INT_MAX || l.argv_items>INT_MAX || l.env_bytes>PTRDIFF_MAX ||
@@ -520,6 +523,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_events_init(runtime);
   if (!code && node) code = qaplet_node_init(runtime);
   if (!code && node) code = qaplet_node_process_init(runtime);
+  if (!code && node) code = qaplet_node_checkpoints_init(runtime);
   if (!code && node) code = qaplet_node_abort_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);

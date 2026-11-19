@@ -501,6 +501,25 @@
       "path": ".scratch/qaplet-m3/validation-12-merge.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-16.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/16-nexttick-checkpoints.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/16-validation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-16-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

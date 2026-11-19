@@ -13,6 +13,7 @@ declare module "process" {
     chdir: (directory: string) => void;
     argv: string[];
     execPath: string;
+    nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
     exit: (code?: number | string | null) => never;
     exitCode: number | string | undefined | null;
   }
@@ -27,6 +28,7 @@ declare module "process" {
   export const chdir: (directory: string) => void;
   export const argv: string[];
   export const execPath: string;
+  export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
   export const exit: (code?: number | string | null) => never;
   export const exitCode: number | string | undefined | null;
   const defaultExport: Process;
@@ -46,6 +48,7 @@ declare module "node:process" {
     chdir: (directory: string) => void;
     argv: string[];
     execPath: string;
+    nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
     exit: (code?: number | string | null) => never;
     exitCode: number | string | undefined | null;
   }
@@ -60,6 +63,7 @@ declare module "node:process" {
   export const chdir: (directory: string) => void;
   export const argv: string[];
   export const execPath: string;
+  export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
   export const exit: (code?: number | string | null) => never;
   export const exitCode: number | string | undefined | null;
   const defaultExport: Process;

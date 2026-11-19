@@ -51,6 +51,7 @@ struct qaplet_runtime {
   unsigned node_exit_listener_failed;
   double node_default_max_listeners;
   void *node_abort_state;
+  void *node_checkpoints;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
