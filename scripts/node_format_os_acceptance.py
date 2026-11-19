@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Compare identical public files using actual OS aliases and permissions."""
 import argparse
+import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -79,7 +81,40 @@ def main():
             execute('permissions',fixture/'permissions.mjs')
         finally:
             for path in blocked:path.chmod(0o600)
-    else:report['not_run'].append({'case_id':'permissions','reason':'Actual POSIX permission fixture is validated on Linux'})
+    else:
+        (fixture/'acl-package').mkdir()
+        permission_sources={
+            'blocked.mjs': "globalThis.aclESM=true;export const value=42;\n",
+            'blocked.cjs': "globalThis.aclCJS=true;module.exports=43;\n",
+            'acl-package/package.json': '{"type":"module"}\n',
+            'acl-package/entry.js': "globalThis.aclPackage=true;export const value=44;\n",
+            'acl-esm.mjs': "let e;try{await import('./blocked.mjs')}catch(error){e=error}const path=decodeURIComponent(new URL('./blocked.mjs',import.meta.url).pathname).slice(1);if(!(e instanceof Error)||e.name!=='Error'||e.code!=='EPERM'||e.errno!==-4048||e.syscall!=='open'||e.path.replaceAll('\\\\','/')!==path||e.dest!==undefined||globalThis.aclESM!==undefined)throw Error('actual ACL ESM fields');\n",
+            'acl-cjs.cjs': "let e;try{require('./blocked.cjs')}catch(error){e=error}if(!(e instanceof Error)||e.name!=='Error'||e.code!=='EPERM'||e.errno!==-4048||e.syscall!=='open'||e.path.replaceAll('\\\\','/')!==__dirname.replaceAll('\\\\','/')+'/blocked.cjs'||e.dest!==undefined||globalThis.aclCJS!==undefined)throw Error('actual ACL CJS fields');\n",
+            'acl-package.mjs': "let e;try{await import('./acl-package/entry.js')}catch(error){e=error}if(!(e instanceof Error)||e.name!=='Error'||e.code!=='ERR_INVALID_PACKAGE_CONFIG'||e.errno!==undefined||e.syscall!==undefined||e.path!==undefined||e.dest!==undefined||globalThis.aclPackage!==undefined)throw Error('actual ACL package fields');\n",
+            'acl-recovery.cjs': "if(require('./blocked.cjs')!==43||!globalThis.aclCJS)throw Error('actual ACL restored CJS read');\n",
+            'acl-recovery.mjs': "if((await import('./blocked.mjs')).value!==42||(await import('./acl-package/entry.js')).value!==44||!globalThis.aclESM||!globalThis.aclPackage)throw Error('actual ACL restored reads');\n",
+        }
+        for name,text in permission_sources.items():(fixture/name).write_text(text,encoding='utf-8',newline='\n')
+        sources.update(permission_sources)
+        report['acl_commands']=[]
+        def control(name,argv):
+            result=run(argv,out,name)
+            report['acl_commands'].append(result)
+            if result['exit_code']!=0 or result['timed_out']:raise ValueError('Actual ACL fixture command failed: '+name)
+            return result
+        who=control('acl-user',['whoami','/user','/fo','csv','/nh'])
+        sid=next(csv.reader(io.StringIO(Path(who['stdout']['path']).read_text())))[1]
+        blocked=[fixture/name for name in ('blocked.mjs','blocked.cjs','acl-package/package.json')]
+        report['permission_context']={'sid':sid,'denied_permission':'ReadData','actual_OS_fixture':True}
+        try:
+            for i,path in enumerate(blocked):control('acl-deny-'+str(i),['icacls',path,'/deny','*'+sid+':(RD)'])
+            for name in ('esm','cjs','package'):execute('acl-'+name,fixture/('acl-'+name+('.cjs' if name=='cjs' else '.mjs')))
+        finally:
+            for i,path in enumerate(blocked):control('acl-restore-'+str(i),['icacls',path,'/remove:d','*'+sid])
+            report['acl_restored']=all(path.read_bytes()==permission_sources[str(path.relative_to(fixture)).replace('\\','/')].encode() for path in blocked)
+        execute('acl-recovery',fixture/'acl-recovery.mjs')
+        execute('acl-recovery-cjs',fixture/'acl-recovery.cjs')
+
     for name in sources:
         original=fixture/name;retained=out/'retained-fixtures'/name;retained.parent.mkdir(parents=True,exist_ok=True);retained.write_bytes(original.read_bytes())
         if identity(original)['sha256']!=identity(retained)['sha256']:raise ValueError('Retained fixture differs')

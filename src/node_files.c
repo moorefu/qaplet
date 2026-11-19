@@ -3,6 +3,7 @@
 #include "node_files.h"
 #include "node_resources.h"
 #include "node_files_source.h"
+#include "node_os_error.h"
 #include "pipe_write.h"
 #include <stdatomic.h>
 #include <limits.h>
@@ -40,12 +41,7 @@ static JSValue bad(JSContext *c,const char *code,int range){
 }
 static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
-#define ERR(e,w) case e:name=#e;if(IsWindows())number=w;break
-  switch(error){ERR(EFAULT,-4074);ERR(ENOENT,-4058);ERR(EACCES,-4092);ERR(EPERM,-4048);ERR(EBADF,-4083);ERR(EINVAL,-4071);ERR(EEXIST,-4075);ERR(EISDIR,-4068);ERR(ENOTDIR,-4052);ERR(EMFILE,-4066);ERR(ENFILE,-4061);ERR(ENOSPC,-4055);ERR(EROFS,-4043);ERR(EIO,-4070);ERR(ELOOP,-4067);ERR(ENAMETOOLONG,-4064);ERR(EPIPE,-4047);ERR(EAGAIN,-4088);ERR(EINTR,-4072);ERR(EFBIG,-4036);ERR(ENOMEM,-4057);ERR(ENODEV,-4063);ERR(ENXIO,-4033);ERR(ENOTEMPTY,-4051);ERR(EXDEV,-4037);ERR(ENOTSUP,-4049);ERR(EOVERFLOW,-4026);ERR(ETXTBSY,-4038);ERR(EBUSY,-4082);ERR(ESPIPE,-4040);ERR(ENOSYS,-4054);}
-#undef ERR
-  /* Node/libuv translates real Win32 ERROR_ACCESS_DENIED to EPERM. The
-   * underlying Cosmopolitan errno remains the independent SDK history. */
-  if(native==FILE_ERROR_WINDOWS_ACCESS_DENIED){name="EPERM";number=-4048;}
+  qaplet_node_os_identity(error,native==FILE_ERROR_WINDOWS_ACCESS_DENIED,&name,&number);
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
   JS_DefinePropertyValueStr(c,e,"message",JS_NewString(c,"File operation failed"),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,name),JS_PROP_C_W_E);

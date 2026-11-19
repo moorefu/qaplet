@@ -65,11 +65,13 @@ def run_supplied(args,report,directory,output,loader,fixtures):
     else:
         report.setdefault('not_run',[]).append({'case_id':'12-c-warning-drain-pipe','platform':'POSIX','reason':'Owned full/broken nonblocking pipe is a separate actual POSIX fixture; Windows consumes regular-file output case'})
     for mode in ('calloc','realpath','malloc'):
-        regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/('host-promise-allocation.mjs' if mode=='malloc' else 'host-allocation.mjs')],'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
+        regular_case(report,directory,'12-c-allocation-'+mode,[*loader,output/'qaplet-node-format-faults.com',mode,fixtures/('host-promise-allocation.mjs' if mode=='malloc' else 'host-os-enomem.mjs' if mode=='realpath' else 'host-allocation.mjs')],'format controlled OS ENOMEM recovery: pass\n' if mode=='realpath' else 'format controlled allocation first cause: pass\n',args.timeout,controlled=True)
     for mode in ('source','package','cjs'):
         fixture=fixtures/('host-open-'+mode+('.cjs' if mode=='cjs' else '.mjs'))
         regular_case(report,directory,'12-c-open-'+mode,[*loader,output/'qaplet-node-format-open.com',mode,fixture],'format controlled open refusal preserves actual handle metrics: pass\n',args.timeout,controlled=True)
     if os.name=='nt':
+        for mode in ('denied','sharing','memory'):
+            regular_case(report,directory,'12-c-open-windows-'+mode,[*loader,output/'qaplet-node-format-open.com','windows-'+mode,fixtures/('host-open-windows-'+mode+'.mjs')],'format controlled open refusal preserves actual handle metrics: pass\n',args.timeout,controlled=True)
         regular_case(report,directory,'12-c-open-canonical', [*loader,output/'qaplet-node-format-open.com','canonical',fixtures/'host-open-canonical.mjs'],'format controlled open refusal preserves actual handle metrics: pass\n',args.timeout,controlled=True)
     else:
         report.setdefault('not_run',[]).append({'case_id':'12-c-open-canonical','platform':'Windows','reason':'Controlled named realpath ENOLINK then CreateFile refusal; not an actual junction or Linux behavior'})

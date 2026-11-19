@@ -2,14 +2,17 @@
 #define _COSMO_SOURCE 1
 #include "node_module_store.h"
 #include "node_process.h"
+#include "node_os_error.h"
 #include "node_warnings.h"
 #include "libc/dce.h"
 #include "libc/str/str.h"
 #include "libc/nt/dll.h"
 #include "libc/nt/runtime.h"
+#include "libc/nt/process.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +20,41 @@
 #include <unistd.h>
 /* Existing pinned scalar thunks avoid files.h's duplicate SID declaration. */
 extern int64_t CreateFile(const char16_t *,uint32_t,uint32_t,void *,uint32_t,uint32_t,int64_t);
+
+int qaplet_node_source_open(const char *path,qaplet_node_os_error *error) {
+#ifdef __x86_64__
+  if(IsWindows())SetLastError(0);
+#endif
+  int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+  error->error=fd<0 ? errno : 0;error->windows_error=0;
+#ifdef __x86_64__
+  if(fd<0 && IsWindows())error->windows_error=GetLastError();
+#endif
+  return fd;
+}
+JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const char *syscall,qaplet_node_os_error error) {
+  const char *name;int number,normalized=error.error;
+  /* Node 24.21.0 deps/uv/src/win/error.c. Only actual failed source opens
+   * carry this Win32 value; a successful realpath's stale status never does. */
+  if(IsWindows())switch(error.windows_error) {
+    case 5:case 1314:normalized=EPERM;break;
+    case 32:case 33:case 231:normalized=EBUSY;break;
+    case 2:case 3:case 15:case 123:case 161:case 267:normalized=ENOENT;break;
+    case 8:case 14:normalized=ENOMEM;break;
+    case 80:case 183:normalized=EEXIST;break;
+    default:break;
+  }
+  qaplet_node_os_identity(normalized,0,&name,&number);
+  JSContext *c=r->context;JSValue value=JS_NewError(c);
+  JS_DefinePropertyValueStr(c,value,"message",JS_NewString(c,"Module file operation failed"),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"code",JS_NewString(c,name),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
+  JS_DefinePropertyValueStr(c,value,"path",qaplet_node_filename(r,path),JS_PROP_C_W_E);
+  pthread_mutex_lock(&r->mutex);r->node_os_file_error=error.error;pthread_mutex_unlock(&r->mutex);
+  JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,value);r->module_exception_code=QAPLET_MODULE_LOAD;
+  return JS_Throw(c,value);
+}
 
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   static const char factory_source[]=
@@ -87,12 +125,19 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *r,const char *path,char **out,i
   *out=NULL;*os_error=0;
   if(!qaplet_utf8_valid(path,strlen(path))){reject(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);return QAPLET_INVALID_UTF8;}
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return QAPLET_RESOURCE_LIMIT;}
-  *out=realpath(path,NULL);*os_error=*out ? 0 : errno;
+  /* The locked libc builds paths internally up to PATH_MAX and only allocates
+   * its result for a NULL output. Own that buffer explicitly: an OS ENOMEM is
+   * then an ordinary filesystem failure, never proof of allocator rejection. */
+  if(!room(r,PATH_MAX))return QAPLET_RESOURCE_LIMIT;
+  char *buffer=qaplet_native_alloc(r,PATH_MAX);
+  if(!buffer){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+  *out=realpath(path,buffer);*os_error=*out ? 0 : errno;
   if(*out){size_t bytes=strlen(*out)+1;char *temporary=*out;*out=NULL;
-    if(!room(r,bytes)){free(temporary);return QAPLET_RESOURCE_LIMIT;}
-    *out=qaplet_native_alloc(r,bytes);if(*out)memcpy(*out,temporary,bytes);free(temporary);
+    if(!room(r,bytes)){qaplet_native_free(r,temporary,PATH_MAX);return QAPLET_RESOURCE_LIMIT;}
+    *out=qaplet_native_alloc(r,bytes);if(*out)memcpy(*out,temporary,bytes);qaplet_native_free(r,temporary,PATH_MAX);
     if(!*out){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}return QAPLET_OK;}
-  if(*os_error==ENOMEM){pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+  qaplet_native_free(r,buffer,PATH_MAX);
+  if(*os_error==ENOMEM){qaplet_node_module_os_error(r,path,"realpath",(qaplet_node_os_error){*os_error,0});return QAPLET_MODULE_LOAD;}
 #ifdef __x86_64__
   int unc=(path[0]=='/'&&path[1]=='/')||(path[0]=='\\'&&path[1]=='\\');
   if(IsWindows() && (*os_error==ENOLINK || unc)) {
@@ -222,7 +267,7 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
   }
   qaplet_code admission=qaplet_source_reserve(r);
   if(admission){reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return NULL;}
-  int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK),error=fd<0 ? errno : 0,present=fd>=0;
+  qaplet_node_os_error open_error;int fd=qaplet_node_source_open(path,&open_error),error=open_error.error,present=fd>=0;
   struct stat st;size_t length=0;
   qaplet_source_open_complete(r,fd>=0);
   if(fd<0){}
@@ -233,6 +278,7 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
     qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   } else length=(size_t)st.st_size;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
+    pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);
     reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
   }
   if(!present)length=0;

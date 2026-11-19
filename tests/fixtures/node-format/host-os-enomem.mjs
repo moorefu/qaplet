@@ -1,0 +1,2 @@
+import {arm,after} from 'host:format-fault';
+arm();let e;try{await import('./fault-target.mjs')}catch(error){e=error}if(!(e instanceof Error)||e.name!=='Error'||e.code!=='ENOMEM'||e.errno!==(process.platform==='win32'?-4057:-12)||e.syscall!=='realpath'||!e.path.replaceAll('\\','/').endsWith('/fault-target.mjs')||e.dest!==undefined)throw Error('OS ENOMEM identity');await import('./fault-target.mjs');after();

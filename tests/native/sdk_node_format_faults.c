@@ -23,6 +23,12 @@ int main(int argc,char **argv){
  qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:format-fault";m.name_length=17;m.exports=e;m.export_count=2;CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
  qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,argv[2],strlen(argv[2]),&p,NULL);
  for(unsigned i=0;!code&&p.phase==QAPLET_PHASE_PENDING&&i<128;++i)code=qaplet_pump(r,&p,NULL);
+ if(kind==1){
+  CHECK(code==QAPLET_OK&&p.phase==QAPLET_PHASE_DONE&&denied&&unsafe);
+  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&core.termination_reason==QAPLET_OK);
+  CHECK(qaplet_close(r,NULL)==QAPLET_OK&&qaplet_destroy(r,NULL)==QAPLET_OK);
+  puts("format controlled OS ENOMEM recovery: pass");return 0;
+ }
  if(code!=QAPLET_MEMORY_LIMIT||!denied||unsafe)fprintf(stderr,"allocation mode=%d code=%u denied=%d unsafe=%d\n",kind,code,denied,unsafe);
  CHECK(code==QAPLET_MEMORY_LIMIT&&denied&&!unsafe);
  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&core.lifecycle==QAPLET_FAILED&&core.termination_reason==QAPLET_MEMORY_LIMIT);

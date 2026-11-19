@@ -3,6 +3,7 @@
 #include "runtime_internal.h"
 #include "cjs.h"
 #include "node_module_store.h"
+#include "node_os_error.h"
 #include "node_process.h"
 #include <ctype.h>
 #include <errno.h>
@@ -284,16 +285,9 @@ static void node_error_url(qaplet_runtime *r,const char *url) {
   JS_DefinePropertyValueStr(r->context,error,"url",JS_NewString(r->context,url),JS_PROP_C_W_E);
   JS_Throw(r->context,error);
 }
-static void node_open_error(qaplet_runtime *r,const char *url,int error) {
-  const char *code=error==EACCES ? "EACCES" : error==ENOENT ? "ENOENT" : error==EISDIR ? "EISDIR" : "EIO";
-  JSContext *c=r->context;JSValue value=JS_NewError(c);
-  JS_DefinePropertyValueStr(c,value,"message",JS_NewString(c,"Cannot open module source"),JS_PROP_C_W_E);
-  JS_DefinePropertyValueStr(c,value,"code",JS_NewString(c,code),JS_PROP_C_W_E);
-  JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,IsWindows() && error==ENOENT ? -4058 : -error),JS_PROP_C_W_E);
-  JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,"open"),JS_PROP_C_W_E);
+static void node_open_error(qaplet_runtime *r,const char *url,qaplet_node_os_error error) {
   char *path=url_path(r,url);
-  if(path){JS_DefinePropertyValueStr(c,value,"path",qaplet_node_filename(r,path),JS_PROP_C_W_E);qaplet_native_free(r,path,strlen(path)+1);}
-  JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,value);r->module_exception_code=QAPLET_MODULE_LOAD;JS_Throw(c,value);
+  if(path){qaplet_node_module_os_error(r,path,"open",error);qaplet_native_free(r,path,strlen(path)+1);}
 }
 static char *node_property_string(qaplet_runtime *r,JSValueConst object,const char *key) {
   JSValue value=JS_GetPropertyStr(r->context,object,key);size_t length;
@@ -533,7 +527,7 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     if(!path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     qaplet_code admission=qaplet_source_reserve(runtime);
     if(admission){qaplet_native_free(runtime,path,strlen(path)+1);module_throw(runtime,admission);goto failure;}
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC),open_error=fd<0?errno:0;
+    qaplet_node_os_error open_error;int fd=qaplet_node_source_open(path,&open_error);
     qaplet_source_open_complete(runtime,fd>=0);
     qaplet_native_free(runtime,path,strlen(path)+1);
     struct stat status;

@@ -15,7 +15,7 @@ static qaplet_runtime *runtime;
 static qaplet_m2_snapshot before=QAPLET_M2_SNAPSHOT_INIT;
 static const char *target;
 static int armed,denied,bad,reported;
-static int canonical;
+static int canonical,windows_error;
 static void observe_refusal(void) {
   qaplet_m2_snapshot current=QAPLET_M2_SNAPSHOT_INIT;
   denied=1;armed=0;
@@ -49,7 +49,10 @@ int __real_open(const char *,int,...);
 int __wrap_open(const char *path,int flags,...) {
   if(armed&&!canonical&&strstr(path,target)) {
     observe_refusal();
-    errno=EACCES;return -1;
+#ifdef __x86_64__
+    if(windows_error)set_last_error(windows_error);
+#endif
+    errno=windows_error==8 ? ENOMEM : EACCES;return -1;
   }
   if(flags&O_CREAT){va_list args;va_start(args,flags);int mode=va_arg(args,int);va_end(args);return __real_open(path,flags,mode);}
   return __real_open(path,flags);
@@ -63,12 +66,16 @@ static qaplet_code report(qaplet_runtime *r,uint64_t call,size_t argc,const qapl
   (void)call;(void)argc;(void)argv;(void)data;qaplet_m2_snapshot current=QAPLET_M2_SNAPSHOT_INIT;
   if(qaplet_get_m2_snapshot(r,&current,NULL)!=QAPLET_OK||current.native_handles!=before.native_handles||
      current.native_handles_peak!=before.native_handles_peak)bad=1;
+  if(!canonical){char bytes[4096],expected[100];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes);
+    snprintf(expected,sizeof(expected),"\"last_native_error\":{\"domain\":\"errno\",\"value\":%d}",windows_error==8 ? ENOMEM : EACCES);
+    if(qaplet_get_instance_capabilities(r,&result,NULL)!=QAPLET_OK||!strstr(bytes,expected))bad=1;
+  }
   ++reported;return QAPLET_OK;
 }
 int main(int argc,char **argv) {
-  CHECK(argc==3);canonical=!strcmp(argv[1],"canonical");target=canonical?"open-canonical-target.mjs":!strcmp(argv[1],"package")?"open-package/package.json":"open-target";
+  CHECK(argc==3);windows_error=!strcmp(argv[1],"windows-denied")?5:!strcmp(argv[1],"windows-sharing")?32:!strcmp(argv[1],"windows-memory")?8:0;canonical=!strcmp(argv[1],"canonical");target=canonical?"open-canonical-target.mjs":!strcmp(argv[1],"package")?"open-package/package.json":"open-target";
 #ifdef __x86_64__
-  if(canonical){int64_t module=GetModuleHandleW((const uint16_t *)u"kernel32.dll");CHECK(module);set_last_error=(void *)GetProcAddress(module,"SetLastError");CHECK(set_last_error);}
+  if(canonical||windows_error){int64_t module=GetModuleHandleW((const uint16_t *)u"kernel32.dll");CHECK(module);set_last_error=(void *)GetProcAddress(module,"SetLastError");CHECK(set_last_error);}
 #endif
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   CHECK(qaplet_create_m3(&c,&runtime,NULL)==QAPLET_OK);
