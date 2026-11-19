@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run unchanged interop assertion files at the public CLI and Node seams."""
+import argparse
+import json
+from pathlib import Path
+from node_buffer_acceptance import FLAGS, NODE_ENVIRONMENT_VARIABLES, identity, run
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--artifact', type=Path, required=True)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--loader', type=Path)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--case', action='append')
+    args = parser.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    fixtures = ROOT / 'tests/fixtures/node-interop'
+    report = {'scope': 'node-interop-public-files', 'runner': identity(__file__),
+              'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
+              'oracle_flags': FLAGS, 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES),
+              'fixtures': [identity(path) for path in sorted(fixtures.rglob('*')) if path.is_file()], 'cases': []}
+    for name in args.case or ['sync.cjs']:
+        fixture = fixtures / name
+        product = run([*([args.loader] if args.loader else []), args.artifact,
+                       'run', '--compat=node', fixture], args.output_dir, name + '-product')
+        oracle = run([args.oracle, *FLAGS, fixture], args.output_dir, name + '-oracle')
+        passed = all(item['exit_code'] == 0 and not item['timed_out'] and
+                     not item['stdout']['size_bytes'] and not item['stderr']['size_bytes']
+                     for item in (product, oracle))
+        report['cases'].append({'fixture': identity(fixture), 'product': product, 'oracle': oracle,
+                                'status': 'pass' if passed else 'fail'})
+    report['status'] = 'pass' if all(c['status'] == 'pass' for c in report['cases']) else 'fail'
+    (args.output_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    print(report['status'])
+    return 0 if report['status'] == 'pass' else 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,179 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -31604,6 +31604,12 @@
+     int i;
+     JSModuleDef *m1;
+ 
++    if (js_check_termination(ctx))
++        return -1;
++    if (js_check_stack_overflow(ctx->rt, 0)) {
++        JS_ThrowStackOverflow(ctx);
++        return -1;
++    }
+     if (m->resolved)
+         return 0;
+ #ifdef DUMP_MODULE_RESOLVE
+@@ -31664,6 +31670,12 @@
+     int i;
+     JSVarRef *var_ref;
+ 
++    if (js_check_termination(ctx))
++        return -1;
++    if (js_check_stack_overflow(ctx->rt, 0)) {
++        JS_ThrowStackOverflow(ctx);
++        return -1;
++    }
+     if (m->func_created)
+         return 0;
+ 
+@@ -31711,6 +31723,8 @@
+     BOOL is_c_module;
+     JSValue ret_val;
+ 
++    if (js_check_termination(ctx))
++        return -1;
+     if (js_check_stack_overflow(ctx->rt, 0)) {
+         JS_ThrowStackOverflow(ctx);
+         return -1;
+@@ -32479,7 +32493,8 @@
+ #endif
+     if (m->init_func) {
+         /* C module init : no asynchronous execution */
+-        if (m->init_func(ctx, m) < 0)
++        if (js_check_termination(ctx) || m->init_func(ctx, m) < 0 ||
++            js_check_termination(ctx))
+             goto fail;
+     } else {
+         JSValue promise;
+@@ -32522,6 +32537,10 @@
+     js_dump_module(ctx, __func__, m);
+ #endif
+ 
++    if (js_check_termination(ctx)) {
++        *pvalue = JS_GetException(ctx);
++        return -1;
++    }
+     if (js_check_stack_overflow(ctx->rt, 0)) {
+         JS_ThrowStackOverflow(ctx);
+         *pvalue = JS_GetException(ctx);
+@@ -38639,6 +38658,101 @@
+                        eval_flags);
+ }
+ 
++/* The work list belongs to the metered engine heap. Each module/edge is
++ * visited without recursion; host stop/deadline checks also cover native work.
++ * No module status is reused as scratch state, so nested loader activity cannot
++ * corrupt another evaluation's DFS or its cycle ownership. */
++JSValue JS_EvalModuleSync(JSContext *ctx, JSValueConst obj,
++                          JSModuleSyncOutcome *outcome)
++{
++    JSModuleDef *m, **seen = NULL;
++    size_t count = 0, capacity = 0, cursor, i, j;
++    BOOL has_tla = FALSE, has_cycle = FALSE;
++    JSValue value;
++    *outcome = JS_MODULE_SYNC_EXCEPTION;
++    if (!ctx->node_module_policy || JS_VALUE_GET_TAG(obj) != JS_TAG_MODULE)
++        return JS_ThrowTypeError(ctx, "Node module expected");
++    if (js_check_termination(ctx))
++        return JS_EXCEPTION;
++    m = JS_VALUE_GET_PTR(obj);
++    if (js_resolve_module(ctx, m) < 0 || js_check_termination(ctx))
++        return JS_EXCEPTION;
++    capacity = 8;
++    seen = js_malloc(ctx, capacity * sizeof(*seen));
++    if (!seen)
++        return JS_EXCEPTION;
++    seen[count++] = m;
++    for (cursor = 0; cursor < count; cursor++) {
++        JSModuleDef *current = seen[cursor];
++        if (js_check_termination(ctx))
++            goto fail;
++        has_tla |= current->has_tla;
++        has_cycle |= current->status == JS_MODULE_STATUS_EVALUATING;
++        for (i = 0; i < current->req_module_entries_count; i++) {
++            JSModuleDef *dependency = current->req_module_entries[i].module;
++            if (js_check_termination(ctx))
++                goto fail;
++            for (j = 0; j < count; j++) {
++                if (!(j & 255) && js_check_termination(ctx))
++                    goto fail;
++                if (seen[j] == dependency)
++                    break;
++            }
++            if (j != count)
++                continue;
++            if (count == capacity) {
++                JSModuleDef **resized;
++                if (capacity > SIZE_MAX / 2 / sizeof(*seen)) {
++                    JS_ThrowOutOfMemory(ctx);
++                    goto fail;
++                }
++                capacity *= 2;
++                resized = js_realloc(ctx, seen, capacity * sizeof(*seen));
++                if (!resized)
++                    goto fail;
++                seen = resized;
++            }
++            seen[count++] = dependency;
++        }
++    }
++    js_free(ctx, seen);
++    if (has_tla || has_cycle) {
++        *outcome = has_tla ? JS_MODULE_SYNC_ASYNC : JS_MODULE_SYNC_CYCLE;
++        return JS_UNDEFINED;
++    }
++    if (js_create_module_function(ctx, m) < 0 || js_check_termination(ctx) ||
++        js_link_module(ctx, m) < 0 || js_check_termination(ctx))
++        return JS_EXCEPTION;
++    value = js_evaluate_module(ctx, m);
++    if (js_check_termination(ctx)) {
++        JS_FreeValue(ctx, value);
++        return JS_EXCEPTION;
++    }
++    if (JS_IsException(value))
++        return value;
++    /* The static proof precedes all body execution. Consuming this evaluator
++     * Promise is not a checkpoint and never advances any pending job. */
++    if (JS_PromiseState(ctx, value) == JS_PROMISE_REJECTED) {
++        JSValue error = JS_PromiseResult(ctx, value);
++        js_module_runner_promise_handled(ctx, value);
++        JS_FreeValue(ctx, value);
++        return JS_Throw(ctx, error);
++    }
++    if (JS_PromiseState(ctx, value) != JS_PROMISE_FULFILLED) {
++        JS_FreeValue(ctx, value);
++        return JS_ThrowInternalError(ctx, "synchronous module did not settle");
++    }
++    JS_FreeValue(ctx, value);
++    value = JS_GetModuleNamespace(ctx, m);
++    value = js_termination_result(ctx, value);
++    if (!JS_IsException(value))
++        *outcome = JS_MODULE_SYNC_OK;
++    return value;
++fail:
++    js_free(ctx, seen);
++    return JS_EXCEPTION;
++}
++
+ int JS_ResolveModule(JSContext *ctx, JSValueConst obj)
+ {
+     if (JS_VALUE_GET_TAG(obj) == JS_TAG_MODULE) {
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1102,6 +1102,16 @@
+ 
+ /* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
+    returns a module. */
++/* Node opt-in guarded synchronous evaluation. Does not consume obj or run jobs.
++ * ASYNC/CYCLE return undefined without evaluation; EXCEPTION preserves the throw.
++ * Static TLA is rejected even when that module was already evaluated. */
++typedef enum {
++    JS_MODULE_SYNC_OK, JS_MODULE_SYNC_ASYNC, JS_MODULE_SYNC_CYCLE,
++    JS_MODULE_SYNC_EXCEPTION
++} JSModuleSyncOutcome;
++JSValue JS_EvalModuleSync(JSContext *ctx, JSValueConst obj,
++                          JSModuleSyncOutcome *outcome);
++
+ int JS_ResolveModule(JSContext *ctx, JSValueConst obj);
+ 
+ /* only exported for os.Worker() */

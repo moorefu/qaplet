@@ -621,6 +621,34 @@ JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *sou
   return JS_EvalFunction(runtime->context,JS_DupValue(runtime->context,entry->compiled));
 }
 
+/* A nested require shares ESM identity and source ownership, but never changes
+ * the application's root checkpoint or drains the surrounding job queue. */
+JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *source,size_t length) {
+  JSContext *c=runtime->context;
+  char *url=path_url(runtime,path);
+  qaplet_module *entry=url ? resolve(runtime,NULL,url,0) : NULL;
+  if(url)qaplet_native_free(runtime,url,strlen(url)+1);
+  if(!entry || entry->source) {
+    free(source);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;pthread_mutex_unlock(&runtime->mutex);
+    if(!entry)return JS_EXCEPTION;
+  } else {entry->source=source;entry->source_length=length;}
+  if(compile_module(runtime,entry) || qaplet_execution_check(runtime))return JS_EXCEPTION;
+  JSModuleSyncOutcome outcome;
+  JSValue value=JS_EvalModuleSync(c,entry->compiled,&outcome);
+  if(qaplet_execution_check(runtime)){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  if(outcome==JS_MODULE_SYNC_ASYNC || outcome==JS_MODULE_SYNC_CYCLE) {
+    JS_FreeValue(c,value);
+    JSValue error=JS_NewError(c);
+    if(JS_IsException(error))return error;
+    if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,outcome==JS_MODULE_SYNC_ASYNC ?
+        "ERR_REQUIRE_ASYNC_MODULE" : "ERR_REQUIRE_CYCLE_MODULE"),JS_PROP_C_W_E)<0) {
+      JS_FreeValue(c,error);return JS_EXCEPTION;
+    }
+    return JS_Throw(c,error);
+  }
+  return value;
+}
+
 static char *normalize_module(JSContext *context, const char *base, const char *name, void *opaque) {
   qaplet_runtime *runtime = opaque;
   char *cjs_base=NULL;

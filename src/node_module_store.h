@@ -48,4 +48,5 @@ enum {QAPLET_NODE_CJS_SYNTAX_WARNING=-2};
 int qaplet_node_cjs_syntax_warning(qaplet_runtime *);
 /* Consumes already reserved raw source bytes on every return path. */
 JSValue qaplet_node_esm_entry(qaplet_runtime *,const char *,char *,size_t,int);
+JSValue qaplet_node_esm_require(qaplet_runtime *,const char *,char *,size_t);
 #endif

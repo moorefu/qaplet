@@ -263,6 +263,9 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(main && path_size>=5 && !strcmp(canonical+path_size-5,".mjs")) {
     JSValue value=qaplet_node_esm_entry(r,entry_url?entry_url:canonical,NULL,0,0);qaplet_node_realpath_release(r,canonical);return value;
   }
+  if(!main && path_size>=5 && !strcmp(canonical+path_size-5,".mjs")) {
+    JSValue value=qaplet_node_esm_require(r,canonical,NULL,0);qaplet_node_realpath_release(r,canonical);return value;
+  }
   if(!main && !alias && remember(r,request,canonical)){qaplet_node_realpath_release(r,canonical);return JS_EXCEPTION;}
   JSValue key=filename(c,canonical);JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
   if(atom==JS_ATOM_NULL){qaplet_node_realpath_release(r,canonical);return JS_EXCEPTION;}
@@ -310,7 +313,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(format==QAPLET_NODE_ESM || format==QAPLET_NODE_CJS_MAIN_ESM) {
     JSValue value;
     if(main)value=qaplet_node_esm_entry(r,entry_url?entry_url:path,source,length,format==QAPLET_NODE_CJS_MAIN_ESM);
-    else {source_retire(r,source,length);value=failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
+    else value=qaplet_node_esm_require(r,path,source,length);
     qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return value;
   }
   JSValue compile_error=selection==QAPLET_NODE_CJS_SYNTAX_WARNING?JS_GetException(c):JS_UNDEFINED;
