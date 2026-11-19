@@ -128,6 +128,12 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *r,const char *path,char **out,i
   /* The locked libc builds paths internally up to PATH_MAX and only allocates
    * its result for a NULL output. Own that buffer explicitly: an OS ENOMEM is
    * then an ordinary filesystem failure, never proof of allocator rejection. */
+  pthread_mutex_lock(&r->mutex);
+  int enough=PATH_MAX<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+  pthread_mutex_unlock(&r->mutex);
+  /* Match CJS native_room: unreachable records may be retired after the caller
+   * removes module.children roots. GC runs only on the owner, without mutex. */
+  if(!enough){JS_RunGC(r->engine);qaplet_code code=qaplet_execution_check(r);if(code){check(r);return code;}}
   if(!room(r,PATH_MAX))return QAPLET_RESOURCE_LIMIT;
   char *buffer=qaplet_native_alloc(r,PATH_MAX);
   if(!buffer){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
