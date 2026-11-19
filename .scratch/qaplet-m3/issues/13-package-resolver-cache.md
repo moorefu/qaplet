@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 真实文件包通过node_modules、exports/imports/main、自引用及bare legacy-main回退加载；ESM exact与require扩展/目录搜索不能互相套用。
-- [ ] 提供声明的createRequire/require.resolve核心选项，import/require条件与node/module-sync/default对象规则分别验收，node-addons禁用及Oracle对应flags明确。
-- [ ] 默认realpath及symlink成功/失败按实际OS证明；preserve-symlinks系列、自定义conditions、loader hooks、.node和隐式网络安装明确拒绝。
-- [ ] package首次成功/缺失元数据固定，CJS删除不清元数据；普通缺文件、无效JSON配置、已建ESMjob失败逐层probe，不统一永久负缓存。
-- [ ] 单package.json256KiB、缓存256作用域/2MiB、resolver1024项/1MiB均在native16MiB内；淘汰仅重算允许项，不改变固定身份/配置。
-- [ ] 声明API/选项的正向与缺失/非法/越界case、错误通道和缓存重载资源计费齐全；未持有source可释放、逃逸对象保留，不提供ESM图重置。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 真实文件包通过node_modules、exports/imports/main、自引用及bare legacy-main回退加载；ESM exact与require扩展/目录搜索不能互相套用。
+- [x] 提供声明的createRequire/require.resolve核心选项，import/require条件与node/module-sync/default对象规则分别验收，node-addons禁用及Oracle对应flags明确。
+- [x] 默认realpath及symlink成功/失败按实际OS证明；preserve-symlinks系列、自定义conditions、loader hooks、.node和隐式网络安装明确拒绝。
+- [x] package首次成功/缺失元数据固定，CJS删除不清元数据；普通缺文件、无效JSON配置、已建ESMjob失败逐层probe，不统一永久负缓存。
+- [x] 单package.json256KiB、缓存256作用域/2MiB、resolver1024项/1MiB均在native16MiB内；淘汰仅重算允许项，不改变固定身份/配置。
+- [x] 声明API/选项的正向与缺失/非法/越界case、错误通道和缓存重载资源计费齐全；未持有source可释放、逃逸对象保留，不提供ESM图重置。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -36,3 +36,5 @@
 2026-11-18：仍not_started并等待12。有限原版参考22组×CJS/ESM driver×Linux/Windows共88次最终子进程，逐次公开fstat证实三路stdio为常规文件；每宿主304项观察含128项已选负向记录。仅 `*-regular-files-final` 是最终配方，preliminary pipes/intermediate原件不重标。索引 `out/qaplet-m3/13-package-cache-exploration/evidence-index.json`（`5926a6e5f377f880ad6b8b2e6d93f0882403b372c1afa2147bb813e905d632a2`）封存7132项自有文件及22项引用；历史主工作区源码有固定快照，映射 `out/qaplet-m3/13-exploration-source-retention-map.json`，后续正常修改不改写原索引。实际参考区分JSON语法失败修复可重试、成功读取后语义无效exports仍固定、普通缺目标文件可修复、CJS删除不清元数据或既有ESM namespace。条件key顺序及数组fallback、null、exact/search等由原件说明，不从错误code统一推断缓存层。无Qaplet运行/实现/包外C/新平台通过或依赖解锁声明。
 
 2026-11-19：12完整第四轮独立两轴零发现并以2c51b22cfe69af061b4193808b0e4ff7b06f6594验收，本票直接前置已接收。由fresh上下文implement_13_package_resolver从该已验集成基线领取包解析／条件／配置缓存，独立分支／工作树，Execution为in_progress而Status仍ready-for-agent。沿用Q5／Q47／Q53、首次资源预算／错误／能力／真实退役、Ubuntu供应与固定Oracle同fixture边界；参考探索不晋级为产品结果，最终交接前合入最新集成。
+
+2026-11-19：实现与当前两宿主原件已完成交接准备，等待fresh独立两轴／root验收，Execution仍in_progress且Status仍ready-for-agent。冻结源码2b983749233ff3f93ed5128bfc898da3d6a0b1de；已合入accepted16＋17 tracking tip d0894724caf0a3be14c4358f6aff297fb2866005。包解析、条件、固定配置／正路径身份、公开createRequire／resolve、预算／错误与实际退役均由当前CLI／sealed pure C／适用原版Node同driver闭环；详细scope／限制见[实现验证记录](../validation-13-package-resolver.md)。最终index `out/qaplet-m3/13-package-resolver-final-evidence/evidence-index.json`（995ad53c9f731d93d673a9f4f32cfd18e308ca8d40064e9f0674f2651d244cfe）；source/recipe/SDK/ZIP/CLI/Host精确绑定及新编译对象链在该层。旧失败、缺drive／routing／partial-input prototypes不改签；Windowsoptionalfile-symlink未跑、26旧额外8mapped probes未晋级，14／15和全M3／发布未解锁或宣称完成。
