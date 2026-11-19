@@ -37,18 +37,30 @@ class Immediate {
   unref(){return reference(this,false,true);}
   hasRef(){return !!this[refKey];}
 }
+function runner(d,handle){
+  return ()=>{
+    // The call frame owns these borrows through callback return, even if the
+    // callback clears itself. The native slot remains charged independently.
+    const callback=d.callback,args=d.args;
+    if(d.kind===2){
+      d.done=true;handle[refKey]=null;
+      d.callback=d.args=d.run=undefined;
+    }
+    return apply(callback,handle,args);
+  };
+}
 function create(callback,ms,args,kind){
   if(typeof callback!=='function')throw bad();
   const duration=kind===2?0:delay(ms), handle=kind===2?new Immediate():new Timeout();
-  const d={kind,delay:duration,cleared:false,done:false,token:undefined,run:undefined};
+  const d={kind,delay:duration,cleared:false,done:false,token:undefined,run:undefined,callback,args};
   define(handle,ownerKey,{value:handle});define(handle,refKey,{value:true,writable:true,configurable:true});
-  d.run=()=>{if(kind===2){d.done=true;handle[refKey]=null;}return apply(callback,handle,args);};apply(set,states,[handle,d]);
+  d.run=runner(d,handle);apply(set,states,[handle,d]);
   d.token=native(0,duration,kind,d.run);return handle;
 }
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
 function setImmediate(callback,...args){return create(callback,0,args,2);}
-function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;handle[refKey]=null;}native(1,d.token);}}
+function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;handle[refKey]=null;}native(1,d.token);d.callback=d.args=d.run=undefined;}}
 function clearInterval(handle){return clearTimeout(handle);}
 function clearImmediate(handle){return clearTimeout(handle);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
