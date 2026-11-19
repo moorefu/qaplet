@@ -92,7 +92,7 @@ int qaplet_node_checkpoint_pending(qaplet_runtime *r){
 }
 static void capture_job_error(qaplet_runtime *r,JSContext *c){
   JSValue error=JS_GetException(c);
-  if(!qaplet_execution_check(r) && !r->node_exit_requested && !r->execution_code){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}
+  qaplet_execution_capture_callback_exception(r,error);
   JS_FreeValue(c,error);
 }
 static qaplet_node_checkpoint_result checkpoint_result(qaplet_runtime *r,qaplet_node_checkpoint_state checkpoint){

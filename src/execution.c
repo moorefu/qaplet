@@ -115,6 +115,13 @@ qaplet_code qaplet_execution_check(qaplet_runtime *runtime) {
   return code;
 }
 
+void qaplet_execution_capture_callback_exception(qaplet_runtime *runtime, JSValueConst exception) {
+  if (!qaplet_execution_check(runtime) && !runtime->node_exit_requested && !runtime->execution_code) {
+    qaplet_capture_exception(runtime, exception);
+    runtime->execution_code = qaplet_module_exception_code(runtime, exception);
+  }
+}
+
 static int interrupt_handler(JSRuntime *engine, void *opaque) {
   (void)engine;
   return qaplet_execution_check(opaque) != QAPLET_OK;
@@ -389,10 +396,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
         progressed = 1;
         if (status < 0) {
           JSValue exception = JS_GetException(context);
-          if (!qaplet_execution_check(runtime) && !runtime->node_exit_requested && !runtime->execution_code) {
-            qaplet_capture_exception(runtime, exception);
-            runtime->execution_code = qaplet_module_exception_code(runtime, exception);
-          }
+          qaplet_execution_capture_callback_exception(runtime, exception);
           JS_FreeValue(context, exception);
         }
         if(runtime->node_format_warning_failed)break;

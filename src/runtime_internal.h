@@ -275,6 +275,8 @@ qaplet_code qaplet_check_execution_options(const qaplet_runtime *, const qaplet_
 qaplet_code qaplet_execution_prepare(qaplet_runtime *, const qaplet_execution_options *, qaplet_execution_budget *);
 qaplet_code qaplet_execution_begin(qaplet_runtime *, const qaplet_execution_budget *);
 qaplet_code qaplet_execution_check(qaplet_runtime *);
+/* Owner-only; borrows an obtained exception, checking Core before application/error state. */
+void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);
 /* Same check/claim as dispatch, while holding the acceptance mutex. */
 qaplet_code qaplet_execution_dispatch_locked(qaplet_runtime *);
