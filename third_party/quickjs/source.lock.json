@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "4923b11118e778d1cd62683ac9dffa6993880a93eec85d310d42b424fd3110c9",
+    "sha256": "808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff20981297abb8a",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2180076,
-        "sha256": "0a3278c9b9bcd424b08b54a76f3cb8a8b5a3279aa4296e3b58e258910aeeeb73"
+        "size": 2189762,
+        "sha256": "4ac40468c7584027bbb79255373248f4488524de6e03ed276b4e1b6a31186ab1"
       },
       {
         "path": "quickjs.h",
-        "size": 52956,
-        "sha256": "ac3621a133fa1653053415efa2d0e12159814fefbad648135a7af8e703f0c905"
+        "size": 54397,
+        "sha256": "b64950d9a942254da08fb1ecc96a28cee2123e55a1bec657e920069b9eaeda9c"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b",
+  "patch_manifest_sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1123,6 +1123,18 @@
       "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
       "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
       "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+    },
+    {
+      "path": "patches/0004-module-compile-boundaries.patch",
+      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
+      "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
+      "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection. Mark only the evaluator-owned synchronous bytecode runner Promise handled after consuming its rejection; public module jobs and ordinary user Promises remain observable."
+    },
+    {
+      "path": "patches/0005-node-rejection-candidates.patch",
+      "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
+      "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
+      "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
     }
   ],
   "license": {

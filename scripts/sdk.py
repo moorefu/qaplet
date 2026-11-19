@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -29,9 +30,34 @@ from nightly_toolchain import write_json
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
 from workflow_support import guard_evidence_outputs, workspace, write_evidence_report
 
+# Operation -> (specialized consumer module, fixture arguments, writes output-dir).
+# A module of None uses package_consume's existing general/example/fault route.
+CONSUMERS = {
+    "package-consume": (None, (), True),
+    "example-consume": (None, (), True),
+    "fault-consume": (None, (), True),
+    "tty-consume": ("sdk_tty", (), True),
+    "mixed-consume": ("sdk_mixed", (), True),
+    "cli-consume": ("sdk_cli", ("cli", "modules"), True),
+    "capabilities-consume": ("sdk_capabilities", ("cli", "modules"), True),
+    "node-resources-consume": ("sdk_node_resources", (), True),
+    "node-abort-consume": ("sdk_node_abort", (), True),
+    "node-buffer-consume": ("sdk_node_buffer", (), True),
+    "node-events-consume": ("sdk_node_events", ("cli", "modules"), True),
+    "node-process-consume": ("sdk_node_process", ("cli", "modules"), True),
+    "node-path-url-consume": ("sdk_node_path_url", (), True),
+    "cjs-consume": ("sdk_cjs", ("modules",), True),
+    "node-format-consume": ("sdk_node_format", ("formats",), True),
+    "node-files-consume": ("sdk_node_files", (), True),
+}
+
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
+    ("tests/native/sdk_node_format_faults.c", "node-format-faults.c", None, None),
+    ("tests/native/sdk_node_format_close_faults.c", "node-format-close-faults.c", None, None),
+    ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
     ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
@@ -117,9 +143,12 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_os_error.h")
+RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
+RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
 RECIPE += ("src/node_files.c", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-fs").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
-RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts")
 RECIPE += ("src/node_resources.c", "src/node_resources.h", "src/node_buffer.c", "src/node_buffer.h", "src/node_buffer.js", "src/node_buffer_js.h", "scripts/node_buffer_source.py")
 RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "scripts/node_buffer_types.py", "scripts/node_buffer_oracle_cases.mjs", "scripts/node_buffer_numeric_cases.mjs", "types/node-buffer.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
@@ -511,41 +540,14 @@ def package_consume(args, report, directory):
         report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
                       reason='Both sealed SDK C creation examples compiled outside the checkout and executed; full package/native catalogs remain separate')
         return
-    if args.operation in ("tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-buffer-consume", "node-events-consume", "node-process-consume", "node-path-url-consume", "node-files-consume", "cjs-consume"):
-        if args.operation == "node-files-consume":
-            from sdk_node_files import compile_consumers, run_supplied
-        elif args.operation == "node-path-url-consume":
-            from sdk_node_path_url import compile_consumers, run_supplied
-        elif args.operation == "node-buffer-consume":
-            from sdk_node_buffer import compile_consumers, run_supplied
-        elif args.operation == "cjs-consume":
-            from sdk_cjs import compile_consumers, run_supplied
-        elif args.operation == "node-process-consume":
-            from sdk_node_process import compile_consumers, run_supplied
-        elif args.operation == "node-abort-consume":
-            from sdk_node_abort import compile_consumers, run_supplied
-        elif args.operation == "node-events-consume":
-            from sdk_node_events import compile_consumers, run_supplied
-        elif args.operation == "node-resources-consume":
-            from sdk_node_resources import compile_consumers, run_supplied
-        elif args.operation == "capabilities-consume":
-            from sdk_capabilities import compile_consumers, run_supplied
-        elif args.operation == "cli-consume":
-            from sdk_cli import compile_consumers, run_supplied
-        elif args.operation == "mixed-consume":
-            from sdk_mixed import compile_consumers, run_supplied
-        else:
-            from sdk_tty import compile_consumers, run_supplied
-        compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
+    consumer = CONSUMERS.get(args.operation)
+    if consumer and consumer[0]:
+        module = importlib.import_module(consumer[0])
+        module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        if args.operation in ("node-buffer-consume", "node-path-url-consume", "node-files-consume"):
-            run_supplied(args,report,directory,output,loader)
-        elif args.operation == "cjs-consume":
-            run_supplied(args,report,directory,output,loader,external / "sdk/modules")
-        elif args.operation in ("cli-consume", "capabilities-consume", "node-events-consume", "node-process-consume"):
-            run_supplied(args,report,directory,output,loader,supplied / "qaplet.com",external / "sdk/modules")
-        else:run_supplied(args,report,directory,output,loader)
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format"}
+        module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
         recheck(report["native_toolchain"],original,component("cosmocc",purpose=consumption_purpose("build",args.controlled_probe)))
@@ -1055,7 +1057,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
     shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
@@ -1072,6 +1074,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
+    shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
     shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
     shutil.copyfile(ROOT / "docs/development/node-path-url.md", distribution / "PATH-URL-README.md")
@@ -1100,7 +1103,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
@@ -1330,7 +1333,7 @@ def consume(args, report, directory):
 def main():
     cache = Path(workspace(ROOT)["cache_root"])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-buffer-consume", "node-events-consume", "node-process-consume", "node-path-url-consume", "node-files-consume", "cjs-consume", "matrix"))
+    parser.add_argument("operation", choices=("build", "run", *CONSUMERS, "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
@@ -1360,7 +1363,7 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "capabilities-consume", "node-resources-consume", "node-abort-consume", "node-buffer-consume", "node-events-consume", "node-process-consume", "node-path-url-consume", "node-files-consume", "cjs-consume") else [])],
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
@@ -1378,7 +1381,7 @@ def main():
             from sdk_matrix import matrix
             matrix(args, report, directory)
         else:
-            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume,"capabilities-consume":package_consume,"node-resources-consume":package_consume,"node-abort-consume":package_consume,"node-buffer-consume":package_consume,"node-events-consume":package_consume,"node-process-consume":package_consume,"node-path-url-consume":package_consume,"node-files-consume":package_consume,"cjs-consume":package_consume}[args.operation](args, report, directory)
+            {"build": build, "run": consume, **dict.fromkeys(CONSUMERS, package_consume)}[args.operation](args, report, directory)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

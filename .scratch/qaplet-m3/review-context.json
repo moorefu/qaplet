@@ -418,6 +418,31 @@
       "kind": "report"
     },
     {
+      "path": ".scratch/qaplet-m3/12-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-input-promotion-v3.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-review-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-deferred-admission-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
       "path": ".scratch/qaplet-m3/review-26-admission.md",
       "audience": "aggregate",
       "kind": "report"
@@ -454,6 +479,16 @@
     },
     {
       "path": ".scratch/qaplet-m3/review-12-combined.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-combined-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-windows-errors-fixes.md",
       "audience": "aggregate",
       "kind": "report"
     },

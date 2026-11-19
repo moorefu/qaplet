@@ -40,7 +40,15 @@
 2026-11-19：最终候选9da0b67经完整独立两轴审查后仍待修复，见[12审查聚合](../review-12.md)。Standards为四项规范Node环境清理/记录缺口及source-close计量重复；Spec为BOM package元数据、未知ESM扩展执行以及所提供材料缺少实际原版配置/失败mutation参考。原报告/探针保持不变，本票仍in_progress，交由fresh修复者后对新head完整复审，不以原有通过成绩接收当前候选。
 
 2026-11-19：51801acf修复候选已作完整fresh双轴复审，见[修复复审聚合](../review-12-fix.md)。原BOM/任意扩展正文/实际Oracle探针缺口已解决；Spec仍发现已识别未提供的ESM格式应报ERR_QAPLET_UNSUPPORTED而非未知扩展，Standards提出source/native-handle准入重复的P3判断项。继续交fresh修复者收口，本票仍in_progress、未接收，既有原件保持各自scope。
+2026-11-19：完整声明范围实现已交付 root 独立审查，Status 仍 ready-for-agent、Execution 仍 in_progress。最终普通产品／夹具源 `6d6bd8f30b8a888dbe025bbf5112a9d61489ccf0` 的 Ubuntu matching SDK 供应、两宿主 CLI 各25项、包外 C Linux28／Windows26、实际 OS Linux6／Windowsjunction2 均通过；完整 SDK 目录 Linux235通过，Windows234通过及1个optional文件symlink权限blocked。v3输入晋级、受控差异、历史红色和消费者修正的实际范围见 [12验证聚合](../12-validation.md) 与其neutral索引；不表示已通过独立review或未运行平台。Requirements前缀及验收条款保持原文，勾选／接收由root后续记录。
 
+2026-11-19：fresh修复分支完成第一轮完整两轴发现的实现与实跑闭环，最终产品／fixture／recipe源fb6df11，最新集成23e7d83已UNION合入。四变量环境、source-close计量接缝、single-BOM原始预算、canonical ESM扩展与actual Node配置／失败mutation均留有红→绿及当前同字节证据，详见[12第一轮审查修复交付](../12-review-fixes.md)。CLI两宿主各41、包外C Linux30／Windows28、实际OS Linux8／Windows2、完整SDK Linux235／Windows234＋optional symlink privilege blocked；原失败／受控差异与未跑平台保持各自范围。Status ready-for-agent、Execution in_progress，等待root新head完整复审与合并验收。
+
+2026-11-19：第二轮完整复审两项 finding 在fresh独立分支完成实现、受控因果检查及新普通供应，见[12第二轮修复交付](../12-deferred-admission-fixes.md)。已识别 deferred ESM 格式与真正 unknown extension 分开；四处 source admission 共用 typed pending→actual/abort 接缝，public POD／OS failure 负例保留 old red／new green。Status ready-for-agent、Execution in_progress，仍待root独立审计、完整fresh双轴复审与合并验收；父要求及历史scope不改。
+
+2026-11-19：accepted26主集成230022已机械并入本票，组合源44c9085新普通SDK及12／26交汇真实消费完成，见[组合验证](../12-combined-validation.md)。两票hooks/catalog保留、共享pending容量只一份；matrix cap196608和全部case IDs保留，展示重复文字压缩至实际196112。12仍ready-for-agent／in_progress，等待root基于accepted26后的完整第三轮fresh双轴及合并验收；9394及旧26供应不改签。
 2026-11-19：候选f5bbd07（组合产品44c9085）完整第三轮两轴已收齐，见[组合复审聚合](../review-12-combined.md)。Standards零规范违反、SDK消费者登记重复P3判断；Spec一项P2：真实Windows ACL拒绝源读取时，候选EACCES/-13与固定Node EPERM/-4048不符。8个公开CLI原版对照进程均实际回收、ACL恢复；旧六类延后格式问题和83处说明语义均已关闭。继续fresh修复／新供应／完整复审，本票仍in_progress，不晋级旧source执行或父M3。
+
+2026-11-19：第三轮两项finding在fresh分支收口，最终普通源1b9d1df取得新SDK及当前两宿主公开／包外C／SDK目录验证；实际Windows ACL EPERM与sharing EBUSY、Native errno独立保存，OS ENOMEM与真实allocator NULL、Native预算回收分别留证。SDK descriptor保留顺序／case IDs；中间7b两项新回归及工具routing失败保留身份，详见[第三轮修复交付](../12-windows-errors-fixes.md)。Status ready-for-agent、Execution in_progress，仍待root独立审计及完整fresh双轴接收；未修改父规格／设计／ADR或晋级历史／未跑平台。
 
 2026-11-19：候选94ab619（产品1b9d1df）完整第四轮两轴均零发现，Windows实际错误身份及SDK消费者登记问题关闭，见[最终Windows修复完整复审](../review-12-windows-errors.md)。真实OS／受控分配／原生探针／当前SDK消费各保留身份，7b回归与旧失败不重签。本票待fresh merger完成根合入核对，仍in_progress；父M3与正式门禁未提前完成。
