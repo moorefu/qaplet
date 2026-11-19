@@ -24,7 +24,7 @@ for(const [name,code,type,expectedPath]of [
  ['#missing-file','MODULE_NOT_FOUND',Error,path.toNamespacedPath(path.join(__dirname,'package.json'))],
  ['#external-missing','MODULE_NOT_FOUND',Error,undefined],['#hash','MODULE_NOT_FOUND',Error,undefined],
  ['#external-exact','MODULE_NOT_FOUND',Error,path.toNamespacedPath(path.join(__dirname,'package.json'))],
- ['#scheme','ERR_INVALID_PACKAGE_TARGET',Error,undefined],['#dot','ERR_INVALID_MODULE_SPECIFIER',TypeError,undefined],
+ ['#builtin','ERR_INVALID_URL_SCHEME',TypeError,undefined],['#scheme','ERR_INVALID_PACKAGE_TARGET',Error,undefined],['#dot','ERR_INVALID_MODULE_SPECIFIER',TypeError,undefined],
  ['fixture-self/missing','MODULE_NOT_FOUND',Error,path.toNamespacedPath(__dirname)],
  ['cjs-exact','MODULE_NOT_FOUND',Error,path.join(__dirname,'node_modules/cjs-exact')],
  ['cjs-directory','MODULE_NOT_FOUND',Error,path.join(__dirname,'node_modules/cjs-directory')]]){

@@ -79,3 +79,5 @@ locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_
 固定 metadata 不能淘汰；CJS resolver acceleration 只在对应 CJS 对象／缓存项与 ESM job 都不持有身份时淘汰。配置256作用域／2MiB、单文件256KiB、resolver1024项／1MiB仍是16MiB Native总额的子额；临时目标遍历及外部重定向记录也实际计入 Native，JSON树／keys／合成parent等由真实engine堆计量。遍历使用迭代记录，无另设的64层resolver额度。关闭托管模块不会证明仍持有的工作执行者已退出；公开C负向用例在实际join前继续要求WAIT_TIMEOUT／BUSY。
 
 13 的入口为 `node_package_acceptance.py`、`node_package_os_acceptance.py` 与 sealed SDK `node-package-consume`。CLI只断言公开结果，权限修复由受约束的外部观察者完成；配置读取失败在同一实例重试成功。原版Node变更测试使用完全相同driver字节及显式环境选择的本地Host shim。纯C消费者保存实际fixture写入历史并通过公开POD验证预算、保留、首因与退役；named calloc真实NULL故障与OS/额度窗口分开。开发red与旧供应成绩保持各自source/recipe范围，未执行的平台或缺少file-symlink权限不签发成功。
+
+CJS logical caller-directory／request／固定选项组成无碰撞的长度帧key；已加载cache快径不重新stat已删除源码。legacy正解析保留已选canonical路径，exports/imports在执行cache删除后重新finalize，不能共用永久成功／失败结论。`node_package_cache_mutation.py`在CJS bootstrap完成后的同进程窗口验证这些层；Node bootstrap临时stat缓存的开发观察保留原窗口，不把该结果外推到后续checkpoint。

@@ -1559,6 +1559,11 @@
       "id": "13-os-packages",
       "source": "scripts/node_package_os_acceptance.py",
       "seam": "actual OS aliases/permissions and unchanged public file CLI/Oracle; file symlinks optional only when actual privilege absent"
+    },
+    {
+      "id": "13-cache-files",
+      "source": "scripts/node_package_cache_mutation.py",
+      "seam": "same public file after CJS bootstrap, actual remove/create markers, legacy positive resolution distinct from exports finalization"
     }
   ],
   "entries": [
@@ -9085,7 +9090,7 @@
         "13-search.cjs",
         "13-search.mjs"
       ],
-      "difference": "Absolute filename and genuine file URL bases; resolve paths array and paths discovery. Known unprovided builtins reject explicitly. No global NODE_PATH/home search, custom conditions, preserve-symlinks, loader hooks or network installation."
+      "difference": "Absolute filename and genuine file URL bases; resolve paths array and paths discovery. Known unprovided builtins reject explicitly. No global NODE_PATH/home search, custom conditions, preserve-symlinks, loader hooks or network installation. Custom require.resolve conditions are explicitly unsupported; self/imports use the original parent before paths override."
     },
     {
       "module": "node:module",
@@ -9122,7 +9127,8 @@
         "13-c-fault",
         "13-c-isolation",
         "13-c-arguments",
-        "13-c-esm-held"
+        "13-c-esm-held",
+        "13-cache-files"
       ],
       "difference": "Accepted/absent metadata fixed; JSON syntax errors retry; semantic errors retain accepted bytes. Missing files retry; existing ESM jobs remain separate. Native paths and iterative target/redirect frames, configuration and aliases stay within shared finite ledgers. No graph reset; escaped CJS owners remain charged."
     }
