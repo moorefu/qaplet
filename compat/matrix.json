@@ -3071,7 +3071,7 @@
         "11-core-first-cause",
         "11-close-uncertain-quota"
       ],
-      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
+      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; Published positive canonical aliases remain charged until close independently of retiring CJS source/cache objects. Unproven positive choices are not evicted; full resolver admission is catchable and existing identities remain reusable. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
       "evidence": []
     },
     {
