@@ -36,3 +36,5 @@
 2026-11-19：本票仍not_started、依赖16未解锁，仅完成有界固定原版Node参考。索引 `out/qaplet-m3/17-timers-exploration/index.json`（SHA256 `a43ece9742b1a393904e7c056df85774af1d912b47c835da806abcdf7a51ffb8`），共享外部说明 `qaplet-m3-17-timers-exploration.md`。16组×CJS/ESM×Linux/Windows共64次实际执行，三flag及四项环境变量清理固定，全部退出0并完成监督回收；记录388项参考检查。顶层timer/immediate竞争保留宿主/格式差异，回调检查点及I/O后的因果偏序分开断言，覆盖已选参数、取消、ref/refresh/primitive/dispose和Promise/Abort分支。root核对327索引项、332个物理文件、20个固定Git blob及两宿主32份相同fixture，记录 `out/qaplet-m3/17-root-verification.json`。无Qaplet差分/验收；公开小quota续接、预算/真实OOM、stop/close/物理退役及其余平台等仍须本票实施，不由原版参考成绩替代。
 
 2026-11-19：16在85c99ce9013356f8c13bbd513b907664b5410e02完成根验收，06／16直接前置均已接收。fresh implement_17_timers的只读准备现转为正式领取，独立分支／工作树从该已验集成基线推进Node timers与阶段偏序。Execution为in_progress，Status／原要求／DAG保持；沿用Q5／Q47／Q53、Ubuntu供应、原版同fixture、首次资源预算／首因与真实退休边界，既有原版研究不晋级产品成绩。
+
+2026-11-19：首段公开callback facade红→绿完成，冻结产品14c62c2c69cfb009d203e8bb22203a2737bc2ab9，Ubuntu供应及Linux/Windows同字节identity单fixture对照通过；原115缺生成头的供应失败保留。因root需要审查槽，在producer/四个CLI子进程实际wait/reap后保存[partial恢复记录](../17-implementation-checkpoint.md)安全yield。未完成Promise/阶段/预算故障及全票验收，Status仍ready-for-agent、Execution仍in_progress，不供全票审查/合入。
