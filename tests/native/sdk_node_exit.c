@@ -29,6 +29,7 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
     if(argc!=2||argv[1].type!=QAPLET_VALUE_DOUBLE||argv[1].number!=31)return QAPLET_HOST_ERROR;
     ++s->hooks;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;
     qaplet_progress p=QAPLET_PROGRESS_INIT;
+    if(qaplet_eval(r,"1",1,&p,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
     if(qaplet_eval(s->other,"globalThis.alive=(globalThis.alive||0)+1;alive",sizeof("globalThis.alive=(globalThis.alive||0)+1;alive")-1,&p,NULL))return QAPLET_HOST_ERROR;
   }else return QAPLET_HOST_ERROR;
   return QAPLET_OK;
@@ -51,27 +52,33 @@ static qaplet_code held(qaplet_work_context *c,const void *input,size_t n,qaplet
 }
 static int source_file(const char *path,const char *body,int module){
   FILE *f=fopen(path,"wb");CHECK(f);
-  const char *prefix=module?"import {observe} from 'host:exit';\n":"const {observe}=require('host:exit');\n";
-  CHECK(fputs(prefix,f)>=0&&fputs("process.on('beforeExit',()=>{throw Error('beforeExit during explicit termination')});process.on('exit',code=>observe('exit',code));observe('before');\n",f)>=0&&fputs(body,f)>=0&&!fclose(f));return 0;
+  const char *prefix=module?"import {observe} from 'host:exit';\n":"import('host:exit').then(({observe})=>{\n";
+  CHECK(fputs(prefix,f)>=0&&fputs("process.on('beforeExit',()=>{throw Error('beforeExit during explicit termination')});process.on('exit',code=>observe('exit',code));observe('before');\n",f)>=0&&fputs(body,f)>=0&&(module||fputs("\n});\n",f)>=0)&&!fclose(f));return 0;
 }
 int main(int argc,char **argv){
   CHECK(argc==3);state s={.mode=argv[1]};const char *mode=argv[1];char path[8192];
-  int module=!strcmp(mode,"tla")||!strcmp(mode,"dynamic");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
+  int module=!strcmp(mode,"tla")||!strcmp(mode,"dynamic")||!strcmp(mode,"esm");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
   const char *allocate="globalThis.kept=new Uint8Array(3*1024*1024);";
   char body[4096];
   if(!strcmp(mode,"executor"))snprintf(body,sizeof(body),"new Promise(()=>process.exit(31));%s",allocate);
   else if(!strcmp(mode,"then"))snprintf(body,sizeof(body),"Promise.resolve().then(()=>{(async()=>process.exit(31))();%s});",allocate);
   else if(!strcmp(mode,"await")||!strcmp(mode,"tla"))snprintf(body,sizeof(body),"%s(async()=>{await 0;(async()=>process.exit(31))();%s})();",!strcmp(mode,"tla")?"await ":"",allocate);
   else if(!strcmp(mode,"async-generator"))snprintf(body,sizeof(body),"(async function*(){process.exit(31)})().next();%s",allocate);
+  else if(!strcmp(mode,"generator-await"))snprintf(body,sizeof(body),"(async function*(){await 0;(async()=>process.exit(31))();%s})().next();",allocate);
+  else if(!strcmp(mode,"dynamic")){
+    char child[8192];snprintf(child,sizeof(child),"%s/child.mjs",argv[2]);FILE *f=fopen(child,"wb");CHECK(f);
+    CHECK(fputs("await 0;(async()=>process.exit(31))();globalThis.kept=new Uint8Array(3*1024*1024);\n",f)>=0&&!fclose(f));
+    snprintf(body,sizeof(body),"await import('./child.mjs');%s",allocate);
+  }
   else if(!strcmp(mode,"stop"))snprintf(body,sizeof(body),"try{process.exit(31)}catch{}finally{%s}%s",allocate,allocate);
-  else if(!strcmp(mode,"allocation")||!strcmp(mode,"heap"))snprintf(body,sizeof(body),"try{globalThis.attempt=new Uint8Array(4*1024*1024)}catch{}finally{%s}process.exit(31);",allocate);
+  else if(!strcmp(mode,"allocation")||!strcmp(mode,"heap"))snprintf(body,sizeof(body),"try{globalThis.attempt=new Uint8Array(%u*1024*1024)}catch{}finally{%s}process.exit(31);",!strcmp(mode,"heap")?32:4,allocate);
   else if(!strcmp(mode,"close"))snprintf(body,sizeof(body),"new Promise(()=>{});");
   else if(!strcmp(mode,"sync"))snprintf(body,sizeof(body),"try{process.exit(31)}catch{%s}finally{%s}%s",allocate,allocate,allocate);
   else snprintf(body,sizeof(body),"(async()=>process.exit(31))();%s",allocate);
   CHECK(!source_file(path,body,module));
   qaplet_config other=QAPLET_CONFIG_INIT;qaplet_m2_config other_native=QAPLET_M2_CONFIG_INIT;CHECK(qaplet_create_m2(&other,&other_native,&s.other,NULL)==QAPLET_OK);
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
-  if(!strcmp(mode,"heap"))c.base.limits.engine_heap_bytes=2*1024*1024;
+  if(!strcmp(mode,"heap"))c.base.limits.engine_heap_bytes=12*1024*1024;
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s));
   gate g={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
   if(!strcmp(mode,"held")){
@@ -99,6 +106,7 @@ int main(int argc,char **argv){
   /* A 3 MiB global backing is an observable pure-JS effect. The threshold is
    * storage capacity, not an engine object layout or allocation count. */
   int64_t delta=(int64_t)core.engine_current_bytes-(int64_t)s.before;
+  if(delta>=1024*1024)fprintf(stderr,"pure-JS retained storage: before=%llu after=%llu delta=%lld\n",(unsigned long long)s.before,(unsigned long long)core.engine_current_bytes,(long long)delta);
   CHECK(delta<1024*1024);
   if(!strcmp(mode,"held")){
     qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;qaplet_work_snapshot w=QAPLET_WORK_SNAPSHOT_INIT;
@@ -112,6 +120,10 @@ int main(int argc,char **argv){
   CHECK(qaplet_eval(s.other,expression,strlen(expression),&survived,NULL)==QAPLET_OK);
   qaplet_result result=QAPLET_RESULT_INIT;CHECK(qaplet_get_result(s.other,&result,NULL)==QAPLET_OK&&result.type==QAPLET_VALUE_DOUBLE&&result.number==(fatal||closing?1:2));
   CHECK(!finish(s.other)&&!pthread_cond_destroy(&g.condition)&&!pthread_mutex_destroy(&g.mutex));
-  printf("{\"mode\":\"%s\",\"engine_bytes_after_minus_before\":%lld,\"exit_hooks\":%u,\"core_reason\":%u,\"application_reason\":%u,\"host_and_second_runtime_alive\":true,\"native_quiescent_after_actual_release\":true}\n",mode,(long long)delta,s.hooks,core.termination_reason,app.application_reason);
+  unsigned refused=0;
+#ifdef QAPLET_EXIT_ALLOCATOR_PROBE
+  refused=allocator_refused;
+#endif
+  printf("{\"mode\":\"%s\",\"engine_bytes_after_minus_before\":%lld,\"exit_hooks\":%u,\"core_reason\":%u,\"application_reason\":%u,\"actual_allocator_null\":%s,\"host_and_second_runtime_alive\":true,\"native_quiescent_after_actual_release\":true}\n",mode,(long long)delta,s.hooks,core.termination_reason,app.application_reason,refused?"true":"false");
   return 0;
 }

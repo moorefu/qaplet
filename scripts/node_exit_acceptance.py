@@ -8,7 +8,7 @@ from pathlib import Path
 from node_buffer_acceptance import FLAGS,NODE_ENVIRONMENT_VARIABLES,identity,run
 ROOT=Path(__file__).resolve().parents[1]
 CASES=('sync.cjs','async.cjs','executor.cjs','then.cjs','await.mjs','async-generator.cjs','nested.cjs','listener-order.cjs',
-       'listener-nested.cjs','listener-code.cjs','listener-throw.cjs','exit-code.cjs','exit-invalid.cjs','exit-null.cjs','exit-signed.cjs',
+       'listener-nested.cjs','listener-code.cjs','listener-throw.cjs','exit-code.cjs','exit-descriptors.cjs','exit-invalid.cjs','exit-null.cjs','exit-no-argument.cjs','exit-undefined.cjs','exit-signed.cjs',
        'listener-uncaught.cjs','ordinary.cjs','tla.mjs','dynamic.mjs','generator-await.cjs','queued.cjs')
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True)
