@@ -1,0 +1,16 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -8096,7 +8096,12 @@
+     if (unlikely(ctx->rt->termination_reason))
+         return js_check_termination(ctx);
+     if (unlikely(--ctx->interrupt_counter <= 0)) {
+-        return __js_poll_interrupts(ctx);
++        int result = __js_poll_interrupts(ctx);
++        /* Some callers return an interrupt failure directly, without the
++         * interpreter unwind path. Publish host Core before that return. */
++        if (unlikely(js_check_termination(ctx)))
++            return -1;
++        return result;
+     } else {
+         return 0;
+     }

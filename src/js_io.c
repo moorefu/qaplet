@@ -41,7 +41,7 @@ static JSValue copied_bytes(JSContext *c,const unsigned char *data,size_t length
 }
 static void settle(qaplet_runtime *r,JSValue function,JSValue value) {
   JSValue result=JS_IsException(value) ? JS_EXCEPTION : JS_Call(r->context,function,JS_UNDEFINED,1,&value);JS_FreeValue(r->context,value);
-  if(JS_IsException(result)){JSValue exception=JS_GetException(r->context);if(!qaplet_execution_check(r) && !r->execution_code){qaplet_capture_exception(r,exception);r->execution_code=qaplet_module_exception_code(r,exception);}JS_FreeValue(r->context,exception);}JS_FreeValue(r->context,result);
+  if(JS_IsException(result)){JSValue exception=JS_GetException(r->context);qaplet_execution_capture_callback_exception(r,exception);JS_FreeValue(r->context,exception);}JS_FreeValue(r->context,result);
 }
 static void release_endpoint(JSContext *c,js_endpoint *e){if(!--e->refs)js_free(c,e);}
 static void endpoint_finalizer(JSRuntime *engine,JSValue value){js_endpoint *e=JS_GetOpaque(value,endpoint_class);if(e && !--e->refs)js_free_rt(engine,e);}

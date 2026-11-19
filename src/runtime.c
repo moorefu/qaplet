@@ -450,6 +450,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
     return qaplet_report(diagnostic, QAPLET_MEMORY_LIMIT);
   qaplet_runtime *runtime = calloc(1, sizeof(*runtime));
   if (!runtime) return qaplet_report(diagnostic, QAPLET_MEMORY_LIMIT);
+  atomic_init(&runtime->published_core_reason,QAPLET_OK);
   runtime->owner = pthread_self();
   runtime->wake_fd[0] = runtime->wake_fd[1] = -1;
   runtime->m2_enabled = m2 != NULL;
