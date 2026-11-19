@@ -62,7 +62,7 @@
 
 ## 当前 frontier
 
-2026-11-19：16完整候选8061f78（产品2f923e5）经fresh完整两轴零发现，以4b22c12a9faec48bcb8110c0511c8a12ce691b6f无快进合入并完成声明范围验收，见[16合入验收](validation-16-merge.md)。01–12、16及26已接收各自范围；13／19仍in_progress，14／15仍not_started。16新解锁[17](issues/17-node-timers-phases.md)、[18](issues/18-active-budget-performance.md)、[22](issues/22-writable-backpressure.md)、[23](issues/23-readable-decoding-iterator.md)、[27](issues/27-async-files-filehandle.md)、[28](issues/28-directory-metadata-mutation.md)，适用06／09／26前置均已满足，均仅解锁未领取。Status继续ready-for-agent，直接依赖不变；其他票、父M3及正式五原生／实际64KiB／耐久／严格证据／旧M2／发布门禁未由此完成。
+2026-11-19：19完整候选4f68b5a（产品4ca040a）经fresh完整Standards／Spec零发现，以0080c2d955ed32efdd51f561ddc924ab7d4f1c19无快进合入并完成声明local范围验收，见[19合入验收](validation-19-merge.md)。01–12、16、19及26已接收各自范围；13／17／18仍in_progress，14／15仍not_started。20的直接前置19已满足，但仍blocked by 17；原DAG、Status ready-for-agent及其他已解锁未领取票状态保持。父M3及正式五原生／实际64KiB／耐久／严格证据／旧M2／发布门禁不由此完成。
 
 初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。
 
@@ -100,3 +100,5 @@
 2026-11-19：16已在85c99ce完成声明范围验收；当前01–12、16、26已接收。直接解锁17／18／22／23／27／28，其中17由fresh implement_17_timers从已验集成基线正式领取，Execution为in_progress，其他新解锁票仍not_started；13／19继续独立实施，14／15仍not_started。Status和原DAG保持，父M3及正式门禁未完成。
 
 2026-11-19：18的直接前置16已完成声明范围接收，fresh implement_18_active_budget正式领取，Execution为in_progress。当前已接收01–12、16、26；13处于独立修整，19最终候选处于完整两轴审查，17保存第三检查点仍in_progress。14／15及其他解锁未领取票不由此推进；新18先源码／公开red，编译由root协调。原DAG、Status、父spec与正式门禁保持。
+
+2026-11-19：19声明local范围接收，完整审查及根验收见[validation-19-merge](validation-19-merge.md)。当前接收01–12、16、19、26；13／17／18仍in_progress、14／15仍not_started，20仍等待17，直接依赖与Status不变。
