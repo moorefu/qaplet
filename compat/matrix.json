@@ -1599,6 +1599,21 @@
       "id": "16-c-cjs-handled-export",
       "source": "tests/native/sdk_node_checkpoints.c",
       "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
+      "id": "17-timer-identity",
+      "source": "tests/fixtures/node-timers/identity.cjs",
+      "seam": "Public CLI same original Node callback timer identity, arguments, receiver, ref and cancellation fixture"
+    },
+    {
+      "id": "17-timer-conversion",
+      "source": "tests/fixtures/node-timers/conversion.cjs",
+      "seam": "Public CLI same original Node parameter conversion, error and warning object fixture"
+    },
+    {
+      "id": "17-promise-contract",
+      "source": "tests/fixtures/node-timers/promises.mjs",
+      "seam": "Public CLI same original Node Promise rejection channel, value, ref, getter order and resistant Abort fixture"
     }
   ],
   "entries": [
@@ -9241,6 +9256,776 @@
         "16-c-cjs-handled-export"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-setTimeout",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "setTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-setInterval",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "setInterval",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-setImmediate",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "setImmediate",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletImmediate, ...args: any[]) => void, ...args: any[]) => QapletImmediate",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-clearTimeout",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "clearTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-clearInterval",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "clearInterval",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-clearImmediate",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "clearImmediate",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-setTimeout",
+      "module": "global",
+      "dimension": "export",
+      "path": "setTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-setInterval",
+      "module": "global",
+      "dimension": "export",
+      "path": "setInterval",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-setImmediate",
+      "module": "global",
+      "dimension": "export",
+      "path": "setImmediate",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(callback: (this: QapletImmediate, ...args: any[]) => void, ...args: any[]) => QapletImmediate",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-clearTimeout",
+      "module": "global",
+      "dimension": "export",
+      "path": "clearTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-clearInterval",
+      "module": "global",
+      "dimension": "export",
+      "path": "clearInterval",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-global-clearImmediate",
+      "module": "global",
+      "dimension": "export",
+      "path": "clearImmediate",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(handle?: unknown) => void",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-default",
+      "module": "node:timers",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "TimerModule",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-promises-setTimeout",
+      "module": "node:timers/promises",
+      "dimension": "export",
+      "path": "setTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<T = void>(delay?: number, value?: T, options?: QapletTimerOptions) => Promise<T>",
+      "cases": [
+        "17-promise-contract"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-promises-setImmediate",
+      "module": "node:timers/promises",
+      "dimension": "export",
+      "path": "setImmediate",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<T = void>(value?: T, options?: QapletTimerOptions) => Promise<T>",
+      "cases": [
+        "17-promise-contract"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-promises-default",
+      "module": "node:timers/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "PromiseTimerModule",
+      "cases": [
+        "17-promise-contract"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Timeout-prototype-ref",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.ref",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Timeout-prototype-unref",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.unref",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Timeout-prototype-hasRef",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.hasRef",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => boolean",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Timeout-prototype-refresh",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.refresh",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Immediate-prototype-ref",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Immediate.prototype.ref",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Immediate-prototype-unref",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Immediate.prototype.unref",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-Immediate-prototype-hasRef",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Immediate.prototype.hasRef",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => boolean",
+      "cases": [
+        "17-timer-identity",
+        "17-timer-conversion"
+      ],
+      "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-promises-setInterval",
+      "module": "node:timers/promises",
+      "dimension": "export",
+      "path": "setInterval",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-promises-scheduler",
+      "module": "node:timers/promises",
+      "dimension": "export",
+      "path": "scheduler",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-Immediate-prototype-refresh",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Immediate.prototype.refresh",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-Timeout-prototype-close",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-Timeout-prototype-Symbol-toPrimitive",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.Symbol.toPrimitive",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-Timeout-prototype-Symbol-dispose",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Timeout.prototype.Symbol.dispose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-unsupported-node-timers-Immediate-prototype-Symbol-dispose",
+      "module": "node:timers",
+      "dimension": "method",
+      "path": "Immediate.prototype.Symbol.dispose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "17-timer-identity"
+      ],
+      "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
     }
   ],

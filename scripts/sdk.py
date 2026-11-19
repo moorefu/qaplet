@@ -134,6 +134,7 @@ RECIPE = ("include/qaplet.h", "src/runtime_internal.h", "src/io_internal.h", "sr
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/modules").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
 RECIPE += ("scripts/sdk_node_abort.py", "scripts/node_abort_types.py", "types/node-abort.d.ts")
+RECIPE += ("scripts/node_timers_types.py", "types/node-timers.d.ts")
 RECIPE += ("src/node_timers.c", "src/node_timers.h", "src/node_timers.js", "src/node_timers_source.h", "scripts/embed_node_timers.py", "scripts/node_timers_acceptance.py")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-timers").rglob("*")) if path.is_file())
 RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
