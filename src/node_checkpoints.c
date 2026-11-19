@@ -13,6 +13,8 @@ typedef enum { TICKS, JOBS, REPORT } checkpoint_stage;
 typedef struct {
   tick_record *head,*tail;
   checkpoint_stage stage;
+  /* Immutable entry format, separate from a later delivery stage. */
+  qaplet_node_checkpoint_origin entry_origin;
   int open,paused,round_active;
   uint64_t immediate_cutoff;
 } checkpoint_state;
@@ -72,8 +74,9 @@ void qaplet_node_checkpoints_dispose(qaplet_runtime *r){
   qaplet_node_checkpoints_discard(r);qaplet_native_free(r,r->node_checkpoints,sizeof(checkpoint_state));r->node_checkpoints=NULL;
 }
 void qaplet_node_checkpoint_root(qaplet_runtime *r,qaplet_node_checkpoint_origin origin){
-  checkpoint_state *s=state(r);if(!s)return;s->open=1;s->paused=0;s->stage=origin==QAPLET_NODE_ESM_ROOT ? JOBS : TICKS;
+  checkpoint_state *s=state(r);if(!s)return;s->open=1;s->paused=0;s->entry_origin=origin;s->stage=origin==QAPLET_NODE_ESM_ROOT ? JOBS : TICKS;
 }
+qaplet_node_checkpoint_origin qaplet_node_checkpoint_entry_origin(qaplet_runtime *r){return state(r)->entry_origin;}
 void qaplet_node_checkpoint_delivery(qaplet_runtime *r){
   checkpoint_state *s=state(r);if(!s || s->open)return;s->stage=TICKS;s->open=1;s->paused=0;
 }

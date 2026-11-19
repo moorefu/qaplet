@@ -1569,6 +1569,36 @@
       "id": "16-c-held-exception",
       "source": "tests/native/sdk_node_checkpoints.c",
       "seam": "public C default application failure vs core first cause, no later JS, root TLA fact and actual physical executor gate where applicable"
+    },
+    {
+      "id": "16-cjs-promise-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-promise-export.cjs",
+      "seam": "same fixed Node/public CLI; an arbitrary CJS Promise export is not root/TLA"
+    },
+    {
+      "id": "16-c-cjs-promise-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C actual typed root origin, settled root and IDLE despite unresolved exported Promise"
+    },
+    {
+      "id": "16-cjs-rejected-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-rejected-export.cjs",
+      "seam": "fixed original Node same CJS export fixture; normal complete-checkpoint rejection policy retained"
+    },
+    {
+      "id": "16-c-cjs-rejected-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
+      "id": "16-cjs-handled-export",
+      "source": "tests/fixtures/node-checkpoints/cjs-handled-export.cjs",
+      "seam": "fixed original Node same CJS export fixture; normal complete-checkpoint rejection policy retained"
+    },
+    {
+      "id": "16-c-cjs-handled-export",
+      "source": "tests/native/sdk_node_checkpoints.c",
+      "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
     }
   ],
   "entries": [
@@ -9086,7 +9116,13 @@
         "16-c-uncaught-tick",
         "16-c-uncaught-microtask",
         "16-c-handled-rejection",
-        "16-c-held-exception"
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
       ],
       "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
       "evidence": []
@@ -9138,7 +9174,13 @@
         "16-c-uncaught-tick",
         "16-c-uncaught-microtask",
         "16-c-handled-rejection",
-        "16-c-held-exception"
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
       ],
       "difference": "Finite engine/native queues and cumulative dispatch budget; checkpoint resumes before another delivery.",
       "evidence": []
@@ -9190,7 +9232,13 @@
         "16-c-uncaught-tick",
         "16-c-uncaught-microtask",
         "16-c-handled-rejection",
-        "16-c-held-exception"
+        "16-c-held-exception",
+        "16-cjs-promise-export",
+        "16-c-cjs-promise-export",
+        "16-cjs-rejected-export",
+        "16-c-cjs-rejected-export",
+        "16-cjs-handled-export",
+        "16-c-cjs-handled-export"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
       "evidence": []

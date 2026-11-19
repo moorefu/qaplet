@@ -12,4 +12,7 @@ nextTick 的 callback/argument 根按实际保留期持有，每个 FIFO 记录�
 
 默认未捕获 nextTick/queueMicrotask 回调异常立即结束当前 Node 应用，后续 ticks、jobs 与 ready 交付均不执行；普通异常不写核心 FAILED 首因，其他 Runtime 保持可用。Promise reaction 抛错形成 rejection，仍等完整检查点允许同检查点补加处理。异常结束不会将仍 pending 的根 TLA 标成 settled，也不会免除尚在真实执行的 worker 数据；未捕获异常的监听/恢复框架继续由21实现。受控 allocator-family 用例显式观测实际 NULL 布尔事实后，才断言永久 Memory 首因；不依赖分配序号。
 
-定向回归的旧 Abort OOM fixture 原先使用4MiB、在实际 JS 前就创建失败。相同公开 factory 参数对 accepted12 与16 sealed archives 的实际 A/B 均返回 MEMORY_LIMIT；8/12/16MiB 实测可创建、峰值约7.3MiB（仅当前Linux观察，并非通用最低值）。该 probe 改用有限12MiB完成创建，再由原无限保留数组 fixture 确认真正 engine refusal 与首因；产品默认/队列预算不变。逻辑 I/O 的纯C消费者在 native close 后先由原Host fstat确认实际64KiB文件与句柄，再显式fseek到结尾写自己的状态，避免Windows原生写与CRT各自cursor view让Host状态覆盖先前字节。两平台仍逐字比较完整payload及状态，没有改写输出。
+定向回归的旧 Abort OOM fixture 原先使用4MiB、在实际 JS 前就创建失败。相同公开 factory 参数对 accepted12 与d329fe0候选 sealed archives 的实际 A/B 均返回 MEMORY_LIMIT；8/12/16MiB 实测可创建、峰值约7.3MiB（仅当前Linux观察，并非通用最低值）。该 probe 改用有限12MiB完成创建，再由原无限保留数组 fixture 确认真正 engine refusal 与首因；产品默认/队列预算不变。逻辑 I/O 的纯C消费者在 native close 后先由原Host fstat确认实际64KiB文件与句柄，再显式fseek到结尾写自己的状态，避免Windows原生写与CRT各自cursor view让Host状态覆盖先前字节。两平台仍逐字比较完整payload及状态，没有改写输出。
+
+根入口归属沿用实际文件判型：私有 origin 保留 CJS_ROOT/ESM_ROOT，不从扩展名或导出值猜测。CJS 的任意 Promise exports（即使永不结算）不是根 TLA，不能保持根账本或被报告为未结算入口；真实 ESM evaluation Promise 才承担该责任。相同 CJS fixture 的固定 Node CLI 与公开C root_settled/IDLE负例覆盖这一点。
+CJS Promise exports 的 rejection 仍进入通常的候选/REPORT政策：无人处理会失败，同一检查点的 nextTick 中补加 catch 可正常完成；这些与任意 pending exports 不成为根等待分别验收。

@@ -13,6 +13,7 @@ void qaplet_node_checkpoints_discard(qaplet_runtime *);
 void qaplet_node_checkpoints_dispose(qaplet_runtime *);
 /* Root origin comes from the accepted format selector, never its extension. */
 void qaplet_node_checkpoint_root(qaplet_runtime *,qaplet_node_checkpoint_origin);
+qaplet_node_checkpoint_origin qaplet_node_checkpoint_entry_origin(qaplet_runtime *);
 /* After successful delivery admission, before any user JS; no allocation/lock. */
 void qaplet_node_checkpoint_delivery(qaplet_runtime *);
 int qaplet_node_checkpoint_pending(qaplet_runtime *);

@@ -7,7 +7,7 @@ from input_lock import consumption_purpose
 from sdk_link import link_portable
 from sdk_node_format import regular_case
 import ape_helpers
-CASES={'quota-small':'quota-mixed.mjs','quota-roomy':'quota-mixed.mjs','infinite':'infinite.cjs','delivery-ledger':'delivery-ledger.mjs','exact':'exact.cjs','over-limit':'exact.cjs','held-stop':'held-stop.mjs','held-exception':'held-exception.mjs','reuse':'reuse-work.mjs','cross-ledger':'reuse-work.mjs','native-queue':'native-queue.mjs','logical-io':'held-io.mjs','limits':'exact.cjs','uncaught-tick':'host-uncaught-tick.mjs','uncaught-microtask':'host-uncaught-microtask.mjs','handled-rejection':'handled-rejection.mjs'}
+CASES={'quota-small':'quota-mixed.mjs','quota-roomy':'quota-mixed.mjs','infinite':'infinite.cjs','delivery-ledger':'delivery-ledger.mjs','exact':'exact.cjs','over-limit':'exact.cjs','held-stop':'held-stop.mjs','held-exception':'held-exception.mjs','reuse':'reuse-work.mjs','cross-ledger':'reuse-work.mjs','native-queue':'native-queue.mjs','logical-io':'held-io.mjs','limits':'exact.cjs','cjs-promise-export':'cjs-promise-export.cjs','cjs-rejected-export':'cjs-rejected-export.cjs','cjs-handled-export':'cjs-handled-export.cjs','uncaught-tick':'host-uncaught-tick.mjs','uncaught-microtask':'host-uncaught-microtask.mjs','handled-rejection':'handled-rejection.mjs'}
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
  for name,source,wrapped in [('qaplet-node-checkpoints','host-node-checkpoints.c',()),('qaplet-node-checkpoint-faults','node-checkpoint-faults.c',('calloc','malloc'))]:
   here=work/name;(here/'tmp').mkdir(parents=True)

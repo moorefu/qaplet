@@ -857,7 +857,9 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
       if(!code){code=qaplet_module_exception_code(runtime,error);qaplet_capture_exception(runtime,error);}
       JS_FreeValue(runtime->context,error);
     }
-    if(!code && !JS_IsException(value) && (int)JS_PromiseState(runtime->context,value)>=0)
+    /* CJS exports may themselves be arbitrary Promises. Only the actual ESM
+     * entry evaluation Promise represents a root/TLA execution ledger. */
+    if(!code && !JS_IsException(value) && qaplet_node_checkpoint_entry_origin(runtime)==QAPLET_NODE_ESM_ROOT && (int)JS_PromiseState(runtime->context,value)>=0)
       runtime->entry_promise=JS_DupValue(runtime->context,value);
     JS_FreeValue(runtime->context,value);
     runtime->execution_code=code;
