@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "runtime_internal.h"
 #include <errno.h>
 #include <limits.h>
@@ -492,6 +493,7 @@ unsigned qaplet_work_handoff(qaplet_runtime *runtime,uint64_t maximum) {
     if (runtime->execution_active && qaplet_execution_dispatch_locked(runtime)) break;
     ++count;
     if (task->js) {
+      qaplet_node_checkpoint_delivery(runtime);
       task->handoff=2;task->js->terminal=1;task->js->code=task->code;
       pthread_mutex_unlock(&runtime->mutex);
       JSContext *context=runtime->context;

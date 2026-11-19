@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "node_warnings.h"
 #include "node_events.h"
 #include "node_resources.h"
@@ -136,6 +137,7 @@ qaplet_code qaplet_node_warnings_init(qaplet_runtime *r){
 }
 static qaplet_code deliver_record(qaplet_runtime *r,warning_record *w,unsigned *claimed,int sync){
   qaplet_code code=qaplet_execution_dispatch(r);if(code)return code;
+  if(!sync)qaplet_node_checkpoint_delivery(r);
   *claimed=1;w->event_pending=0;warning_record *previous=r->node_warning_delivery;r->node_warning_delivery=w;
   JSContext *c=r->context;JSValue emit=JS_GetPropertyStr(c,r->node_process_value,"emit"),args[]={JS_NewString(c,"warning"),w->warning};
   JSValue result=JS_IsException(emit) || JS_IsException(args[0]) ? JS_EXCEPTION : JS_Call(c,emit,r->node_process_value,2,args);

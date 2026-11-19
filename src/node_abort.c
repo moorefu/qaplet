@@ -2,6 +2,7 @@
 #include "node_abort.h"
 #include "node_resources.h"
 #include "node_warnings.h"
+#include "node_checkpoints.h"
 #include <string.h>
 
 /* Concrete private owner-only JS/native boundary. Values are shared with
@@ -72,6 +73,7 @@ static void timer_deliver(qaplet_runtime *r,const qaplet_timer *token,void *opaq
   (void)token;abort_timer *timer=opaque;++timer->refs;
   JSValue function=JS_DupValue(r->context,timer->function);timer_unlink(timer);
   if(!timer->state->stopped && !qaplet_execution_check(r)) {
+    qaplet_node_checkpoint_delivery(r);
     JSValue result=JS_Call(r->context,function,JS_UNDEFINED,0,NULL);
     if(JS_IsException(result)){JSValue error=JS_GetException(r->context);if(!qaplet_execution_check(r)){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}JS_FreeValue(r->context,error);}
     JS_FreeValue(r->context,result);

@@ -1,3 +1,4 @@
+/// <reference path="./node-checkpoints.d.ts" />
 /// <reference path="./node-buffer.d.ts" />
 /// <reference path="./node-path.d.ts" />
 /// <reference path="./node-url.d.ts" />

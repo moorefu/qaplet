@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q12、Q20、Q38
 **User stories:** US-043、US-044
@@ -36,3 +36,9 @@
 2026-11-18：仍not_started并等待12。有限原版参考以显式CJS/ESM相同源码、固定三flags和常规文件stdio，在Linux/Windows各通过40个因果模式；441项原件及源快照见 `out/qaplet-m3/16-checkpoint-seam-exploration/evidence-index.json`（`508ab3dceaf8f28199bfa05b28de1b66c4d776fde74ddf9c13c802e4bb826cc2`）。只读接缝建议为私有持久TICKS/JOBS/REPORT续接，双队列未结束不能插入新交付/假检查点，driver返回不重置累计账本。追加澄清在 `out/qaplet-m3/16-checkpoint-seam-exploration-v2/evidence-index-v2.json`（`ff0ad44b3b68bd0c5f51b0df5420067561d99184040c2167d7f384601e06fd42`）：本次回调检查点完成、根Promise仍pending、根累计账本保留、已完成owner handoff可退役是独立事实；不要将所有旧交付数据绑到整个根完成。执行者实际退出/join及native quiescence仍分别核对。原note/seal保持原字节，无新产品实现、包外C小quota运行或依赖解锁声明。
 
 2026-11-19：12完整第四轮独立两轴零发现并以2c51b22cfe69af061b4193808b0e4ff7b06f6594验收，本票直接前置已接收。由fresh上下文implement_16_checkpoints从该已验集成基线领取nextTick／queueMicrotask与可续接检查点，独立分支／工作树，Execution为in_progress而Status仍ready-for-agent。沿用Q5／Q47／Q53、首次资源预算／错误／能力／真实退役、Ubuntu供应与固定Oracle同fixture边界；参考探索不晋级为产品结果，最终交接前合入最新集成。
+
+2026-11-19：本票实现与实际验证交root独立审计，产品／fixture／recipe源 2f923e574702f81110866d8c820af931a410aa37；两宿主固定Node CLI各13、包外C各21、Abort各14、formats Linux33／Windows35、既有SDK Linux235／Windows234＋optional symlink privilege blocked，Ubuntu全检查527／248原条件skip＋C bootstrap完成。完整身份、8条pre-exit消费者链、默认Host多对象／UNKNOWN旧events临时path、真实sealed成员及所有红／routing／A-B原件见[16交接事实](../16-validation.md)与分层索引SHA acf061cd41f7f045b3beb8440d7ad0f54df1cc54088e9fa52adf3ec01a95b30d。Status ready-for-agent／Execution in_progress，验收条款与父要求不改，等待root完整fresh双轴及合并接收；未跑平台／正式M3／发布不晋级。
+
+2026-11-19：完整候选8061f78（产品2f923e5）在固定7462基线、8提交／57完整非journal变更的fresh独立两轴审查均零发现；见[16完整审查聚合](../review-16.md)。分离packet与正文隔离在派发前验证，两轴仅静态审查，不新增执行成绩。等待fresh merger完成根合入验收，本票Execution仍in_progress，Status／原要求／DAG不变。
+
+2026-11-19：fresh merger以4b22c12a9faec48bcb8110c0511c8a12ce691b6f无快进接收完整候选8061f78b9e842701c64593d980533b2cd454e80f，完成[根合入验收](../validation-16-merge.md)。682项MAIN raw/index/Git/候选/产品/冻结recipe及1227冻结源、503 SDK组件、531 ZIP成员一致；Ubuntu普通入口、生成一致性和七项能力合同通过。两轴原聚合／候选完整journal／规划原文及旧证据身份保留。本票声明范围Execution completed、Status仍ready-for-agent；17／18／22／23／27／28仅解锁未领取，13／19仍in_progress，父M3及正式门禁不晋级。
