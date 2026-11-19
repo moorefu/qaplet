@@ -33,6 +33,8 @@ int main(int argc,char **argv){
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,argv[2],strlen(argv[2]),&p,NULL);
   qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
   unsigned i;for(i=0;i<512&&!code;++i){
+    CHECK(qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK);
+    if((stopping||immediate)&&app.application==QAPLET_APP_FINISHED)break;
     qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&drive,NULL);
     CHECK(qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK&&qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK);
     if(stopping||immediate){if(app.application==QAPLET_APP_FINISHED)break;}
