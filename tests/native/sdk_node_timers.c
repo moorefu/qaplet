@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #define CHECK(x) do { if(!(x)){fprintf(stderr,"timer public C line %d\n",__LINE__);return 1;} } while(0)
-typedef struct {unsigned calls;int bad,promise;uint64_t reserved,listeners;} observation;
+typedef struct {unsigned calls;int bad,promise,phase;unsigned mask;uint64_t reserved,listeners;} observation;
 static void forbidden(qaplet_runtime *r,const qaplet_timer *t,void *p){(void)r;(void)t;((observation *)p)->bad=1;}
 static qaplet_code observe_promise(qaplet_runtime *r,size_t n,const qaplet_value *a,observation *s){
   static const char *tags[]={"pending","refused","aborted","recovered","settled"};
@@ -17,9 +17,26 @@ static qaplet_code observe_promise(qaplet_runtime *r,size_t n,const qaplet_value
       qaplet_get_snapshot(r,&core,NULL)||core.lifecycle!=QAPLET_OPEN||core.termination_reason)return QAPLET_HOST_ERROR;
   ++s->calls;return QAPLET_OK;
 }
+static qaplet_code observe_phase(qaplet_runtime *r,size_t n,const qaplet_value *a,observation *s){
+  static const char *tags[]={"event1","event2","work","batch","nested","event1-immediate","event1-timeout","event2-immediate","event2-timeout","work-immediate","work-timeout","batch-timeout","done"};
+  if(n!=1||a[0].type!=QAPLET_VALUE_STRING)return QAPLET_HOST_ERROR;
+  unsigned bit=0;for(unsigned i=0;i<13;++i)if(a[0].length==strlen(tags[i])&&!memcmp(a[0].data,tags[i],a[0].length)){bit=1u<<i;break;}
+  if(!bit || (s->mask&bit))return QAPLET_HOST_ERROR;
+  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  if(qaplet_get_snapshot(r,&core,NULL)||core.lifecycle!=QAPLET_OPEN||core.termination_reason||
+      qaplet_get_timer_snapshot(r,&timers,NULL)||timers.current>64||core.native_current_bytes<timers.reserved_bytes||
+      qaplet_pump(r,&progress,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
+  if(bit==4 || bit==4096){
+    qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;
+    if(qaplet_get_work_snapshot(r,&work,NULL)||work.operations!=(bit==4?1u:0u)||work.pending_handoffs!=(bit==4?1u:0u))return QAPLET_HOST_ERROR;
+  }
+  s->mask|=bit;++s->calls;return QAPLET_OK;
+}
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *a,void *opaque){
   (void)call;observation *s=opaque;
   if(s->promise)return observe_promise(r,n,a,s);
+  if(s->phase)return observe_phase(r,n,a,s);
   static const char *tags[]={"entered","cancelled","limited","returned","recovered","cleared"};
   static const unsigned current[]={1,1,1,0,1,0},referenced[]={1,0,0,0,1,0};
   if(s->calls>=6||n!=1||a[0].type!=QAPLET_VALUE_STRING||a[0].length!=strlen(tags[s->calls])||memcmp(a[0].data,tags[s->calls],a[0].length))return QAPLET_HOST_ERROR;
@@ -89,8 +106,40 @@ static int promise_listener(const char *fixture){
   CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK&&baseline.listeners_current==s.listeners);
   CHECK(!finish(r));return 0;
 }
+static qaplet_code echo(qaplet_work_context *context,const void *data,size_t n,qaplet_work_output *output,void *opaque){
+  (void)context;(void)opaque;
+  if(n!=1||*(const unsigned char *)data!=17||output->capacity<1)return QAPLET_HOST_ERROR;
+  *(unsigned char *)output->data=42;output->length=1;return QAPLET_OK;
+}
+static int phases(const char *fixture,unsigned quota){
+  qaplet_runtime *r=NULL;qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;
+  c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  c.base.limits.pump_jobs=quota;c.base.limits.pump_events=quota==1?1:32;
+  c.base.limits.event_queue_slots=2;c.base.limits.event_payload_bytes=1;
+  c.native.limits.timers=64;c.native.limits.worker_threads=1;c.native.limits.operations=1;
+  c.native.limits.pump_io_bytes=quota==1?17:262144;
+  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
+  observation s={.phase=1};qaplet_host_export e=QAPLET_HOST_EXPORT_INIT;
+  e.name="observe";e.name_length=7;e.kind=QAPLET_HOST_FUNCTION;e.function=observe;e.userdata=&s;
+  qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:timers";m.name_length=11;m.exports=&e;m.export_count=1;
+  CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);
+  qaplet_work_handler handler=QAPLET_WORK_HANDLER_INIT;handler.name="echo";handler.name_length=4;handler.function=echo;handler.input_bytes=handler.output_bytes=1;
+  CHECK(qaplet_register_work_handler(r,&handler,NULL)==QAPLET_OK);
+  qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,fixture,strlen(fixture),&p,NULL);
+  CHECK(!code&&qaplet_post_event(r,1,0,"A",1,NULL)==QAPLET_OK&&qaplet_post_event(r,2,0,"B",1,NULL)==QAPLET_OK&&qaplet_post_event(r,3,0,NULL,0,NULL)==QAPLET_QUEUE_FULL);
+  unsigned i;qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;
+  for(i=0;i<4096&&!code;++i){
+    qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&drive,NULL);
+    CHECK(qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK);
+    if(s.mask==8191&&!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
+  }
+  qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;
+  CHECK(!code&&i<4096&&s.mask==8191&&s.calls==13&&!s.bad&&!timers.current);
+  CHECK(qaplet_get_work_snapshot(r,&work,NULL)==QAPLET_OK&&!work.operations&&!work.pending_handoffs);
+  CHECK(!finish(r));return 0;
+}
 int main(int argc,char **argv){
   if(argc!=3)return 2;
-  int code=!strcmp(argv[1],"unsafe-refresh")?unsafe_refresh(argv[2]):!strcmp(argv[1],"promise-listener")?promise_listener(argv[2]):2;
+  int code=!strcmp(argv[1],"unsafe-refresh")?unsafe_refresh(argv[2]):!strcmp(argv[1],"promise-listener")?promise_listener(argv[2]):!strcmp(argv[1],"phase-small")?phases(argv[2],1):!strcmp(argv[1],"phase-roomy")?phases(argv[2],256):2;
   if(!code)printf("timer public C %s: pass\n",argv[1]);return code;
 }

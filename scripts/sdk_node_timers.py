@@ -9,12 +9,12 @@ from sdk_link import link_portable
 from sdk_node_format import regular_case
 import ape_helpers
 
-CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs'}
+CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs','phase-small':'host-phases.mjs','phase-roomy':'host-phases.mjs'}
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     (work/'tmp').mkdir(parents=True)
     env=dict(os.environ,TMPDIR=str(work/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/'qaplet-node-timers.build-commands.log'))
-    report['node_timer_consumer']={'source':identity(sdk/'host-node-timers.c'),'archive':identity(sdk/'lib/libqaplet.a'),'include_directories':[str(sdk/'include')],'private_headers':False,'scope':'public unsafe timer retirement and Promise listener budget; other17 cases pending'}
+    report['node_timer_consumer']={'source':identity(sdk/'host-node-timers.c'),'archive':identity(sdk/'lib/libqaplet.a'),'include_directories':[str(sdk/'include')],'private_headers':False,'scope':'public unsafe retirement, Promise listener budget and persistent phases; other17 cases pending'}
     shutil.copytree(sdk/'node-timers',output/'node-timers')
     run(report,directory,'node-timers-compile',[tree/'bin/cosmocc','-Os','-D_GNU_SOURCE','-I'+str(sdk/'include'),'-c',sdk/'host-node-timers.c','-o',work/'host.o'],args.compile_timeout,work,env)
     name='qaplet-node-timers'
