@@ -8,7 +8,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #define CHECK(x)do{if(!(x)){fprintf(stderr,"package C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct{char directory[4096];const char *mode;unsigned observed,unsafe,busy,changed,writes; qaplet_snapshot held,released;} state;
+typedef struct{char directory[4096];const char *mode;unsigned observed,unsafe,busy,changed,writes,quota; qaplet_snapshot held,released;} state;
 #ifdef PACKAGE_ALLOCATOR_PROBE
 static unsigned armed,refused;void *__real_calloc(size_t,size_t);
 void *__wrap_calloc(size_t n,size_t size){if(armed){armed=0;refused=1;return NULL;}return __real_calloc(n,size);}
@@ -26,6 +26,7 @@ static qaplet_code act(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_
  qaplet_value result=QAPLET_VALUE_INIT;result.type=QAPLET_VALUE_UNDEFINED;
  if(!strcmp(word,"mode")){result.type=QAPLET_VALUE_STRING;result.data=s->mode;result.length=strlen(s->mode);}
  else if(!strcmp(word,"unsafe"))++s->unsafe;
+ else if(!strcmp(word,"quota"))++s->quota;
  else if(!strcmp(word,"observe")){++s->observed;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;}
  else if(!strcmp(word,"held")||!strcmp(word,"released")){qaplet_snapshot *out=!strcmp(word,"held")?&s->held:&s->released;*out=(qaplet_snapshot)QAPLET_SNAPSHOT_INIT;if(qaplet_get_snapshot(r,out,NULL))return QAPLET_HOST_ERROR;++s->observed;}
  else if(!strcmp(word,"small")){if(write_file(s,"node_modules/large/package.json","{\"exports\":\"./a.cjs\"}"))return QAPLET_HOST_ERROR;}
@@ -60,6 +61,7 @@ static int run_mode(state *s,const char *fixtures){
  else {CHECK(!package(s,"one","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL)&&!package(s,"two","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL));
   if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
   else if(pending)CHECK(!copy_driver(s,fixtures,"pending-driver.mjs"));
+  else if(!strcmp(s->mode,"legacy-held"))CHECK(!copy_driver(s,fixtures,"legacy-pressure-driver.mjs"));
   else if(!strcmp(s->mode,"arguments"))CHECK(!write_file(s,"one.json","globalThis.deferredBody=true;")&&!copy_driver(s,fixtures,"arguments-driver.mjs"));
   else if(fault)CHECK(!write_file(s,"entry.cjs","import('host:package').then(({act})=>{act('arm');try{require('one')}catch{}act('unsafe')});"));
   else {if(!strcmp(s->mode,"esm-held"))CHECK(!package(s,"esm","{\"exports\":\"./a.mjs\"}",NULL,NULL)&&!write_file(s,"node_modules/esm/a.mjs","export const value=42;export const ordinal=globalThis.esmHeldRuns=(globalThis.esmHeldRuns||0)+1;"));char large[200001];size_t n=!strcmp(s->mode,"native")?200000:128;memset(large,' ',n);memcpy(large,"{\"exports\":\"./a.cjs\"}",21);large[n]=0;CHECK(!package(s,"large",large,"globalThis.largeBody=true;module.exports=42;",NULL)&&!copy_driver(s,fixtures,"budget-driver.mjs"));}
@@ -67,7 +69,7 @@ static int run_mode(state *s,const char *fixtures){
  if(!strcmp(s->mode,"count"))limits.package_scopes=2;
  if(!strcmp(s->mode,"json"))limits.package_json_bytes=64;
  if(!strcmp(s->mode,"metadata"))limits.package_metadata_bytes=1;
- if(!strcmp(s->mode,"resolver-count"))limits.resolver_entries=2;
+ if(!strcmp(s->mode,"resolver-count")||!strcmp(s->mode,"legacy-held"))limits.resolver_entries=2;
  if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=3;
  if(!strcmp(s->mode,"resolver-byte"))limits.resolver_bytes=1;
  if(!strcmp(s->mode,"native")){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
@@ -84,7 +86,8 @@ static int run_mode(state *s,const char *fixtures){
 #endif
  }else if(!strcmp(s->mode,"resolver-byte")){CHECK(code==QAPLET_RESOURCE_LIMIT&&!snap.termination_reason&&!s->observed);}
  else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes&&snap.native_peak_bytes<=snap.limits.native_storage_bytes);
-  if(!strcmp(s->mode,"arguments"))CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
+  if(!strcmp(s->mode,"arguments")||!strcmp(s->mode,"legacy-held"))CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
+  if(!strcmp(s->mode,"legacy-held"))CHECK(s->quota==1&&s->observed==1&&s->busy==1);
   if(cache)CHECK(s->changed==1&&s->observed==1&&s->busy==1);
   if(retention)CHECK(s->observed==2&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(pending){CHECK(p.phase==QAPLET_PHASE_PENDING&&m.package_metadata_current_bytes>0&&snap.source_cache_bytes>0);if(!strcmp(s->mode,"stop")){CHECK(!qaplet_request_stop(r,NULL));qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED&&!s->unsafe);}}

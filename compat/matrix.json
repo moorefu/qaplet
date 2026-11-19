@@ -1734,6 +1734,11 @@
       "id": "16-c-cjs-handled-export",
       "source": "tests/native/sdk_node_checkpoints.c",
       "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
+    },
+    {
+      "id": "13-c-legacy-held",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "public C resolver_entries=2; actual file mutation and retired CJS owner; fixed legacy positive identity, catchable admission refusal and OPEN recovery"
     }
   ],
   "entries": [
@@ -1857,7 +1862,8 @@
       "callable": true,
       "declaration": "(filename: string | import(\"node:url\").URL) => QapletCommonJSRequire",
       "cases": [
-        "13-entry"
+        "13-entry",
+        "13-c-legacy-held"
       ],
       "difference": "Absolute filename and file URL bases; fixed conditions; no custom hooks or Module constructor.",
       "evidence": []

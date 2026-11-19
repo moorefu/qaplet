@@ -153,6 +153,8 @@ static cjs_lookup *lookup_path(qaplet_runtime *r,JSValueConst value) {
   qaplet_node_realpath_release(r,path);return p;
 }
 static int alias_held(qaplet_runtime *r,cjs_alias *alias) {
+  /* Legacy positive selection is fixed independently of mutable CJS owners. */
+  if(alias->legacy_search)return 1;
   uint64_t scanned=0;
   for(cjs_record *record=r->cjs->records;record;record=record->next){if(!(scanned++&255) && check(r))return -1;if(!strcmp(record->path,alias->canonical))return 1;}
   JSValue key=filename(r->context,alias->canonical);JSAtom atom=JS_ValueToAtom(r->context,key);JS_FreeValue(r->context,key);
