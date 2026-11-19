@@ -62,7 +62,7 @@
 
 ## 当前 frontier
 
-2026-11-19：12完整候选94ab619经fresh完整两轴零发现，以f7360e99无快进合入并完成声明范围验收，见[12合入验收](validation-12-merge.md)。01–12及26已接收各自范围；当前frontier为[13](issues/13-package-resolver-cache.md)、[14](issues/14-esm-cjs-interop.md)、[15](issues/15-json-module-cache.md)、[16](issues/16-nexttick-checkpoints.md)、[19](issues/19-strong-process-exit.md)，仅解锁、尚未领取。Status继续ready-for-agent，直接依赖不变；13–25与父M3及正式门禁未由此完成。26的既有验收见[26合入记录](validation-26-merge.md)，其后续票仍需16。
+2026-11-19：16完整候选8061f78（产品2f923e5）经fresh完整两轴零发现，以4b22c12a9faec48bcb8110c0511c8a12ce691b6f无快进合入并完成声明范围验收，见[16合入验收](validation-16-merge.md)。01–12、16及26已接收各自范围；13／19仍in_progress，14／15仍not_started。16新解锁[17](issues/17-node-timers-phases.md)、[18](issues/18-active-budget-performance.md)、[22](issues/22-writable-backpressure.md)、[23](issues/23-readable-decoding-iterator.md)、[27](issues/27-async-files-filehandle.md)、[28](issues/28-directory-metadata-mutation.md)，适用06／09／26前置均已满足，均仅解锁未领取。Status继续ready-for-agent，直接依赖不变；其他票、父M3及正式五原生／实际64KiB／耐久／严格证据／旧M2／发布门禁未由此完成。
 
 初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。
 
@@ -94,3 +94,5 @@
 2026-11-19：12以f7360e99无快进合入并在2c51b22完成声明范围验收，01–12及26已接收。直接frontier为13／14／15／16／19；其中13与16已由fresh上下文从2c51b22领取并行实施，Execution为in_progress，14／15／19保持not_started。表中Status继续ready-for-agent，原DAG不变。参见[12合入验收](validation-12-merge.md)；父M3与正式门禁仍未完成。
 
 2026-11-19：利用可用并行槽，已解锁19由fresh implement_19_strong_exit领取，Execution为in_progress；当前13／16／19在独立工作树推进，14／15仍not_started。原DAG、Status及各票公开验证／独立审查／根验收责任不变。
+
+2026-11-19：16通过完整独立两轴及根合入验收，Execution completed。当前已接收01–12、16、26；13／19继续独立in_progress，14／15及新解锁17／18／22／23／27／28未领取。其余状态和原DAG保持，参见[16根验收](validation-16-merge.md)。

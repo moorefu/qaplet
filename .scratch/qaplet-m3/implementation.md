@@ -173,3 +173,14 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 2026-11-19：12候选94ab619经完整第四轮独立Standards／Spec均零发现，以f7360e99无快进合入，在2c51b22完成根验收，见[12合入验收](validation-12-merge.md)。当前01–12及26完成各自声明范围。13／14／15／16／19直接前置解锁；先由fresh implement_16_checkpoints与implement_13_package_resolver从已验集成基线独立工作树并行领取16／13，原Status保持ready-for-agent，Execution为in_progress。预先只读准备现转为正式实施，其余新frontier暂未领取；源／SDK／参考／控制探针及正式门禁边界不变。
 
 2026-11-19：13／16完成各自基线确认后，19强终止传播从同一已验12集成状态由fresh implement_19_strong_exit领取，三票分别在独立工作树实施。需要修改引擎时显式版本化并协调共享输入，避免用单次uncatchable或Host mark拒绝替代纯JS不续行证明；审计／双轴复审阶段按实际并行槽协调。
+
+
+## 16 检查点完整已审合入，后续frontier解锁
+
+2026-11-19：完整候选8061f78b9e842701c64593d980533b2cd454e80f（产品2f923e574702f81110866d8c820af931a410aa37）经fresh Standards 0 hard／0 heuristics、Spec 0 findings，以4b22c12a9faec48bcb8110c0511c8a12ce691b6f无快进合入，见[16根合入验收](validation-16-merge.md)与[完整审查](review-16.md)。唯一issue16 Comments冲突保留双方原文；完整候选journal与全部根聚合保留，无产品冲突。Execution completed，Status仍ready-for-agent。
+
+682项MAIN raw/index/Git/候选/产品/冻结recipe一致，1227冻结源、503 SDK组件、532分发文件与531 ZIP成员核对通过。仅自有新增node-checkpoints文档CRLF保存确切preimage并证明LF等价后定点规范化；14份spec/design/全部ADR规划原文及合前raw、coverage既有Execution delta保持。新收据out/qaplet-m3/16-merge-2f923e5/；当前12857和历史25108项完整库存沿用已核对独立proof并再核sealed指针，没有反复重扫大库存。central context保留原109分类，加候选journal与根验收为aggregate，共111唯一路径。
+
+Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型生成及七能力合同通过；未重建SDK或重复既有完整check/profile。普通recipe2dcd0daf／SDK19291696及已接收12引擎输入不变。当前双宿主CLI13／C21／Abort14、formats33Linux／35Windows、SDK235Linux／234Windows＋optional symlink blocked和527／248skip bootstrap保持原生产者身份。默认Host26对象／52CPU是producer退出后观察；八消费者链为执行退出前对象保存，events.o旧临时SHA仍UNKNOWN、sealed成员另有身份，ARM只编译／重打包。managed CLOSED／owner handoff／actual exit-join／native quiescence分开，held worker保持charged／BUSY，unknown cleanup不签零。
+
+01–12、16及26已接收各自声明范围。13／19仍in_progress，14／15仍not_started；16新解锁17／18／22／23／27／28，适用06／09／26前置已满足，均只解锁未领取。父M3、正式五原生／实际64KiB／耐久／严格证据、旧M2／发布欠项不晋级；没有CI、push、PR、设置变更或工作树清理。
