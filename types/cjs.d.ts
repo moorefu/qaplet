@@ -1,5 +1,5 @@
 // Generated from compat/matrix.json; Node-selected CommonJS files.
-// No package resolver, ESM bridge or Module constructor is declared.
+// Package resolution and fixed conditions; no ESM bridge or Module constructor.
 interface QapletCommonJSModule {
   exports: unknown;
   id?: string;
@@ -12,6 +12,7 @@ interface QapletCommonJSModule {
 }
 interface QapletCommonJSRequire {
   (specifier: string): unknown;
+  resolve: { (specifier: string, options?: {paths?: string[]}): string; paths(specifier: string): string[] | null };
   cache: Record<string, QapletCommonJSModule | undefined>;
   main: QapletCommonJSModule;
 }

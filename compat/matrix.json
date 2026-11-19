@@ -1429,6 +1429,11 @@
       "id": "26-windows-filemap",
       "source": "tests/fixtures/node-fs/windows-filemap.mjs",
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
+    },
+    {
+      "id": "13-entry",
+      "source": "tests/fixtures/node-package/entry.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Oracle"
     }
   ],
   "entries": [
@@ -1546,15 +1551,15 @@
       "platforms": [
         "all"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
-      "callable": false,
-      "declaration": "",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(filename: string | URL) => QapletCommonJSRequire",
       "cases": [
-        "04-missing"
+        "13-entry"
       ],
-      "difference": "No CJS provider; missing export SyntaxError and absent method TypeError remain natural.",
+      "difference": "Absolute filename and file URL bases; fixed conditions; no custom hooks or Module constructor.",
       "evidence": []
     },
     {

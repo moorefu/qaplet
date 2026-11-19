@@ -86,7 +86,8 @@ def validate(matrix, root=ROOT):
     validate_codec_profiles(matrix,root)
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
-                   'isBuiltin': ('function', '(specifier: unknown) => boolean')}
+                   'isBuiltin': ('function', '(specifier: unknown) => boolean'),
+                   'createRequire': ('function', '(filename: string | URL) => QapletCommonJSRequire')}
     events_implemented = {
         'EventEmitter': ('function','EventEmitterConstructor'),
         'default': ('function','EventEmitterConstructor'),
@@ -200,7 +201,7 @@ def outputs(matrix, raw):
               'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
     declarations = ['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
-                    '// This partial module has no default Module constructor.']
+                    '/// <reference path="./cjs.d.ts" />', '// This partial module has no default Module constructor.']
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
             kind = 'QAPLET_BUILTIN_MODULES' if e['path'] == 'builtinModules' else 'QAPLET_IS_BUILTIN'
@@ -236,7 +237,7 @@ def outputs(matrix, raw):
     result['types/node-abort.d.ts']=abort_declarations
     if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
         result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
-// No package resolver, ESM bridge or Module constructor is declared.
+// Package resolution and fixed conditions; no ESM bridge or Module constructor.
 interface QapletCommonJSModule {
   exports: unknown;
   id?: string;
@@ -249,6 +250,7 @@ interface QapletCommonJSModule {
 }
 interface QapletCommonJSRequire {
   (specifier: string): unknown;
+  resolve: { (specifier: string, options?: {paths?: string[]}): string; paths(specifier: string): string[] | null };
   cache: Record<string, QapletCommonJSModule | undefined>;
   main: QapletCommonJSModule;
 }
