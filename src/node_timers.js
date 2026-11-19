@@ -23,21 +23,21 @@ class Timeout {
   refresh(){const d=receiver(this);if(d.cleared)return this;if(!native(3,d.token,d.delay)){d.token=native(0,d.delay,d.kind,d.run);if(!d.ref)native(2,d.token,false);}return this;}
 }
 class Immediate {
-  ref(){const d=receiver(this);d.ref=true;native(2,d.token,true);return this;}
+  ref(){const d=receiver(this);if(!d.done){d.ref=true;native(2,d.token,true);}return this;}
   unref(){const d=receiver(this);d.ref=false;native(2,d.token,false);return this;}
   hasRef(){return receiver(this).ref;}
 }
 function create(callback,ms,args,kind){
   if(typeof callback!=='function')throw bad();
   const duration=kind===2?0:delay(ms), handle=kind===2?new Immediate():new Timeout();
-  const d={kind,delay:duration,ref:true,cleared:false,token:undefined,run:undefined};
-  d.run=()=>apply(callback,handle,args);apply(set,states,[handle,d]);
+  const d={kind,delay:duration,ref:true,cleared:false,done:false,token:undefined,run:undefined};
+  d.run=()=>{if(kind===2){d.done=true;d.ref=false;}return apply(callback,handle,args);};apply(set,states,[handle,d]);
   d.token=native(0,duration,kind,d.run);return handle;
 }
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
 function setImmediate(callback,...args){return create(callback,0,args,2);}
-function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;native(1,d.token);}}
+function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;d.ref=false;}native(1,d.token);}}
 function clearInterval(handle){return clearTimeout(handle);}
 function clearImmediate(handle){return clearTimeout(handle);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
