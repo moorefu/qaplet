@@ -1,0 +1,1 @@
+{"name": "fixture-self", "exports": {"./self": {"import": "./self.mjs", "require": "./self.cjs"}}, "imports": {"#local": {"import": "./self.mjs", "require": "./self.cjs"}, "#external": {"import": "esm-node", "require": "cjs-node"}, "#pattern/*": {"import": "./patterns/*.mjs", "require": "./patterns/*.cjs"}, "#blocked": null}}

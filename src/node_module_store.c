@@ -61,7 +61,7 @@ qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
     "(function(url){const U=url.URL,f=url.fileURLToPath,p=url.pathToFileURL,"
     "a=Reflect.apply,d=Object.getOwnPropertyDescriptors(U.prototype),code=String.prototype.charCodeAt,"
     "create=Object.create,define=Object.defineProperty,idx=String.prototype.indexOf,slice=String.prototype.slice,keys=['href','protocol','hostname','pathname'];"
-    "return function(input,base,native){const u=native?p(input):new U(input,base),"
+    "return function(input,base,native){const u=native===2?input:native?p(input):new U(input,base),"
     "href=a(d.href.get,u,[]),o=create(null);"
     "for(let i=0;i<4;i++){const k=keys[i];define(o,k,{__proto__:null,value:a(d[k].get,u,[])});}"
     "let invalid=false;for(let i=0;i<o.pathname.length;i++)if(o.pathname[i]==='%'){const x=a(code,o.pathname,[i+1])|32,y=a(code,o.pathname,[i+2])|32;if(x===50&&y===102||x===53&&y===99)invalid=true;}"
@@ -338,6 +338,19 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
   pthread_mutex_unlock(&r->mutex);return p;
 }
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *r,const char *path){return package_read(r,path);}
+int qaplet_node_package_warning(qaplet_runtime *r,const char *path,unsigned flag,const char *code) {
+  qaplet_package_snapshot *p=package_read(r,path);if(!p)return -1;if(p->resolver_warnings&flag)return 0;
+  JSContext *c=r->context;JSValue warning=JS_NewError(c);if(JS_IsException(warning))return -1;
+  const char *text="Legacy package main resolution is deprecated";
+  if(JS_DefinePropertyValueStr(c,warning,"name",JS_NewString(c,"DeprecationWarning"),JS_PROP_C_W_E)<0||
+     JS_DefinePropertyValueStr(c,warning,"message",JS_NewString(c,text),JS_PROP_C_W_E)<0||
+     JS_DefinePropertyValueStr(c,warning,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,warning);return -1;}
+  char prefix[64];snprintf(prefix,sizeof(prefix),"[%s] DeprecationWarning",code);
+  qaplet_code result=qaplet_node_warning(r,warning,prefix,text);JS_FreeValue(c,warning);
+  if(!result){p->resolver_warnings|=flag;return check(r);}
+  if(result==QAPLET_JS_EXCEPTION)return -1;
+  return reject(r,result,result==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);
+}
 void qaplet_node_package_release(qaplet_runtime *r) {
   JS_FreeValue(r->context,r->node_module_url_service);r->node_module_url_service=JS_UNDEFINED;
   while(r->node_packages){qaplet_package_snapshot *p=r->node_packages;r->node_packages=p->next;qaplet_native_free(r,p,p->storage_size);}

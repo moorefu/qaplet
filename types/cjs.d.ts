@@ -14,7 +14,7 @@ interface QapletCommonJSRequire {
   (specifier: string): unknown;
   resolve: { (specifier: string, options?: {paths?: string[]}): string; paths(specifier: string): string[] | null };
   cache: Record<string, QapletCommonJSModule | undefined>;
-  main: QapletCommonJSModule;
+  main: QapletCommonJSModule | undefined;
 }
 declare var require: QapletCommonJSRequire;
 declare var module: QapletCommonJSModule;

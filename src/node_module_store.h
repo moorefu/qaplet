@@ -23,12 +23,14 @@ typedef struct qaplet_package_snapshot {
   qaplet_node_format format;
   int present;
   int typeless_warning;
+  unsigned resolver_warnings;
 } qaplet_package_snapshot;
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *,const char *);
 /* Owned native pathname (or node: identity for imports redirects). The parent
  * is an absolute native filename. Selection does not create an execution job;
  * ordinary missing targets remain retryable. Release with realpath_release. */
 char *qaplet_node_package_resolve(qaplet_runtime *,const char *,const char *,int);
+int qaplet_node_package_warning(qaplet_runtime *,const char *,unsigned,const char *);
 JSValue qaplet_node_lookup_paths(qaplet_runtime *,const char *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);

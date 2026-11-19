@@ -49,11 +49,13 @@ CONSUMERS = {
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-files-consume": ("sdk_node_files", (), True),
+    "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
 
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_package.c", "host-node-package.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
     ("tests/native/sdk_node_format_faults.c", "node-format-faults.c", None, None),
     ("tests/native/sdk_node_format_close_faults.c", "node-format-close-faults.c", None, None),
@@ -144,6 +146,8 @@ RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
 RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_package_resolver.c", "src/node_os_error.h")
+RECIPE += ("scripts/node_package_acceptance.py", "scripts/sdk_node_package.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-package").rglob("*")) if path.is_file())
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
 RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
@@ -546,7 +550,7 @@ def package_consume(args, report, directory):
         module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format"}
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "packages": external / "sdk/node-package"}
         module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
@@ -1075,6 +1079,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
+    shutil.copytree(ROOT / "tests/fixtures/node-package", distribution / "node-package")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
     shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
     shutil.copyfile(ROOT / "docs/development/node-path-url.md", distribution / "PATH-URL-README.md")
