@@ -40,3 +40,5 @@
 2026-11-19：首段公开callback facade红→绿完成，冻结产品14c62c2c69cfb009d203e8bb22203a2737bc2ab9，Ubuntu供应及Linux/Windows同字节identity单fixture对照通过；原115缺生成头的供应失败保留。因root需要审查槽，在producer/四个CLI子进程实际wait/reap后保存[partial恢复记录](../17-implementation-checkpoint.md)安全yield。未完成Promise/阶段/预算故障及全票验收，Status仍ready-for-agent、Execution仍in_progress，不供全票审查/合入。
 
 2026-11-19：第二安全checkpoint按root审查容量要求yield。abb9参数/warning、651 Promise/Abort/ref三个公开fixture均已Ubuntu供应及Linux/Windows同字节Node对照实际通过，各producer/children均wait/reap；536/5d新增持久phase及矩阵/types仅source/preflight，尚未编译/执行，不冒充绿。详见[第二恢复记录](../17-second-checkpoint.md)及out17-second-checkpoint分层索引；C/预算故障/物理退役/最终组合验收未完成，Status ready-for-agent、Execution in_progress不变。
+
+2026-11-19：第三安全checkpoint按root19审查容量yield；c2bc Immediate clear/派发前ref状态修复与既有四fixture，Ubuntu供应及Linux/Windows产品+固定Node共20子进程全0并实际reap。仅此五项成绩；借用/GC根/C预算故障/物理退休及完整types仍未完成，详见[第三恢复记录](../17-third-checkpoint.md)。Execution in_progress不变。
