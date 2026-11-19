@@ -240,6 +240,11 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
     qaplet_work_checkpoint(runtime);
     qaplet_js_io_checkpoint(runtime);
     qaplet_js_async_checkpoint(runtime);
+    /* Retirement can settle an endpoint closed Promise. Those reactions stay
+     * in this checkpoint before rejection reporting/root-ledger completion. */
+    if(runtime->node_enabled && JS_IsJobPending(runtime->engine)){
+      qaplet_node_checkpoint_delivery(runtime);pending=1;goto finished;
+    }
     JSValue node_reason=JS_UNDEFINED;
     if(runtime->node_enabled && JS_GetNodeUnhandledRejection(runtime->context,&node_reason) && !runtime->execution_code){
       qaplet_capture_exception(runtime,node_reason);
@@ -349,9 +354,11 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
       pthread_mutex_lock(&runtime->mutex);
       runtime->snapshot.phase = QAPLET_PHASE_RUNNING;
       pthread_mutex_unlock(&runtime->mutex);
+      int node_checkpoint_held=0;
       if(runtime->node_enabled){
         uint64_t remaining=runtime->snapshot.limits.pump_jobs-jobs;
-        qaplet_node_checkpoint_advance(runtime,&remaining,&progressed);
+        qaplet_node_checkpoint_result checkpoint=qaplet_node_checkpoint_advance(runtime,&remaining,&progressed);
+        node_checkpoint_held=!checkpoint.completed_handoffs_eligible;
         jobs=runtime->snapshot.limits.pump_jobs-remaining;
       }
       while (!runtime->node_enabled && jobs < runtime->snapshot.limits.pump_jobs && JS_IsJobPending(runtime->engine) &&
@@ -372,7 +379,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
         if(runtime->node_format_warning_failed)break;
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
-      if (code || JS_IsJobPending(runtime->engine) || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
+      if (code || JS_IsJobPending(runtime->engine) || node_checkpoint_held || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
       if (automatic == 2 && !runtime->execution_active) break;
     }
     if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){

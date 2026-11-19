@@ -1,0 +1,11 @@
+# Node tick/job 检查点
+
+Node 模式提供 `process.nextTick(callback, ...args)`（包含 `node:process` 的同一函数导出）与全局 `queueMicrotask(callback)`。两者回调校验采用 TypeError / ERR_INVALID_ARG_TYPE；不伪造 OS 字段。CJS 根与普通外部回调先清空 nextTick FIFO，再清空全部引擎 jobs；ESM 根由实际文件判型接缝指定先清 jobs。jobs 内加入的 ticks 等全部 jobs 清空后再执行，随后继续两个队列直到检查点完成。同步 Host 返回和手动 AbortController.abort() 不制造外部交付。
+
+私有 `node_checkpoints` 模块持有队列根、TICKS/JOBS/REPORT 续接与 immediate cutoff 接缝。每个推进片段共用 `base.limits.pump_jobs` 的剩余额度，Node 最大 256；交付最多 32、I/O 最多 256 KiB，均可配置更小。续接先于下一次事件、原生完成、timer 或 immediate；旧 M1/M2 的轮转与计时合同保持。真实 Node timer/immediate 阶段由17继续实现，精确活跃计时由18、异常/拒绝事件由21组合，当前有限累计 dispatch 与首因立即生效。
+
+根 Promise/TLA 未结算时，同一个累计 dispatch 账本跨公开驱动、多个外部交付保留；根结算后每个回调及其完整检查点拥有独立账本。检查点完成、根仍 pending、账本保留与已完成 handoff 可退役是独立事实。quota 暂停仍保留受影响 handoff；完整检查点允许已完成 work/I/O 的容量复用，不要求整个 TLA 先结束。物理 worker/helper 退出、join 与 native quiescence 仍由原责任路径分别证明。
+
+nextTick 的 callback/argument 根按实际保留期持有，每个 FIFO 记录与参数槽计入原生总额；可预检的总额不足只同步拒绝本次操作为 RangeError / ERR_QAPLET_LIMIT。queueMicrotask 使用引擎 job trampoline，与 Promise 共用一条队列，根及引擎存储仍计入引擎堆总额。实际 calloc/malloc 或引擎分配拒绝、累计调度耗尽保留永久核心首因。stop/FAILED 不领取后续用户工作；终止与 close 在 Context 存活时丢弃 FIFO 根，物理在用的数据继续保留并可使 destroy 返回 BUSY。
+
+公开断言文件见 `tests/fixtures/node-checkpoints/`，固定 Node 同字节差分入口为 `scripts/node_checkpoints_acceptance.py`，三个 flags 与四个环境变量（包括哨兵剔除）均显式记录。包外纯 C 入口为 `scripts/sdk.py node-checkpoints-consume`，仅交付 header/archive 编译；覆盖一单位 quota、FIFO/饱和、累计/精确上限、同步 Host 返回、根 pending 的 handoff 复用、17 字节原生推进对应单次逻辑 I/O 交付，以及真实受控 worker 未退出的负向屏障。命名 allocator-family 故障探针独立标记，不推断普通 OS 或未实跑平台通过。

@@ -3,7 +3,11 @@
 #define QAPLET_NODE_CHECKPOINTS_H
 #include "runtime_internal.h"
 typedef enum { QAPLET_NODE_CJS_ROOT, QAPLET_NODE_ESM_ROOT } qaplet_node_checkpoint_origin;
-typedef enum { QAPLET_NODE_CHECKPOINT_COMPLETE, QAPLET_NODE_CHECKPOINT_PAUSED, QAPLET_NODE_CHECKPOINT_TERMINATED } qaplet_node_checkpoint_result;
+typedef enum { QAPLET_NODE_CHECKPOINT_COMPLETE, QAPLET_NODE_CHECKPOINT_PAUSED, QAPLET_NODE_CHECKPOINT_TERMINATED } qaplet_node_checkpoint_state;
+typedef struct {
+  qaplet_node_checkpoint_state checkpoint;
+  int root_pending, ledger_retained, completed_handoffs_eligible;
+} qaplet_node_checkpoint_result;
 qaplet_code qaplet_node_checkpoints_init(qaplet_runtime *);
 void qaplet_node_checkpoints_discard(qaplet_runtime *);
 void qaplet_node_checkpoints_dispose(qaplet_runtime *);

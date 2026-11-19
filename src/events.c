@@ -1,5 +1,5 @@
-#include "node_checkpoints.h"
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "runtime_internal.h"
 #include <string.h>
 

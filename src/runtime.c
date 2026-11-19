@@ -257,6 +257,8 @@ static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resourc
     return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
   for(unsigned i=0;i<3;++i)if(c->stdio[i]!=QAPLET_NODE_STDIO_ATTACH && c->stdio[i]!=QAPLET_NODE_STDIO_IGNORE)
     return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
+  if(c->base.limits.pump_jobs>256 || c->base.limits.pump_events>32 || c->native.limits.pump_io_bytes>256u*1024)
+    return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
   qaplet_m3_limits l=node_limits(&c->limits);
   if(l.env_pairs>INT_MAX || l.argv_items>INT_MAX || l.env_bytes>PTRDIFF_MAX ||
      l.argv_bytes>PTRDIFF_MAX || l.path_bytes>PTRDIFF_MAX ||

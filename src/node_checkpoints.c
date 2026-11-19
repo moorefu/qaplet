@@ -92,27 +92,33 @@ static void capture_job_error(qaplet_runtime *r,JSContext *c){
   if(!qaplet_execution_check(r) && !r->execution_code){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}
   JS_FreeValue(c,error);
 }
+static qaplet_node_checkpoint_result checkpoint_result(qaplet_runtime *r,qaplet_node_checkpoint_state checkpoint){
+  int root_pending=!JS_IsUndefined(r->entry_promise) && JS_PromiseState(r->context,r->entry_promise)==JS_PROMISE_PENDING;
+  return (qaplet_node_checkpoint_result){checkpoint,root_pending,
+    checkpoint==QAPLET_NODE_CHECKPOINT_PAUSED || root_pending,
+    checkpoint==QAPLET_NODE_CHECKPOINT_COMPLETE};
+}
 qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,uint64_t *allowance,unsigned *progressed){
   checkpoint_state *s=state(r);s->paused=0;
   while(s->open){
-    if(qaplet_execution_check(r))return QAPLET_NODE_CHECKPOINT_TERMINATED;
-    if(!*allowance){s->paused=1;return QAPLET_NODE_CHECKPOINT_PAUSED;}
+    if(qaplet_execution_check(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
+    if(!*allowance){s->paused=1;return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_PAUSED);}
     if(s->stage==TICKS){
       if(!s->head){s->stage=JOBS;continue;}
-      if(qaplet_execution_dispatch(r))return QAPLET_NODE_CHECKPOINT_TERMINATED;
+      if(qaplet_execution_dispatch(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
       tick_record *t=s->head;s->head=t->next;if(!s->head)s->tail=NULL;
       JSValue result=JS_Call(r->context,t->values[0],JS_UNDEFINED,t->argc,t->values+1);
       if(JS_IsException(result))capture_job_error(r,r->context);JS_FreeValue(r->context,result);release_tick(r,t);
     }else if(s->stage==JOBS){
       if(!JS_IsJobPending(r->engine)){s->stage=s->head ? TICKS : REPORT;continue;}
-      if(qaplet_execution_dispatch(r))return QAPLET_NODE_CHECKPOINT_TERMINATED;
+      if(qaplet_execution_dispatch(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
       JSContext *c=NULL;int result=JS_ExecutePendingJob(r->engine,&c);
       if(result<0)capture_job_error(r,c);if(!result)continue;
-    }else{s->open=0;return QAPLET_NODE_CHECKPOINT_COMPLETE;}
+    }else{s->open=0;return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);}
     --*allowance;*progressed=1;
-    if(r->node_format_warning_failed)return QAPLET_NODE_CHECKPOINT_TERMINATED;
+    if(r->node_format_warning_failed)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
   }
-  return QAPLET_NODE_CHECKPOINT_COMPLETE;
+  return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);
 }
 uint64_t qaplet_node_checkpoint_round(qaplet_runtime *r){
   checkpoint_state *s=state(r);if(!s->round_active){s->round_active=1;s->immediate_cutoff=r->timer_sequence;}return s->immediate_cutoff;
