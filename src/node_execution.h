@@ -5,6 +5,7 @@
 #include "quickjs.h"
 typedef struct {
   uint64_t created_ns;
+  uint64_t total_timeout_ms;
 } qaplet_node_execution_state;
 qaplet_code qaplet_node_execution_init(qaplet_runtime *);
 void qaplet_node_execution_dispose(qaplet_runtime *);

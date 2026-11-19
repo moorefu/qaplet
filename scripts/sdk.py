@@ -49,12 +49,14 @@ CONSUMERS = {
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
+    "node-execution-consume": ("sdk_node_execution", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
 }
 
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
@@ -157,7 +159,7 @@ RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "s
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
-RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
+RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "scripts/sdk_node_execution.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-execution").rglob("*")) if path.is_file())
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())

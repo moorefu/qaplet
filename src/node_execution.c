@@ -1,6 +1,42 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_execution.h"
+#include <string.h>
+
+qaplet_code qaplet_create_m3_with_execution(const qaplet_m3_config *config,const qaplet_node_resource_limits *resources,const qaplet_node_execution_config *execution,qaplet_runtime **output,qaplet_m2_diagnostic *detail,qaplet_diagnostic *diagnostic) {
+  if(output)*output=NULL;
+  qaplet_code code=qaplet_check_diagnostic(diagnostic);if(code)return code;
+  if(detail){code=qaplet_check_structure(detail,sizeof(*detail));if(code)return qaplet_report(diagnostic,code);}
+  if(execution){
+    code=qaplet_check_structure(execution,sizeof(*execution));
+    if(!code && (execution->total_timeout_ms>UINT64_MAX/1000000 || execution->reserved[0] || execution->reserved[1] || execution->reserved[2] || execution->reserved[3]))code=QAPLET_INVALID_ARGUMENT;
+    if(code){
+      if(detail){qaplet_m2_diagnostic value=QAPLET_M2_DIAGNOSTIC_INIT;value.primary_reason=code;value.creation_rollback=QAPLET_ROLLBACK_COMPLETE;value.native_state=QAPLET_NATIVE_QUIESCENT;memcpy((char *)detail+8,(char *)&value+8,sizeof(value)-8);}
+      return qaplet_report(diagnostic,code);
+    }
+  }
+  uint64_t total=execution ? execution->total_timeout_ms : 0;
+  code=qaplet_create_m3_with_resources(config,resources,output,detail,diagnostic);
+  if(output && *output){
+    pthread_mutex_lock(&(*output)->mutex);(*output)->node_execution.total_timeout_ms=total;pthread_mutex_unlock(&(*output)->mutex);
+  }
+  return code;
+}
+qaplet_code qaplet_get_node_execution_snapshot(qaplet_runtime *runtime,qaplet_node_execution_snapshot *output,qaplet_diagnostic *diagnostic) {
+  qaplet_code code=qaplet_check_diagnostic(diagnostic);if(code)return code;
+  code=qaplet_check_structure(output,sizeof(*output));if(!code && !runtime)code=QAPLET_INVALID_ARGUMENT;
+  if(code)return qaplet_report(diagnostic,code);
+  pthread_mutex_lock(&runtime->mutex);
+  if(!runtime->node_enabled)code=QAPLET_UNSUPPORTED;
+  else{
+    qaplet_node_execution_snapshot value=QAPLET_NODE_EXECUTION_SNAPSHOT_INIT;
+    value.active_timeout_ms=runtime->snapshot.limits.execution_timeout_ms;value.dispatch_limit=runtime->snapshot.limits.execution_dispatches;
+    value.total_timeout_ms=runtime->node_execution.total_timeout_ms;
+    value.ledger_active=runtime->execution_active;value.application_started=runtime->node.application!=QAPLET_APP_NOT_STARTED;
+    memcpy((char *)output+8,(char *)&value+8,sizeof(value)-8);
+  }
+  pthread_mutex_unlock(&runtime->mutex);return qaplet_report(diagnostic,code);
+}
 
 static JSValue performance_now(JSContext *context,JSValueConst self,int argc,JSValueConst *argv) {
   (void)argc;(void)argv;
