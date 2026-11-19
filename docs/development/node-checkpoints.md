@@ -11,3 +11,5 @@ nextTick 的 callback/argument 根按实际保留期持有，每个 FIFO 记录�
 公开断言文件见 `tests/fixtures/node-checkpoints/`，固定 Node 同字节差分入口为 `scripts/node_checkpoints_acceptance.py`，三个 flags 与四个环境变量（包括哨兵剔除）均显式记录。包外纯 C 入口为 `scripts/sdk.py node-checkpoints-consume`，仅交付 header/archive 编译；覆盖一单位 quota、FIFO/饱和、累计/精确上限、同步 Host 返回、根 pending 的 handoff 复用、17 字节原生推进对应单次逻辑 I/O 交付，以及真实受控 worker 未退出的负向屏障。命名 allocator-family 故障探针独立标记，不推断普通 OS 或未实跑平台通过。
 
 默认未捕获 nextTick/queueMicrotask 回调异常立即结束当前 Node 应用，后续 ticks、jobs 与 ready 交付均不执行；普通异常不写核心 FAILED 首因，其他 Runtime 保持可用。Promise reaction 抛错形成 rejection，仍等完整检查点允许同检查点补加处理。异常结束不会将仍 pending 的根 TLA 标成 settled，也不会免除尚在真实执行的 worker 数据；未捕获异常的监听/恢复框架继续由21实现。受控 allocator-family 用例显式观测实际 NULL 布尔事实后，才断言永久 Memory 首因；不依赖分配序号。
+
+定向回归的旧 Abort OOM fixture 原先使用4MiB、在实际 JS 前就创建失败。相同公开 factory 参数对 accepted12 与16 sealed archives 的实际 A/B 均返回 MEMORY_LIMIT；8/12/16MiB 实测可创建、峰值约7.3MiB（仅当前Linux观察，并非通用最低值）。该 probe 改用有限12MiB完成创建，再由原无限保留数组 fixture 确认真正 engine refusal 与首因；产品默认/队列预算不变。逻辑 I/O 的纯C消费者在 native close 后先由原Host fstat确认实际64KiB文件与句柄，再显式fseek到结尾写自己的状态，避免Windows原生写与CRT各自cursor view让Host状态覆盖先前字节。两平台仍逐字比较完整payload及状态，没有改写输出。

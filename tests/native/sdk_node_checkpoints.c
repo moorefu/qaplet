@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"checkpoint line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;int entered,released,exited,valid,cancelled;} gate;
 typedef struct {char trace[4096];size_t used;unsigned marks,turns,reentries,work,work_ticks;uint64_t held_native;int bad;} observation;
@@ -69,7 +70,11 @@ static int native_case(const char *file){
  observation s={0};qaplet_runtime *r=NULL;qaplet_m3_config c=config(1);c.base.limits.native_storage_bytes=131072;c.native.limits.timers=1;c.native.limits.keepalive_tokens=1;c.native.limits.operations=1;c.native.limits.native_handles=8;c.native.limits.operation_data_bytes=4096;c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=4096;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s,NULL,0));qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);qaplet_snapshot held=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&held,NULL)==QAPLET_OK);s.held_native=held.native_current_bytes;for(unsigned i=0;i<10000&&!code&&p.phase==QAPLET_PHASE_PENDING;++i)code=advance(r,&p,i);qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;CHECK(!code&&p.phase==QAPLET_PHASE_DONE&&!strcmp(s.trace,"quota-drained,recovered")&&!s.bad&&qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&core.native_current_bytes<s.held_native);CHECK(!finish(r));return 0;
 }
 static int io_case(const char *file){
- observation s={0};qaplet_runtime *r=NULL;qaplet_m3_config c=config(1);c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s,NULL,0));qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);unsigned i;for(i=0;i<20000&&!code&&p.phase==QAPLET_PHASE_PENDING;++i){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&d,NULL);p.phase=d.phase;}CHECK(!code&&i>2&&i<20000&&p.phase==QAPLET_PHASE_DONE&&!strcmp(s.trace,"io,io-job,io-tick")&&!s.bad);qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;CHECK(qaplet_get_io_snapshot(r,&io,NULL)==QAPLET_OK&&io.transferred_bytes==65536&&!io.pending_handoffs);CHECK(!finish(r)&&fcntl(1,F_GETFD)>=0);return 0;
+ observation s={0};qaplet_runtime *r=NULL;qaplet_m3_config c=config(1);c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s,NULL,0));qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);unsigned i;for(i=0;i<20000&&!code&&p.phase==QAPLET_PHASE_PENDING;++i){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&d,NULL);p.phase=d.phase;}CHECK(!code&&i>2&&i<20000&&p.phase==QAPLET_PHASE_DONE&&!strcmp(s.trace,"io,io-job,io-tick")&&!s.bad);qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;CHECK(qaplet_get_io_snapshot(r,&io,NULL)==QAPLET_OK&&io.transferred_bytes==65536&&!io.pending_handoffs);CHECK(!finish(r)&&fcntl(1,F_GETFD)>=0);
+ /* Native Win32 writes and Host CRT FILE maintain separate cursor views.
+  * Verify the actual full file and surviving Host handle, then explicitly
+  * synchronize Host stdio before its own final status write. */
+ struct stat status;CHECK(!fstat(1,&status)&&status.st_size==65536&&!fseek(stdout,0,SEEK_END));return 0;
 }
 static int exception_case(const char *file,int rejection){
  observation s={0};qaplet_m3_config c=config(1);qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s,NULL,0));qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,file,strlen(file),&p,NULL);if(!rejection)CHECK(qaplet_post_event(r,1,0,NULL,0,NULL)==QAPLET_OK);for(unsigned i=0;i<128&&!code&&p.phase==QAPLET_PHASE_PENDING;++i)code=advance(r,&p,i);qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK);

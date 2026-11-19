@@ -41,7 +41,11 @@ int main(int argc,char **argv) {
   qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   if(timeout)config.native.limits.timers=2;
   if(retention)config.native.limits.timers=8;
-  if(failed)config.base.limits.engine_heap_bytes=4194304;
+  /* Current eager providers already require more than the old 4MiB fixture:
+   * public accepted12/current factory A/B proves that refusal is pre-JS. Keep
+   * a finite 12MiB profile, then force the actual engine refusal in JS. This
+   * is a probe input, not a universal minimum heap or a larger product limit. */
+  if(failed)config.base.limits.engine_heap_bytes=12582912;
   qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.listeners_per_object=retention ? 8 : 2;limits.listeners=(retention ? 16 : 3)+1; /* Existing guest allowance plus the process printer. */
   qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&config,&limits,&r,NULL,NULL)==QAPLET_OK);
   qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
