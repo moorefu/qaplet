@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STATIC_CAPABILITIES_LIMIT = 196608
+# Supply-time display cap only; no Runtime heap/native/queue limit is widened.
+STATIC_CAPABILITIES_LIMIT = 524288
 
 
 def read(path):
