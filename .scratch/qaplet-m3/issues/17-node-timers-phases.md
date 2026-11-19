@@ -38,3 +38,5 @@
 2026-11-19：16在85c99ce9013356f8c13bbd513b907664b5410e02完成根验收，06／16直接前置均已接收。fresh implement_17_timers的只读准备现转为正式领取，独立分支／工作树从该已验集成基线推进Node timers与阶段偏序。Execution为in_progress，Status／原要求／DAG保持；沿用Q5／Q47／Q53、Ubuntu供应、原版同fixture、首次资源预算／首因与真实退休边界，既有原版研究不晋级产品成绩。
 
 2026-11-19：首段公开callback facade红→绿完成，冻结产品14c62c2c69cfb009d203e8bb22203a2737bc2ab9，Ubuntu供应及Linux/Windows同字节identity单fixture对照通过；原115缺生成头的供应失败保留。因root需要审查槽，在producer/四个CLI子进程实际wait/reap后保存[partial恢复记录](../17-implementation-checkpoint.md)安全yield。未完成Promise/阶段/预算故障及全票验收，Status仍ready-for-agent、Execution仍in_progress，不供全票审查/合入。
+
+2026-11-19：第二安全checkpoint按root审查容量要求yield。abb9参数/warning、651 Promise/Abort/ref三个公开fixture均已Ubuntu供应及Linux/Windows同字节Node对照实际通过，各producer/children均wait/reap；536/5d新增持久phase及矩阵/types仅source/preflight，尚未编译/执行，不冒充绿。详见[第二恢复记录](../17-second-checkpoint.md)及out17-second-checkpoint分层索引；C/预算故障/物理退役/最终组合验收未完成，Status ready-for-agent、Execution in_progress不变。
