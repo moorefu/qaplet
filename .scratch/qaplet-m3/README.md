@@ -92,3 +92,5 @@
 2026-11-08：用户释放空间后恢复，补齐44–48及索引/覆盖表；保持批准的标题/直接依赖/交付范围。48票均ready-for-agent，父规格与设计原字节保持，未开始实施。
 
 2026-11-19：12以f7360e99无快进合入并在2c51b22完成声明范围验收，01–12及26已接收。直接frontier为13／14／15／16／19；其中13与16已由fresh上下文从2c51b22领取并行实施，Execution为in_progress，14／15／19保持not_started。表中Status继续ready-for-agent，原DAG不变。参见[12合入验收](validation-12-merge.md)；父M3与正式门禁仍未完成。
+
+2026-11-19：利用可用并行槽，已解锁19由fresh implement_19_strong_exit领取，Execution为in_progress；当前13／16／19在独立工作树推进，14／15仍not_started。原DAG、Status及各票公开验证／独立审查／根验收责任不变。

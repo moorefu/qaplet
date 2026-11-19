@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q4、Q18、Q42、Q51
 **User stories:** US-042、US-053
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-18：依赖未解锁，仍not_started。有限原版参考与独立引擎调查保存在 `out/qaplet-m3/19-exit-exploration/index.json`（SHA256 `05719a83ac03e0b9e022d75221800d218f6494f07355a2fa9845b3da1b163c19`）：固定Node两宿主15组stdout与退出码一致，普通exit不续行；exit监听器抛错可被外层捕获并续行/再次退出，嵌套exit及exitCode修改另按实际Oracle分支保存。原版canonical QuickJS与仅加trace的拥有副本27对结果一致，uncatchable及持续interrupt在短async/Promise链仍发生纯JS续行；具体异常转拒绝接缝和async调用者已定位，不能只依靠Host mark拒绝证明终止。532项原件、109引擎文件与119来源身份核验，93命令均实际wait/reap；保留受限WSL失败及独立timeout监督器canary。未选择传播补丁、未改共享引擎/锁/产品，不是公开SDK或本票验收；未来仍须覆盖module/TLA、异步生成器、重入和资源终止等未探测分支。
+
+2026-11-19：12在2c51b22完成声明范围验收，本票直接前置已接收。由fresh implement_19_strong_exit领取并与13／16独立工作树并行推进，Status仍ready-for-agent，Execution为in_progress。先前原版／引擎探索只作参考，实际传播补丁、纯JS续行负测、多Runtime宿主存活与新普通供应须另行证明；最终合入最新集成，不新增依赖或触发CI／推送。
