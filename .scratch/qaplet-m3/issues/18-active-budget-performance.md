@@ -5,7 +5,7 @@
 **Blocked by:** [16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q16、Q20、Q25、Q51
 **User stories:** US-046、US-047、US-048、US-049、US-050、US-101
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-19：前置16已正式接收；由fresh implement_18_active_budget从当前已接收集成基线c1030f3领取，独立工作树推进。沿用Q5／Q47／Q53，真实30秒以上等待与Host停留、owner JS／GC／同步native、总deadline、performance同对象、旧M1/M2绝对期限分别留证；首次资源／错误／能力／物理退役不延后。当前先做源码及既有公开供包red／固定Oracle观察；新编译供包由root协调容量及CPU时序，不采纳尚未接收13／19功能。Status与DAG保持，父M3与正式门禁未完成。
