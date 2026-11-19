@@ -164,7 +164,16 @@ char *qaplet_node_create_require_base(qaplet_runtime *r,JSValueConst input,JSVal
   if(IsWindows()){for(char *p=result;*p;++p)if(*p=='\\')*p='/';if(result[1]==':'){char drive=result[0];result[0]='/';result[1]=toupper((unsigned char)drive);}}
   *display=JS_DupValue(c,trailing?path:name);JS_FreeValue(c,path);goto done;
  invalid:
-  if(!qaplet_execution_check(r)){if(JS_HasException(c))JS_FreeValue(c,JS_GetException(c));reject(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);}
+  if(!qaplet_execution_check(r)){
+    if(JS_HasException(c)){JSValue error=JS_GetException(c);
+      /* Only an error retained by its actual owner carries this quota kind.
+       * URL validation errors are wrapped like Node; owned quota errors keep
+       * their recoverable identity without reading application properties. */
+      if(qaplet_module_exception_code(r,error)==QAPLET_RESOURCE_LIMIT){JS_Throw(c,error);goto done;}
+      JS_FreeValue(c,error);
+    }
+    reject(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);
+  }
  done:if(value)JS_FreeCString(c,value);JS_FreeValue(c,normalized);JS_FreeValue(c,name);JS_FreeValue(c,text);return result;
 }
 #ifdef __x86_64__
