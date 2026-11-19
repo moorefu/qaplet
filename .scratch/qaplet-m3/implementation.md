@@ -204,3 +204,6 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 
 
 2026-11-19：13正常合入已接收19（8ea4374/input405）为组合产品d585a2d，新供应4ed6fc45／cdd0ea0b，后合最新586d275三份领取docs为00c3629且918 recipe逐字不变。定向双host及235目录实际通过并退出；完整native两次CIreuse valid失败、bootstrap未run，focused23 metadata subcases通过不是完整native成绩。见[13组合验证](validation-13-composed-19.md)；partial索引688bbcf3及原失败原件保留，等待native缺口与fresh完整两轴。13仍in_progress、AC全未勾选，不解锁14／15或自接收；不采用未接收14／17／18产品。
+
+
+2026-11-20客户端：13新增一次明确instrumented native原完整入口527／248skip＋实际bootstrap PASS（UTC11-19，124.340s／PID392实际回收），23 synthetic CI reuse fixture保留。旧两次uninstrumented native FAIL与partial688b索引不变；新extension680e52ad只链接旧parent，postassert留证改变inter-case wall timing，不证明旧bug消失。见[13组合验证更新](validation-13-composed-19.md)；CI flake根因由fresh diagnoser继续，13仍in_progress／非review-ready／AC未勾选，不自接收或解锁14／15。

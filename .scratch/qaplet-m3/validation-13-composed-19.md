@@ -58,3 +58,14 @@ format普通／deferred／controlled／实际OS／配置变更、原版Node cach
 唯一新layered索引为主仓库out/qaplet-m3/13-compose-19-evidence/evidence-index.json，SHA `688bbcf33b78f98efa6a11dac9f5810ac72de6905cf5eb43c286d9e2955de97b`，status=partial：26781 current、5166 preliminary、27显式fixture文件及4个sealed parent。fresh SHA／长度重放31978记录全部通过；完整audit／review packet子树、.git与无关namespace不进入索引，也不递归复制旧SDK／源码／索引。旧bfd、2b、32f、accepted19 weak／M0／engine／profile成绩只作各自历史身份。
 
 所有当前supplier／consumer／Node／catalogue／native进程均实际退出并回收；没有新的live产品进程。macOS／BSD、ARM执行、实际64KiB、正式全平台／耐久／完整M3／发布仍not_run。无CI dispatch、push、PR、设置或工作树／cache清理；当前仍等待native缺口处理及fresh完整两轴，不能自接收。
+
+
+## 2026-11-20客户端更新：新observed native context
+
+根任务恢复并显式释放一次隔离窗口后，从实际HEAD `152ddc5409a45d6e039409ea4bb90d2944f93d69` 执行原ownWT native-fs完整入口。新namespace为out/qaplet-m3/13-compose-19-native-observed-resume-20261120；旧prepared／partial索引均不改写。实际UTC为2026-11-19T16:37:07.551768至16:39:38.708467，PID392、exit0、actual wait/reap且无timeout。目录客户端日期不回写旧时间。
+
+这次**instrumented context**原完整make check为527 tests／248 skip／124.340s，实际system-C bootstrap PASS。额外PYTHONPATH目录及QAPLET_CI_REUSE_OBSERVER_OUTPUT明确留证，原PYTHONPATH suffix保留；hook只在原python -m unittest parent，于原assertions之后、原cleanup之前保存完成fixture，metadata CLI／产品／bootstrap children不启用hook。23份完成fixture的2465文件逐字核验，observer errors=0；7 reused_previous、16 not_run且全部new_product_executions=0。未改source／fixture／assertions／真实clock／future tolerance，也未重跑SDK、235或C pipeline。
+
+两次旧uninstrumented 527／248skip／1failure仍为FAIL，其当时bootstrap仍未执行；不得改记为本次成绩。124.340s与旧66.568／66.635s不同，post-assertion retention改变inter-case wall timing，因此本次PASS不能证明旧问题消失。七个成功original_finished_at均六位小数；action valid原件为2026-11-19T16:37:40.420175+00:00，local valid为2026-11-19T16:38:32.217774+00:00。两个明确stale原件仍以原公共reason拒绝；retention delta不是verifier精确elapsed，未据此提出clock原因。根因仍UNRESOLVED，fresh diagnoser负责后续最小快速red loop，本actor不再测试／修复／重试。13仍非review-ready／非接收。
+
+小handoff manifest为新namespace/handoff-manifest.json，SHA f71a50e893a31cfd4dcb15f9669e236d8e30a867e2e5b577d4c0ab955645353c；new-only layer位于out/qaplet-m3/13-compose-19-native-observed-resume-20261120-extension/extension-index.json，SHA `680e52adcb3bab6f419da158b52211cb85fbb128cf0c3776b5d9c35ac14e7277`。2506个新文件独立SHA／长度第二遍重放通过，只链接旧688b partial index及be1f postcommit两个immutable parent，不重hash／复制旧SKU。25份实际native报告／日志有逐字retention-map，原报告路径不重写。原有预算／lifetime／held executor／actual NULL negative tests与918配方保持不变。所有本次进程已实际结束回收；等待根因处置后再完整13复审。

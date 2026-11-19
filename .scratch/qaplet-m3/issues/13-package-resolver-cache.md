@@ -48,3 +48,8 @@
 组合产品d585a2d（13修整＋已接收19/input405），新recipe4ed6fc45／SDKcdd0ea0b，918 recipe／729组件／757 ZIP；后合最新已接收586d275领取docs为00c3629，918输入逐字不变。双端package C19、P1/P2公开4、accepted12/16/26/08与capability、普通exit C26/CLI28及完整SDK235Linux／234Windows＋optional blocked均通过，实际16成功C链／32CPU对象与执行退出保留。原exit evidence metadata失败与新v3成功分层，不改原结果。
 
 完整native两次各527／248skip／1 failure，CIreuse valid分支拒绝，bootstrap未执行；focused原两method23 subcases通过只作metadata诊断，未证明clock原因。prepared完整observer尚未执行，协调agent不可用；native不可记green。见[组合验证](../validation-13-composed-19.md)及out/qaplet-m3/13-compose-19-evidence/evidence-index.json（688bbcf33b78f98efa6a11dac9f5810ac72de6905cf5eb43c286d9e2955de97b，partial，31978条SHA/长度重放PASS）。等待native缺口处理与fresh完整两轴，Status ready-for-agent／Execution in_progress，AC仍全未勾选；不是自接收或正式M3完成。
+
+
+### 2026-11-20客户端 — observed native extension，仅新增实际context
+
+UTC11-19 16:37:07–16:39:38，固定152ddc的原完整native入口在明确instrumented context实际527／248skip／124.340s及system-C bootstrap PASS，PID392 actualexit0/reaped。observer只于原unit parent assertions后／原cleanup前留存23 synthetic metadata fixture（2465文件／0errors）；旧两次uninstrumented native FAIL不改记，本次124s与旧66s context／inter-case wall timing不同，旧CI flake根因仍UNRESOLVED，不宣告消失。新layer680e52ad链接旧partial688b而不改写；小manifest f71a50e8与原valid timestamp／公共refusal原件已交fresh diagnoser。参见[组合验证更新](../validation-13-composed-19.md)。无source／fixture／assertion／clock／freshness tolerance变更或额外pipeline执行；13仍in_progress、AC全未勾选、尚非review-ready／非接收。
