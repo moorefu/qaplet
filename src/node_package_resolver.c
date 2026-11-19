@@ -1,0 +1,334 @@
+/* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
+#include "node_module_store.h"
+#include "libc/dce.h"
+#include <ctype.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+/* Package selection has no execution cache. Immutable raw configuration belongs
+ * to the shared store. Transient parsed JSON is engine-accounted and never
+ * escapes; every native path is ledger-owned. CJS/ESM owners retain identities. */
+static int fail(qaplet_runtime *r,const char *code,int type) {
+  r->node_package_not_found=!strcmp(code,"MODULE_NOT_FOUND");
+  JSContext *c=r->context;
+  if(type)JS_ThrowTypeError(c,"Invalid package request");
+  else if(!strcmp(code,"ERR_QAPLET_LIMIT"))JS_ThrowRangeError(c,"Package resolution limit");
+  else {JSValue e=JS_NewError(c);JS_Throw(c,e);}
+  JSValue e=JS_GetException(c);JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E);
+  JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,e);
+  r->module_exception_code=!strcmp(code,"ERR_QAPLET_LIMIT")?QAPLET_RESOURCE_LIMIT:QAPLET_MODULE_RESOLVE;
+  JS_Throw(c,e);return -1;
+}
+static int active(qaplet_runtime *r) {
+  if(JS_HasException(r->context))return 0;
+  qaplet_code code=qaplet_execution_check(r);if(!code)return 1;
+  JS_ThrowInternalError(r->context,"Package operation terminated");return 0;
+}
+static void *alloc(qaplet_runtime *r,size_t size) {
+  if(!active(r))return NULL;
+  pthread_mutex_lock(&r->mutex);int room=size<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;pthread_mutex_unlock(&r->mutex);
+  if(!room){JS_RunGC(r->engine);if(!active(r))return NULL;
+    pthread_mutex_lock(&r->mutex);room=size<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;pthread_mutex_unlock(&r->mutex);}
+  if(!room){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}
+  void *p=qaplet_native_alloc(r,size);if(!p)JS_ThrowOutOfMemory(r->context);return p;
+}
+static void drop(qaplet_runtime *r,char *p){if(p)qaplet_native_free(r,p,strlen(p)+1);}
+static char *copy(qaplet_runtime *r,const char *p){size_t n=strlen(p)+1;char *out=alloc(r,n);if(out)memcpy(out,p,n);return out;}
+static char *join(qaplet_runtime *r,const char *a,const char *b) {
+  size_t x=strlen(a),y=strlen(b),slash=x&&a[x-1]!='/'?1:0;
+  if(x>r->node.limits.path_bytes||y>r->node.limits.path_bytes-x||slash>r->node.limits.path_bytes-x-y){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}
+  char *p=alloc(r,x+y+slash+1);if(!p)return NULL;memcpy(p,a,x);if(slash)p[x]='/';memcpy(p+x+slash,b,y+1);return p;
+}
+static int root_path(const char *p) {
+  if(!strcmp(p,"/"))return 1;if(!IsWindows())return 0;
+  if(p[0]=='/'&&isalpha((unsigned char)p[1])&&(!p[2]||(p[2]=='/'&&!p[3])))return 1;
+  if(p[0]=='/'&&p[1]=='/'){const char *server=strchr(p+2,'/');if(server&&server[1]){const char *share=strchr(server+1,'/');return !share||!share[1];}}
+  return 0;
+}
+static char *directory(qaplet_runtime *r,const char *filename) {
+  char *out=copy(r,filename);if(!out)return NULL;char *slash=strrchr(out,'/');
+  if(!slash){drop(r,out);return copy(r,"/");}
+  /* Truncate by replacing the allocation, keeping actual allocation sizes. */
+  size_t n=slash==out?1:(size_t)(slash-out);char *p=alloc(r,n+1);if(p){memcpy(p,out,n);p[n]=0;}drop(r,out);return p;
+}
+static JSValue own(JSContext *c,JSValueConst object,const char *name) {
+  if(!JS_IsObject(object))return JS_UNDEFINED;
+  JSAtom atom=JS_NewAtom(c,name);if(atom==JS_ATOM_NULL)return JS_EXCEPTION;
+  JSPropertyDescriptor d;int found=JS_GetOwnProperty(c,&d,object,atom);JS_FreeAtom(c,atom);
+  if(found<0)return JS_EXCEPTION;if(!found)return JS_UNDEFINED;
+  JS_FreeValue(c,d.getter);JS_FreeValue(c,d.setter);return d.value;
+}
+static JSValue config(qaplet_runtime *r,const char *dir,int *present) {
+  char *path=join(r,dir,"package.json");if(!path)return JS_EXCEPTION;
+  const qaplet_package_snapshot *p=qaplet_node_package_read(r,path);drop(r,path);if(!p)return JS_EXCEPTION;
+  *present=p->present;if(!p->present)return JS_UNDEFINED;
+  size_t offset=p->source_length>=3&&!memcmp(p->source,"\xef\xbb\xbf",3)?3:0;
+  JSValue text=qaplet_node_source_string(r,p->source+offset,p->source_length-offset);size_t length=0;
+  const char *body=JS_IsException(text)?NULL:JS_ToCStringLen(r->context,&length,text);
+  JSValue value=body?JS_ParseJSON(r->context,body,length,p->path):JS_EXCEPTION;
+  if(body)JS_FreeCString(r->context,body);JS_FreeValue(r->context,text);return value;
+}
+static int kind(qaplet_runtime *r,const char *path) {
+  if(!active(r))return -1;struct stat st;if(stat(path,&st))return 0;
+  return S_ISREG(st.st_mode)?1:S_ISDIR(st.st_mode)?2:0;
+}
+static char *file(qaplet_runtime *r,const char *path,int extensions) {
+  int k=kind(r,path);if(k<0)return NULL;if(k==1)return copy(r,path);
+  const char *ext[]={".js",".json",".node"};
+  for(unsigned i=0;extensions&&i<3;++i){size_t x=strlen(path),y=strlen(ext[i]);
+    if(x+y>r->node.limits.path_bytes){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}
+    char *p=alloc(r,x+y+1);if(!p)return NULL;memcpy(p,path,x);memcpy(p+x,ext[i],y+1);
+    k=kind(r,p);if(k==1)return p;drop(r,p);if(k<0)return NULL;}
+  return NULL;
+}
+static char *index_file(qaplet_runtime *r,const char *path) {
+  char *p=join(r,path,"index");if(!p)return NULL;char *out=file(r,p,1);drop(r,p);return out;
+}
+static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,int require) {
+  JSContext *c=r->context;JSValue main=own(c,json,"main");char *result=NULL,*requested=NULL;int has_main=0,root_fallback=0;
+  if(JS_IsException(main))return NULL;
+  if(JS_IsString(main)) {const char *s=JS_ToCString(c,main);if(!s){JS_FreeValue(c,main);return NULL;}
+    if(*s){has_main=1;requested=join(r,dir,s);if(requested){result=file(r,requested,1);if(!result&&active(r))result=index_file(r,requested);}}
+    JS_FreeCString(c,s);}
+  JS_FreeValue(c,main);if(!result&&active(r)){root_fallback=1;result=index_file(r,dir);}
+  if(result){unsigned flag=0;const char *code=NULL;
+    if(require&&has_main&&root_fallback){flag=1;code="DEP0128";}
+    if(!require){const char *ext=qaplet_node_file_extension(result);int esm=ext&&!strcmp(ext,".mjs");
+      JSValue type=own(c,json,"type");const char *value=JS_IsString(type)?JS_ToCString(c,type):NULL;
+      if(ext&&!strcmp(ext,".js")&&value&&!strcmp(value,"module"))esm=1;
+      if(value)JS_FreeCString(c,value);JS_FreeValue(c,type);
+      if(esm&&(!has_main||!requested||strcmp(result,requested))){flag=2;code="DEP0151";}}
+    if(flag){char *path=join(r,dir,"package.json");if(!path||qaplet_node_package_warning(r,path,flag,code)){drop(r,result);result=NULL;}drop(r,path);}}
+  drop(r,requested);return result;
+}
+static char *search(qaplet_runtime *r,const char *path) {
+  char *out=file(r,path,1);if(out||!active(r))return out;
+  if(kind(r,path)!=2)return NULL;
+  int present=0;JSValue json=config(r,path,&present);if(JS_IsException(json))return NULL;
+  out=legacy(r,path,json,1);JS_FreeValue(r->context,json);return out;
+}
+static int relative(const char *s){return !strcmp(s,".")||!strcmp(s,"..")||!strncmp(s,"./",2)||!strncmp(s,"../",3);}
+/* All target validation happens before filesystem finalization. A valid missing
+ * target stops array selection; only invalid targets and unmatched/null branches
+ * can fall through. This is deliberately distinct from extension search. */
+static int segment_bad(const char *s) {
+  while(*s){while(*s=='/'||*s=='\\')++s;const char *end=s;while(*end&&*end!='/'&&*end!='\\')++end;
+    char decoded[13];size_t n=0;
+    for(const char *p=s;p<end&&n<sizeof(decoded);++p){unsigned x=(unsigned char)*p;
+      if(x=='%'&&p+2<end&&isxdigit((unsigned char)p[1])&&isxdigit((unsigned char)p[2])){unsigned a=isdigit((unsigned char)p[1])?p[1]-'0':tolower((unsigned char)p[1])-'a'+10,b=isdigit((unsigned char)p[2])?p[2]-'0':tolower((unsigned char)p[2])-'a'+10;x=a*16+b;p+=2;}
+      decoded[n++]=(char)tolower(x);}
+    if((n==1&&decoded[0]=='.')||(n==2&&decoded[0]=='.'&&decoded[1]=='.')||(n==12&&!memcmp(decoded,"node_modules",12)))return 1;
+    s=end;}
+  return 0;
+}
+static int encoded_separator(const char *s){for(;*s;++s)if(*s=='%'&&s[1]&&s[2]&&((s[1]=='2'&&tolower((unsigned char)s[2])=='f')||(s[1]=='5'&&tolower((unsigned char)s[2])=='c')))return 1;return 0;}
+static char *substitute(qaplet_runtime *r,const char *target,const char *match) {
+  size_t length=0,m=strlen(match);for(const char *p=target;*p;++p){size_t n=*p=='*'?m:1;if(n>r->node.limits.path_bytes-length){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}length+=n;}
+  char *out=alloc(r,length+1);if(!out)return NULL;char *at=out;
+  for(const char *p=target;*p;++p)if(*p=='*'){memcpy(at,match,m);at+=m;}else *at++=*p;*at=0;return out;
+}
+static char *target_url(qaplet_runtime *r,const char *dir,const char *value,int require) {
+  JSContext *c=r->context;char *parent=join(r,dir,"package.json");if(!parent)return NULL;
+  JSValue display=qaplet_node_filename(r,parent);const char *native=JS_IsException(display)?NULL:JS_ToCString(c,display);JS_FreeValue(c,display);
+  JSValue base=native?qaplet_node_module_url(r,native,NULL,1):JS_EXCEPTION;if(native)JS_FreeCString(c,native);drop(r,parent);
+  JSValue href=JS_IsException(base)?JS_EXCEPTION:JS_GetPropertyStr(c,base,"href");JS_FreeValue(c,base);
+  const char *text=JS_IsException(href)?NULL:JS_ToCString(c,href);JS_FreeValue(c,href);if(!text)return NULL;
+  JSValue url=qaplet_node_module_url(r,value,text,0);JS_FreeCString(c,text);if(JS_IsException(url))return NULL;
+  JSValue result=JS_GetPropertyStr(c,url,require?"path":"href");JS_FreeValue(c,url);
+  const char *p=JS_IsException(result)?NULL:JS_ToCString(c,result);JS_FreeValue(c,result);char *out=p?copy(r,p):NULL;if(p)JS_FreeCString(c,p);
+  if(out&&require&&IsWindows()){for(char *q=out;*q;++q)if(*q=='\\')*q='/';if(out[1]==':'){char drive=out[0];out[0]='/';out[1]=toupper((unsigned char)drive);}}
+  return out;
+}
+typedef struct target_frame {
+  struct target_frame *previous;
+  JSValue value,last;
+  JSPropertyEnum *keys;
+  uint32_t count,index;
+  int array;
+} target_frame;
+static void frame_free(qaplet_runtime *r,target_frame *f) {
+  JSContext *c=r->context;for(uint32_t i=0;f->keys&&i<f->count;++i)JS_FreeAtom(c,f->keys[i].atom);
+  js_free(c,f->keys);JS_FreeValue(c,f->value);JS_FreeValue(c,f->last);qaplet_native_free(r,f,sizeof(*f));
+}
+static int next_condition(qaplet_runtime *r,target_frame *f,int require,JSValue *value) {
+  JSContext *c=r->context;
+  while(f->index<f->count){if(!active(r))return -1;JSAtom atom=f->keys[f->index++].atom;
+    const char *key=JS_AtomToCString(c,atom);if(!key)return -1;
+    int selected=!strcmp(key,"default")||!strcmp(key,"node")||!strcmp(key,"module-sync")||!strcmp(key,require?"require":"import");
+    JS_FreeCString(c,key);if(selected){*value=JS_GetProperty(c,f->value,atom);return JS_IsException(*value)?-1:1;}}
+  return 0;
+}
+/* Iterative target traversal keeps input nesting off the owner C stack. Native
+ * frames and engine-owned JSON/keys are charged to their actual owners. Status
+ * 0 is unmatched, 4 is null, 3 redirects an imports target; arrays distinguish
+ * null from unmatched when retaining an earlier invalid target. */
+static int target(qaplet_runtime *r,const char *dir,JSValueConst initial,const char *match,int imports,int require,unsigned depth,char **out) {
+  (void)depth;JSContext *c=r->context;target_frame *frames=NULL;JSValue value=JS_DupValue(c,initial);int result=0,enter=1;
+  for(;;){
+    if(enter){enter=0;
+      if(!active(r))result=-1;
+      else if(JS_IsNull(value))result=4;
+      else if(JS_IsUndefined(value))result=0;
+      else if(JS_IsString(value)){
+        const char *text=JS_ToCString(c,value);char *expanded=text?substitute(r,text,match?match:""):NULL;if(text)JS_FreeCString(c,text);
+        if(!expanded)result=-1;
+        else if(strncmp(expanded,"./",2)){
+          int url=imports?qaplet_node_url_can_parse(r,expanded):0;
+          if(url<0)result=-1;
+          else if(!imports||expanded[0]=='/'||!strncmp(expanded,"../",3)||url){fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
+          else {*out=expanded;expanded=NULL;result=3;}
+        }else if(segment_bad(expanded+2)||(match&&segment_bad(match))){fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
+        else if(encoded_separator(expanded)){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);result=-1;}
+        else {*out=target_url(r,dir,expanded,require);result=*out?1:-1;}
+        drop(r,expanded);
+      }else if(JS_IsObject(value)){
+        target_frame *f=alloc(r,sizeof(*f));if(!f)result=-1;
+        else {f->value=JS_DupValue(c,value);f->last=JS_UNDEFINED;f->array=JS_IsArray(c,value);f->previous=frames;
+          if(f->array){JSValue length=own(c,value,"length");int bad=JS_ToUint32(c,&f->count,length);JS_FreeValue(c,length);
+            if(bad)result=-1;else if(f->count){JS_FreeValue(c,value);value=JS_GetPropertyUint32(c,f->value,f->index++);if(JS_IsException(value))result=-1;else {frames=f;enter=1;continue;}}else result=4;
+          }else if(JS_GetOwnPropertyNames(c,&f->keys,&f->count,value,JS_GPN_STRING_MASK|JS_GPN_ENUM_ONLY))result=-1;
+          else {result=0;for(uint32_t i=0;i<f->count;++i){if(!active(r)){result=-1;break;}const char *key=JS_AtomToCString(c,f->keys[i].atom);if(!key){result=-1;break;}
+              int numeric=*key!=0&&!(key[0]=='0'&&key[1]);uint64_t n=0;for(const char *q=key;*q;++q){if(!isdigit((unsigned char)*q)||n>4294967294ULL/10){numeric=0;break;}n=n*10+(*q-'0');}if(n>4294967294ULL)numeric=0;JS_FreeCString(c,key);if(numeric){result=fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);break;}}
+            if(!result){JSValue next=JS_UNDEFINED;int found=next_condition(r,f,require,&next);if(found>0){JS_FreeValue(c,value);value=next;frames=f;enter=1;continue;}result=found<0?-1:0;}
+          }frame_free(r,f);
+        }
+      }else {fail(r,"ERR_INVALID_PACKAGE_TARGET",0);result=-2;}
+      JS_FreeValue(c,value);value=JS_UNDEFINED;
+    }
+    if(!frames)return result;
+    target_frame *f=frames;
+    if(f->array&&(result==0||result==4||result==-2)){
+      if(result==-2){JS_FreeValue(c,f->last);f->last=JS_GetException(c);}
+      else if(result==4){JS_FreeValue(c,f->last);f->last=JS_UNDEFINED;}
+      if(f->index<f->count){value=JS_GetPropertyUint32(c,f->value,f->index++);if(!JS_IsException(value)){enter=1;continue;}result=-1;}
+      else if(!JS_IsUndefined(f->last)){JS_Throw(c,f->last);f->last=JS_UNDEFINED;result=-2;}else result=4;
+    }else if(!f->array&&result==0){int found=next_condition(r,f,require,&value);if(found>0){enter=1;continue;}result=found<0?-1:0;}
+    frames=f->previous;frame_free(r,f);
+  }
+}
+static int mapping(qaplet_runtime *r,const char *dir,JSValueConst value,const char *key,int imports,int require,unsigned depth,char **out) {
+  JSContext *c=r->context;
+  if(!imports&&(!JS_IsObject(value)||JS_IsArray(c,value)))return !strcmp(key,".")?target(r,dir,value,NULL,0,require,depth,out):0;
+  if(!JS_IsObject(value)||JS_IsArray(c,value))return 0;
+  JSPropertyEnum *keys=NULL;uint32_t count=0;if(JS_GetOwnPropertyNames(c,&keys,&count,value,JS_GPN_STRING_MASK|JS_GPN_ENUM_ONLY))return -1;
+  int dots=0,conditions=0,result=0;uint32_t selected=UINT32_MAX;size_t best_prefix=0,best_length=0;char *match=NULL;
+  for(uint32_t i=0;i<count;++i){const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=-1;break;}
+    if(*s=='.')dots=1;else conditions=1;JS_FreeCString(c,s);}
+  if(!result&&!imports&&dots&&conditions)result=fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);
+  if(!result&&!imports&&!dots){result=!strcmp(key,".")?target(r,dir,value,NULL,0,require,depth,out):0;goto done;}
+  for(uint32_t i=0;!result&&i<count;++i){if(!active(r)){result=-1;break;}
+    const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=-1;break;}
+    const char *star=strchr(s,'*');size_t n=strlen(s),k=strlen(key);
+    if(!strcmp(s,key)&&!star){selected=i;drop(r,match);match=NULL;JS_FreeCString(c,s);break;}
+    if(star&&!strchr(star+1,'*')){size_t prefix=(size_t)(star-s),tail=n-prefix-1;
+      if(k>=n&&!memcmp(s,key,prefix)&&!memcmp(star+1,key+k-tail,tail)&&(prefix>best_prefix||(prefix==best_prefix&&n>best_length))) {
+        size_t m=k-prefix-tail;char *next=alloc(r,m+1);if(next){memcpy(next,key+prefix,m);next[m]=0;drop(r,match);match=next;selected=i;best_prefix=prefix;best_length=n;}else result=-1;
+      }}JS_FreeCString(c,s);
+  }
+  if(!result&&selected!=UINT32_MAX){JSValue branch=JS_GetProperty(c,value,keys[selected].atom);result=JS_IsException(branch)?-1:target(r,dir,branch,match,imports,require,depth,out);JS_FreeValue(c,branch);}
+ done:drop(r,match);for(uint32_t i=0;i<count;++i)JS_FreeAtom(c,keys[i].atom);js_free(c,keys);return result;
+}
+static JSValue scope(qaplet_runtime *r,const char *parent,char **dir) {
+  char *p=directory(r,parent);if(!p)return JS_EXCEPTION;
+  while(1){const char *last=strrchr(p,'/');if(last&&!strcmp(last+1,"node_modules"))break;
+    int present=0;JSValue json=config(r,p,&present);if(JS_IsException(json)){drop(r,p);return json;}
+    if(present){*dir=p;return json;}JS_FreeValue(r->context,json);
+    if(root_path(p))break;char *next=directory(r,p);drop(r,p);p=next;if(!p)return JS_EXCEPTION;
+  }drop(r,p);return JS_UNDEFINED;
+}
+static JSValue origin_filename(qaplet_runtime *r,const char *origin,int namespaced) {
+  JSContext *c=r->context;JSValue display=qaplet_node_filename(r,origin);if(!IsWindows()||!namespaced||JS_IsException(display))return display;
+  const char *p=JS_ToCString(c,display);JS_FreeValue(c,display);if(!p)return JS_EXCEPTION;size_t n=strlen(p);int unc=n>1&&p[0]=='\\'&&p[1]=='\\';
+  char *text=js_malloc(c,n+9);if(!text){JS_FreeCString(c,p);return JS_EXCEPTION;}
+  if(unc){memcpy(text,"\\\\?\\UNC\\",8);memcpy(text+8,p+2,n-1);}else {memcpy(text,"\\\\?\\",4);memcpy(text+4,p,n+1);}
+  JS_FreeCString(c,p);JSValue value=JS_NewString(c,text);js_free(c,text);return value;
+}
+static char *finish(qaplet_runtime *r,char *out,int require,const char *origin,int namespaced) {
+  if(!out)return NULL;if(!strncmp(out,"node:",5)){if(!require)return out;drop(r,out);fail(r,"ERR_INVALID_URL_SCHEME",1);return NULL;}
+  char *path=!strncmp(out,"file:",5)?qaplet_node_url_path(r,out):copy(r,out);
+  if(!path){drop(r,out);return NULL;}int k=kind(r,path);drop(r,path);if(k==1)return out;
+  if(k>=0){fail(r,require?"MODULE_NOT_FOUND":k==2?"ERR_UNSUPPORTED_DIR_IMPORT":"ERR_MODULE_NOT_FOUND",0);
+    if(require){r->node_package_not_found=2;JSValue e=JS_GetException(r->context);if(origin)JS_DefinePropertyValueStr(r->context,e,"path",origin_filename(r,origin,namespaced),JS_PROP_C_W_E);JS_Throw(r->context,e);}
+    else {JSValue e=JS_GetException(r->context),url;
+      if(!strncmp(out,"file:",5))url=JS_NewString(r->context,out);
+      else {JSValue display=qaplet_node_filename(r,out);const char *native=JS_IsException(display)?NULL:JS_ToCString(r->context,display);JS_FreeValue(r->context,display);JSValue u=native?qaplet_node_module_url(r,native,NULL,1):JS_EXCEPTION;if(native)JS_FreeCString(r->context,native);url=JS_IsException(u)?JS_UNDEFINED:JS_GetPropertyStr(r->context,u,"href");JS_FreeValue(r->context,u);}
+      JS_DefinePropertyValueStr(r->context,e,"url",url,JS_PROP_C_W_E);JS_Throw(r->context,e);}}
+  drop(r,out);return NULL;
+}
+static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,int require,int external,int local_only,int skip_local,int *handled,int *legacy_search,char **redirect_parent) {
+  unsigned depth=0;
+  if(!active(r))return NULL;
+  if(external&&name[0]=='#'){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(require)r->node_package_not_found=2;return NULL;}
+  JSContext *c=r->context;int registered=0;const char *builtin=qaplet_node_builtin(name,strlen(name),&registered);
+  if(builtin||!strncmp(name,"node:",5))return copy(r,builtin?builtin:name);
+  char *scope_dir=NULL;JSValue json=skip_local?JS_UNDEFINED:scope(r,parent,&scope_dir);if(JS_IsException(json))return NULL;char *out=NULL;
+  if(require&&!external&&(relative(name)||name[0]=='/')){
+    if(local_only)goto done;if(legacy_search)*legacy_search=1;
+    char *dir=directory(r,parent),*path=name[0]=='/'?copy(r,name):dir?join(r,dir,name):NULL;drop(r,dir);
+    out=path?search(r,path):NULL;drop(r,path);if(!out&&active(r))fail(r,"MODULE_NOT_FOUND",0);goto done;
+  }
+  if(name[0]=='#'&&!external&&!skip_local) {if(handled)*handled=1;
+    if(!name[1]||name[1]=='/'){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
+    JSValue imports=own(c,json,"imports");int result=JS_IsException(imports)?-1:scope_dir?mapping(r,scope_dir,imports,name,1,require,depth+1,&out):0;JS_FreeValue(c,imports);
+    if(!result||result==4)fail(r,"ERR_PACKAGE_IMPORT_NOT_DEFINED",1);if(result<0){drop(r,out);out=NULL;}else if(result==3){*redirect_parent=join(r,scope_dir,"package.json");if(!*redirect_parent){drop(r,out);out=NULL;}}else if(out){char *origin=join(r,scope_dir,"package.json");if(origin)out=finish(r,out,require,origin,1);else {drop(r,out);out=NULL;}drop(r,origin);}goto done;
+  }
+  size_t package_length=strcspn(name,"/");if(name[0]=='@'){const char *first=strchr(name,'/');if(!first||!first[1]){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}const char *second=strchr(first+1,'/');package_length=second?(size_t)(second-name):strlen(name);}
+  if(!package_length||name[0]=='.'||strchr(name,'\\')||strchr(name,':')||(!require&&strchr(name,'%'))){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
+  char *package=alloc(r,package_length+1);if(!package)goto done;memcpy(package,name,package_length);package[package_length]=0;
+  const char *sub=name+package_length;char *key=*sub?join(r,".",sub+1):copy(r,".");if(!key){drop(r,package);goto done;}
+  JSValue own_name=own(c,json,"name"),exports=own(c,json,"exports");int self=0;
+  if(JS_IsString(own_name)&&!JS_IsUndefined(exports)&&!JS_IsNull(exports)){const char *n=JS_ToCString(c,own_name);if(n){self=!strcmp(n,package);JS_FreeCString(c,n);}}
+  JS_FreeValue(c,own_name);
+  if(self){if(handled)*handled=1;int result=mapping(r,scope_dir,exports,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out&&!external)out=finish(r,out,require,scope_dir,1);}
+  JS_FreeValue(c,exports);
+  if(!self&&!local_only){char *dir=directory(r,parent);
+    while(dir){if(!active(r))break;const char *last=strrchr(dir,'/');char *modules=last&&!strcmp(last+1,"node_modules")?NULL:join(r,dir,"node_modules");char *candidate=modules?join(r,modules,package):NULL;drop(r,modules);
+      if(candidate&&kind(r,candidate)==2){int present=0;JSValue pkg=config(r,candidate,&present);
+        if(!JS_IsException(pkg)){JSValue exp=own(c,pkg,"exports");
+          if(JS_IsException(exp)){}
+          else if(!JS_IsUndefined(exp)&&!JS_IsNull(exp)){int result=mapping(r,candidate,exp,key,0,require,depth+1,&out);if(!result||result==4)fail(r,"ERR_PACKAGE_PATH_NOT_EXPORTED",0);if(result<0){drop(r,out);out=NULL;}if(out&&!external)out=finish(r,out,require,candidate,0);}
+          else if(!*sub) {if(legacy_search&&!external)*legacy_search=1;out=legacy(r,candidate,pkg,require&&!external);if(!out&&active(r)){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(external&&require)r->node_package_not_found=2;}}
+          else {if(legacy_search&&!external)*legacy_search=1;char *p=join(r,candidate,sub+1);if(p){out=external?copy(r,p):require?search(r,p):finish(r,copy(r,p),0,NULL,0);drop(r,p);}if(!out&&require&&active(r))fail(r,"MODULE_NOT_FOUND",0);}
+          JS_FreeValue(c,exp);JS_FreeValue(c,pkg);
+        }drop(r,candidate);break;
+      }drop(r,candidate);if(root_path(dir)){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);if(external&&require)r->node_package_not_found=2;break;}
+      char *next=directory(r,dir);drop(r,dir);dir=next;
+    }drop(r,dir);
+  }drop(r,key);drop(r,package);
+ done:JS_FreeValue(c,json);drop(r,scope_dir);return out;
+}
+typedef struct redirect_frame {struct redirect_frame *next;size_t size;char *name,*parent;} redirect_frame;
+static char *resolve_request(qaplet_runtime *r,const char *name,const char *parent,int require,int local_only,int skip_local,int *handled,int *legacy) {
+  r->node_package_not_found=0;if(handled)*handled=0;if(legacy)*legacy=0;
+  redirect_frame *seen=NULL;char *request=NULL,*base=copy(r,parent),*out=NULL,*origin=NULL;int external=0;
+  if(require&&IsWindows()&&(name[0]=='/'||name[0]=='\\'||(isalpha((unsigned char)name[0])&&name[1]==':'&&(name[2]=='/'||name[2]=='\\')))){
+    JSContext *c=r->context;JSValue url=qaplet_node_module_url(r,name,NULL,1),href=JS_IsException(url)?JS_EXCEPTION:JS_GetPropertyStr(c,url,"href");JS_FreeValue(c,url);
+    const char *text=JS_IsException(href)?NULL:JS_ToCString(c,href);JS_FreeValue(c,href);if(text){request=qaplet_node_url_path(r,text);JS_FreeCString(c,text);}
+  }else {request=copy(r,name);if(require&&IsWindows()&&request&&request[0]=='.')for(char *p=request;*p;++p)if(*p=='\\')*p='/';}
+  while(request&&base){
+    int cycle=0;for(redirect_frame *f=seen;f;f=f->next){if(!active(r)){cycle=-1;break;}if(!strcmp(f->name,request)&&!strcmp(f->parent,base)){cycle=1;break;}}
+    if(cycle){if(cycle>0)JS_ThrowRangeError(r->context,"Package imports cycle");break;}
+    size_t x=strlen(request)+1,y=strlen(base)+1,size=sizeof(redirect_frame)+x+y;redirect_frame *f=alloc(r,size);if(!f)break;
+    f->size=size;f->name=(char *)(f+1);f->parent=f->name+x;memcpy(f->name,request,x);memcpy(f->parent,base,y);f->next=seen;seen=f;
+    char *next_parent=NULL;out=resolve_once(r,request,base,require,external,local_only&&!external,skip_local&&!external,handled,legacy,&next_parent);
+    if(!next_parent){if(external&&out)out=finish(r,out,require,origin,1);break;}
+    if(!origin)origin=copy(r,next_parent);external=1;if(legacy)*legacy=0;drop(r,request);drop(r,base);request=out;out=NULL;base=next_parent;
+  }
+  drop(r,request);drop(r,base);drop(r,origin);while(seen){redirect_frame *f=seen;seen=f->next;qaplet_native_free(r,f,f->size);}return out;
+}
+char *qaplet_node_package_resolve(qaplet_runtime *r,const char *name,const char *parent,int require,int *legacy){return resolve_request(r,name,parent,require,0,0,NULL,legacy);}
+char *qaplet_node_package_local(qaplet_runtime *r,const char *name,const char *parent,int *handled,int *legacy){return resolve_request(r,name,parent,1,1,0,handled,legacy);}
+char *qaplet_node_package_search(qaplet_runtime *r,const char *name,const char *parent,int *legacy){return resolve_request(r,name,parent,1,0,1,NULL,legacy);}
+JSValue qaplet_node_lookup_paths(qaplet_runtime *r,const char *name,const char *parent) {
+  int registered=0;if(qaplet_node_builtin(name,strlen(name),&registered)||!strncmp(name,"node:",5))return JS_NULL;
+  JSContext *c=r->context;JSValue result=JS_NewArray(c);if(JS_IsException(result))return result;
+  char *dir=directory(r,parent);uint32_t index=0;
+  if(relative(name)){if(dir)JS_SetPropertyUint32(c,result,index++,qaplet_node_filename(r,dir));drop(r,dir);return result;}
+  while(dir){const char *last=strrchr(dir,'/');if(!last||strcmp(last+1,"node_modules")){char *p=join(r,dir,"node_modules");if(!p)goto failed;int code=JS_SetPropertyUint32(c,result,index++,qaplet_node_filename(r,p));drop(r,p);if(code<0)goto failed;}
+    if(root_path(dir))break;char *next=directory(r,dir);drop(r,dir);dir=next;if(!dir)goto failed;
+  }drop(r,dir);return result;
+ failed:drop(r,dir);JS_FreeValue(c,result);return JS_EXCEPTION;
+}

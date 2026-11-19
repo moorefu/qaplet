@@ -323,9 +323,12 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
     normalized=qaplet_node_module_url(r,input,NULL,0);
   } else {
     if(!root && name[0]!='/' && strncmp(name,"./",2) && strncmp(name,"../",3) && !strchr(name,':')) {
-      node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;
-    }
-    normalized=qaplet_node_module_url(r,name,base,0);
+      char *parent=qaplet_node_url_path(r,base);if(!parent)goto done;
+      char *selected=qaplet_node_package_resolve(r,name,parent,0,NULL);qaplet_native_free(r,parent,strlen(parent)+1);if(!selected)goto done;
+      if(!strncmp(selected,"node:",5)){entry=find_module(r,selected);qaplet_node_realpath_release(r,selected);if(!entry)node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;}
+      input=!strncmp(selected,"file:",5)?native_string(r,selected):path_url(r,selected);qaplet_node_realpath_release(r,selected);if(!input)goto done;
+      normalized=qaplet_node_module_url(r,input,NULL,0);
+    } else normalized=qaplet_node_module_url(r,name,base,0);
   }
   if(JS_IsException(normalized)) {
     JSValue error=JS_GetException(c);qaplet_code failure=qaplet_module_exception_code(r,error);if(failure==QAPLET_JS_EXCEPTION)failure=QAPLET_MODULE_RESOLVE;JS_FreeValue(c,r->module_exception);

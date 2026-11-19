@@ -112,12 +112,14 @@ struct qaplet_runtime {
   qaplet_cjs_state *cjs;
   qaplet_package_snapshot *node_packages;
   uint64_t node_package_count,node_package_bytes;
+  int node_package_not_found;
   qaplet_node_module_snapshot node_module_snapshot;
   JSValue node_module_url_service;
   uint64_t node_module_alias_count,node_module_alias_bytes;
   /* POD query mirrors: never dereference the owner-only CJS state in queries. */
   uint64_t cjs_resolver_entries,cjs_resolver_entries_peak;
   uint64_t cjs_resolver_bytes,cjs_resolver_bytes_peak;
+  JSValue node_url_can_parse_service;
   JSValue node_module_value, node_events_value, node_process_value, node_os_value, node_warning_printer, node_os_error_proto, node_path_value, node_url_value;
   void *node_process_state;
   uint64_t node_view_env_pairs,node_view_env_bytes,node_view_cwd_bytes,node_view_drive_paths;
