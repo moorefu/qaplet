@@ -87,7 +87,7 @@ static int run_mode(state *s,const char *fixtures){
  }else if(!strcmp(s->mode,"resolver-byte")){CHECK(code==QAPLET_RESOURCE_LIMIT&&!snap.termination_reason&&!s->observed);}
  else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes&&snap.native_peak_bytes<=snap.limits.native_storage_bytes);
   if(!strcmp(s->mode,"arguments")||!strcmp(s->mode,"legacy-held"))CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
-  if(!strcmp(s->mode,"legacy-held"))CHECK(s->quota==1&&s->observed==1&&s->busy==1);
+  if(!strcmp(s->mode,"legacy-held"))CHECK(s->quota==1&&s->observed==3&&s->busy==1&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(cache)CHECK(s->changed==1&&s->observed==1&&s->busy==1);
   if(retention)CHECK(s->observed==2&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(pending){CHECK(p.phase==QAPLET_PHASE_PENDING&&m.package_metadata_current_bytes>0&&snap.source_cache_bytes>0);if(!strcmp(s->mode,"stop")){CHECK(!qaplet_request_stop(r,NULL));qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED&&!s->unsafe);}}
