@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "0ab336c83c0bd56523dbb19825aa61eb7965bc7db0479ae7c741950c1b376e5e",
-      "size_bytes": 38846
+      "sha256": "d0b785ad3983ce6027bf17ebdd7b7f967df833827c54865e7d06665cfdd906fd",
+      "size_bytes": 40869
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a",
-      "size_bytes": 3031
+      "sha256": "9f2280ac432f2ba5d1ae9f09d50793de847f5488dd87a7f16ef2969a98278143",
+      "size_bytes": 5054
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -73,6 +73,21 @@
       "path": "third_party/quickjs/patches/0005-node-rejection-candidates.patch",
       "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
       "size_bytes": 7790
+    },
+    {
+      "path": "third_party/quickjs/patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "size_bytes": 6738
+    },
+    {
+      "path": "third_party/quickjs/patches/0007-termination-poll-hot-path.patch",
+      "sha256": "feb8a8ee617f2df6f741a7f6dfb1ffb8a7d746a1091a7e217a21eec9c1083532",
+      "size_bytes": 619
+    },
+    {
+      "path": "third_party/quickjs/patches/0008-termination-interrupt-return.patch",
+      "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374",
+      "size_bytes": 581
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -149,8 +164,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff20981297abb8a",
-      "patchset_sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a"
+      "source_sha256": "5dcc17fa5b0671e4d68c6333b8938176ef67b594ae9a508590e1845a35063e1f",
+      "patchset_sha256": "9f2280ac432f2ba5d1ae9f09d50793de847f5488dd87a7f16ef2969a98278143"
     },
     "cosmocc": {
       "archive": {

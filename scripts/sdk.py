@@ -48,6 +48,7 @@ CONSUMERS = {
     "node-path-url-consume": ("sdk_node_path_url", (), True),
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
+    "node-exit-consume": ("sdk_node_exit", (), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
     "node-files-consume": ("sdk_node_files", (), True),
 }
@@ -55,6 +56,7 @@ CONSUMERS = {
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
@@ -148,6 +150,8 @@ RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
 RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_os_error.h")
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
+RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
 RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
 RECIPE += ("src/node_files.c", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
@@ -1079,6 +1083,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
+    shutil.copytree(ROOT / "tests/fixtures/node-exit", distribution / "node-exit")
     shutil.copytree(ROOT / "tests/fixtures/node-checkpoints", distribution / "node-checkpoints")
     shutil.copyfile(ROOT / "docs/development/node-checkpoints.md",distribution / "CHECKPOINTS-README.md")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")

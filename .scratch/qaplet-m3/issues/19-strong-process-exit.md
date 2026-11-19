@@ -37,6 +37,11 @@
 
 2026-11-19：12在2c51b22完成声明范围验收，本票直接前置已接收。由fresh implement_19_strong_exit领取并与13／16独立工作树并行推进，Status仍ready-for-agent，Execution为in_progress。先前原版／引擎探索只作参考，实际传播补丁、纯JS续行负测、多Runtime宿主存活与新普通供应须另行证明；最终合入最新集成，不新增依赖或触发CI／推送。
 
+
+2026-11-19 candidate：普通 source `5da9ce3e14384cfb288400edf20ccfcaa36e2eaa` 完成强终止传播、accepted16组合、公开CLI28／C26两宿主与same-ABI weak8＋Coreweak5纯JS存储敏感性闭环；最新集成c103仅docs合入，产品inputs不变。完整source/recipe/SDK/ZIP/CLI/Host/input、235/45/68及12/26/16定向、实际13链接链、M0因果范围、负清理和旧失败均见[19-validation](../19-validation.md)。唯一当前证据 `out/qaplet-m3/19-final-evidence/index-v2.json` SHA256 `dcc3c0bf9a228860431fb4bd3fbdf8a4cdc76c4b81c67e7f9a3a61a18b1efef0`；全部自有执行实际reap，独立audit树排除。仍ready-for-agent／in_progress，等待根fresh FULL Standards／Spec及fresh merger，不勾验收或外推未运行平台。
+
 2026-11-19：完整c103→a4ed fresh两轴均已返回，见[根审查聚合](../review-19.md)。Spec为0发现，Standards为0规范违反／1项非阻断P3重复callback错误策略建议。交fresh上下文收拢共享owner-side exception策略，随后重新固定完整范围两轴复审；当前不合入／不接收，Execution仍in_progress，旧输入／成绩保持各自身份。
+
+2026-11-19 repair candidate：owner借用exception策略在execution集中，四adapter及相同旧pending-job owner路径保留core-first检查与各自JS值/交付所有权。新普通source `4ca040ad805c15220aaaa04c67b82f1990bc9807` 完成两host exit/16/26公开C及CLI、12formatCLI、weak8/Coreweak5、235与一次native check；完整身份、9新链接链、旧grade边界及actualreap见[repair validation](../19-review-fix-validation.md)。新layered入口 `out/qaplet-m3/19-review-fix-evidence/index.json` SHA256 `28bc8136dd57abbe6eaf23920de827a48f13175252ceb6cddf06eeac8d4ba5ad`，当前13464项/722861780B双遍核验；latest accepted MAIN ed8已显式合入。仍ready-for-agent/in_progress，不勾验收，待根新完整两轴与fresh merger。
 
 2026-11-19：修整后完整ed8→4f68经fresh两轴复审均零发现，见[根复审聚合](../review-19-repair.md)。范围含完整18 commits／74 nonjournal／八补丁及actual compiled engine，非helper delta；两轴无新增产品执行。交fresh merger合入并核验实际MAIN及SDK／输入／生命周期范围，完成前Execution仍in_progress，Status和AC[ ]不变。

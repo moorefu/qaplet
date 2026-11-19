@@ -1,0 +1,1 @@
+let n=0,trace='';process.on('exit',()=>{++n;throw Error('boom')});try{process.exit(43)}catch(e){if(e.message!=='boom')throw e;trace+='catch'}finally{trace+='finally'}if(n!==1||trace!=='catchfinally')throw Error('ordinary error swallowed');process.removeAllListeners('exit');process.exit(44);

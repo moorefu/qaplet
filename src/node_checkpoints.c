@@ -31,7 +31,7 @@ static void release_tick(qaplet_runtime *r,tick_record *t){
 static JSValue next_tick(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
   if(!argc || !JS_IsFunction(c,argv[0]))return invalid_callback(c);
-  if(qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
+  if(r->node_exit_requested || qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
   if((size_t)argc>(SIZE_MAX-sizeof(tick_record))/sizeof(JSValue))return qaplet_node_limit_error(c);
   size_t bytes=sizeof(tick_record)+(size_t)argc*sizeof(JSValue);
   /* One atomic known-capacity check/allocation. Predictable refusal accepts no
@@ -47,13 +47,13 @@ static JSValue next_tick(JSContext *c,JSValueConst self,int argc,JSValueConst *a
 }
 static JSValue microtask_job(JSContext *c,int argc,JSValueConst *argv){
   (void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);
-  if(qaplet_execution_check(r))return JS_UNDEFINED;
+  if(r->node_exit_requested || qaplet_execution_check(r))return JS_UNDEFINED;
   return JS_Call(c,argv[0],JS_UNDEFINED,0,NULL);
 }
 static JSValue queue_microtask(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
   if(!argc || !JS_IsFunction(c,argv[0]))return invalid_callback(c);
-  if(qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
+  if(r->node_exit_requested || qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
   /* QuickJS owns the duplicated callback and Context. This is the same job
    * queue as Promise reactions, charged by the engine allocator, not a third
    * independently drained queue. Job exceptions use the owner error channel. */
@@ -92,7 +92,7 @@ int qaplet_node_checkpoint_pending(qaplet_runtime *r){
 }
 static void capture_job_error(qaplet_runtime *r,JSContext *c){
   JSValue error=JS_GetException(c);
-  if(!qaplet_execution_check(r) && !r->execution_code){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}
+  qaplet_execution_capture_callback_exception(r,error);
   JS_FreeValue(c,error);
 }
 static qaplet_node_checkpoint_result checkpoint_result(qaplet_runtime *r,qaplet_node_checkpoint_state checkpoint){
@@ -104,7 +104,7 @@ static qaplet_node_checkpoint_result checkpoint_result(qaplet_runtime *r,qaplet_
 qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,uint64_t *allowance,unsigned *progressed){
   checkpoint_state *s=state(r);s->paused=0;
   while(s->open){
-    if(qaplet_execution_check(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
+    if(r->node_exit_requested || qaplet_execution_check(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
     if(!*allowance){s->paused=1;return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_PAUSED);}
     if(s->stage==TICKS){
       if(!s->head){s->stage=JOBS;continue;}
@@ -124,6 +124,7 @@ qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,u
      * Future exception listeners can resolve this typed state; the current
      * declared default stops user work without making an ordinary error core
      * FAILED or executing cleanup jobs. */
+    if(r->node_exit_requested)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
     if(r->execution_code)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_EXCEPTION);
     if(r->node_format_warning_failed)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
   }
