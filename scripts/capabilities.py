@@ -113,6 +113,7 @@ def validate(matrix, root=ROOT):
         'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
         for name in ('default','pid','platform','arch','version','versions','release','env')}
     process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string')})
+    process_implemented.update({'exit':('function','(code?: number | string | null) => never'),'exitCode':('number','number | string | undefined | null')})
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})

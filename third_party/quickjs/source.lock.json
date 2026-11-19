@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff20981297abb8a",
+    "sha256": "879b6abe07632ebcab7852981e3c713554bf3ed8a251af20ed4dbe2a88ecff4c",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2189762,
-        "sha256": "4ac40468c7584027bbb79255373248f4488524de6e03ed276b4e1b6a31186ab1"
+        "size": 2191980,
+        "sha256": "5b61179d9a32ac6082a45664a62e85327133a08364845ae32446345cff1920fd"
       },
       {
         "path": "quickjs.h",
-        "size": 54397,
-        "sha256": "b64950d9a942254da08fb1ecc96a28cee2123e55a1bec657e920069b9eaeda9c"
+        "size": 55180,
+        "sha256": "2b48c6270a913365a599603a6790deaa0f9a35db431c39dddb838a40c319ab7d"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a",
+  "patch_manifest_sha256": "cdf772a0183c312956028dc048c3e1e42de8c122c71058d53b3c1371d4518b8b",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1135,6 +1135,12 @@
       "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
       "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
       "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
+    },
+    {
+      "path": "patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "origin": "Qaplet M3 explicit application termination and nonrecoverable core cause; project-owned engine lifetime overlay",
+      "reason": "Owner-only irreversible typed Runtime termination is distinct from exception values and Promise rejection. Native/class-call return and job boundaries reassert the lifetime signal; synchronous unwind skips catch/finally. An optional non-JS handler publishes independent core failures before continuation. Existing non-opt-in Runtime behavior is unchanged."
     }
   ],
   "license": {

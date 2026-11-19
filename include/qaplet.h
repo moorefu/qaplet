@@ -326,7 +326,7 @@ typedef enum { QAPLET_APP_NOT_STARTED, QAPLET_APP_RUNNING,
   QAPLET_APP_FINISHED } qaplet_application_state;
 typedef enum { QAPLET_APP_REASON_NONE, QAPLET_APP_REASON_CLOSED,
   QAPLET_APP_REASON_EXCEPTION, QAPLET_APP_REASON_STOP,
-  QAPLET_APP_REASON_CORE_FAILURE } qaplet_application_reason;
+  QAPLET_APP_REASON_CORE_FAILURE, QAPLET_APP_REASON_EXIT } qaplet_application_reason;
 typedef struct {
   uint32_t struct_size, abi_version;
   uint64_t env_pairs, env_bytes, argv_items, argv_bytes, path_bytes;

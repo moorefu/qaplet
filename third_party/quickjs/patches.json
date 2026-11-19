@@ -30,6 +30,12 @@
       "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
       "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
       "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
+    },
+    {
+      "path": "patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "origin": "Qaplet M3 explicit application termination and nonrecoverable core cause; project-owned engine lifetime overlay",
+      "reason": "Owner-only irreversible typed Runtime termination is distinct from exception values and Promise rejection. Native/class-call return and job boundaries reassert the lifetime signal; synchronous unwind skips catch/finally. An optional non-JS handler publishes independent core failures before continuation. Existing non-opt-in Runtime behavior is unchanged."
     }
   ]
 }

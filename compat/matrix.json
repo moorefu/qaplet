@@ -1429,6 +1429,26 @@
       "id": "26-windows-filemap",
       "source": "tests/fixtures/node-fs/windows-filemap.mjs",
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
+    },
+    {
+      "id": "19-strong-exit",
+      "source": "tests/fixtures/node-exit/sync.cjs",
+      "seam": "public CLI and unchanged fixed Oracle; SDK pure-JS retained backing observer"
+    },
+    {
+      "id": "19-exit-code",
+      "source": "tests/fixtures/node-exit/exit-code.cjs",
+      "seam": "public CLI and unchanged fixed Oracle"
+    },
+    {
+      "id": "19-exit-listeners",
+      "source": "tests/fixtures/node-exit/listener-throw.cjs",
+      "seam": "public CLI and unchanged fixed Oracle"
+    },
+    {
+      "id": "19-exit-resources",
+      "source": "tests/native/sdk_node_exit.c",
+      "seam": "sealed package public C; held physical executor, stop, core allocation, close and second Runtime"
     }
   ],
   "entries": [
@@ -8897,6 +8917,62 @@
         "26-numeric-extensions-negative"
       ],
       "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-exit",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "exit",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(code?: number | string | null) => never",
+      "cases": [
+        "19-strong-exit",
+        "19-exit-code",
+        "19-exit-listeners",
+        "19-exit-resources"
+      ],
+      "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-exitCode",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "exitCode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number | string | undefined | null",
+      "cases": [
+        "19-strong-exit",
+        "19-exit-code",
+        "19-exit-listeners",
+        "19-exit-resources"
+      ],
+      "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
       "evidence": []
     }
   ],

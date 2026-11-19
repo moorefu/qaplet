@@ -1,11 +1,11 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "pinned",
+  "lock_state": "selected_pending_validation",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "0ab336c83c0bd56523dbb19825aa61eb7965bc7db0479ae7c741950c1b376e5e",
-      "size_bytes": 38846
+      "sha256": "a4cb9b81bedd46d79fce4354323f1ad1665c6719a462fa3ba11456244c21f822",
+      "size_bytes": 39504
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a",
-      "size_bytes": 3031
+      "sha256": "cdf772a0183c312956028dc048c3e1e42de8c122c71058d53b3c1371d4518b8b",
+      "size_bytes": 3689
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -73,6 +73,11 @@
       "path": "third_party/quickjs/patches/0005-node-rejection-candidates.patch",
       "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
       "size_bytes": 7790
+    },
+    {
+      "path": "third_party/quickjs/patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "size_bytes": 6738
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -149,8 +154,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "808f3262849f9cd5351a41f4a839d6524941580ff2ae10381ff20981297abb8a",
-      "patchset_sha256": "282cdbfd305c811238ac5f2bafc5960dfb4348f33f7972dff48a75040ec3d10a"
+      "source_sha256": "879b6abe07632ebcab7852981e3c713554bf3ed8a251af20ed4dbe2a88ecff4c",
+      "patchset_sha256": "cdf772a0183c312956028dc048c3e1e42de8c122c71058d53b3c1371d4518b8b"
     },
     "cosmocc": {
       "archive": {

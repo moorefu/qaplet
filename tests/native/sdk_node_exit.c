@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: MIT */
+/* Sealed package consumer: public C header only. Continuation is observed as
+ * retained pure-JS Uint8Array storage, never by rejecting a later Host mark. */
+#include "qaplet.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#define CHECK(x) do{if(!(x)){fprintf(stderr,"exit public C line %d: %s\n",__LINE__,#x);return 1;}}while(0)
+#ifdef QAPLET_EXIT_ALLOCATOR_PROBE
+static unsigned allocator_armed,allocator_refused;
+void *__real_malloc(size_t);
+void *__wrap_malloc(size_t size){
+  if(allocator_armed && size>=1024*1024){allocator_armed=0;allocator_refused=1;return NULL;}
+  return __real_malloc(size);
+}
+#endif
+typedef struct {qaplet_runtime *other;const char *mode;uint64_t before;unsigned observed,hooks,busy;} state;
+static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  (void)call;state *s=opaque;if(!argc||argv[0].type!=QAPLET_VALUE_STRING)return QAPLET_HOST_ERROR;
+  if(argv[0].length==6&&!memcmp(argv[0].data,"before",6)){
+    qaplet_snapshot snap=QAPLET_SNAPSHOT_INIT;if(qaplet_get_snapshot(r,&snap,NULL))return QAPLET_HOST_ERROR;
+    s->before=snap.engine_current_bytes;++s->observed;
+    if(!strcmp(s->mode,"stop"))return qaplet_request_stop(r,NULL);
+#ifdef QAPLET_EXIT_ALLOCATOR_PROBE
+    if(!strcmp(s->mode,"allocation"))allocator_armed=1;
+#endif
+  }else if(argv[0].length==4&&!memcmp(argv[0].data,"exit",4)){
+    if(argc!=2||argv[1].type!=QAPLET_VALUE_DOUBLE||argv[1].number!=31)return QAPLET_HOST_ERROR;
+    ++s->hooks;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;
+    qaplet_progress p=QAPLET_PROGRESS_INIT;
+    if(qaplet_eval(s->other,"globalThis.alive=(globalThis.alive||0)+1;alive",sizeof("globalThis.alive=(globalThis.alive||0)+1;alive")-1,&p,NULL))return QAPLET_HOST_ERROR;
+  }else return QAPLET_HOST_ERROR;
+  return QAPLET_OK;
+}
+static int register_host(qaplet_runtime *r,state *s){
+  qaplet_host_export e=QAPLET_HOST_EXPORT_INIT;e.name="observe";e.name_length=7;e.kind=QAPLET_HOST_FUNCTION;e.function=observe;e.userdata=s;
+  qaplet_host_module m=QAPLET_HOST_MODULE_INIT;m.name="host:exit";m.name_length=9;m.exports=&e;m.export_count=1;
+  CHECK(qaplet_register_host_module(r,&m,NULL)==QAPLET_OK);return 0;
+}
+static int finish(qaplet_runtime *r){
+  qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_close(r,NULL)==QAPLET_OK);
+  CHECK(qaplet_quiesce(r,2000,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;
+}
+typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;unsigned entered,released;} gate;
+static qaplet_code held(qaplet_work_context *c,const void *input,size_t n,qaplet_work_output *o,void *opaque){
+  (void)c;(void)input;(void)n;(void)o;gate *g=opaque;
+  pthread_mutex_lock(&g->mutex);g->entered=1;pthread_cond_broadcast(&g->condition);
+  while(!g->released)pthread_cond_wait(&g->condition,&g->mutex);pthread_mutex_unlock(&g->mutex);return QAPLET_OK;
+}
+static int source_file(const char *path,const char *body,int module){
+  FILE *f=fopen(path,"wb");CHECK(f);
+  const char *prefix=module?"import {observe} from 'host:exit';\n":"const {observe}=require('host:exit');\n";
+  CHECK(fputs(prefix,f)>=0&&fputs("process.on('beforeExit',()=>{throw Error('beforeExit during explicit termination')});process.on('exit',code=>observe('exit',code));observe('before');\n",f)>=0&&fputs(body,f)>=0&&!fclose(f));return 0;
+}
+int main(int argc,char **argv){
+  CHECK(argc==3);state s={.mode=argv[1]};const char *mode=argv[1];char path[8192];
+  int module=!strcmp(mode,"tla")||!strcmp(mode,"dynamic");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
+  const char *allocate="globalThis.kept=new Uint8Array(3*1024*1024);";
+  char body[4096];
+  if(!strcmp(mode,"executor"))snprintf(body,sizeof(body),"new Promise(()=>process.exit(31));%s",allocate);
+  else if(!strcmp(mode,"then"))snprintf(body,sizeof(body),"Promise.resolve().then(()=>{(async()=>process.exit(31))();%s});",allocate);
+  else if(!strcmp(mode,"await")||!strcmp(mode,"tla"))snprintf(body,sizeof(body),"%s(async()=>{await 0;(async()=>process.exit(31))();%s})();",!strcmp(mode,"tla")?"await ":"",allocate);
+  else if(!strcmp(mode,"async-generator"))snprintf(body,sizeof(body),"(async function*(){process.exit(31)})().next();%s",allocate);
+  else if(!strcmp(mode,"stop"))snprintf(body,sizeof(body),"try{process.exit(31)}catch{}finally{%s}%s",allocate,allocate);
+  else if(!strcmp(mode,"allocation")||!strcmp(mode,"heap"))snprintf(body,sizeof(body),"try{globalThis.attempt=new Uint8Array(4*1024*1024)}catch{}finally{%s}process.exit(31);",allocate);
+  else if(!strcmp(mode,"close"))snprintf(body,sizeof(body),"new Promise(()=>{});");
+  else if(!strcmp(mode,"sync"))snprintf(body,sizeof(body),"try{process.exit(31)}catch{%s}finally{%s}%s",allocate,allocate,allocate);
+  else snprintf(body,sizeof(body),"(async()=>process.exit(31))();%s",allocate);
+  CHECK(!source_file(path,body,module));
+  qaplet_config other=QAPLET_CONFIG_INIT;qaplet_m2_config other_native=QAPLET_M2_CONFIG_INIT;CHECK(qaplet_create_m2(&other,&other_native,&s.other,NULL)==QAPLET_OK);
+  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  if(!strcmp(mode,"heap"))c.base.limits.engine_heap_bytes=2*1024*1024;
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK&&!register_host(r,&s));
+  gate g={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
+  if(!strcmp(mode,"held")){
+    qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held;h.userdata=&g;h.input_bytes=h.output_bytes=1;
+    qaplet_work_task t=QAPLET_WORK_TASK_INIT;unsigned char input=1;
+    CHECK(qaplet_register_work_handler(r,&h,NULL)==QAPLET_OK&&qaplet_work_submit(r,"held",4,&input,1,&t,NULL)==QAPLET_OK);
+    pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);
+  }
+  qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,path,strlen(path),&p,NULL);
+  for(unsigned i=0;!code&&p.phase==QAPLET_PHASE_PENDING&&i<20;++i)code=qaplet_pump(r,&p,NULL);
+  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK&&s.observed==1);
+  int fatal=!strcmp(mode,"stop")||!strcmp(mode,"heap")||!strcmp(mode,"allocation"),closing=!strcmp(mode,"close");
+  if(fatal){
+    qaplet_code expected=!strcmp(mode,"stop")?QAPLET_EXECUTION_STOPPED:QAPLET_MEMORY_LIMIT;
+    CHECK(code==expected&&core.termination_reason==expected&&!s.hooks);
+    CHECK(core.lifecycle==(!strcmp(mode,"stop")?QAPLET_STOPPED:QAPLET_FAILED));
+    CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK);qaplet_snapshot after=QAPLET_SNAPSHOT_INIT;
+    CHECK(qaplet_get_snapshot(r,&after,NULL)==QAPLET_OK&&after.termination_reason==expected);
+#ifdef QAPLET_EXIT_ALLOCATOR_PROBE
+    if(!strcmp(mode,"allocation"))CHECK(allocator_refused==1);
+#endif
+  }else if(closing)CHECK(!code&&!s.hooks);
+  else CHECK(code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==31&&!app.root_settled&&s.hooks==1&&s.busy==1);
+  /* A 3 MiB global backing is an observable pure-JS effect. The threshold is
+   * storage capacity, not an engine object layout or allocation count. */
+  int64_t delta=(int64_t)core.engine_current_bytes-(int64_t)s.before;
+  CHECK(delta<1024*1024);
+  if(!strcmp(mode,"held")){
+    qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;qaplet_work_snapshot w=QAPLET_WORK_SNAPSHOT_INIT;
+    CHECK(qaplet_get_work_snapshot(r,&w,NULL)==QAPLET_OK&&w.operations==1&&w.running==1&&w.data_bytes>0);
+    CHECK(qaplet_close(r,NULL)==QAPLET_OK&&qaplet_quiesce(r,0,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT&&qaplet_destroy(r,NULL)==QAPLET_BUSY);
+    CHECK(qaplet_quiesce(r,5,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT);
+    pthread_mutex_lock(&g.mutex);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);
+  }
+  CHECK(!finish(r));qaplet_progress survived=QAPLET_PROGRESS_INIT;
+  const char *expression="globalThis.alive=(globalThis.alive||0)+1;alive";
+  CHECK(qaplet_eval(s.other,expression,strlen(expression),&survived,NULL)==QAPLET_OK);
+  qaplet_result result=QAPLET_RESULT_INIT;CHECK(qaplet_get_result(s.other,&result,NULL)==QAPLET_OK&&result.type==QAPLET_VALUE_DOUBLE&&result.number==(fatal||closing?1:2));
+  CHECK(!finish(s.other)&&!pthread_cond_destroy(&g.condition)&&!pthread_mutex_destroy(&g.mutex));
+  printf("{\"mode\":\"%s\",\"engine_bytes_after_minus_before\":%lld,\"exit_hooks\":%u,\"core_reason\":%u,\"application_reason\":%u,\"host_and_second_runtime_alive\":true,\"native_quiescent_after_actual_release\":true}\n",mode,(long long)delta,s.hooks,core.termination_reason,app.application_reason);
+  return 0;
+}
