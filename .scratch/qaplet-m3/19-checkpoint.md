@@ -67,3 +67,8 @@ All live sessions have final actual tool results:91171/89783/50287/57577/95458/9
 6. Applicable new-input legacy SDK235 and registered engine45/loop68 Linux+Windows, plus current12/26 targeted cases, still pending. No arbitrary extra soak. M0 input changed source already tested044 engine; keep exact causal scope. Unrun native/ARM64/64K remain not_run; formal44–48 obligations not closed.
 7. Finish immutable layered index: current raw leaves + sealed producer/old parent pointers; no recursive SDK/source/old packet copies. Verify input IDs, SDK recipe/ZIP/CLI/Host hashes, source/header/archive -> actual CPU .o -> single link/repack -> actual executions; ARM compiled only. Include failed/prototype routing, reader corrections, retention gap explicitly. Preserve original parent/ADRs bytes, use UTF8 read_bytes edits, no whole-tree restore/NUL heuristics.
 8. Update ticket comments/implementation validation with exact source/finalHEAD and limits, but leave Status ready-for-agent/in_progress for root fresh full Standards/Spec packets/reviews and merger. No close/handoff claim until genuinely complete. No CI/push/PR/settings/other worktree cleanup or user approval questions.
+
+
+## 2026-11-19 ordinary5da9 closed candidate
+
+以上 eb04 next-work 为历史checkpoint，已由 accepted16 组合及405c八补丁/atomic首因镜像闭环取代。当前产品 source5da9ce3、latest integration c103 已合入401953c（仅三docs差异），全部供应/回归/M0实际reap，无live session。完整事实、旧负结果、物理责任、13实际链、stream与reader边界见19-validation.md。唯一当前证据入口 MAIN/out/qaplet-m3/19-final-evidence/index-v2.json SHA dcc3c0bf9a228860431fb4bd3fbdf8a4cdc76c4b81c67e7f9a3a61a18b1efef0。维持ready-for-agent/in_progress，交根fresh全双轴及merger；不自行验收。

@@ -36,3 +36,6 @@
 2026-11-18：依赖未解锁，仍not_started。有限原版参考与独立引擎调查保存在 `out/qaplet-m3/19-exit-exploration/index.json`（SHA256 `05719a83ac03e0b9e022d75221800d218f6494f07355a2fa9845b3da1b163c19`）：固定Node两宿主15组stdout与退出码一致，普通exit不续行；exit监听器抛错可被外层捕获并续行/再次退出，嵌套exit及exitCode修改另按实际Oracle分支保存。原版canonical QuickJS与仅加trace的拥有副本27对结果一致，uncatchable及持续interrupt在短async/Promise链仍发生纯JS续行；具体异常转拒绝接缝和async调用者已定位，不能只依靠Host mark拒绝证明终止。532项原件、109引擎文件与119来源身份核验，93命令均实际wait/reap；保留受限WSL失败及独立timeout监督器canary。未选择传播补丁、未改共享引擎/锁/产品，不是公开SDK或本票验收；未来仍须覆盖module/TLA、异步生成器、重入和资源终止等未探测分支。
 
 2026-11-19：12在2c51b22完成声明范围验收，本票直接前置已接收。由fresh implement_19_strong_exit领取并与13／16独立工作树并行推进，Status仍ready-for-agent，Execution为in_progress。先前原版／引擎探索只作参考，实际传播补丁、纯JS续行负测、多Runtime宿主存活与新普通供应须另行证明；最终合入最新集成，不新增依赖或触发CI／推送。
+
+
+2026-11-19 candidate：普通 source `5da9ce3e14384cfb288400edf20ccfcaa36e2eaa` 完成强终止传播、accepted16组合、公开CLI28／C26两宿主与same-ABI weak8＋Coreweak5纯JS存储敏感性闭环；最新集成c103仅docs合入，产品inputs不变。完整source/recipe/SDK/ZIP/CLI/Host/input、235/45/68及12/26/16定向、实际13链接链、M0因果范围、负清理和旧失败均见[19-validation](../19-validation.md)。唯一当前证据 `out/qaplet-m3/19-final-evidence/index-v2.json` SHA256 `dcc3c0bf9a228860431fb4bd3fbdf8a4cdc76c4b81c67e7f9a3a61a18b1efef0`；全部自有执行实际reap，独立audit树排除。仍ready-for-agent／in_progress，等待根fresh FULL Standards／Spec及fresh merger，不勾验收或外推未运行平台。
