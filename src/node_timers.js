@@ -2,9 +2,11 @@
 'use strict';
 const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error, trunc=Math.trunc, isArray=Array.isArray, PromiseType=Promise;
 const states=new WeakMap(), get=WeakMap.prototype.get, set=WeakMap.prototype.set;
-const state=value=>apply(get,states,[value]);
+// The owner marker forwards through a genuine handle Proxy. The WeakMap still
+// authenticates the native owner; a plain or forged prototype has no token.
+const ownerKey=Symbol('timer owner'),refKey=Symbol('timer reference');
+const state=value=>value==null?undefined:apply(get,states,[value[ownerKey]]);
 const bad=()=>{const e=new Type('Invalid timer callback');e.code='ERR_INVALID_ARG_TYPE';return e;};
-function receiver(value){const d=state(value);if(!d)throw new Type('Invalid timer receiver');return d;}
 function warning(name,message){const error=new ErrorType(message);define(error,'name',{value:name,writable:true,configurable:true});native(4,name,message,error);}
 function delay(value){
   let n=value===undefined?1:value*1;
@@ -16,28 +18,37 @@ function delay(value){
   }
   return trunc(n);
 }
+function reference(value,referenced,immediate){
+  const prior=value[refKey];
+  if(referenced ? (immediate?prior===false:prior!==true) : prior===true){
+    value[refKey]=referenced;
+    const d=state(value);if(d)native(2,d.token,referenced);
+  }
+  return value;
+}
 class Timeout {
-  ref(){const d=receiver(this);d.ref=true;native(2,d.token,true);return this;}
-  unref(){const d=receiver(this);d.ref=false;native(2,d.token,false);return this;}
-  hasRef(){return receiver(this).ref;}
-  refresh(){const d=receiver(this);if(d.cleared)return this;if(!native(3,d.token,d.delay)){d.token=native(0,d.delay,d.kind,d.run);if(!d.ref)native(2,d.token,false);}return this;}
+  ref(){return reference(this,true,false);}
+  unref(){return reference(this,false,false);}
+  hasRef(){return this[refKey];}
+  refresh(){const referenced=this[refKey],d=state(this);if(!d || d.kind===2 || d.cleared)return this;if(!native(3,d.token,d.delay)){d.token=native(0,d.delay,d.kind,d.run);if(!referenced)native(2,d.token,false);}return this;}
 }
 class Immediate {
-  ref(){const d=receiver(this);if(!d.done){d.ref=true;native(2,d.token,true);}return this;}
-  unref(){const d=receiver(this);d.ref=false;native(2,d.token,false);return this;}
-  hasRef(){return receiver(this).ref;}
+  ref(){return reference(this,true,true);}
+  unref(){return reference(this,false,true);}
+  hasRef(){return !!this[refKey];}
 }
 function create(callback,ms,args,kind){
   if(typeof callback!=='function')throw bad();
   const duration=kind===2?0:delay(ms), handle=kind===2?new Immediate():new Timeout();
-  const d={kind,delay:duration,ref:true,cleared:false,done:false,token:undefined,run:undefined};
-  d.run=()=>{if(kind===2){d.done=true;d.ref=false;}return apply(callback,handle,args);};apply(set,states,[handle,d]);
+  const d={kind,delay:duration,cleared:false,done:false,token:undefined,run:undefined};
+  define(handle,ownerKey,{value:handle});define(handle,refKey,{value:true,writable:true,configurable:true});
+  d.run=()=>{if(kind===2){d.done=true;handle[refKey]=null;}return apply(callback,handle,args);};apply(set,states,[handle,d]);
   d.token=native(0,duration,kind,d.run);return handle;
 }
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
 function setImmediate(callback,...args){return create(callback,0,args,2);}
-function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;d.ref=false;}native(1,d.token);}}
+function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;handle[refKey]=null;}native(1,d.token);}}
 function clearInterval(handle){return clearTimeout(handle);}
 function clearImmediate(handle){return clearTimeout(handle);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
@@ -57,7 +68,7 @@ async function promiseTimer(ms,value,options,kind){
   let handle,onAbort,subscribed=false;
   const promise=new PromiseType((resolve,reject)=>{
     handle=create(()=>resolve(value),ms,[],kind);
-    if(!ref){const d=state(handle);d.ref=false;native(2,d.token,false);}
+    if(!ref){const d=state(handle);handle[refKey]=false;native(2,d.token,false);}
     if(signal){
       onAbort=()=>{clearTimeout(handle);reject(abortError(signal.reason));};
       try{abort.listen(signal,onAbort);subscribed=true;}
