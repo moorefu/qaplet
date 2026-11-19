@@ -48,6 +48,9 @@ static JSValue exit_control(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(argc && !JS_IsUndefined(argv[0]) && JS_ToInt32(c,&code,argv[0]))return JS_EXCEPTION;
   if(qaplet_execution_check(r))return JS_Terminate(c,JS_TERMINATION_CORE);
   pthread_mutex_lock(&r->mutex);
+  /* Stop and accepted application exit share this publication boundary. A
+   * producer may publish stop after the clock check and before this lock. */
+  if(r->snapshot.termination_reason){pthread_mutex_unlock(&r->mutex);return JS_Terminate(c,JS_TERMINATION_CORE);}
   r->node.exit_code=code;
   if(!terminate && argc>1 && JS_ToBool(c,argv[1]))r->node_exit_listener_failed=1;
   if(terminate){

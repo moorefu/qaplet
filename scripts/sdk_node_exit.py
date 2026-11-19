@@ -11,7 +11,7 @@ from input_lock import consumption_purpose
 from sdk_link import link_portable
 import ape_helpers
 
-MODES=('sync','async','executor','then','await','async-generator','generator-await','esm','tla','dynamic','held','stop','heap','close')
+MODES=('sync','signed','async','executor','then','await','async-generator','generator-await','esm','tla','dynamic','held','stop','heap','close')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,fault in (('qaplet-node-exit',False),('qaplet-node-exit-allocation',True)):
