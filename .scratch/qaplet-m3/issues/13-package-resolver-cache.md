@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q8、Q33、Q34、Q35
 **User stories:** US-019、US-020、US-025、US-028
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-18：仍not_started并等待12。有限原版参考22组×CJS/ESM driver×Linux/Windows共88次最终子进程，逐次公开fstat证实三路stdio为常规文件；每宿主304项观察含128项已选负向记录。仅 `*-regular-files-final` 是最终配方，preliminary pipes/intermediate原件不重标。索引 `out/qaplet-m3/13-package-cache-exploration/evidence-index.json`（`5926a6e5f377f880ad6b8b2e6d93f0882403b372c1afa2147bb813e905d632a2`）封存7132项自有文件及22项引用；历史主工作区源码有固定快照，映射 `out/qaplet-m3/13-exploration-source-retention-map.json`，后续正常修改不改写原索引。实际参考区分JSON语法失败修复可重试、成功读取后语义无效exports仍固定、普通缺目标文件可修复、CJS删除不清元数据或既有ESM namespace。条件key顺序及数组fallback、null、exact/search等由原件说明，不从错误code统一推断缓存层。无Qaplet运行/实现/包外C/新平台通过或依赖解锁声明。
+
+2026-11-19：12完整第四轮独立两轴零发现并以2c51b22cfe69af061b4193808b0e4ff7b06f6594验收，本票直接前置已接收。由fresh上下文implement_13_package_resolver从该已验集成基线领取包解析／条件／配置缓存，独立分支／工作树，Execution为in_progress而Status仍ready-for-agent。沿用Q5／Q47／Q53、首次资源预算／错误／能力／真实退役、Ubuntu供应与固定Oracle同fixture边界；参考探索不晋级为产品结果，最终交接前合入最新集成。

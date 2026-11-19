@@ -167,3 +167,7 @@ Ubuntu 包外纯 C/CLI 26 项、Windows 同字节27项、固定原版 Node 公�
 新普通供应recipe d1611904／SDK2987cedd，canonical input ec399c55及版本化patchset282cdbfd随12接收；精确编译、Node候选存储、Windows错误身份、OS ENOMEM恢复与实际allocator NULL、owner GC live aliases及source actual／reserved handle边界保留已审合同。managed CLOSED、owner handoff、实际exit／join和native quiescence独立，unknown close仍BUSY。
 
 01–12及26已接收各自声明范围；frontier为13／14／15／16／19，仅解锁、未由merger领取，其他状态按原DAG。父M3、正式五宿主／实际64K／耐久／严格证据、旧M2和发布未完成；未运行CI、push、PR、设置变更或工作树清理。
+
+## 12已验收，13／16按依赖领取
+
+2026-11-19：12候选94ab619经完整第四轮独立Standards／Spec均零发现，以f7360e99无快进合入，在2c51b22完成根验收，见[12合入验收](validation-12-merge.md)。当前01–12及26完成各自声明范围。13／14／15／16／19直接前置解锁；先由fresh implement_16_checkpoints与implement_13_package_resolver从已验集成基线独立工作树并行领取16／13，原Status保持ready-for-agent，Execution为in_progress。预先只读准备现转为正式实施，其余新frontier暂未领取；源／SDK／参考／控制探针及正式门禁边界不变。
