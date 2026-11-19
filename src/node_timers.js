@@ -1,19 +1,20 @@
 (function(native) {
 'use strict';
-const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error;
+const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error, trunc=Math.trunc;
 const states=new WeakMap(), get=WeakMap.prototype.get, set=WeakMap.prototype.set;
 const state=value=>apply(get,states,[value]);
 const bad=()=>{const e=new Type('Invalid timer callback');e.code='ERR_INVALID_ARG_TYPE';return e;};
 function receiver(value){const d=state(value);if(!d)throw new Type('Invalid timer receiver');return d;}
+function warning(name,message){const error=new ErrorType(message);define(error,'name',{value:name,writable:true,configurable:true});native(4,name,message,error);}
 function delay(value){
   let n=value===undefined?1:value*1;
   if(!(n>=1 && n<=2147483647)){
-    if(n>2147483647)native(4,'TimeoutOverflowWarning','Timeout duration does not fit a signed 32-bit integer; it was set to 1.');
-    else if(n<0)native(4,'TimeoutNegativeWarning','Negative timeout duration; it was set to 1.');
-    else if(n!==n)native(4,'TimeoutNaNWarning','NaN timeout duration; it was set to 1.');
+    if(n>2147483647)warning('TimeoutOverflowWarning','Timeout duration does not fit a signed 32-bit integer; it was set to 1.');
+    else if(n<0)warning('TimeoutNegativeWarning','Negative timeout duration; it was set to 1.');
+    else if(n!==n)warning('TimeoutNaNWarning','NaN timeout duration; it was set to 1.');
     n=1;
   }
-  return Math.trunc(n);
+  return trunc(n);
 }
 class Timeout {
   ref(){const d=receiver(this);d.ref=true;native(2,d.token,true);return this;}

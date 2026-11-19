@@ -18,7 +18,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *v){
   if(op==4){
     const char *name=JS_ToCString(c,v[1]),*message=JS_ToCString(c,v[2]);
     if(!name||!message){JS_FreeCString(c,name);JS_FreeCString(c,message);return JS_EXCEPTION;}
-    qaplet_code code=qaplet_node_warning(r,JS_UNDEFINED,name,message);JS_FreeCString(c,name);JS_FreeCString(c,message);
+    qaplet_code code=qaplet_node_warning(r,v[3],name,message);JS_FreeCString(c,name);JS_FreeCString(c,message);
     return !code?JS_UNDEFINED:code==QAPLET_RESOURCE_LIMIT?qaplet_node_limit_error(c):JS_EXCEPTION;
   }
   int prior=r->timer_callback_active;r->timer_callback_active=1;qaplet_code code=QAPLET_OK;
