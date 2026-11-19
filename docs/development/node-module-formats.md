@@ -76,10 +76,10 @@ locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_
 
 `node:module.createRequire` 接受绝对本机文件名及真正 file URL 对象／字符串；目录尾分隔符创建 `noop.js` 合成 parent。公开 parent 文件名与私有规范 lookup base 分开保留。`require.resolve` 提供 `paths?: string[]`，`resolve.paths` 返回本地 node_modules 搜索路径或内建的 null；全局 NODE_PATH／home 搜索不在所声明子集中。固定 node/import/require/module-sync/default profile 不提供 node-addons、preserve-symlinks、自定义 conditions、loader hooks、隐式网络安装或原生 addon。输入类型与 getter 抛出值保留各自通道，不从任意错误属性推断核心失败。
 
-固定 metadata 不能淘汰；CJS resolver acceleration 只在对应 CJS 对象／缓存项与 ESM job 都不持有身份时淘汰。配置256作用域／2MiB、单文件256KiB、resolver1024项／1MiB仍是16MiB Native总额的子额；临时目标遍历及外部重定向记录也实际计入 Native，JSON树／keys／合成parent等由真实engine堆计量。遍历使用迭代记录，无另设的64层resolver额度。关闭托管模块不会证明仍持有的工作执行者已退出；公开C负向用例在实际join前继续要求WAIT_TIMEOUT／BUSY。
+固定 metadata 不能淘汰；已成功选择的CJS canonical resolver alias固定到close，独立于可变CJS对象／缓存项；未证明重算稳定的正alias不淘汰。配置256作用域／2MiB、单文件256KiB、resolver1024项／1MiB仍是16MiB Native总额的子额；临时目标遍历及外部重定向记录也实际计入 Native，JSON树／keys／合成parent等由真实engine堆计量。遍历使用迭代记录，无另设的64层resolver额度。关闭托管模块不会证明仍持有的工作执行者已退出；公开C负向用例在实际join前继续要求WAIT_TIMEOUT／BUSY。
 
 13 的入口为 `node_package_acceptance.py`、`node_package_os_acceptance.py` 与 sealed SDK `node-package-consume`。CLI只断言公开结果，权限修复由受约束的外部观察者完成；配置读取失败在同一实例重试成功。原版Node变更测试使用完全相同driver字节及显式环境选择的本地Host shim。纯C消费者保存实际fixture写入历史并通过公开POD验证预算、保留、首因与退役；named calloc真实NULL故障与OS/额度窗口分开。开发red与旧供应成绩保持各自source/recipe范围，未执行的平台或缺少file-symlink权限不签发成功。
 
 CJS logical caller-directory／request／固定选项组成无碰撞的长度帧key；已加载cache快径不重新stat已删除源码。legacy正解析保留已选canonical路径，exports/imports在执行cache删除后重新finalize，不能共用永久成功／失败结论。`node_package_cache_mutation.py`在CJS bootstrap完成后的同进程窗口验证这些层；Node bootstrap临时stat缓存的开发观察保留原窗口，不把该结果外推到后续checkpoint。
 
-Legacy成功解析的canonical别名独立于可变CJS对象持有到实例关闭；删除cache／children并GC不会使它可淘汰。此固定路径仍占resolver count/bytes和Native；满额拒绝新增别名，既有路径可复用，避免新增优先级文件改变已选路径。其他可重算别名继续要求CJS／ESM执行所有者均已退休。`legacy-pressure-driver.mjs`以公开C有限resolver额度和真实写文件验证此边界，原版Node用同driver及仅completion Host桥接；原版无Qaplet有限额度，不签发quota parity。
+所有成功且已对外可见的CJS canonical／legacy别名独立于可变CJS对象持有到实例关闭；删除cache／children并GC不会使它可淘汰。此固定路径仍占resolver count/bytes和Native；满额拒绝新增别名，既有路径可复用，避免新增优先级文件改变已选路径。miss／普通失败不写成功alias；CJS source／cache对象仍独立按实际引用退休。`legacy-pressure-driver.mjs`以公开C有限resolver额度和真实写文件验证此边界，原版Node用同driver及仅completion Host桥接；原版无Qaplet有限额度，不签发quota parity。

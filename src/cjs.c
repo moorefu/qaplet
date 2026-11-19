@@ -152,37 +152,17 @@ static cjs_lookup *lookup_path(qaplet_runtime *r,JSValueConst value) {
   if(native_room(r,size)){p=qaplet_native_alloc(r,size);if(p){p->size=size;p->parent=(char *)(p+1);memcpy(p->parent,path,n);if(slash)p->parent[n]='/';memcpy(p->parent+n+slash,"_.cjs",6);}else failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
   qaplet_node_realpath_release(r,path);return p;
 }
-static int alias_held(qaplet_runtime *r,cjs_alias *alias) {
-  /* Legacy positive selection is fixed independently of mutable CJS owners. */
-  if(alias->legacy_search)return 1;
-  uint64_t scanned=0;
-  for(cjs_record *record=r->cjs->records;record;record=record->next){if(!(scanned++&255) && check(r))return -1;if(!strcmp(record->path,alias->canonical))return 1;}
-  JSValue key=filename(r->context,alias->canonical);JSAtom atom=JS_ValueToAtom(r->context,key);JS_FreeValue(r->context,key);
-  if(atom==JS_ATOM_NULL)return -1;
-  JSPropertyDescriptor descriptor;
-  int held=JS_GetOwnProperty(r->context,&descriptor,r->cjs->cache,atom);JS_FreeAtom(r->context,atom);
-  if(held>0){JS_FreeValue(r->context,descriptor.value);JS_FreeValue(r->context,descriptor.getter);JS_FreeValue(r->context,descriptor.setter);}
-  return held ? held : qaplet_node_esm_holds_path(r,alias->canonical);
-}
-/* Evict only a recomputable alias whose chosen module/cache object has retired.
- * Failed resolutions never enter this cache. Later package resolution extends
- * this owner rather than mutating the legacy frozen ESM aliases. */
+/* Every published CJS canonical choice is observable independently of mutable
+ * execution/cache owners. Retain it, charged, until close. Failed/missing
+ * resolutions never enter this store; no positive alias is proven recomputable. */
 static int remember(qaplet_runtime *r,const char *request,const char *canonical,int legacy) {
   size_t request_size=strlen(request)+1,canonical_size=strlen(canonical)+1;
   if(request_size>SIZE_MAX-sizeof(cjs_alias)-canonical_size){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
   size_t bytes=sizeof(cjs_alias)+request_size+canonical_size;
   uint64_t count_limit=r->node_resource_limits.resolver_entries,byte_limit=r->node_resource_limits.resolver_bytes;
   if(bytes>byte_limit){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
-  while(r->cjs->alias_count+r->node_module_alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes-r->node_module_alias_bytes){
-    JS_RunGC(r->engine);
-    if(check(r))return -1;
-    cjs_alias *previous=NULL,*a=r->cjs->aliases;
-    while(a){if(check(r))return -1;int held=alias_held(r,a);if(held<0)return -1;if(!held)break;previous=a;a=a->next;}
-    if(!a){limit(r,QAPLET_RESOURCE_LIMIT);return -1;}
-    if(previous)previous->next=a->next;else r->cjs->aliases=a->next;
-    if(r->cjs->last_alias==a)r->cjs->last_alias=previous;
-    --r->cjs->alias_count;r->cjs->alias_bytes-=a->size;qaplet_native_free(r,a,a->size);
-    alias_snapshot(r);
+  if(r->cjs->alias_count+r->node_module_alias_count>=count_limit || bytes>byte_limit-r->cjs->alias_bytes-r->node_module_alias_bytes){
+    limit(r,QAPLET_RESOURCE_LIMIT);return -1;
   }
   if(!native_room(r,bytes))return -1;
   cjs_alias *a=qaplet_native_alloc(r,bytes);if(!a){failure(r,QAPLET_MEMORY_LIMIT,NULL,0);return -1;}

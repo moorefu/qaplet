@@ -38,7 +38,6 @@ qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);
 char *qaplet_node_create_require_base(qaplet_runtime *,JSValueConst,JSValue *);
 int qaplet_node_url_can_parse(qaplet_runtime *,const char *);
-int qaplet_node_esm_holds_path(qaplet_runtime *,const char *);
 char *qaplet_node_url_path(qaplet_runtime *,const char *);
 void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
 /* Native-ledger-owned physical pathname; ordinary filesystem errors are returned in
