@@ -1,6 +1,6 @@
 (function(process, setCode, terminate) {
   'use strict';
-  const integer=Number.isInteger, number=Number, isNaN=Number.isNaN;
+  const integer=Number.isSafeInteger, number=Number, isNaN=Number.isNaN;
   const Type=TypeError, Range=RangeError;
   const define=Object.defineProperty;
   let code, exiting=false;

@@ -19,7 +19,7 @@ static const char node_process_source[] =
 static const char node_exit_source[] =
   "(function(process, setCode, terminate) {\n"
   "  'use strict';\n"
-  "  const integer=Number.isInteger, number=Number, isNaN=Number.isNaN;\n"
+  "  const integer=Number.isSafeInteger, number=Number, isNaN=Number.isNaN;\n"
   "  const Type=TypeError, Range=RangeError;\n"
   "  const define=Object.defineProperty;\n"
   "  let code, exiting=false;\n"

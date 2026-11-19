@@ -23,3 +23,5 @@
 Controlled supplier 只在外部适配器为既有 frozen dev supplier 命令追加 `--controlled-probe`；产品、fixture、断言和结果未由适配器修改。对象观察器保留实际 C source/header/archive → x86/ARM 编译对象 → 单次实际 link → repack → 执行的链；ARM 只有编译，未执行。最终普通供应另用未修改的主仓库 `scripts/dev.py --repo MAIN --source-ref FULL_SHA build-sdk`。
 
 后续普通源增加的 signed SDK 结果、PENDING close、held 输入持续计费与环境 sentinel fixture 另行验证，不继承 41c7ef6 的 source grade。旧 M0/M1/M2 与当前文件模块定向回归、新普通供应、最终索引和 fresh 两轴审查仍是本票交付责任；43–48 的全平台/64K/耐久门禁不由这些记录关闭。父规格、设计与 ADR 原字节不变。
+
+数值边界补测另保留 `19-large-code-oracle/` 与 `19-safe-integer-red/`：原版接受 safe integer 后作 Int32 读回，超出 safe integer 的数值/数值字符串为 RangeError/ERR_OUT_OF_RANGE。旧 41c7ef6 对同一新 fixture 为 product1/Oracle0；最终 facade 改用初始化时捕获的 Number.isSafeInteger。已冻结的普通 7599d70 供应不改写为该修正源码成绩；最终普通源另行固定。
