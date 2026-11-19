@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "3b1b9af5d8011ce189b247ba6d1221128551a43a08651f439574cd79411097ec",
-      "size_bytes": 41531
+      "sha256": "2a2a1e2e1169d2fe2da4e471e7fe3742154eb717ddd432f340c2cade39601895",
+      "size_bytes": 42095
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "993593cdb0a752a82b6e03d9614fea60fb981a659949fc82a1e2d5de90d024c9",
-      "size_bytes": 5716
+      "sha256": "52300a26f7fd79875a6242d08884ad2f57f54b6a332a871c4e298dfdbdf35e17",
+      "size_bytes": 6280
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -93,6 +93,11 @@
       "path": "third_party/quickjs/patches/0009-guarded-sync-module.patch",
       "sha256": "e638cce605b6863668297c6e7eb3bb7a152f083c529efd6aef76f19f1874e17f",
       "size_bytes": 6207
+    },
+    {
+      "path": "third_party/quickjs/patches/0010-node-require-namespace.patch",
+      "sha256": "02e1172a6b8ae5de46ed2af7a94b2cf0d7e969223e4b12caeb7abc21e2364576",
+      "size_bytes": 5251
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -169,8 +174,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "dc7a424c14c8455bbff578d12d459454874c134daec0248ea746acf5105a850e",
-      "patchset_sha256": "993593cdb0a752a82b6e03d9614fea60fb981a659949fc82a1e2d5de90d024c9"
+      "source_sha256": "c20875337b681e3a883b6b070e22f6fa5342dea9d5fe29c19ec9b90daf43f5ac",
+      "patchset_sha256": "52300a26f7fd79875a6242d08884ad2f57f54b6a332a871c4e298dfdbdf35e17"
     },
     "cosmocc": {
       "archive": {

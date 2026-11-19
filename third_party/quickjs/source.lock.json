@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "dc7a424c14c8455bbff578d12d459454874c134daec0248ea746acf5105a850e",
+    "sha256": "c20875337b681e3a883b6b070e22f6fa5342dea9d5fe29c19ec9b90daf43f5ac",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2196739,
-        "sha256": "b6bacdfcd7faa0203554673b4a3e407cd784ec12c7a732b3f4f5a779767abab4"
+        "size": 2199570,
+        "sha256": "bb346bd1105d3698171418a62df690c67ccca753e1b8fb590901cb997f2da947"
       },
       {
         "path": "quickjs.h",
-        "size": 55670,
-        "sha256": "65399e4b392828013d4bc537a4a0b64482d55f0794eaaf7e303a3716f98e22ab"
+        "size": 55740,
+        "sha256": "9aa73c7a5eb7cf600a8eafcd42ced91db8995f27a4a52864a7ae9b870cc74ae9"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "993593cdb0a752a82b6e03d9614fea60fb981a659949fc82a1e2d5de90d024c9",
+  "patch_manifest_sha256": "52300a26f7fd79875a6242d08884ad2f57f54b6a332a871c4e298dfdbdf35e17",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1159,6 +1159,12 @@
       "sha256": "e638cce605b6863668297c6e7eb3bb7a152f083c529efd6aef76f19f1874e17f",
       "origin": "Qaplet M3 synchronous require(ESM) pre-body static graph boundary; project-owned engine overlay",
       "reason": "Resolve and inspect the entire static closure before evaluating any body; reject syntactic TLA and reentry through evaluating ESM ancestors, without draining jobs. Meter the temporary graph in engine heap, poll host termination during graph and recursive preparation, and preserve consumed ordinary evaluator rejection identity separately from the irreversible Runtime latch."
+    },
+    {
+      "path": "patches/0010-node-require-namespace.patch",
+      "sha256": "02e1172a6b8ae5de46ed2af7a94b2cf0d7e969223e4b12caeb7abc21e2364576",
+      "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
+      "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
     }
   ],
   "license": {

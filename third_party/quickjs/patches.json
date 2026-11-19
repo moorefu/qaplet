@@ -54,6 +54,12 @@
       "sha256": "e638cce605b6863668297c6e7eb3bb7a152f083c529efd6aef76f19f1874e17f",
       "origin": "Qaplet M3 synchronous require(ESM) pre-body static graph boundary; project-owned engine overlay",
       "reason": "Resolve and inspect the entire static closure before evaluating any body; reject syntactic TLA and reentry through evaluating ESM ancestors, without draining jobs. Meter the temporary graph in engine heap, poll host termination during graph and recursive preparation, and preserve consumed ordinary evaluator rejection identity separately from the irreversible Runtime latch."
+    },
+    {
+      "path": "patches/0010-node-require-namespace.patch",
+      "sha256": "02e1172a6b8ae5de46ed2af7a94b2cf0d7e969223e4b12caeb7abc21e2364576",
+      "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
+      "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
     }
   ]
 }

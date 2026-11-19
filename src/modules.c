@@ -646,6 +646,11 @@ JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *s
     }
     return JS_Throw(c,error);
   }
+  if(!JS_IsException(value)) {
+    JS_FreeValue(c,value);
+    value=JS_GetModuleRequireNamespace(c,JS_VALUE_GET_PTR(entry->compiled));
+    if(qaplet_execution_check(runtime)){JS_FreeValue(c,value);return JS_EXCEPTION;}
+  }
   return value;
 }
 
