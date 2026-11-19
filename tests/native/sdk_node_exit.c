@@ -59,7 +59,8 @@ static int source_file(const char *path,const char *body,int module){
 }
 int main(int argc,char **argv){
   CHECK(argc==3);state s={.mode=argv[1]};const char *mode=argv[1];char path[8192];
-  int module=!strcmp(mode,"tla")||!strcmp(mode,"dynamic")||!strcmp(mode,"esm")||!strcmp(mode,"close");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
+  int callback=!strcmp(mode,"event")||!strcmp(mode,"warning")||!strcmp(mode,"timer")||!strcmp(mode,"abort");
+  int module=callback||!strcmp(mode,"tla")||!strcmp(mode,"dynamic")||!strcmp(mode,"esm")||!strcmp(mode,"close");snprintf(path,sizeof(path),"%s/entry.%s",argv[2],module?"mjs":"cjs");
   const char *allocate="globalThis.kept=new Uint8Array(3*1024*1024);";
   char body[4096];
   if(!strcmp(mode,"executor"))snprintf(body,sizeof(body),"new Promise(()=>process.exit(31));%s",allocate);
@@ -68,6 +69,10 @@ int main(int argc,char **argv){
   else if(!strcmp(mode,"await")||!strcmp(mode,"tla"))snprintf(body,sizeof(body),"%s(async()=>{await 0;(async()=>process.exit(31))();%s})();",!strcmp(mode,"tla")?"await ":"",allocate);
   else if(!strcmp(mode,"async-generator"))snprintf(body,sizeof(body),"(async function*(){process.exit(31)})().next();%s",allocate);
   else if(!strcmp(mode,"generator-await"))snprintf(body,sizeof(body),"(async function*(){await 0;(async()=>process.exit(31))();%s})().next();",allocate);
+  else if(!strcmp(mode,"event"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';onEvent(()=>{(async()=>process.exit(31))();%s});",allocate);
+  else if(!strcmp(mode,"timer"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';import{setImmediate}from'qaplet:timers';onEvent(()=>setImmediate(()=>{(async()=>process.exit(31))();%s}));",allocate);
+  else if(!strcmp(mode,"abort"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';onEvent(()=>{globalThis.signal=AbortSignal.timeout(0);signal.addEventListener('abort',()=>{(async()=>process.exit(31))();%s})});",allocate);
+  else if(!strcmp(mode,"warning"))snprintf(body,sizeof(body),"import{onEvent}from'qaplet:events';import{EventEmitter}from'node:events';process.removeAllListeners('warning');process.on('warning',()=>{(async()=>process.exit(31))();%s});const emitter=new EventEmitter();emitter.setMaxListeners(1);onEvent(()=>{emitter.on('x',()=>{});emitter.on('x',()=>{})});",allocate);
   else if(!strcmp(mode,"dynamic")){
     char child[8192];snprintf(child,sizeof(child),"%s/child.mjs",argv[2]);FILE *f=fopen(child,"wb");CHECK(f);
     CHECK(fputs("await 0;(async()=>process.exit(31))();globalThis.kept=new Uint8Array(3*1024*1024);\n",f)>=0&&!fclose(f));
@@ -92,6 +97,16 @@ int main(int argc,char **argv){
   }
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_run_entry(r,path,strlen(path),&p,NULL);
   for(unsigned i=0;!code&&p.phase==QAPLET_PHASE_PENDING&&i<20;++i)code=qaplet_pump(r,&p,NULL);
+  if(callback){
+    qaplet_m3_snapshot settled=QAPLET_M3_SNAPSHOT_INIT;
+    CHECK(!code&&qaplet_get_m3_snapshot(r,&settled,NULL)==QAPLET_OK&&settled.root_settled&&settled.application==QAPLET_APP_RUNNING);
+    CHECK(qaplet_post_event(r,1,0,NULL,0,NULL)==QAPLET_OK);
+    for(unsigned i=0;!code&&i<20;++i){
+      code=qaplet_pump(r,&p,NULL);
+      CHECK(qaplet_get_m3_snapshot(r,&settled,NULL)==QAPLET_OK);
+      if(settled.application==QAPLET_APP_FINISHED)break;
+    }
+  }
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK&&qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK&&s.observed==1);
   int fatal=!strcmp(mode,"stop")||!strcmp(mode,"heap")||!strcmp(mode,"allocation"),closing=!strcmp(mode,"close");
@@ -106,7 +121,7 @@ int main(int argc,char **argv){
     if(!strcmp(mode,"allocation"))CHECK(allocator_refused==1);
 #endif
   }else if(closing)CHECK(!code&&!s.hooks&&p.phase==QAPLET_PHASE_PENDING&&app.application==QAPLET_APP_RUNNING&&!app.root_settled);
-  else CHECK(code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==(!strcmp(mode,"signed")?-1:31)&&!app.root_settled&&s.hooks==1&&s.busy==1);
+  else CHECK(code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==(!strcmp(mode,"signed")?-1:31)&&app.root_settled==(unsigned)callback&&s.hooks==1&&s.busy==1);
   if(!closing){
     qaplet_progress denied=QAPLET_PROGRESS_INIT;
     CHECK(qaplet_run_entry(r,path,strlen(path),&denied,NULL)==QAPLET_BAD_STATE);

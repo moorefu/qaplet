@@ -341,6 +341,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }else{pthread_mutex_lock(&runtime->mutex);runtime->snapshot.phase=QAPLET_PHASE_RUNNING;pthread_mutex_unlock(&runtime->mutex);}
     unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
     deliveries+=claimed;progressed|=claimed;
+    if(runtime->node_exit_requested)return qaplet_execution_checkpoint(runtime,progress,progressed);
     if(!code)code=qaplet_node_warnings_checkpoint(runtime);
     if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,progressed);return qaplet_report_result(runtime,diagnostic,code);}
   }

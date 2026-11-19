@@ -57,7 +57,6 @@ static JSValue exit_control(JSContext *c,JSValueConst self,int argc,JSValueConst
     r->node_exit_requested=1;r->event_accepting=0;
     r->node.application=QAPLET_APP_FINISHED;
     r->node.application_reason=QAPLET_APP_REASON_EXIT;
-    r->node.root_settled=0;
   }
   pthread_mutex_unlock(&r->mutex);
   return terminate ? JS_Terminate(c,JS_TERMINATION_APPLICATION) : JS_UNDEFINED;

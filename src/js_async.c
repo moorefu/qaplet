@@ -37,7 +37,7 @@ static void settle(qaplet_runtime *r,JSValue function,JSValue value) {
   JS_FreeValue(r->context,value);
   if(JS_IsException(result)){
     JSValue exception=JS_GetException(r->context);
-    if(!qaplet_execution_check(r) && !r->execution_code){qaplet_capture_exception(r,exception);r->execution_code=qaplet_module_exception_code(r,exception);}
+    if(!qaplet_execution_check(r) && !r->node_exit_requested && !r->execution_code){qaplet_capture_exception(r,exception);r->execution_code=qaplet_module_exception_code(r,exception);}
     JS_FreeValue(r->context,exception);
   }
   JS_FreeValue(r->context,result);

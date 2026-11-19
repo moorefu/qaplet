@@ -197,7 +197,7 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
     if (JS_IsException(returned)) {
       JSValue error = JS_GetException(runtime->context);
       code = qaplet_execution_check(runtime);
-      if (!code) {
+      if (!code && !runtime->node_exit_requested) {
         qaplet_capture_exception(runtime, error);
         code = qaplet_module_exception_code(runtime, error);
       }
@@ -208,7 +208,7 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   runtime->timer_callback_active = 0;
   pthread_mutex_lock(&runtime->mutex);
   JSValue released = JS_UNDEFINED;
-  if (selected->period && selected->state == 2 && qaplet_clock_locked(runtime, &now)) {
+  if (selected->period && selected->state == 2 && !runtime->node_exit_requested && qaplet_clock_locked(runtime, &now)) {
     /* Keep the accepted origin, skipping missed periods without a catch-up
      * burst. Callback return values never participate in rearming. */
     uint64_t steps = (now - selected->deadline) / selected->period + 1;
