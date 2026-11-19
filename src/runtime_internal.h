@@ -4,6 +4,7 @@
 #include "qaplet.h"
 #include "quickjs.h"
 #include <pthread.h>
+#include <stdatomic.h>
 
 typedef union qaplet_allocation qaplet_allocation;
 typedef struct qaplet_rejection qaplet_rejection;
@@ -25,6 +26,9 @@ typedef struct {
 } qaplet_execution_budget;
 struct qaplet_runtime {
   pthread_t owner;
+  /* Central first-cause publication, read by the non-JS engine guard. Never reset.
+   * This is not a completed owner phase or a native retirement barrier. */
+  atomic_uint published_core_reason;
   pthread_mutex_t mutex;
   pthread_cond_t native_condition;
   uint64_t native_retained;
@@ -46,6 +50,9 @@ struct qaplet_runtime {
   uint64_t notify_inflight, notify_inflight_peak;
   int driver_active, m2_enabled;
   int node_enabled;
+  /* Owner-side successful process.exit; independent of the core first cause. */
+  unsigned node_exit_requested;
+  unsigned node_exit_listener_failed;
   double node_default_max_listeners;
   void *node_abort_state;
   void *node_checkpoints;
@@ -270,6 +277,8 @@ qaplet_code qaplet_check_execution_options(const qaplet_runtime *, const qaplet_
 qaplet_code qaplet_execution_prepare(qaplet_runtime *, const qaplet_execution_options *, qaplet_execution_budget *);
 qaplet_code qaplet_execution_begin(qaplet_runtime *, const qaplet_execution_budget *);
 qaplet_code qaplet_execution_check(qaplet_runtime *);
+/* Owner-only; borrows an obtained exception, checking Core before application/error state. */
+void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);
 /* Same check/claim as dispatch, while holding the acceptance mutex. */
 qaplet_code qaplet_execution_dispatch_locked(qaplet_runtime *);

@@ -1,0 +1,16 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -8090,8 +8090,11 @@
+ 
+ static inline __exception int js_poll_interrupts(JSContext *ctx)
+ {
+-    if (unlikely(js_check_termination(ctx)))
+-        return -1;
++    /* The lifetime latch is cheap at hot bytecode polls. The existing
++     * interrupt cadence checks host deadline/stop; native/class returns and
++     * exception unwind still publish a new host core cause immediately. */
++    if (unlikely(ctx->rt->termination_reason))
++        return js_check_termination(ctx);
+     if (unlikely(--ctx->interrupt_counter <= 0)) {
+         return __js_poll_interrupts(ctx);
+     } else {

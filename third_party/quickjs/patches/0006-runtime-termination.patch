@@ -1,0 +1,190 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -359,6 +359,9 @@
+     JSValue current_exception;
+     /* true if the current exception cannot be catched */
+     BOOL current_exception_is_uncatchable : 8;
++    JSTerminationReason termination_reason;
++    JSHostTerminationHandler *termination_handler;
++    void *termination_opaque;
+     /* true if inside an out of memory error, to avoid recursing */
+     uint64_t compile_resource_failures;
+     BOOL in_out_of_memory : 8;
+@@ -1177,6 +1180,9 @@
+                                int atom_type);
+ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p);
+ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b);
++static int js_check_termination(JSContext *ctx);
++static JSValue js_termination_result(JSContext *ctx, JSValue value);
++
+ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
+                                   JSValueConst this_obj,
+                                   int argc, JSValueConst *argv, int flags);
+@@ -2374,6 +2380,11 @@
+     JSValue res;
+     int i, ret;
+ 
++    if (rt->termination_reason) {
++        if (pctx)
++            *pctx = NULL;
++        return -1;
++    }
+     if (list_empty(&rt->job_list)) {
+         if (pctx)
+             *pctx = NULL;
+@@ -2384,7 +2395,10 @@
+     e = list_entry(rt->job_list.next, JSJobEntry, link);
+     list_del(&e->link);
+     ctx = e->realm;
+-    res = e->job_func(ctx, e->argc, (JSValueConst *)e->argv);
++    if (js_check_termination(ctx))
++        res = JS_EXCEPTION;
++    else
++        res = js_termination_result(ctx, e->job_func(ctx, e->argc, (JSValueConst *)e->argv));
+     for(i = 0; i < e->argc; i++)
+         JS_FreeValue(ctx, e->argv[i]);
+     if (JS_IsException(res))
+@@ -7495,11 +7509,59 @@
+     JSRuntime *rt = ctx->rt;
+     JS_FreeValue(ctx, rt->current_exception);
+     rt->current_exception = obj;
+-    rt->current_exception_is_uncatchable = FALSE;
++    rt->current_exception_is_uncatchable = rt->termination_reason != JS_TERMINATION_NONE;
+     return JS_EXCEPTION;
+ }
+ 
+ /* return the pending exception (cannot be called twice). */
++/* Termination is a lifetime latch, never an exception value or Promise state.
++ * No allocation, user callback, or reset is involved in publishing the cause. */
++void JS_RequestTermination(JSRuntime *rt, JSTerminationReason reason)
++{
++    if (!rt->termination_reason && reason != JS_TERMINATION_NONE)
++        rt->termination_reason = reason;
++}
++
++JSTerminationReason JS_GetTerminationReason(JSRuntime *rt)
++{
++    return rt->termination_reason;
++}
++
++void JS_SetHostTerminationHandler(JSRuntime *rt, JSHostTerminationHandler *handler,
++                                  void *opaque)
++{
++    rt->termination_handler = handler;
++    rt->termination_opaque = opaque;
++}
++
++JSValue JS_Terminate(JSContext *ctx, JSTerminationReason reason)
++{
++    JS_RequestTermination(ctx->rt, reason);
++    return JS_Throw(ctx, JS_NULL);
++}
++
++static int js_check_termination(JSContext *ctx)
++{
++    JSRuntime *rt = ctx->rt;
++    if (!rt->termination_reason && rt->termination_handler)
++        JS_RequestTermination(rt, rt->termination_handler(rt, rt->termination_opaque));
++    if (!rt->termination_reason)
++        return 0;
++    JS_Terminate(ctx, rt->termination_reason);
++    return -1;
++}
++
++/* Native async/Promise/class-call adapters may consume JS_EXCEPTION. Check
++ * their independent lifetime latch before returning any ordinary value. */
++static JSValue js_termination_result(JSContext *ctx, JSValue value)
++{
++    if (js_check_termination(ctx)) {
++        JS_FreeValue(ctx, value);
++        return JS_EXCEPTION;
++    }
++    return value;
++}
++
+ JSValue JS_GetException(JSContext *ctx)
+ {
+     JSValue val;
+@@ -8028,6 +8090,8 @@
+ 
+ static inline __exception int js_poll_interrupts(JSContext *ctx)
+ {
++    if (unlikely(js_check_termination(ctx)))
++        return -1;
+     if (unlikely(--ctx->interrupt_counter <= 0)) {
+         return __js_poll_interrupts(ctx);
+     } else {
+@@ -18154,7 +18218,7 @@
+     }
+ 
+     rt->current_stack_frame = sf->prev_frame;
+-    return ret_val;
++    return js_termination_result(ctx, ret_val);
+ }
+ 
+ static JSValue js_call_bound_function(JSContext *ctx, JSValueConst func_obj,
+@@ -18289,8 +18353,9 @@
+         not_a_function:
+             return JS_ThrowTypeError(caller_ctx, "not a function");
+         }
+-        return call_func(caller_ctx, func_obj, this_obj, argc,
+-                         (JSValueConst *)argv, flags);
++        return js_termination_result(caller_ctx,
++            call_func(caller_ctx, func_obj, this_obj, argc,
++                      (JSValueConst *)argv, flags));
+     }
+     b = p->u.func.function_bytecode;
+ 
+@@ -21251,6 +21316,7 @@
+         }
+     }
+  exception:
++    js_check_termination(ctx);
+     if (is_backtrace_needed(ctx, rt->current_exception)) {
+         /* add the backtrace information now (it is not done
+            before if the exception happens in a bytecode
+@@ -21258,7 +21324,7 @@
+         sf->cur_pc = pc;
+         build_backtrace(ctx, rt->current_exception, NULL, 0, 0, 0);
+     }
+-    if (!rt->current_exception_is_uncatchable) {
++    if (!rt->termination_reason && !rt->current_exception_is_uncatchable) {
+         while (sp > stack_buf) {
+             JSValue val = *--sp;
+             JS_FreeValue(ctx, val);
+@@ -21420,8 +21486,9 @@
+         not_a_function:
+             return JS_ThrowTypeError(ctx, "not a function");
+         }
+-        return call_func(ctx, func_obj, new_target, argc,
+-                         (JSValueConst *)argv, flags);
++        return js_termination_result(ctx,
++            call_func(ctx, func_obj, new_target, argc,
++                      (JSValueConst *)argv, flags));
+     }
+ 
+     b = p->u.func.function_bytecode;
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -691,6 +691,21 @@
+ {
+     return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT;
+ }
++
++/* Owner-only irreversible Runtime termination. No user JavaScript is run by
++ * the handler. Ordinary exceptions/rejections cannot clear or replace cause.
++ * A terminated Runtime must be disposed; no reset/resumption API is provided. */
++typedef enum {
++    JS_TERMINATION_NONE = 0,
++    JS_TERMINATION_APPLICATION = 1,
++    JS_TERMINATION_CORE = 2,
++} JSTerminationReason;
++typedef JSTerminationReason JSHostTerminationHandler(JSRuntime *rt, void *opaque);
++void JS_SetHostTerminationHandler(JSRuntime *rt, JSHostTerminationHandler *handler,
++                                  void *opaque);
++void JS_RequestTermination(JSRuntime *rt, JSTerminationReason reason);
++JSTerminationReason JS_GetTerminationReason(JSRuntime *rt);
++JSValue JS_Terminate(JSContext *ctx, JSTerminationReason reason);
+ 
+ JSValue JS_Throw(JSContext *ctx, JSValue obj);
+ void JS_SetUncatchableException(JSContext *ctx, JS_BOOL flag);

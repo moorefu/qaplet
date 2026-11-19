@@ -190,3 +190,12 @@ Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型�
 2026-11-19：从已接收c1030f3（产品d089）解锁领取18，fresh独立工作树实施活跃预算／可选总deadline与performance；参见[18](issues/18-active-budget-performance.md)。此时13修整、19完整两轴、17第三检查点均不是新增接收；先以既有公开供应和原版参考取得red并实现源码，新生产由root协调。未新增产品／平台成功声明。
 
 2026-11-19：13 fresh审查修整交接，供应bfd3e296311f0009a0d5fd479d1b42bada62519f，已合入最新跟踪ed8db32并完成新双host/定向/native原件；见[修整验证](validation-13-review-fix.md)。等待root重新固定完整base/head独立两轴，非自接收；Status ready-for-agent／Execution in_progress，14／15不解锁。
+
+
+## 19 强终止传播完整已审合入与本地接收
+
+2026-11-19：完整ed8→4f68（18 commits／74 nonjournal／8 engine patches）fresh Standards 0／Spec 0，以0080c2d955ed32efdd51f561ddc924ab7d4f1c19正常无快进合入；仅issue19 Comments机械冲突且双方完整保留。19 Execution completed、Status仍ready-for-agent，见[19根合入验收](validation-19-merge.md)。716项MAIN raw/index/Git/候选4f68/产品4ca/冻结recipe、1285 frozen Git inputs、533 SDK／562分发／561 ZIP核验；18实际compiled engine inputs、9 C链24对象、64 archive members及9 Windows images同字节。父spec/design与12 ADR规划Git及合前raw、coverage已有tracking delta、77旧aggregate均保持；只在本记录追加事实。原114 context逐项保留后补9项，共123。产品无需EOL改写。
+
+Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wait／实际reap。canonical input405c79cb随显式八补丁接收，recipe c4962e4b／SDK edaaa414；当前index28bc8136及独立mechanical proof105eea54重核，13464文件／722861780B沿用已独立全重放proof，不递归复制旧多GB证据。4ca双host CLI28／tick13／format41、C26／21／6、235Linux／234Windows加optional symlink blocked和527／248skip bootstrap保留原source身份，未重建或重复已有runtime/M0。旧M0 causal17不是4ca新成绩；weak8/Coreweak5只为expected sensitivity red。managed CLOSED／owner handoff／actual exit-join／native quiescence独立，held executor保持charged／WAIT_TIMEOUT／BUSY至实际屏障，缺失reap及旧events.o临时身份仍缺失。
+
+新收据out/qaplet-m3/19-merge-4ca040a/含合并、byte/bindings/main验证及最终postcommit身份。01–12、16、19及26已接收声明local范围；13／17／18仍in_progress，14／15仍not_started，20仍等17，原DAG不变。父M3及正式五原生／64KiB／耐久／严格证据／旧M2／发布欠项未完成；无CI、push、PR、设置变更或工作树清理。
