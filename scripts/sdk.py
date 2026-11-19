@@ -704,8 +704,26 @@ def relative_identity(path, root):
     return {"file": path.relative_to(root).as_posix(), "sha256": sha256(path), "size_bytes": path.stat().st_size}
 
 
+def type_reference_closure(directory):
+    """Verify the declaration files that an SDK consumer actually receives."""
+    import re
+    directory = directory.resolve()
+    declarations = sorted(directory.rglob("*.d.ts"))
+    references = []
+    for source in declarations:
+        text = source.read_text(encoding="utf-8")
+        for name in re.findall(r'///\s*<reference\s+path=[\x22\x27]([^\x22\x27]+)', text):
+            target = (source.parent / name).resolve()
+            if not target.is_relative_to(directory) or not target.is_file():
+                raise BuildError("SDK declaration reference is missing or outside types: " + source.name + " -> " + name)
+            references.append({"from": source.relative_to(directory).as_posix(),
+                               "to": target.relative_to(directory).as_posix()})
+    return {"declarations": len(declarations), "references": references}
+
+
 def seal_package(report, output):
     distribution = output / "sdk"
+    report["type_reference_closure"] = type_reference_closure(distribution / "types")
     manifest = {"schema_version": 1, "name": "qaplet-embed-sdk", "version": "0.1.0", **M2_RUNTIME_METADATA,
         "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
             "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
@@ -732,6 +750,9 @@ def seal_package(report, output):
 
 
 def check_package(producer, supplied, check_archive=True):
+    closure = type_reference_closure(supplied / "sdk/types")
+    if producer.get("type_reference_closure", closure) != closure:
+        raise BuildError("SDK declaration reference closure differs from producer")
     package = producer["package"]
     members = package["members"]
     expected = {item["file"]: item for item in members}
@@ -1064,7 +1085,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
     shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
@@ -1083,6 +1104,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
     shutil.copytree(ROOT / "tests/fixtures/node-checkpoints", distribution / "node-checkpoints")
+    shutil.copytree(ROOT / "tests/fixtures/node-timers", distribution / "node-timers")
     shutil.copyfile(ROOT / "docs/development/node-checkpoints.md",distribution / "CHECKPOINTS-README.md")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
     shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
