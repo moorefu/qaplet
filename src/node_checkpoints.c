@@ -10,13 +10,15 @@ typedef struct tick_record {
   JSValue values[]; /* callback followed by arguments, rooted until delivery */
 } tick_record;
 typedef enum { TICKS, JOBS, REPORT } checkpoint_stage;
+typedef enum { IO_READY, CHECK_IMMEDIATES, DUE_TIMERS } node_phase;
 typedef struct {
   tick_record *head,*tail;
   checkpoint_stage stage;
   /* Immutable entry format, separate from a later delivery stage. */
   qaplet_node_checkpoint_origin entry_origin;
-  int open,paused,round_active;
-  uint64_t immediate_cutoff;
+  int open,paused;
+  node_phase phase;
+  uint64_t immediate_cutoff,timer_cutoff,timer_phase_now;
 } checkpoint_state;
 static checkpoint_state *state(qaplet_runtime *r){return r->node_checkpoints;}
 static JSValue invalid_callback(JSContext *c){
@@ -68,7 +70,7 @@ qaplet_code qaplet_node_checkpoints_init(qaplet_runtime *r){
 }
 void qaplet_node_checkpoints_discard(qaplet_runtime *r){
   checkpoint_state *s=state(r);if(!s)return;
-  while(s->head){tick_record *t=s->head;s->head=t->next;release_tick(r,t);}s->tail=NULL;s->open=s->paused=s->round_active=0;
+  while(s->head){tick_record *t=s->head;s->head=t->next;release_tick(r,t);}s->tail=NULL;s->open=s->paused=0;s->phase=IO_READY;
 }
 void qaplet_node_checkpoints_dispose(qaplet_runtime *r){
   qaplet_node_checkpoints_discard(r);qaplet_native_free(r,r->node_checkpoints,sizeof(checkpoint_state));r->node_checkpoints=NULL;
@@ -129,7 +131,31 @@ qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,u
   }
   return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);
 }
-uint64_t qaplet_node_checkpoint_round(qaplet_runtime *r){
-  checkpoint_state *s=state(r);if(!s->round_active){s->round_active=1;s->immediate_cutoff=r->timer_sequence;}return s->immediate_cutoff;
+/* A driver quota is not a phase boundary. Only exhausting the ready category
+ * advances this owner state. New immediates receive the next CHECK batch even
+ * if this batch spans many public pumps and complete callback checkpoints. */
+int qaplet_node_phase_select(qaplet_runtime *r,int io_ready,int event_ready,int event_quota_held,int eligible,uint64_t *cutoff){
+  checkpoint_state *s=state(r);
+  if(s->phase==IO_READY){
+    if(io_ready)return 0;
+    if(event_ready)return 3;
+    if(event_quota_held)return -1;
+    s->phase=CHECK_IMMEDIATES;s->immediate_cutoff=r->timer_sequence;
+  }
+  if(s->phase==CHECK_IMMEDIATES){
+    *cutoff=s->immediate_cutoff;
+    if(eligible && qaplet_timers_pending(r,1,*cutoff))return 2;
+    s->phase=DUE_TIMERS;s->timer_cutoff=r->timer_sequence;
+    pthread_mutex_lock(&r->mutex);int measured=qaplet_clock_locked(r,&s->timer_phase_now);pthread_mutex_unlock(&r->mutex);
+    if(!measured)return -1;
+  }
+  if(eligible && qaplet_timers_pending(r,0,0))return 1;
+  s->phase=IO_READY;
+  return -1;
 }
-void qaplet_node_checkpoint_yield(qaplet_runtime *r){checkpoint_state *s=state(r);if(s && !s->open)s->round_active=0;}
+int qaplet_node_timer_phase_bound(qaplet_runtime *r,uint64_t *now,uint64_t *sequence){
+  checkpoint_state *s=state(r);if(!s || s->phase!=DUE_TIMERS)return 0;
+  *now=s->timer_phase_now;*sequence=s->timer_cutoff;return 1;
+}
+uint64_t qaplet_node_checkpoint_round(qaplet_runtime *r){return state(r)->immediate_cutoff;}
+void qaplet_node_checkpoint_yield(qaplet_runtime *r){(void)r; /* public return preserves phase and batch */}

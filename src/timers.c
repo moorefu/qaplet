@@ -172,11 +172,13 @@ int qaplet_timers_deadline_locked(qaplet_runtime *runtime, uint64_t *deadline) {
 int qaplet_timers_pending(qaplet_runtime *runtime, int immediate, uint64_t cutoff) {
   pthread_mutex_lock(&runtime->mutex);
   uint64_t now;
-  int pending = 0;
-  if (runtime->timer_count && runtime->snapshot.lifecycle == QAPLET_OPEN && qaplet_clock_locked(runtime, &now))
+  int pending = 0;uint64_t timer_cutoff=UINT64_MAX;
+  int measured=runtime->timer_count && runtime->snapshot.lifecycle == QAPLET_OPEN && qaplet_clock_locked(runtime,&now);
+  if(measured && runtime->node_enabled && !immediate)qaplet_node_timer_phase_bound(runtime,&now,&timer_cutoff);
+  if (measured)
     for (uint64_t i=0;i<runtime->m2_limits.timers;++i) {
       qaplet_timer_slot *slot=&runtime->timers[i];
-      if (slot->state==1 && slot->immediate==immediate && slot->deadline<=now && (!immediate || slot->sequence<=cutoff)) {pending=1;break;}
+      if (slot->state==1 && slot->immediate==immediate && slot->deadline<=now && slot->sequence<=timer_cutoff && (!immediate || slot->sequence<=cutoff)) {pending=1;break;}
     }
   pthread_mutex_unlock(&runtime->mutex);
   return pending;
@@ -188,9 +190,11 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   uint64_t index = 0, now;
   qaplet_code code = QAPLET_OK;
   if (qaplet_clock_locked(runtime, &now)) {
+    uint64_t timer_cutoff=UINT64_MAX;
+    if(runtime->node_enabled && !immediate)qaplet_node_timer_phase_bound(runtime,&now,&timer_cutoff);
     for (uint64_t i = 0; runtime->timers && i < runtime->m2_limits.timers; ++i) {
       qaplet_timer_slot *slot = &runtime->timers[i];
-      if (slot->state == 1 && slot->immediate==immediate && (!immediate || slot->sequence<=cutoff) && slot->deadline <= now && (!selected || slot->deadline < selected->deadline ||
+      if (slot->state == 1 && slot->immediate==immediate && slot->sequence<=timer_cutoff && (!immediate || slot->sequence<=cutoff) && slot->deadline <= now && (!selected || slot->deadline < selected->deadline ||
           (slot->deadline == selected->deadline && slot->sequence < selected->sequence))) { selected = slot; index = i; }
     }
     if (selected) code = qaplet_execution_dispatch_locked(runtime);
