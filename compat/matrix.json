@@ -1331,6 +1331,16 @@
       "seam": "public C"
     },
     {
+      "id": "15-c-json-heap",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-native",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
       "id": "12-captured-url-service",
       "source": "tests/fixtures/node-format/captured-url-service.mjs",
       "seam": "owned URL profile"
@@ -8900,7 +8910,9 @@
         "15-c-json-source",
         "15-c-json-cache",
         "15-c-json-count",
-        "15-c-json-handles"
+        "15-c-json-handles",
+        "15-c-json-heap",
+        "15-c-json-native"
       ],
       "difference": "JSON uses the finite instance json_bytes, source, cache and module limits. ESM exposes default; query and fragment identities have independent jobs.",
       "evidence": []

@@ -12,6 +12,7 @@
 static const size_t fault_bytes = 65537;
 static qaplet_runtime *armed_runtime;
 static uint64_t source_at_arm;
+static uint64_t native_available_at_arm, backing_at_arm, heap_available_at_arm;
 static FILE *held_file;
 static qaplet_code stop_result;
 static unsigned effects;
@@ -57,8 +58,14 @@ static qaplet_code arm(qaplet_runtime *runtime, uint64_t call, size_t argc,
   qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
   qaplet_code result = qaplet_get_snapshot(runtime, &snapshot, NULL);
   if (result) return result;
+  qaplet_node_resource_snapshot resources = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  result = qaplet_get_node_resource_snapshot(runtime, &resources, NULL);
+  if (result) return result;
   armed_runtime = runtime;
   source_at_arm = snapshot.source_cache_bytes;
+  native_available_at_arm = snapshot.limits.native_storage_bytes - snapshot.native_current_bytes;
+  heap_available_at_arm = snapshot.limits.engine_heap_bytes - snapshot.engine_current_bytes;
+  backing_at_arm = resources.backing_current_bytes;
   armed = 1;
   return QAPLET_OK;
 }
@@ -284,12 +291,96 @@ static int controlled(const char *mode) {
   return 0;
 }
 
+static int heap_pressure(void) {
+  const size_t offered = 1024u * 1024u;
+  qaplet_m3_config cfg = config();
+  qaplet_runtime *runtime = NULL;
+  qaplet_snapshot baseline = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_snapshot(runtime, &baseline, NULL) == QAPLET_OK);
+  CHECK(!finish(runtime));
+
+  const char small[] = "import value from './small.json' with {type:'json'};if(value!==42)throw Error('JSON under heap cap');";
+  const char pressure[] = "import{arm,mark}from'host:json';import value from './small.json' with {type:'json'};"
+    "if(value!==42)throw Error('JSON under heap cap');mark();arm();"
+    "try{await import('./pressure.json?heap',{with:{type:'json'}})}catch{mark()}mark();";
+  CHECK(!json_file("small.json", 2) && !json_file("pressure.json", offered));
+  CHECK(!text_file("small.mjs", small) && !text_file("pressure.mjs", pressure));
+  cfg.base.limits.engine_heap_bytes = baseline.engine_peak_bytes + 128u * 1024u;
+  CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK && register_fault_host(runtime) == QAPLET_OK);
+  qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  CHECK(qaplet_get_node_resource_limits(runtime, &limits, NULL) == QAPLET_OK && offered == limits.json_bytes);
+  CHECK(run(runtime, "pressure.mjs") == QAPLET_MEMORY_LIMIT);
+  armed = 0;
+  qaplet_snapshot after = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(runtime, &after, NULL) == QAPLET_OK);
+  CHECK(after.lifecycle == QAPLET_FAILED && after.termination_reason == QAPLET_MEMORY_LIMIT);
+  if (effects != 1 || heap_available_at_arm >= offered)
+    fprintf(stderr, "JSON heap precondition: effects=%u available=%llu offered=%zu heap=%llu peak=%llu source=%llu\n",
+            effects, (unsigned long long)heap_available_at_arm, offered,
+            (unsigned long long)after.limits.engine_heap_bytes, (unsigned long long)after.engine_peak_bytes,
+            (unsigned long long)source_at_arm);
+  CHECK(effects == 1 && heap_available_at_arm < offered);
+  CHECK(offered < after.limits.source_bytes && offered + source_at_arm < after.limits.source_cache_bytes);
+  CHECK(qaplet_request_stop(runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_snapshot(runtime, &after, NULL) == QAPLET_OK && after.termination_reason == QAPLET_MEMORY_LIMIT);
+  CHECK(!finish(runtime));
+
+  CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK);
+  CHECK(run(runtime, "small.mjs") == QAPLET_OK && !finish(runtime));
+  return 0;
+}
+
+static int native_pressure(void) {
+  qaplet_m3_config cfg = config();
+  cfg.native.limits.operation_data_bytes = cfg.native.limits.process_data_bytes = 4096;
+  cfg.native.limits.io_block_bytes = 1024;
+  cfg.native.limits.work_input_bytes = cfg.native.limits.work_output_bytes = 1024;
+  qaplet_runtime *runtime = NULL;
+  qaplet_snapshot baseline = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_snapshot(runtime, &baseline, NULL) == QAPLET_OK && !finish(runtime));
+  cfg.base.limits.native_storage_bytes = baseline.native_peak_bytes + 256u * 1024u;
+
+  /* The request path needs more native bytes than the measured residual
+   * capacity. Live Buffer provenance is checked through the public snapshot. */
+  char target[182];
+  memset(target, 'x', sizeof(target) - sizeof(".json"));
+  memcpy(target + sizeof(target) - sizeof(".json"), ".json", sizeof(".json"));
+  CHECK(!json_file(target, 2) && !json_file("before.json", 2));
+  const char program[] =
+    "import{arm,mark}from'host:json';const options={with:{type:'json'}};"
+    "const initial=await import('./before.json?kept',options);if(initial.default!==42)throw Error('first JSON');"
+    "const held=[];let exhausted=false;"
+    "try{for(let i=0;i<65536;i++)held.push(Buffer.alloc(1));}"
+    "catch(e){if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw e;exhausted=true;}"
+    "if(!exhausted)throw Error('did not reach native limit');arm();"
+    "const target='./'+'x'.repeat(176)+'.json?held';"
+    "try{await import(target,options);throw Error('accepted with native storage occupied')}"
+    "catch(e){if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw e;}"
+    "held.length=0;if((await import(target,options)).default!==42)throw Error('native limit did not recover');"
+    "if(await import('./before.json?kept',options)!==initial)throw Error('existing JSON job lost');mark();";
+  CHECK(strlen(target) == 181 && !text_file("native.mjs", program));
+  CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK && register_fault_host(runtime) == QAPLET_OK);
+  CHECK(run(runtime, "native.mjs") == QAPLET_OK);
+  armed = 0;
+  qaplet_snapshot after = QAPLET_SNAPSHOT_INIT;
+  qaplet_node_resource_snapshot retired = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(runtime, &after, NULL) == QAPLET_OK && after.lifecycle == QAPLET_OPEN && !after.termination_reason);
+  CHECK(effects == 1 && backing_at_arm && native_available_at_arm < strlen(target));
+  CHECK(qaplet_get_node_resource_snapshot(runtime, &retired, NULL) == QAPLET_OK && !retired.backing_current_bytes);
+  CHECK(!finish(runtime));
+  return 0;
+}
+
 int main(int argc, char **argv) {
   CHECK(argc == 2);
   const char *mode = argv[1];
   int result;
   if (!strcmp(mode, "legacy")) result = legacy();
   else if (!strcmp(mode, "allocation") || !strcmp(mode, "stop") || !strcmp(mode, "close")) result = controlled(mode);
+  else if (!strcmp(mode, "heap")) result = heap_pressure();
+  else if (!strcmp(mode, "native")) result = native_pressure();
   else result = resources(mode);
   if (!result) puts("JSON public C: pass");
   return result;

@@ -14,7 +14,7 @@ import ape_helpers
 
 MODES=('repair','metadata','package-bom','deferred-formats','package-count','package-json','package-bytes','module-count',
        'source-byte','source-cache','resolver-count','resolver-byte','native-byte','warning-byte','warning-throw','warning-drain','pending','stop','entry-url','native-held','native-held-unhandled','candidate-close')
-JSON_MODES = ('default', 'json', 'source', 'cache', 'count', 'handles', 'legacy')
+JSON_MODES = ('default', 'json', 'source', 'cache', 'count', 'handles', 'heap', 'native', 'legacy')
 JSON_FAULTS = ('allocation', 'stop', 'close')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
