@@ -8,14 +8,24 @@
 #define CHECK(x) do { if(!(x)){fprintf(stderr,"timer public C line %d\n",__LINE__);return 1;} } while(0)
 typedef struct {unsigned calls;int bad,promise,phase,io;unsigned mask;uint64_t reserved,listeners;} observation;
 static void forbidden(qaplet_runtime *r,const qaplet_timer *t,void *p){(void)r;(void)t;((observation *)p)->bad=1;}
+static const struct {
+  const char *tag;
+  unsigned current, referenced, listeners;
+} promise_observations[] = {
+  {"rolled-back", 0, 0, 0}, {"pending", 1, 1, 1}, {"refused", 1, 1, 1},
+  {"aborted", 0, 0, 0}, {"recovered", 1, 1, 1}, {"settled", 0, 0, 0},
+  {"timeout-unref", 1, 0, 1}, {"immediate-unref", 1, 0, 1}, {"unref-settled", 0, 0, 0},
+};
+enum { PROMISE_OBSERVATION_COUNT = sizeof(promise_observations)/sizeof(*promise_observations) };
 static qaplet_code observe_promise(qaplet_runtime *r,size_t n,const qaplet_value *a,observation *s){
-  static const char *tags[]={"rolled-back","pending","refused","aborted","recovered","settled"};
-  static const unsigned current[]={0,1,1,0,1,0},extra[]={0,1,1,0,1,0};
-  if(s->calls>=6||n!=1||a[0].type!=QAPLET_VALUE_STRING||a[0].length!=strlen(tags[s->calls])||memcmp(a[0].data,tags[s->calls],a[0].length))return QAPLET_HOST_ERROR;
+  if(s->calls>=PROMISE_OBSERVATION_COUNT||n!=1||a[0].type!=QAPLET_VALUE_STRING)return QAPLET_HOST_ERROR;
+  const char *tag=promise_observations[s->calls].tag;
+  if(a[0].length!=strlen(tag)||memcmp(a[0].data,tag,a[0].length))return QAPLET_HOST_ERROR;
   qaplet_timer_snapshot t=QAPLET_TIMER_SNAPSHOT_INIT;qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
   qaplet_node_resource_snapshot listeners=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
-  if(qaplet_get_timer_snapshot(r,&t,NULL)||t.current!=current[s->calls]||t.referenced!=current[s->calls]||
-      qaplet_get_node_resource_snapshot(r,&listeners,NULL)||listeners.listeners_current!=s->listeners+extra[s->calls]||
+  if(qaplet_get_timer_snapshot(r,&t,NULL)||t.current!=promise_observations[s->calls].current||
+      t.referenced!=promise_observations[s->calls].referenced||
+      qaplet_get_node_resource_snapshot(r,&listeners,NULL)||listeners.listeners_current!=s->listeners+promise_observations[s->calls].listeners||
       qaplet_get_snapshot(r,&core,NULL)||core.lifecycle!=QAPLET_OPEN||core.termination_reason)return QAPLET_HOST_ERROR;
   ++s->calls;return QAPLET_OK;
 }
@@ -112,9 +122,9 @@ static int promise_listener(const char *fixture){
   unsigned i;for(i=0;i<512&&!code;++i){
     qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&drive,NULL);
     CHECK(qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK);
-    if(s.calls==6&&!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
+    if(s.calls==PROMISE_OBSERVATION_COUNT&&!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
   }
-  CHECK(!code&&i<512&&s.calls==6&&!s.bad&&!timers.current&&timers.peak==2);
+  CHECK(!code&&i<512&&s.calls==PROMISE_OBSERVATION_COUNT&&!s.bad&&!timers.current&&timers.peak==2);
   CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK&&baseline.listeners_current==s.listeners);
   CHECK(!finish(r));return 0;
 }

@@ -10,9 +10,9 @@ let eventAccess,signalAccess,exceptionAccess;
 const WeakReference=WeakRef, weakDeref=WeakRef.prototype.deref, registryRegister=FinalizationRegistry.prototype.register, registryUnregister=FinalizationRegistry.prototype.unregister;
 const deref=ref=>apply(weakDeref,ref,[]);
 const internalBinding=Symbol(), compositeLink=Symbol();
-// Only a privately-created subscription option has resistance. Ordinary option
-// objects gain no extra getter/Proxy reads from this internal marker.
-const resistantOptions=new WeakSet(), weakAdd=WeakSet.prototype.add, weakHas=WeakSet.prototype.has;
+// The options exposed to an addEventListener override carry one registration
+// permit. Check its receiver, type, and callback without reading extra fields.
+const resistantOptions=new WeakMap(), weakSet=WeakMap.prototype.set, weakGet=WeakMap.prototype.get, weakDelete=WeakMap.prototype.delete;
 const compositeRegistry=new FinalizationRegistry(links=>{if(native(ABORT_CAN_DELIVER))clearCompositeLinks(links);});
 const timeoutRegistry=new FinalizationRegistry(token=>{if(native(ABORT_CAN_DELIVER))native(ABORT_CANCEL_TIMEOUT,token);});
 const bindingRegistry=new FinalizationRegistry(link=>{if(native(ABORT_CAN_DELIVER))unlinkBinding(link);});
@@ -60,7 +60,7 @@ function options(value) {
   if (typeof value === 'boolean') return {capture:value,once:false,passive:false,signal:undefined};
   if (value == null) return {capture:false,once:false,passive:false,signal:undefined};
   if (typeof value !== 'object' && typeof value !== 'function') throw bad('ERR_INVALID_ARG_TYPE','Invalid listener options');
-  return {capture:!!value.capture,once:!!value.once,passive:!!value.passive,signal:value.signal,resistant:apply(weakHas,resistantOptions,[value])};
+  return {capture:!!value.capture,once:!!value.once,passive:!!value.passive,signal:value.signal};
 }
 function remove(data, record) {
   if (!record.active) return;
@@ -76,14 +76,18 @@ class EventTarget {
   constructor() {const value=native(ABORT_CREATE_TARGET);prototype(value,new.target.prototype);native(ABORT_TARGET_STATE,value,{token:value,owner:new WeakReference(value),warned:false,maximum:native(ABORT_WARNING_DEFAULT)});return value;}
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
-    type=text(type);const o=options(opt);
+    type=text(type);
+    const permit=apply(weakGet,resistantOptions,[opt]);
+    const resistant=permit!==undefined && permit.target===this && permit.type===type && permit.callback===callback;
+    if(resistant)apply(weakDelete,resistantOptions,[opt]);
+    const o=options(opt);
     if(o.signal!==undefined && !(signalAccess(o.signal)!==undefined))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');
     if(o.signal?.aborted)return;
     if(callback===null || callback===undefined){emitWarning(2);return;}
     if(typeof callback!=='function' && typeof callback!=='object')throw bad('ERR_INVALID_ARG_TYPE','Invalid listener');
     const records=native(ABORT_GET_RECORDS,data.token);
     if(some(records,r=>r.active && r.type===type && r.callback===callback && r.capture===o.capture))return;
-    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,resistant:!!o.resistant,active:true,ticket:native(ABORT_RESERVE_LISTENER,data.token),signal:null,binding:null,next:null};
+    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,resistant,active:true,ticket:native(ABORT_RESERVE_LISTENER,data.token),signal:null,binding:null,next:null};
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
       let count=1;for(let index=0;index<records.length;index++)if(records[index].active && records[index].type===type)count++;
@@ -310,7 +314,12 @@ for(const constructor of [Event,EventTarget]) {
 // prototype lookups to manufacture the private resistant option. Dynamic signal
 // methods still preserve the Oracle's public getter/override behavior.
 return {
-  listen(value,callback){const opt={};apply(weakAdd,resistantOptions,[opt]);apply(value.addEventListener,value,['abort',callback,opt]);},
+  listen(value,callback){
+    const type='abort',opt={};
+    apply(weakSet,resistantOptions,[opt,{target:value,type,callback}]);
+    try{apply(value.addEventListener,value,[type,callback,opt]);}
+    finally{apply(weakDelete,resistantOptions,[opt]);}
+  },
   remove(value,callback){apply(value.removeEventListener,value,['abort',callback]);},
   rollback(value,callback){
     if(!native(ABORT_IS_TARGET,value))return;

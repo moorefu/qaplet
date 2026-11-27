@@ -1,7 +1,45 @@
 // Product-only finite capacities: Node has no matching 256/1024 hard caps.
 const timers=require('node:timers/promises');
 const check=(ok,label)=>{if(!ok)throw new Error(label);};
+async function checkAbortRegistrationScope(){
+  const controller=new AbortController(), unrelated=new AbortController(), reason={};
+  const signal=controller.signal, stop=event=>event.stopImmediatePropagation();
+  const add=signal.addEventListener;
+  signal.addEventListener('abort',stop);
+  signal.addEventListener('other',stop);
+  unrelated.signal.addEventListener('abort',stop);
+  let options,ordinary=0;
+  signal.addEventListener=function(type,callback,received){
+    options=received;
+    add.call(unrelated.signal,type,callback,options);
+    add.call(this,'other',callback,options);
+    add.call(this,type,()=>++ordinary,options);
+    add.call(this,type,callback,options);
+  };
+  const pending=timers.setTimeout(1000,17,{signal});
+  delete signal.addEventListener;
+  add.call(signal,'abort',()=>++ordinary,options);
+  signal.dispatchEvent(new Event('other'));
+  unrelated.abort({});
+  controller.abort(reason);
+  let error;
+  try{await pending;}catch(rejected){error=rejected;}
+  check(error?.name==='AbortError' && error.cause===reason && ordinary===0,
+        'timer Abort permission escaped its registration');
+
+  const once=new AbortController();
+  once.signal.addEventListener('abort',stop);
+  once.signal.addEventListener=function(type,callback,received){
+    add.call(this,type,callback,received);
+    this.removeEventListener(type,callback);
+    add.call(this,type,callback,received);
+  };
+  const repeated=timers.setImmediate(42,{signal:once.signal});
+  once.abort(reason);
+  check(await repeated===42,'timer Abort permission was reused');
+}
 module.exports=(async()=>{
+  await checkAbortRegistrationScope();
   const controller=new AbortController(),reason={},pending=[],fillers=[];let aborted=0;
   try{
     const signal=controller.signal, prototype=EventTarget.prototype;

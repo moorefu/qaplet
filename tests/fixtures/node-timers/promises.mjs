@@ -5,6 +5,15 @@ check(timers.setTimeout===sleep && timers.setImmediate===immediate,'Promise expo
 const value={};
 check(await sleep(1,value)===value && await immediate(value)===value,'Promise value identity');
 check(await sleep()===undefined && await immediate()===undefined,'omitted value');
+for(const schedule of [thenable=>sleep(1,thenable),immediate]){
+  const marks=[];
+  const thenable={then(resolve){resolve(value);queueMicrotask(()=>marks.push('queued'));}};
+  await schedule(thenable).then(result=>{
+    check(result===value,'assimilated thenable identity');
+    marks.push('then');
+  });
+  check(marks.join(',')==='then,queued','thenable microtask order: '+marks.join(','));
+}
 async function rejected(call,name,code,identity){
   let promise;try{promise=call();}catch{throw new Error('Promise validation synchronously threw');}
   check(promise instanceof Promise && !('ref' in promise),'Promise return shape');

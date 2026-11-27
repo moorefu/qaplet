@@ -1,5 +1,5 @@
 import {observe} from 'host:timers';
-import {setTimeout as sleep} from 'node:timers/promises';
+import {setTimeout as sleep,setImmediate as immediate} from 'node:timers/promises';
 const controller=new AbortController(),reason={tag:'abort'};
 const signal=controller.signal,add=signal.addEventListener,setupError={};
 signal.addEventListener=function(...args){add.apply(this,args);throw setupError;};
@@ -25,3 +25,13 @@ const recovered=sleep(1,99,{signal:new AbortController().signal});
 observe('recovered');
 if(await recovered!==99)throw new Error('recovered timer value');
 observe('settled');
+for(const [tag,create] of [['timeout-unref',options=>sleep(60000,17,options)],['immediate-unref',options=>immediate(17,options)]]){
+  const owner=new AbortController();
+  const unreferenced=create({signal:owner.signal,ref:false});
+  observe(tag);
+  owner.abort(reason);
+  let failure;
+  try{await unreferenced;}catch(error){failure=error;}
+  if(failure?.code!=='ABORT_ERR'||failure.cause!==reason)throw new Error('unreferenced timer abort');
+}
+observe('unref-settled');

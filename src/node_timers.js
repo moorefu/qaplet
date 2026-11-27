@@ -79,19 +79,27 @@ const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,cle
 for(const name of Object.keys(timers))define(globalThis,name,{value:timers[name],writable:true,configurable:true,enumerable:true});
 function invalid(message){const error=new Type(message);error.code='ERR_INVALID_ARG_TYPE';return error;}
 function abortError(reason){const error=new ErrorType('The operation was aborted',{cause:reason});error.name='AbortError';error.code='ABORT_ERR';return error;}
-async function promiseTimer(ms,value,options,kind){
-  if(kind!==2 && typeof ms!=='number')throw invalid('Invalid delay');
-  if(options===undefined)options={};
-  if(options===null || typeof options!=='object' || isArray(options))throw invalid('Invalid options');
-  // Validation and use are separate Oracle reads. A getter may throw or return
-  // a new value each time; do not collapse these into one destructuring read.
-  if(options.signal!==undefined){const signal=options.signal;if(signal===null || typeof signal!=='object' || !('aborted' in signal))throw invalid('Invalid signal');}
-  if(options.ref!==undefined && typeof options.ref!=='boolean')throw invalid('Invalid ref');
-  const {signal,ref=true}=options;
-  if(signal?.aborted)throw abortError(signal.reason);
-  let handle,onAbort,subscribed=false;
+async function removeOnSettlement(promise,signal,onAbort){
+  try{return await promise;}
+  finally{abort.remove(signal,onAbort);}
+}
+function promiseTimer(ms,value,options,kind){
+  let signal,onAbort,subscribed=false;
   const promise=new PromiseType((resolve,reject)=>{
-    handle=create(()=>resolve(value),ms,[],kind);
+    if(kind!==2 && typeof ms!=='number')throw invalid('Invalid delay');
+    if(options===undefined)options={};
+    if(options===null || typeof options!=='object' || isArray(options))throw invalid('Invalid options');
+    // Validation and use are separate Oracle reads. A getter may throw or return
+    // a new value each time; do not collapse these into one destructuring read.
+    if(options.signal!==undefined){
+      const candidate=options.signal;
+      if(candidate===null || typeof candidate!=='object' || !('aborted' in candidate))throw invalid('Invalid signal');
+    }
+    if(options.ref!==undefined && typeof options.ref!=='boolean')throw invalid('Invalid ref');
+    let ref;
+    ({signal,ref=true}=options);
+    if(signal?.aborted)throw abortError(signal.reason);
+    const handle=create(()=>resolve(value),ms,[],kind);
     const d=state(handle);
     if(!ref){handle[refKey]=false;native(2,d.token,false);}
     if(signal){
@@ -106,8 +114,7 @@ async function promiseTimer(ms,value,options,kind){
       }
     }
   });
-  try{return await promise;}
-  finally{if(subscribed)abort.remove(signal,onAbort);}
+  return subscribed?removeOnSettlement(promise,signal,onAbort):promise;
 }
 const promises={
   setTimeout:function setTimeout(ms=1,value,options){return promiseTimer(ms,value,options,0);},
