@@ -11,7 +11,8 @@ from node_buffer_acceptance import identity, FLAGS
 ROOT = Path(__file__).resolve().parents[1]
 CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
                 'bare-fallback': 'sub/entry.cjs', 'encoded-subpath': 'entry.mjs',
-                'colon-imports': 'entry.mjs'}
+                'colon-imports': 'entry.mjs', 'legacy-subpath-url': 'entry.mjs',
+                'package-target-url': 'entry.mjs'}
 
 def inputs_for(case):
     if case == 'esm-selection':
@@ -34,6 +35,16 @@ def inputs_for(case):
                 'node_modules/missing-target/index.js': b'module.exports=1;',
                 'sub/node_modules/invalid-main/package.json': b'{"main":"./absent.cjs"}',
                 'node_modules/invalid-main/index.js': b'module.exports=1;'}
+    if case == 'legacy-subpath-url':
+        return {'package.json': b'{}', 'node_modules/legacy-url/package.json': b'{}',
+                'node_modules/legacy-url/a b.mjs': b'export const url = import.meta.url;'}
+    if case == 'package-target-url':
+        return {'package.json': b'{}',
+                'node_modules/target-url/package.json': b'{"exports":{".":"./entry.mjs?token=%2F#%5c",'
+                    b'"./variant":"./entry.mjs?token=%2f#%5c","./bad":"./a%5Cb.mjs","./check":"./check.mjs"},'
+                    b'"imports":{"#suffix":"./entry.mjs?token=%2F#%5c","#bad":"./a%2Fb.mjs"}}',
+                'node_modules/target-url/check.mjs': b'export const importHere = name => import(name);',
+                'node_modules/target-url/entry.mjs': b'export const url = import.meta.url;'}
     return {'package.json': b'{"imports":{"#codec:v1":"./node_modules-not-a-package.mjs"}}',
             'node_modules-not-a-package.mjs': b'export default 42;',
             'node_modules/encoded/package.json': b'{"exports":{"./a%20b":"./answer.mjs","./a:b":"./answer.mjs","./files/*":"./*.mjs"}}',

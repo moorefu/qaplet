@@ -8,7 +8,7 @@ from sdk_link import link_portable
 from input_lock import consumption_purpose
 import ape_helpers
 from sdk_node_format import regular_case
-MODES=('cache','isolation','arguments','esm-held','esm-selection','esm-selection-held','count','json','metadata','resolver-count','legacy-held','resolver-byte','native','cached-miss','retention','pending','stop','held')
+MODES=('cache','isolation','arguments','esm-held','esm-selection','esm-selection-held','count','json','metadata','resolver-count','legacy-held','resolver-byte','native','cached-miss','lookup-paths','retention','pending','stop','held')
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
  for name,probe in [('qaplet-node-package-host',False),('qaplet-node-package-fault',True)]:
   here=work/name;(here/'tmp').mkdir(parents=True);env=dict(os.environ,TMPDIR=str(here/'tmp'),SOURCE_DATE_EPOCH='0',LC_ALL='C',TZ='UTC',BUILDLOG=str(output/(name+'.build-commands.log')))

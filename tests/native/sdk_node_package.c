@@ -61,8 +61,9 @@ static qaplet_code held_work(qaplet_work_context *c,const void *in,size_t n,qapl
 static int run_mode(state *s,const char *fixtures){
  CHECK(!make_dir(s,"node_modules")&&!write_file(s,"package.json","{}")&&!write_file(s,"plain.mjs","export const value=42;"));
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
- int cached_miss=!strcmp(s->mode,"cached-miss");
- if(!strcmp(s->mode,"native")||cached_miss){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
+ int cached_miss=!strcmp(s->mode,"cached-miss"),lookup_paths=!strcmp(s->mode,"lookup-paths");
+ int native_pressure=!strcmp(s->mode,"native")||cached_miss||lookup_paths;
+ if(native_pressure){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
  int cache=!strcmp(s->mode,"cache"),retention=!strcmp(s->mode,"retention"),pending=!strcmp(s->mode,"pending")||!strcmp(s->mode,"stop")||!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held"),fault=!strcmp(s->mode,"fault")||!strcmp(s->mode,"esm-selection-fault"),selection=!strncmp(s->mode,"esm-selection",13),worker_held=!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held");
  if(cache){CHECK(!cache_files(s)&&!copy_driver(s,fixtures,"cache-driver.mjs"));}
  else {CHECK(!package(s,"one","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL)&&!package(s,"two","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL));
@@ -74,6 +75,7 @@ static int run_mode(state *s,const char *fixtures){
    CHECK(!write_file(s,"node_modules/one/package.json",json)&&!write_file(s,target,"module.exports={value:42};"));
    CHECK(!copy_driver(s,fixtures,"cached-miss-quota.mjs"));
   }
+  else if(lookup_paths){CHECK(!copy_driver(s,fixtures,"lookup-paths-quota.mjs"));}
   else if(selection){CHECK(!write_file(s,"node_modules/one/package.json","{\"type\":\"module\",\"main\":\"a\"}")&&!write_file(s,"node_modules/one/a.js","export const value=42;")&&!write_file(s,"retire.cjs","module.exports={value:42};"));
    if(fault)CHECK(!write_file(s,"entry.mjs","import{act}from'host:package';act('arm');try{await import('one')}catch{}act('unsafe');"));
    else CHECK(!copy_driver(s,fixtures,"esm-selection-pressure.mjs"));}
@@ -91,7 +93,7 @@ static int run_mode(state *s,const char *fixtures){
  if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=4;
  if(selection&&!fault)limits.resolver_entries=4;
  if(!strcmp(s->mode,"resolver-byte"))limits.resolver_bytes=1;
- if(!strcmp(s->mode,"native")||cached_miss){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
+ if(native_pressure){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)&&!register_host(r,s));
  gate g={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
  if(worker_held){qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held_work;h.userdata=&g;h.input_bytes=h.output_bytes=1;qaplet_work_task task=QAPLET_WORK_TASK_INIT;unsigned char in=42;CHECK(!qaplet_register_work_handler(r,&h,NULL)&&!qaplet_work_submit(r,"held",4,&in,1,&task,NULL));pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);}
@@ -106,6 +108,7 @@ static int run_mode(state *s,const char *fixtures){
  }else if(!strcmp(s->mode,"resolver-byte")){CHECK(code==QAPLET_RESOURCE_LIMIT&&!snap.termination_reason&&!s->observed);}
  else {if(code){char message[1024];qaplet_diagnostic d=QAPLET_DIAGNOSTIC_INIT;d.message=message;d.capacity=sizeof(message);qaplet_result out=QAPLET_RESULT_INIT;qaplet_get_result(r,&out,&d);fprintf(stderr,"package mode %s code=%u %s\n",s->mode,code,message);}CHECK(!code&&!snap.termination_reason&&s->observed&&!s->unsafe);CHECK(m.package_scopes_current<=256&&m.package_metadata_current_bytes<=2097152&&m.resolver_entries_current<=1024&&m.resolver_current_bytes<=1048576&&snap.native_current_bytes<=snap.limits.native_storage_bytes&&snap.native_peak_bytes<=snap.limits.native_storage_bytes);
   if(!strcmp(s->mode,"arguments")||!strcmp(s->mode,"legacy-held")||selection)CHECK(snap.lifecycle==QAPLET_OPEN&&!snap.termination_reason);
+  if(lookup_paths)CHECK(snap.lifecycle==QAPLET_OPEN&&s->quota==3&&s->observed==1&&s->busy==1);
   if(!strcmp(s->mode,"legacy-held")||selection)CHECK(s->quota==1&&s->observed==3&&s->busy==1&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);
   if(cache)CHECK(s->changed==1&&s->observed==1&&s->busy==1);
   if(retention)CHECK(s->observed==2&&s->held.source_cache_bytes>s->released.source_cache_bytes&&s->held.module_count>s->released.module_count);

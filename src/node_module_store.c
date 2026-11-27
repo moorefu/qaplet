@@ -164,7 +164,7 @@ char *qaplet_node_create_require_base(qaplet_runtime *r,JSValueConst input,JSVal
   else goto invalid;
   if(JS_IsException(text))goto invalid;
   value=JS_ToCStringLen(c,&length,text);if(!value)goto done;
-  absolute=value[0]=='/'||(IsWindows()&&(value[0]=='\\'||(length>2&&isalpha((unsigned char)value[0])&&value[1]==':'&&(value[2]=='/'||value[2]=='\\'))));
+  absolute=qaplet_node_cjs_request(value)==QAPLET_CJS_ABSOLUTE;
   if(!object&&absolute){
     if(length>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);goto done;}
     if(memchr(value,0,length)||!qaplet_utf8_valid(value,length))goto invalid;

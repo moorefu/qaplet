@@ -41,6 +41,8 @@ qaplet_package_lookup qaplet_node_package_resolve(qaplet_runtime *,const char *,
 qaplet_package_lookup qaplet_node_package_local(qaplet_runtime *,const char *,const char *);
 qaplet_package_lookup qaplet_node_package_search(qaplet_runtime *,const char *,const char *);
 int qaplet_node_package_warning(qaplet_runtime *,const char *,unsigned,const char *);
+typedef enum { QAPLET_CJS_BARE, QAPLET_CJS_RELATIVE, QAPLET_CJS_ABSOLUTE } qaplet_cjs_request_kind;
+qaplet_cjs_request_kind qaplet_node_cjs_request(const char *);
 JSValue qaplet_node_lookup_paths(qaplet_runtime *,const char *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 typedef enum {

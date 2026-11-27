@@ -2261,12 +2261,12 @@ static const qaplet_builtin_identity qaplet_builtin_identities[] = {
   {"node:test/reporters",0,0},
 };
 #define QAPLET_BUILTIN_COUNT (sizeof(qaplet_builtin_identities)/sizeof(qaplet_builtin_identities[0]))
-enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };
-typedef struct { const char *name; int kind; } qaplet_builtin_export;
+typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE } qaplet_builtin_export_kind;
+typedef struct { const char *name; qaplet_builtin_export_kind kind; } qaplet_builtin_export;
 static const qaplet_builtin_export qaplet_module_exports[] = {
   {"builtinModules",QAPLET_BUILTIN_MODULES},
   {"isBuiltin",QAPLET_IS_BUILTIN},
-  {"createRequire",QAPLET_IS_BUILTIN},
+  {"createRequire",QAPLET_CREATE_REQUIRE},
 };
 #define QAPLET_MODULE_EXPORT_COUNT (sizeof(qaplet_module_exports)/sizeof(qaplet_module_exports[0]))
 #endif

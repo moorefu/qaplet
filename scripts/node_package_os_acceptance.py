@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Actual package aliases and recoverable metadata read errors; no simulated OS success."""
-import argparse,csv,io,json,os,stat,subprocess,tempfile,threading,time
+import argparse,csv,io,json,os,tempfile,threading,time
 from pathlib import Path
 from node_package_acceptance import run
 from node_buffer_acceptance import identity,FLAGS
@@ -56,9 +56,14 @@ def main():
  def permission(deny,label):
   if os.name=='nt':command(label,['icacls',blocked,*(['/deny','*'+sid+':(RD)']if deny else['/remove:d','*'+sid])])
   else:blocked.chmod(0 if deny else 0o600)
- if os.name!='nt'and os.geteuid()==0:report['not_run'].append(dict(id='permissions',reason='Actual root context cannot prove read denial; no simulated pass'))
+ permission_cases=['permission.cjs','permission.mjs']
+ expected_configuration=sources['node_modules/denied/package.json'].encode()
+ report['permissions_restored']=None
+ if os.name!='nt'and os.geteuid()==0:
+  for name in permission_cases:report['not_run'].append(dict(id=name,optional=False,reason='Actual root context cannot prove read denial'))
  else:
-  for name in ['permission.cjs','permission.mjs']:
+  restored=[]
+  for name in permission_cases:
    rows=[]
    for kind,argv in [('product', [*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',fixture/name]),('oracle',[a.oracle,*FLAGS,fixture/name])]:
     label=name+'-'+kind;ready=fixture/'permission-ready';ready.unlink(missing_ok=True);permission(True,label+'-deny');errors=[];observed=[]
@@ -70,7 +75,10 @@ def main():
        end=time.monotonic()+10
        while not ready.is_file()and time.monotonic()<end:time.sleep(.005)
        if not ready.is_file():raise RuntimeError('Child did not publish permission failure marker')
-       observed.append(identity(ready));permission(False,label+'-restore')
+       marker=identity(ready)
+       permission(False,label+'-restore')
+       if blocked.read_bytes()!=expected_configuration:raise RuntimeError('Restored configuration bytes differ')
+       observed.append(dict(marker=marker,configuration=identity(blocked)))
       except Exception as e:errors.append(str(e))
      worker=threading.Thread(target=restore);worker.start();row=run(argv,out,label);worker.join(timeout=12)
      if worker.is_alive():raise RuntimeError('Restoration observer did not exit')
@@ -78,5 +86,11 @@ def main():
     finally:permission(False,label+'-final-restore')
    ok=lambda r:r['exit_code']==0 and r['reaped']and not r['timed_out']and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']and len(r['restoration_observed'])==1 and not r['observer_errors']
    report['cases'].append(dict(id=name,fixture=identity(fixture/name),product=rows[0],oracle=rows[1],status='pass'if all(map(ok,rows))else'fail'))
- report['permissions_restored']=blocked.read_bytes()==sources['node_modules/denied/package.json'].encode();report['status']='pass'if all(c['status']=='pass'for c in report['cases'])and report['permissions_restored']else'fail';(out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return 0 if report['status']=='pass'else 1
+   restored.extend(len(row['restoration_observed'])==1 and not row['observer_errors'] for row in rows)
+  report['permissions_restored']=all(restored) and blocked.read_bytes()==expected_configuration
+ if any(c['status']=='fail'for c in report['cases'])or report['permissions_restored'] is False:report['status']='fail'
+ elif any(not case['optional'] for case in report['not_run']):report['status']='partial'
+ else:report['status']='pass'
+ (out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n')
+ print(report['status']);return 0 if report['status']=='pass'else 1
 if __name__=='__main__':raise SystemExit(main())
