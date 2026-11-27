@@ -600,6 +600,61 @@
       "path": ".scratch/qaplet-m3/validation-18-merge.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-combined-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-fixed-sdk-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-implementation-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-public-c-plan.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-second-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-source-progress.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-terminal-root-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-third-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-17.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-17-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/17-node-timers-phases.md",
+      "audience": "spec",
+      "kind": "reference"
     }
   ]
 }

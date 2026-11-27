@@ -2,6 +2,7 @@
 #include "runtime_internal.h"
 #include "node_checkpoints.h"
 #include "node_abort.h"
+#include "node_timers.h"
 #include "node_warnings.h"
 #include "io_internal.h"
 #include <limits.h>
@@ -244,6 +245,7 @@ void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->m2_enabled) return;
   qaplet_work_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
+  qaplet_node_timers_shutdown(runtime);
   qaplet_timers_dispose(runtime);
   pthread_mutex_lock(&runtime->mutex);
   qaplet_notification notification = {0};

@@ -62,6 +62,8 @@
 
 ## 当前 frontier
 
+2026-11-27：17 以 `d8bfbe3` 无快进合入并完成声明的 Linux／Windows x86_64 本地范围，见[17 合入验收](validation-17-merge.md)。01–12、16–19、26 已接收各自声明范围。20 的直接前置 17 和 19 均已满足，20 待领取。正式 M3、其余原生目标、实际 64 KiB 页、耐久、严格证据、旧 M2 欠项和发布门禁待验。
+
 2026-11-19：19完整候选4f68b5a（产品4ca040a）经fresh完整Standards／Spec零发现，以0080c2d955ed32efdd51f561ddc924ab7d4f1c19无快进合入并完成声明local范围验收，见[19合入验收](validation-19-merge.md)。01–12、16、19及26已接收各自范围；13／17／18仍in_progress，14／15仍not_started。20的直接前置19已满足，但仍blocked by 17；原DAG、Status ready-for-agent及其他已解锁未领取票状态保持。父M3及正式五原生／实际64KiB／耐久／严格证据／旧M2／发布门禁不由此完成。
 
 初始frontier 01/02/03已合入9326cbe，04合入23e3c46，05合入eec8b23，11已审组件合入cada15a3，06合入42fbd888。09最终候选4e0a1a0经有效两轴零发现复审，以557ee3d无快进合入；[合入验收](validation-09-merge.md)记录其Buffer/text/backing/input/error/retirement声明范围。Status仍ready-for-agent，Execution state按各票单独记录。05/06/11此前组合成绩与09新037c22c定向成绩保持各自实际源码，不重签旧结果。

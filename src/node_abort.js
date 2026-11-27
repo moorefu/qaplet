@@ -10,6 +10,9 @@ let eventAccess,signalAccess,exceptionAccess;
 const WeakReference=WeakRef, weakDeref=WeakRef.prototype.deref, registryRegister=FinalizationRegistry.prototype.register, registryUnregister=FinalizationRegistry.prototype.unregister;
 const deref=ref=>apply(weakDeref,ref,[]);
 const internalBinding=Symbol(), compositeLink=Symbol();
+// The options exposed to an addEventListener override carry one registration
+// permit. Check its receiver, type, and callback without reading extra fields.
+const resistantOptions=new WeakMap(), weakSet=WeakMap.prototype.set, weakGet=WeakMap.prototype.get, weakDelete=WeakMap.prototype.delete;
 const compositeRegistry=new FinalizationRegistry(links=>{if(native(ABORT_CAN_DELIVER))clearCompositeLinks(links);});
 const timeoutRegistry=new FinalizationRegistry(token=>{if(native(ABORT_CAN_DELIVER))native(ABORT_CANCEL_TIMEOUT,token);});
 const bindingRegistry=new FinalizationRegistry(link=>{if(native(ABORT_CAN_DELIVER))unlinkBinding(link);});
@@ -73,14 +76,18 @@ class EventTarget {
   constructor() {const value=native(ABORT_CREATE_TARGET);prototype(value,new.target.prototype);native(ABORT_TARGET_STATE,value,{token:value,owner:new WeakReference(value),warned:false,maximum:native(ABORT_WARNING_DEFAULT)});return value;}
   addEventListener(type, callback, opt=undefined) {
     const data=target(this); if(arguments.length<2)throw bad('ERR_MISSING_ARGS','Event type and listener required');
-    type=text(type);const o=options(opt);
+    type=text(type);
+    const permit=apply(weakGet,resistantOptions,[opt]);
+    const resistant=permit!==undefined && permit.target===this && permit.type===type && permit.callback===callback;
+    if(resistant)apply(weakDelete,resistantOptions,[opt]);
+    const o=options(opt);
     if(o.signal!==undefined && !(signalAccess(o.signal)!==undefined))throw bad('ERR_INVALID_ARG_TYPE','Invalid signal');
     if(o.signal?.aborted)return;
     if(callback===null || callback===undefined){emitWarning(2);return;}
     if(typeof callback!=='function' && typeof callback!=='object')throw bad('ERR_INVALID_ARG_TYPE','Invalid listener');
     const records=native(ABORT_GET_RECORDS,data.token);
     if(some(records,r=>r.active && r.type===type && r.callback===callback && r.capture===o.capture))return;
-    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,active:true,ticket:native(ABORT_RESERVE_LISTENER,data.token),signal:null,binding:null,next:null};
+    const record={type,callback,capture:o.capture,once:o.once,passive:o.passive,resistant,active:true,ticket:native(ABORT_RESERVE_LISTENER,data.token),signal:null,binding:null,next:null};
     try {
       if(o.signal) { record.signal=o.signal;record.binding=bindAbort(o.signal,this,record); }
       let count=1;for(let index=0;index<records.length;index++)if(records[index].active && records[index].type===type)count++;
@@ -106,7 +113,7 @@ class EventTarget {
       let cursor=native(ABORT_GET_RECORDS,data.token)[0];
       while(cursor) {
         const r=cursor;cursor=r.next;
-        if(!r.active || r.type!==d.type || !native(ABORT_CAN_DELIVER))continue;
+        if(!r.active || r.type!==d.type || (d.immediate && !r.resistant) || !native(ABORT_CAN_DELIVER))continue;
         if(r.once)remove(data,r);
         d.passive=r.passive;
         try { let returned;if(typeof r.callback==='function')returned=apply(r.callback,this,[value]);else { const fn=r.callback.handleEvent;if(fn)returned=apply(fn,r.callback,[value]); }
@@ -114,7 +121,8 @@ class EventTarget {
         }
         catch(error) { native(ABORT_DEFER_EXCEPTION,error); }
         d.passive=false;
-        if(d.immediate)break;
+        // A resistant internal observer still receives cancellation after a
+        // user listener stops propagation; ordinary listeners remain skipped.
       }
     } finally { d.dispatching=false;d.currentTarget=null;d.phase=0;d.passive=false; }
     return !(d.cancelable && d.canceled);
@@ -302,4 +310,24 @@ for(const constructor of [Event,EventTarget]) {
   }
   define(globalThis,constructor.name,{value:constructor,writable:true,configurable:true});
 }
+// Captured once during creation; consumers do not need public constructors or
+// prototype lookups to manufacture the private resistant option. Dynamic signal
+// methods still preserve the Oracle's public getter/override behavior.
+return {
+  listen(value,callback){
+    const type='abort',opt={__proto__:null};
+    apply(weakSet,resistantOptions,[opt,{target:value,type,callback}]);
+    try{apply(value.addEventListener,value,[type,callback,opt]);}
+    finally{apply(weakDelete,resistantOptions,[opt]);}
+  },
+  remove(value,callback){apply(value.removeEventListener,value,['abort',callback]);},
+  rollback(value,callback){
+    if(!native(ABORT_IS_TARGET,value))return;
+    const data=target(value),records=native(ABORT_GET_RECORDS,data.token);
+    for(let index=records.length-1;index>=0;index--){
+      const record=records[index];
+      if(record.type==='abort' && record.callback===callback)remove(data,record);
+    }
+  }
+};
 })

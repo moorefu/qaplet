@@ -212,3 +212,9 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 2026-11-27：`f78d8c5` 至 `12f200d` 的完整独立两轴材料复核通过。Standards 无 actionable 项，Spec 无 P0–P2，保留一项旧 M1/M2 期限用例的 P3 敏感度补强。候选以 `d24c06e` 无快进合入，树与候选一致，主工作区 746 个 recipe 文件逐字节核对通过。Ubuntu 预检、上下文、能力生成一致性和九项能力合同通过。见[合入验收](validation-18-merge.md)。
 
 Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。每端通过 21 项原公开 C 用例和四项固定 Node CLI 对照，随后通过九项新增包外 C 用例、更新的长等待 CLI 对照及一项 Qaplet 专属缺失接口用例。最终候选 `12f200d` 的精确 recipe 为静态验证。Execution completed，Status ready-for-agent。其余原生目标和实际 64 KiB 为 not_run，父 M3、耐久、严格证据和发布门禁待验。
+
+## 17 Node timers 与阶段偏序本地接收
+
+2026-11-27：`a4ba936…5924091` 组合复审及 `5924091…41fea49` 定向复审的四个独立 packet 全部复核通过。候选 `41fea49` 以 `d8bfbe3` 无快进合入，主工作区 778 项 recipe 与固定供应逐字节一致。Ubuntu 预检、上下文、timer／Abort 嵌入、能力／类型生成与定向合同通过。见[合入验收](validation-17-merge.md)。
+
+`5924091` 的两端组合涵盖 timer、Abort、检查点、真实 I/O 阶段与有限 quota、物理退役、受控首因及第 18 票执行回归。`41fea49` 的两端定向复验涵盖 timer／Abort CLI 和包外公开 C，补齐继承 getter 隔离及无保活者的自然退出。两组产品和首次失败均保留各自身份。第 17 票 Execution completed，Status ready-for-agent。第 20 票的 17／19 直接前置均已接收，第 20 票待领取。正式 M3、其余原生平台、实际 64 KiB 页、耐久、严格证据和发布门禁待验。

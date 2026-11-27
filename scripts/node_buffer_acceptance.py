@@ -25,12 +25,12 @@ NUMERIC_CASES=['numeric-integers','numeric-bigint','numeric-floats','numeric-err
 def identity(path):
     path=Path(path).resolve();data=path.read_bytes()
     return {'path':str(path),'sha256':hashlib.sha256(data).hexdigest(),'size_bytes':len(data)}
-def run(command,directory,name,*,env=None):
+def run(command,directory,name,*,env=None,timeout=60):
     stdout=directory/(name+'.stdout');stderr=directory/(name+'.stderr');stdin=directory/(name+'.stdin')
     stdin.write_bytes(b'');started=time.monotonic()
     with stdin.open('rb') as inp,stdout.open('wb') as out,stderr.open('wb') as err:
         try:
-            result=subprocess.run([str(a) for a in command],stdin=inp,stdout=out,stderr=err,timeout=60,env=node_environment(env))
+            result=subprocess.run([str(a) for a in command],stdin=inp,stdout=out,stderr=err,timeout=timeout,env=node_environment(env))
             code=result.returncode;timed_out=False
         except subprocess.TimeoutExpired:code=None;timed_out=True
     return {'argv':[str(a) for a in command],'exit_code':code,'timed_out':timed_out,

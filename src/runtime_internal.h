@@ -19,6 +19,7 @@ typedef struct qaplet_io_pool qaplet_io_pool;
 
 typedef struct qaplet_work_pool qaplet_work_pool;
 typedef struct qaplet_timer_slot qaplet_timer_slot;
+typedef struct qaplet_node_timer_token qaplet_node_timer_token;
 typedef struct { uint64_t generation; int active; } qaplet_keepalive_slot;
 typedef struct { qaplet_notify_function function; void *userdata; } qaplet_notification;
 extern _Thread_local unsigned qaplet_in_notify;
@@ -56,7 +57,10 @@ struct qaplet_runtime {
   unsigned node_exit_listener_failed;
   double node_default_max_listeners;
   void *node_abort_state;
+  JSValue node_abort_service;
   void *node_checkpoints;
+  JSValue node_timers_value;
+  qaplet_node_timer_token *node_timer_payloads;
   qaplet_node_execution_state node_execution;
   JSValue node_performance_exports;
   JSAtom node_performance_brand;
