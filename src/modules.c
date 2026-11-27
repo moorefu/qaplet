@@ -550,7 +550,88 @@ static void save_failure(qaplet_runtime *runtime, qaplet_module *entry, JSValueC
   entry->failure = JS_DupValue(runtime->context, exception);
 }
 
+static int snapshot_cjs_export(qaplet_runtime *runtime, JSModuleDef *module,
+                               JSValueConst exports, const char *name) {
+  JSContext *context=runtime->context;
+  JSAtom atom=JS_NewAtom(context,name);
+  if(atom==JS_ATOM_NULL)return -1;
+  JSValue object=JS_ToObject(context,exports);
+  int own=JS_IsException(object) ? -1 : JS_GetOwnProperty(context,NULL,object,atom);
+  JS_FreeValue(context,object);
+  JSValue value=own>0 ? JS_GetProperty(context,exports,atom) : JS_UNDEFINED;
+  JS_FreeAtom(context,atom);
+  if(own<0||qaplet_execution_check(runtime)){JS_FreeValue(context,value);return -1;}
+  if(JS_IsException(value)) {
+    JS_FreeValue(context,JS_GetException(context));
+    value=JS_UNDEFINED;
+  }
+  return JS_SetModuleExport(context,module,name,value);
+}
 
+static int cjs_export_slots(qaplet_runtime *runtime, JSModuleDef *module,
+                            JSValueConst names, JSValueConst *exports) {
+  JSContext *context=runtime->context;
+  JSValue length=JS_GetPropertyStr(context,names,"length");
+  uint32_t count=0;
+  int result=JS_IsException(length) ? -1 : JS_ToUint32(context,&count,length);
+  JS_FreeValue(context,length);
+  for(uint32_t i=0;result>=0&&i<count;++i) {
+    if((i&255)==0&&qaplet_execution_check(runtime))return -1;
+    JSValue name=JS_GetPropertyUint32(context,names,i);
+    size_t size;
+    const char *text=JS_IsException(name) ? NULL : JS_ToCStringLen(context,&size,name);
+    JS_FreeValue(context,name);
+    if(!text)return -1;
+    /* The engine's C module API accepts NUL-terminated export names. */
+    if(!memchr(text,0,size)&&strcmp(text,"default")&&strcmp(text,"module.exports")) {
+      result=exports ? snapshot_cjs_export(runtime,module,*exports,text) :
+                       JS_AddModuleExport(context,module,text);
+    }
+    JS_FreeCString(context,text);
+  }
+  return result;
+}
+
+static int initialize_cjs_facade(JSContext *context, JSModuleDef *module) {
+  qaplet_runtime *runtime=JS_GetContextOpaque(context);
+  JSAtom name=JS_GetModuleName(context,module);
+  const char *url=JS_AtomToCString(context,name);
+  JS_FreeAtom(context,name);
+  if(!url)return -1;
+  qaplet_module *entry=find_module(runtime,url);
+  char *path=entry ? url_path(runtime,url) : NULL;
+  JS_FreeCString(context,url);
+  if(!path)return -1;
+  char *source=entry->source;
+  size_t length=entry->source_length;
+  entry->source=NULL;
+  entry->source_length=0;
+  JSValue exports=qaplet_cjs_import(runtime,path,source,length);
+  if(JS_IsException(exports))return -1;
+  JSValue names=JS_GetModulePrivateValue(context,module);
+  int result=cjs_export_slots(runtime,module,names,&exports);
+  JS_FreeValue(context,names);
+  if(result>=0)result=JS_SetModuleExport(context,module,"default",JS_DupValue(context,exports));
+  if(result>=0)result=JS_SetModuleExport(context,module,"module.exports",JS_DupValue(context,exports));
+  JS_FreeValue(context,exports);
+  if(result>=0)result=JS_SetModulePrivateValue(context,module,JS_UNDEFINED);
+  return result;
+}
+
+static JSModuleDef *compile_cjs_facade(qaplet_runtime *runtime,qaplet_module *entry) {
+  JSContext *context=runtime->context;
+  JSValue names=qaplet_cjs_scan_names(runtime,entry->source,entry->source_length);
+  if(JS_IsException(names))return NULL;
+  JSModuleDef *module=JS_NewCModule(context,entry->url,initialize_cjs_facade);
+  if(!module||JS_AddModuleExport(context,module,"default")<0||
+     JS_AddModuleExport(context,module,"module.exports")<0||
+     cjs_export_slots(runtime,module,names,NULL)<0) {
+    JS_FreeValue(context,names);
+    return NULL;
+  }
+  JS_SetModulePrivateValue(context,module,names);
+  return module;
+}
 
 static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if(runtime->node_enabled && entry->code && entry->failure_stage<=MODULE_FAILURE_LOAD) {
@@ -607,6 +688,13 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     }
     qaplet_native_free(runtime,path,strlen(path)+1);JS_FreeValue(runtime->context,function);
     if(selected)goto failure;
+    if(format==QAPLET_NODE_CJS) {
+      JSModuleDef *module=compile_cjs_facade(runtime,entry);
+      if(!module)goto failure;
+      entry->compiled=JS_DupValue(runtime->context,JS_MKPTR(JS_TAG_MODULE,module));
+      entry->failure_stage=MODULE_FAILURE_LINK;
+      return 0;
+    }
     if(format!=QAPLET_NODE_ESM){module_throw(runtime,QAPLET_UNSUPPORTED);goto failure;}
     JSValue text=qaplet_node_source_string(runtime,source,length);size_t decoded_length=0;
     const char *decoded=JS_IsException(text) ? NULL : JS_ToCStringLen(runtime->context,&decoded_length,text);

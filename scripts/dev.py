@@ -67,6 +67,10 @@ def preflight(repo, receipt=None):
     if (repo / "src/node_files.js").is_file():
         from embed_node_files import generate as files_source
         files_source(check=True,root=repo)
+    if (repo / "third_party/cjs-module-lexer/source.lock.json").is_file():
+        from embed_cjs_lexer import generate as cjs_lexer_source
+        cjs_lexer_source(check=True, root=repo)
+        result["embedded_cjs_lexer_source_consistency"] = "pass"
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

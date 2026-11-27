@@ -7,6 +7,9 @@
 int qaplet_cjs_path(const char *,size_t);
 JSValue qaplet_cjs_entry(qaplet_runtime *,const char *,size_t);
 JSValue qaplet_cjs_create_require(JSContext *,JSValueConst,int,JSValueConst *);
+JSValue qaplet_cjs_scan_names(qaplet_runtime *,const char *,size_t);
+/* Takes the canonical path and previously charged source on every return path. */
+JSValue qaplet_cjs_import(qaplet_runtime *,char *,char *,size_t);
 void qaplet_cjs_release(qaplet_runtime *);
 void qaplet_cjs_dispose(qaplet_runtime *);
 #endif
