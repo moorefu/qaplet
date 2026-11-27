@@ -39,8 +39,13 @@ static JSValue bounded(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,"ERR_INVALID_ARG_VALUE"),JS_PROP_C_W_E)<0){JS_FreeValue(c,error);return JS_EXCEPTION;}return JS_Throw(c,error);}
   return JS_UNDEFINED;
 }
+static JSValue module_service(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(argc!=1||!JS_IsFunction(c,argv[0]))return JS_ThrowInternalError(c,"Invalid internal URL service");
+  JS_FreeValue(c,r->node_url_can_parse_service);r->node_url_can_parse_service=JS_DupValue(c,argv[0]);return JS_UNDEFINED;
+}
 qaplet_code qaplet_node_path_url_init(qaplet_runtime *r){
-  JSContext *c=r->context;JSValue factory=JS_Eval(c,node_path_source,sizeof(node_path_source)-1,"node:path",JS_EVAL_TYPE_GLOBAL);
+  JSContext *c=r->context;r->node_url_can_parse_service=JS_UNDEFINED;JSValue factory=JS_Eval(c,node_path_source,sizeof(node_path_source)-1,"node:path",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   JSValue args[]={JS_NewCFunction(c,current_path,"",1),JS_NewCFunction(c,bounded,"",1),JS_NewBool(c,IsWindows())};
   JSValue value=JS_EXCEPTION;
@@ -49,16 +54,16 @@ qaplet_code qaplet_node_path_url_init(qaplet_runtime *r){
   if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;r->node_path_value=value;
   factory=JS_Eval(c,node_url_source,sizeof(node_url_source)-1,"node:url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
-  JSValue url_args[]={JS_DupValue(c,value),JS_NewCFunction(c,bounded,"",1),JS_NewBool(c,IsWindows())};
-  value=JS_EXCEPTION;if(!JS_IsException(url_args[1]))value=JS_Call(c,factory,JS_UNDEFINED,3,url_args);
-  JS_FreeValue(c,factory);for(unsigned i=0;i<3;++i)JS_FreeValue(c,url_args[i]);
+  JSValue url_args[]={JS_DupValue(c,value),JS_NewCFunction(c,bounded,"",1),JS_NewBool(c,IsWindows()),JS_NewCFunction(c,module_service,"",1)};
+  value=JS_EXCEPTION;if(!JS_IsException(url_args[1])&&!JS_IsException(url_args[3]))value=JS_Call(c,factory,JS_UNDEFINED,4,url_args);
+  JS_FreeValue(c,factory);for(unsigned i=0;i<4;++i)JS_FreeValue(c,url_args[i]);
   if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;r->node_url_value=value;
   JSValue global=JS_GetGlobalObject(c);
   const char *constructors[]={"URL","URLSearchParams"};int failed=0;
   for(unsigned i=0;i<2;++i){JSValue ctor=JS_GetPropertyStr(c,value,constructors[i]);if(JS_IsException(ctor) || JS_DefinePropertyValueStr(c,global,constructors[i],ctor,JS_PROP_CONFIGURABLE|JS_PROP_WRITABLE)<0){failed=1;break;}}
   JS_FreeValue(c,global);return failed ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
-void qaplet_node_path_url_release(qaplet_runtime *r){JS_FreeValue(r->context,r->node_path_value);r->node_path_value=JS_UNDEFINED;JS_FreeValue(r->context,r->node_url_value);r->node_url_value=JS_UNDEFINED;}
+void qaplet_node_path_url_release(qaplet_runtime *r){JS_FreeValue(r->context,r->node_url_can_parse_service);r->node_url_can_parse_service=JS_UNDEFINED;JS_FreeValue(r->context,r->node_path_value);r->node_path_value=JS_UNDEFINED;JS_FreeValue(r->context,r->node_url_value);r->node_url_value=JS_UNDEFINED;}
 JSValue qaplet_node_path_url_value(qaplet_runtime *r,const char *name){
   if(!strcmp(name,"node:url"))return JS_DupValue(r->context,r->node_url_value);
   if(!strcmp(name,"node:path"))return JS_DupValue(r->context,r->node_path_value);

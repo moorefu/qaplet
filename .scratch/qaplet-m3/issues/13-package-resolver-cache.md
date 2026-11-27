@@ -38,3 +38,18 @@
 2026-11-19：12完整第四轮独立两轴零发现并以2c51b22cfe69af061b4193808b0e4ff7b06f6594验收，本票直接前置已接收。由fresh上下文implement_13_package_resolver从该已验集成基线领取包解析／条件／配置缓存，独立分支／工作树，Execution为in_progress而Status仍ready-for-agent。沿用Q5／Q47／Q53、首次资源预算／错误／能力／真实退役、Ubuntu供应与固定Oracle同fixture边界；参考探索不晋级为产品结果，最终交接前合入最新集成。
 
 2026-11-19：完整d089→d013 fresh两轴已返回，见[根审查聚合](../review-13.md)。Standards为0规范违反／3项P3维护建议，Spec为2项（ESM已选legacy身份、CJS dot-segment查找）。两个反例由独立Windows固定供应CLI／Node对照实跑，当前不合入／不接收。交fresh修整并在新完整head重新两轴审查，Execution仍in_progress；旧原件保持原source身份。
+2026-11-19：实现与当前两宿主原件已完成交接准备，等待fresh独立两轴／root验收，Execution仍in_progress且Status仍ready-for-agent。冻结源码2b983749233ff3f93ed5128bfc898da3d6a0b1de；已合入accepted16＋17 tracking tip d0894724caf0a3be14c4358f6aff297fb2866005。包解析、条件、固定配置／正路径身份、公开createRequire／resolve、预算／错误与实际退役均由当前CLI／sealed pure C／适用原版Node同driver闭环；详细scope／限制见[实现验证记录](../validation-13-package-resolver.md)。最终index `out/qaplet-m3/13-package-resolver-final-evidence/evidence-index.json`（995ad53c9f731d93d673a9f4f32cfd18e308ca8d40064e9f0674f2651d244cfe）；source/recipe/SDK/ZIP/CLI/Host精确绑定及新编译对象链在该层。旧失败、缺drive／routing／partial-input prototypes不改签；Windowsoptionalfile-symlink未跑、26旧额外8mapped probes未晋级，14／15和全M3／发布未解锁或宣称完成。
+
+2026-11-19：fresh修整已完成当前双host实际验证，等待新的完整两轴复审及root接收；见[审查修整验证](../validation-13-review-fix.md)。供应bfd3e296311f0009a0d5fd479d1b42bada62519f；新ESM logical选择与canonical job分离计费，CJS lookup在探测前归一化，并处理三项维护建议。当前package C为19/19两host，完整SDK为Linux235 pass／Windows234 pass＋1optional blocked；16/12/26/08及native定向检查通过，全部自有进程实际reaped。新current／preliminary／sealed-parent分层索引不晋级旧2b／32f或无效setup原件。Execution仍in_progress，Status与AC不改。
+
+
+### 2026-11-19 — 已接收19组合验证交接，native缺口仍保留
+
+组合产品d585a2d（13修整＋已接收19/input405），新recipe4ed6fc45／SDKcdd0ea0b，918 recipe／729组件／757 ZIP；后合最新已接收586d275领取docs为00c3629，918输入逐字不变。双端package C19、P1/P2公开4、accepted12/16/26/08与capability、普通exit C26/CLI28及完整SDK235Linux／234Windows＋optional blocked均通过，实际16成功C链／32CPU对象与执行退出保留。原exit evidence metadata失败与新v3成功分层，不改原结果。
+
+完整native两次各527／248skip／1 failure，CIreuse valid分支拒绝，bootstrap未执行；focused原两method23 subcases通过只作metadata诊断，未证明clock原因。prepared完整observer尚未执行，协调agent不可用；native不可记green。见[组合验证](../validation-13-composed-19.md)及out/qaplet-m3/13-compose-19-evidence/evidence-index.json（688bbcf33b78f98efa6a11dac9f5810ac72de6905cf5eb43c286d9e2955de97b，partial，31978条SHA/长度重放PASS）。等待native缺口处理与fresh完整两轴，Status ready-for-agent／Execution in_progress，AC仍全未勾选；不是自接收或正式M3完成。
+
+
+### 2026-11-20客户端 — observed native extension，仅新增实际context
+
+UTC11-19 16:37:07–16:39:38，固定152ddc的原完整native入口在明确instrumented context实际527／248skip／124.340s及system-C bootstrap PASS，PID392 actualexit0/reaped。observer只于原unit parent assertions后／原cleanup前留存23 synthetic metadata fixture（2465文件／0errors）；旧两次uninstrumented native FAIL不改记，本次124s与旧66s context／inter-case wall timing不同，旧CI flake根因仍UNRESOLVED，不宣告消失。新layer680e52ad链接旧partial688b而不改写；小manifest f71a50e8与原valid timestamp／公共refusal原件已交fresh diagnoser。参见[组合验证更新](../validation-13-composed-19.md)。无source／fixture／assertion／clock／freshness tolerance变更或额外pipeline执行；13仍in_progress、AC全未勾选、尚非review-ready／非接收。

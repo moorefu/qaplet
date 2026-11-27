@@ -189,6 +189,8 @@ Ubuntu普通dev.py preflight/context、相关嵌入／URL闭包／能力类型�
 
 2026-11-19：从已接收c1030f3（产品d089）解锁领取18，fresh独立工作树实施活跃预算／可选总deadline与performance；参见[18](issues/18-active-budget-performance.md)。此时13修整、19完整两轴、17第三检查点均不是新增接收；先以既有公开供应和原版参考取得red并实现源码，新生产由root协调。未新增产品／平台成功声明。
 
+2026-11-19：13 fresh审查修整交接，供应bfd3e296311f0009a0d5fd479d1b42bada62519f，已合入最新跟踪ed8db32并完成新双host/定向/native原件；见[修整验证](validation-13-review-fix.md)。等待root重新固定完整base/head独立两轴，非自接收；Status ready-for-agent／Execution in_progress，14／15不解锁。
+
 
 ## 19 强终止传播完整已审合入与本地接收
 
@@ -199,6 +201,11 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 新收据out/qaplet-m3/19-merge-4ca040a/含合并、byte/bindings/main验证及最终postcommit身份。01–12、16、19及26已接收声明local范围；13／17／18仍in_progress，14／15仍not_started，20仍等17，原DAG不变。父M3及正式五原生／64KiB／耐久／严格证据／旧M2／发布欠项未完成；无CI、push、PR、设置变更或工作树清理。
 
 2026-11-19：19声明范围已在8ea4374接收后，正式领取14的ESM/CJS互操作。fresh implement_14_interop在独立工作树从该已验基线实施，先固定公开red再逐纵向green；有限原版语法清单、8-patch源码准备与未选lexer候选保持参考身份。13继续新的19组合供包，17／18仍in_progress；不改变依赖或父规格，不将未编译源码与准备记录签发为当前通过。
+
+2026-11-19：13正常合入已接收19（8ea4374/input405）为组合产品d585a2d，新供应4ed6fc45／cdd0ea0b，后合最新586d275三份领取docs为00c3629且918 recipe逐字不变。定向双host及235目录实际通过并退出；完整native两次CIreuse valid失败、bootstrap未run，focused23 metadata subcases通过不是完整native成绩。见[13组合验证](validation-13-composed-19.md)；partial索引688bbcf3及原失败原件保留，等待native缺口与fresh完整两轴。13仍in_progress、AC全未勾选，不解锁14／15或自接收；不采用未接收14／17／18产品。
+
+
+2026-11-20客户端：13新增一次明确instrumented native原完整入口527／248skip＋实际bootstrap PASS（UTC11-19，124.340s／PID392实际回收），23 synthetic CI reuse fixture保留。旧两次uninstrumented native FAIL与partial688b索引不变；新extension680e52ad只链接旧parent，postassert留证改变inter-case wall timing，不证明旧bug消失。见[13组合验证更新](validation-13-composed-19.md)；CI flake根因由fresh diagnoser继续，13仍in_progress／非review-ready／AC未勾选，不自接收或解锁14／15。
 
 ## 18 活跃预算、总期限与 performance 本地接收
 

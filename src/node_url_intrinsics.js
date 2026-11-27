@@ -1,4 +1,4 @@
-(function(path, bounded, isWindows) {
+(function(path, bounded, isWindows, setModuleService) {
   'use strict';
   const apply=Reflect.apply,nativeDefine=Object.defineProperty,nativeDescriptors=Object.getOwnPropertyDescriptors,create=Object.create,getProto=Object.getPrototypeOf,setProto=Object.setPrototypeOf,ownKeys=Reflect.ownKeys;
   function define(object,key,desc){return nativeDefine(object,key,setProto(desc,null));}

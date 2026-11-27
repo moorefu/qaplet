@@ -53,11 +53,13 @@ CONSUMERS = {
     "node-timers-consume": ("sdk_node_timers", ("timers",), True),
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
+    "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
 
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_package.c", "host-node-package.c", None, None),
     ("tests/native/sdk_node_timers.c", "host-node-timers.c", None, None),
     ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
     ("tests/native/sdk_node_execution_deadline.c", "host-node-execution-deadline.c", None, None),
@@ -158,7 +160,9 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
-RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_os_error.h")
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "types/cjs-types.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_package_resolver.c", "src/node_os_error.h")
+RECIPE += ("scripts/node_package_acceptance.py", "scripts/node_package_os_acceptance.py", "scripts/node_package_cache_mutation.py", "scripts/node_package_review_regression.py", "scripts/sdk_node_package.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-package").rglob("*")) if path.is_file())
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
 RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
@@ -566,7 +570,7 @@ def package_consume(args, report, directory):
         module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "timers": external / "sdk/node-timers"}
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "packages": external / "sdk/node-package", "timers": external / "sdk/node-timers"}
         module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
@@ -1100,7 +1104,8 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
     for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
-    shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
+    for name in ("cjs.d.ts", "cjs-types.d.ts"):
+        shutil.copyfile(ROOT / "types" / name, distribution / "types" / name)
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
@@ -1116,6 +1121,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
+    shutil.copytree(ROOT / "tests/fixtures/node-package", distribution / "node-package")
     shutil.copytree(ROOT / "tests/fixtures/node-exit", distribution / "node-exit")
     shutil.copytree(ROOT / "tests/fixtures/node-checkpoints", distribution / "node-checkpoints")
     shutil.copytree(ROOT / "tests/fixtures/node-timers", distribution / "node-timers")
@@ -1150,7 +1156,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)

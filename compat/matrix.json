@@ -1431,6 +1431,161 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "13-entry.cjs",
+      "source": "tests/fixtures/node-package/entry.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Oracle"
+    },
+    {
+      "id": "13-conditions.cjs",
+      "source": "tests/fixtures/node-package/conditions.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-conditions.mjs",
+      "source": "tests/fixtures/node-package/conditions.mjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-targets.cjs",
+      "source": "tests/fixtures/node-package/targets.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-targets.mjs",
+      "source": "tests/fixtures/node-package/targets.mjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-search.cjs",
+      "source": "tests/fixtures/node-package/search.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-search.mjs",
+      "source": "tests/fixtures/node-package/search.mjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-legacy.cjs",
+      "source": "tests/fixtures/node-package/legacy.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-legacy.mjs",
+      "source": "tests/fixtures/node-package/legacy.mjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-create-require.mjs",
+      "source": "tests/fixtures/node-package/create-require.mjs",
+      "seam": "unchanged assertion-only CLI and fixed Node; parent actual regular-file routes; original Node additionally asserts fstatSync"
+    },
+    {
+      "id": "13-bare-fallback",
+      "source": "tests/fixtures/node-package/bare-fallback.cjs",
+      "seam": "Same public CommonJS driver under the CLI and fixed Node with actual regular stdio files"
+    },
+    {
+      "id": "13-encoded-subpath",
+      "source": "tests/fixtures/node-package/encoded-subpath.mjs",
+      "seam": "Same public ESM driver under the CLI and fixed Node with actual regular stdio files"
+    },
+    {
+      "id": "13-colon-imports",
+      "source": "tests/fixtures/node-package/colon-imports.mjs",
+      "seam": "Same public ESM imports driver under the CLI and fixed Node with actual regular stdio files"
+    },
+    {
+      "id": "13-c-cache",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-count",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-json",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-metadata",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-resolver-count",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-resolver-byte",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-native",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-cached-miss",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C consumer; public require after a missing lookup under native backing pressure"
+    },
+    {
+      "id": "13-c-retention",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-pending",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-stop",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-held",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C header/archive; actual resource ownership and close/quiescence"
+    },
+    {
+      "id": "13-c-fault",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "separately controlled named native calloc failure"
+    },
+    {
+      "id": "13-c-isolation",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "two concurrently live public SDK runtimes, independent configuration and physical close"
+    },
+    {
+      "id": "13-c-arguments",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C; declared invalid/bounded option recovery and protected execution ownership"
+    },
+    {
+      "id": "13-c-esm-held",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "sealed public C; declared invalid/bounded option recovery and protected execution ownership"
+    },
+    {
+      "id": "13-os-packages",
+      "source": "scripts/node_package_os_acceptance.py",
+      "seam": "actual OS aliases/permissions and unchanged public file CLI/Oracle; file symlinks optional only when actual privilege absent"
+    },
+    {
+      "id": "13-cache-files",
+      "source": "scripts/node_package_cache_mutation.py",
+      "seam": "same public file after CJS bootstrap, actual remove/create markers, legacy positive resolution distinct from exports finalization"
+    },
+    {
       "id": "16-root-order-cjs",
       "source": "tests/fixtures/node-checkpoints/root-order.cjs",
       "seam": "public file CLI with fixed original Node"
@@ -1601,6 +1756,11 @@
       "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
     },
     {
+      "id": "13-c-legacy-held",
+      "source": "tests/native/sdk_node_package.c",
+      "seam": "public C resolver_entries=2; actual file mutation and retired CJS owner; fixed legacy positive identity, catchable admission refusal and OPEN recovery"
+    },
+    {
       "id": "19-strong-exit",
       "source": "tests/fixtures/node-exit/sync.cjs",
       "seam": "public CLI and unchanged fixed Oracle; SDK pure-JS retained backing observer"
@@ -1759,7 +1919,7 @@
       "cases": [
         "04-discovery"
       ],
-      "difference": "Only builtinModules/isBuiltin named exports; no Module constructor/default export, CJS loader, createRequire or syncBuiltinESMExports. Identity denotes registration, not initialization success.",
+      "difference": "builtinModules/isBuiltin/createRequire named exports; no Module constructor/default or syncBuiltinESMExports. Registration does not promise initialization success.",
       "evidence": []
     },
     {
@@ -1851,15 +2011,16 @@
       "platforms": [
         "all"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
-      "callable": false,
-      "declaration": "",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(filename: string | import(\"node:url\").URL) => QapletCommonJSRequire",
       "cases": [
-        "04-missing"
+        "13-create-require.mjs",
+        "13-c-legacy-held"
       ],
-      "difference": "No CJS provider; missing export SyntaxError and absent method TypeError remain natural.",
+      "difference": "Absolute filename and file URL bases; fixed conditions; no custom hooks or Module constructor.",
       "evidence": []
     },
     {
@@ -3009,7 +3170,7 @@
         "11-retry",
         "11-root-metadata"
       ],
-      "difference": "Node .cjs, package commonjs .js and typeless syntax-selected CJS use the exact FunctionBody compiler. No extension/directory/package search, require.resolve/createRequire, CJS/ESM bridge or Module constructor. CJS execution and immutable package metadata have separate owners.",
+      "difference": "Node-selected CJS uses exact FunctionBody compilation; package resolution and require.resolve/createRequire are supplied by ticket 13. No CJS/ESM bridge or Module constructor. Execution and immutable metadata owners remain separate.",
       "evidence": []
     },
     {
@@ -3065,7 +3226,7 @@
         "11-core-first-cause",
         "11-close-uncertain-quota"
       ],
-      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; FIFO eviction only retires unheld/recomputable aliases. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
+      "difference": "Raw source and native records retire with the actual module object; escaped require/children keep ownership. Engine-held functions/backing remain heap charged. Native source handles count until close. Finite prechecks are catchable; actual allocation/stop/deadline first cause remains latched. Exact-file aliases share the public resolver count/byte hard limits and native total; Published positive canonical aliases remain charged until close independently of retiring CJS source/cache objects. Unproven positive choices are not evicted; full resolver admission is catchable and existing identities remain reusable. Failed-close uncertainty remains charged to shared native-handle admission, including mixed stdio/process calls; CLOSED is not cleanup success for that controlled case. Input-sized native scans check the active execution budget.",
       "evidence": []
     },
     {
@@ -9203,6 +9364,159 @@
       ],
       "difference": "Five public Windows flags implemented; four internal libuv modes unsupported. FILES-README.md.",
       "evidence": []
+    },
+    {
+      "module": "node:module",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "evidence": [],
+      "id": "13-package-resolution",
+      "dimension": "profile",
+      "path": "node_modules/exports/imports/main/self-reference",
+      "cases": [
+        "13-conditions.cjs",
+        "13-conditions.mjs",
+        "13-targets.cjs",
+        "13-targets.mjs",
+        "13-legacy.cjs",
+        "13-legacy.mjs",
+        "13-bare-fallback",
+        "13-encoded-subpath",
+        "13-colon-imports",
+        "13-os-packages"
+      ],
+      "difference": "Ordered node/import/require/module-sync/default branches; no node-addons. Exact exports/imports finalization is separate from legacy main fallback and relative require search."
+    },
+    {
+      "module": "node:module",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "evidence": [],
+      "id": "13-resolve-options",
+      "dimension": "profile",
+      "path": "require.resolve/require.resolve.paths/createRequire",
+      "cases": [
+        "13-create-require.mjs",
+        "13-search.cjs",
+        "13-search.mjs"
+      ],
+      "difference": "Absolute filename and genuine file URL bases; resolve paths array and paths discovery. Known unprovided builtins reject explicitly. No global NODE_PATH/home search, custom conditions, preserve-symlinks, loader hooks or network installation. Custom require.resolve conditions are explicitly unsupported; self/imports use the original parent before paths override."
+    },
+    {
+      "id": "13-require-resolve",
+      "module": "global",
+      "dimension": "method",
+      "path": "require.resolve",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(specifier: string, options?: QapletRequireResolveOptions) => string",
+      "evidence": [],
+      "cases": ["13-search.cjs", "13-create-require.mjs", "13-bare-fallback"],
+      "difference": "CommonJS local file and package lookup; returns a canonical filename or a supported builtin identity."
+    },
+    {
+      "id": "13-require-resolve-paths",
+      "module": "global",
+      "dimension": "method",
+      "path": "require.resolve.paths",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(specifier: string) => string[] | null",
+      "evidence": [],
+      "cases": ["13-search.cjs", "13-create-require.mjs"],
+      "difference": "Returns local lookup paths, or null for a builtin. Global NODE_PATH and home search paths are outside this profile."
+    },
+    {
+      "id": "13-require-resolve-paths-option",
+      "module": "global",
+      "dimension": "option",
+      "path": "require.resolve.options.paths",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "array",
+      "callable": false,
+      "declaration": "string[]",
+      "evidence": [],
+      "cases": ["13-create-require.mjs", "13-bare-fallback"],
+      "difference": "Ordered optional lookup directories. Self references and package imports first use the original parent."
+    },
+    {
+      "module": "node:module",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "evidence": [],
+      "id": "13-package-cache",
+      "dimension": "profile",
+      "path": "immutable configuration and bounded resolution",
+      "cases": [
+        "13-c-cache",
+        "13-c-count",
+        "13-c-json",
+        "13-c-metadata",
+        "13-c-resolver-count",
+        "13-c-resolver-byte",
+        "13-c-native",
+        "13-c-cached-miss",
+        "13-c-retention",
+        "13-c-pending",
+        "13-c-stop",
+        "13-c-held",
+        "13-c-fault",
+        "13-c-isolation",
+        "13-c-arguments",
+        "13-c-esm-held",
+        "13-cache-files"
+      ],
+      "difference": "Accepted/absent metadata fixed; JSON syntax errors retry; semantic errors retain accepted bytes. Missing files retry; existing ESM jobs remain separate. Native paths and iterative target/redirect frames, configuration and aliases stay within shared finite ledgers. No graph reset; escaped CJS owners remain charged."
     },
     {
       "id": "16-nextTick",

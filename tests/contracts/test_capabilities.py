@@ -1,6 +1,7 @@
 """Public capability source generation/check command rejects declaration drift."""
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CapabilitySourceContract(unittest.TestCase):
+    def test_create_require_types_keep_commonjs_globals_in_the_commonjs_entry(self):
+        types = ROOT / 'types'
+
+        def declarations(entry):
+            text = (types / entry).read_text(encoding='utf-8')
+            references = re.findall(r'^/// <reference path="([^"]+)" />', text, re.MULTILINE)
+            return text + '\n' + '\n'.join(declarations(path) for path in references)
+
+        names = {'require', 'module', 'exports', '__filename', '__dirname'}
+        esm, cjs = declarations('node-module.d.ts'), declarations('cjs.d.ts')
+        for entry in (esm, cjs):
+            self.assertIn('interface QapletCommonJSRequire {', entry)
+        def declared(text):
+            return set(re.findall(r'\bdeclare var (\w+):', text))
+
+        self.assertTrue(names.isdisjoint(declared(esm)))
+        self.assertTrue(names.issubset(declared(cjs)))
+
     def copied_source(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -208,7 +227,7 @@ class CapabilitySourceContract(unittest.TestCase):
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
                  'scripts/node_timers_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
-                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts',
+                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts', 'types/cjs-types.d.ts',
                      *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'types').glob('node-*.d.ts')),
                      *(case['source'] for case in matrix['cases'])]
             for name in set(files):
