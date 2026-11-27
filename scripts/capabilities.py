@@ -79,7 +79,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('performance','node:perf_hooks')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -127,6 +127,8 @@ def validate(matrix, root=ROOT):
     actual.update(path_url_implemented)
     from node_files_types import IMPLEMENTED as files_implemented
     actual.update(files_implemented)
+    from node_timers_types import IMPLEMENTED as timers_implemented
+    actual.update(timers_implemented)
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -202,7 +204,7 @@ def outputs(matrix, raw):
               'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
               'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
-    declarations = ['/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
+    declarations = ['/// <reference path="./node-timers.d.ts" />','/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '// This partial module has no default Module constructor.']
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
@@ -293,6 +295,8 @@ interface ImportMeta {
     from node_files_types import declarations as files_declarations
     result['types/node-fs.d.ts']=files_declarations()
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
+    from node_timers_types import declarations as timer_declarations
+    result['types/node-timers.d.ts']=timer_declarations(matrix)
     performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
                    if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
     perf_module = 'node:perf_hooks'

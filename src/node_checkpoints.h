@@ -19,6 +19,8 @@ void qaplet_node_checkpoint_delivery(qaplet_runtime *);
 int qaplet_node_checkpoint_pending(qaplet_runtime *);
 int qaplet_node_checkpoint_runnable(qaplet_runtime *);
 qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *,uint64_t *,unsigned *);
-uint64_t qaplet_node_checkpoint_round(qaplet_runtime *);
-void qaplet_node_checkpoint_yield(qaplet_runtime *);
+/* Returns the existing category numbers 0 I/O, 1 timers, 2 immediates, 3 events,
+ * or -1 when a logical round ends / a category quota holds the phase. */
+int qaplet_node_phase_select(qaplet_runtime *,int,int,int,int,uint64_t *);
+int qaplet_node_timer_phase_bound(qaplet_runtime *,uint64_t *,uint64_t *);
 #endif

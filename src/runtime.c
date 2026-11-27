@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_abort.h"
+#include "node_timers.h"
 #include "cjs.h"
 #include "node_resources.h"
 #include "node_buffer.h"
@@ -458,6 +459,8 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_process_value = runtime->node_os_value = runtime->node_warning_printer = runtime->node_os_error_proto = JS_UNDEFINED;
   runtime->node_path_value = JS_UNDEFINED;
   runtime->node_files_value = JS_UNDEFINED;
+  runtime->node_timers_value = JS_UNDEFINED;
+  runtime->node_abort_service = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
@@ -538,6 +541,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_checkpoints_init(runtime);
   if (!code && node) code = qaplet_node_execution_init(runtime);
   if (!code && node) code = qaplet_node_abort_init(runtime);
+  if (!code && node) code = qaplet_node_timers_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
@@ -677,6 +681,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
     qaplet_node_files_release(runtime);
+    qaplet_node_timers_release(runtime);
     qaplet_work_close(runtime);
     qaplet_node_warnings_shutdown(runtime);
     qaplet_loop_shutdown(runtime);
@@ -694,6 +699,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_node_execution_dispose(runtime);
     qaplet_node_path_url_release(runtime);
     qaplet_node_events_release(runtime);
+    qaplet_node_abort_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     qaplet_node_abort_dispose(runtime);
