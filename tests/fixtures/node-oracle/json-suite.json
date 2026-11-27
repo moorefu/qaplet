@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "15-cjs-require-json",
+      "api": "CJS require",
+      "option": "parse an exact relative JSON file and return its value",
+      "fixture": "../modules/json/require.cjs",
+      "inputs": [
+        "data.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    }
+  ]
+}
