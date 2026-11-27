@@ -80,6 +80,14 @@ Windows Git 的保留文件名 `nul.json` 改用 `embedded-nul.json`，原始字
 
 修复提交 `6179ce947d54feac005b32b52d646bbeed3f298d` 上合成已验收票 13 `d19d581a3c74d874d71a485f95fa7069a235caf9`。保留 ESM 的 package specifier 固定选择和 URL alias，两者命中时均重新判定 import 属性；新增 `15-json-package-import` 公开用例，验证 cold/warm 缺属性、合法属性、相对 URL 和 CJS 缓存对象身份。原 13 以 JSON 代表 deferred 的公开 C 用例改用 native addon 文件，继续验证解析与拒绝执行边界。
 
-首次普通合成供应 `b411fb3` 在 Ubuntu 已实际退出。首个编译 `runtime.c` 发现公共私有模块头间接引入需要 Cosmopolitan 特性的错误身份实现；将 source error 的结构和声明保留在模块头，平台实现只供调用它的源文件。失败原件位于独立 b411fb3 checkout `out/qaplet-m3/15-ordinary-sdk-b411fb3/sdk-build.json`，SHA256 `cf440be66bbcd78cd50cc1168f851ab5acbfed5ffb487168628cd7ff1686aebf`。定向对象编译另发现并纠正 CJS 合成时多余的结束括号。
+首次普通合成供应 `b411fb3` 在 Ubuntu 已实际退出。首个编译 `runtime.c` 发现共用的私有模块头间接引入需要 Cosmopolitan 特性的错误身份实现；将 source error 的结构和声明保留在模块头，平台实现只供调用它的源文件。失败原件位于独立 b411fb3 checkout `out/qaplet-m3/15-ordinary-sdk-b411fb3/sdk-build.json`，SHA256 `cf440be66bbcd78cd50cc1168f851ab5acbfed5ffb487168628cd7ff1686aebf`。定向对象编译另发现并纠正 CJS 合成时多余的结束括号。
 
 修复后 `runtime.c`、CJS／ESM 加载器、模块存储、package resolver、同步文件和两份包外 C 共八份源码分别编译双目标对象通过。工作树 `out/qaplet-m3/15-review-composed-object-check-final/report.json` SHA256 `68e1065fc4c9fed4abb54c87ac7c5d9e8e2af89fe7207d2be4bf45604f6b3081`。
+
+复验绑定干净源码 `86db599acf78291ebd7a0fabd45118307e5f33ea`。Ubuntu 独立 checkout `qaplet-m3-15-ordinary-86db599` 用已有 `supply-pinned-v2.sh` 完成普通 `dev.py build-sdk --source-ref`，113 条 SDK 命令。该 checkout 的 `out/qaplet-m3/15-ordinary-sdk-86db599/` 中 `workflow.json` SHA256 `93abcfd7b7569c28f2b8593ea951354960e27f501da5da56282989f7dd059a2e`、`sdk-build.json` `4e263a650475a913134254daa541ea9f057379d39b3d290a0651929183312326`，recipe `06725e62f7f998e52eb0e6cc7e2bb2a08a072f728698b4f11426c26ea8fac6e2`、ZIP `856ab004b4c8c3806fc021a5f7e8b1bb653a8e6f117bc089a2ec956d0619ca9d`、CLI APE `7ebad84c5bffd4483978f5cf6fc69f6e75cae43a61c59d33da3923820a3548e9`。
+
+同一 CLI 在 Ubuntu／普通 Windows 各对照固定 Node 九项 JSON（含 package alias）、41 项既有格式，同时各通过六项本项目 deferred 拒绝。真实 OS 文件权限和 alias 在 Ubuntu 八项、Windows 七项实际通过，Windows 四项文件 symlink 受实际权限限制保持未执行。票 13 的十项普通 package 对照、28／24 项适用复核（Windows 两项 POSIX 专属跳过）和 cache mutation 双端通过。Windows 首次并行 cache collector 在已回收的产品进程之后读取 `done` 遇到共享拒绝，原 fixture 与 stdout/stderr 保留；同一产品／Oracle 和 driver 在新目录独立复跑通过。全部报告在本票工作树 `out/qaplet-m3/15-ordinary-cli-86db599/`。
+
+Ubuntu 以公开 ZIP 编译并运行 55 项 format/JSON 和 21 项 package C，报告 SHA256 `745c0cec74bb63e61c8e96c82483bd7e86555f6b702c587bedfd99c41cbc3210`、`be190868e7506c1aaac724e4e99c2c6a9281da59541eaac6e062f8f5606d260e`。同字节 Windows 通过 65 项（JSON 22、格式 22、package 21），`out/qaplet-m3/15-ordinary-sdk-windows-86db599-confirmed/report.json` SHA256 `af8d3cfa9605b2789c7ea1cc7db48b5acc85be7d80d40092b27c55a0b2774fbc`；首次 collector 的 JSON 文本比较误用小写，实际均退出 0，原件仍保留。CJS STOP、带后缀及无后缀 ESM STOP 均未执行续接且读取资源退役。真实短读、受控 stream 拒绝可恢复。受控 read/close 组合保持读取首因与独立的未知 close 历史和物理责任。
+
+工作树 `out/qaplet-m3/15-review-composed-86db599-selected.json` SHA256 `2da30dd413ad2fbcb856aabdcdf52b187f962d8a158fb203873fbf9b6cb0bedd`，复核源快照、JSON CLI 逐项冻结 fixture/input、退出与回收、包外 C 三个关键 ZIP 输入和双端相同 APE。旧 75e066d 普通及 551276f 引擎受控证据各自保留。能力生成核验、11 项能力合同与 Ubuntu 17 项 Oracle 合同（两项依配置跳过）通过。动态证据对应 Ubuntu／Windows x86_64，其他正式目标、64 KiB 和后续组合留在父门禁。
