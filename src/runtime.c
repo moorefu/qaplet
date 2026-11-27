@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
 #include "node_abort.h"
+#include "node_timers.h"
 #include "cjs.h"
 #include "node_resources.h"
 #include "node_buffer.h"
@@ -458,9 +459,12 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_process_value = runtime->node_os_value = runtime->node_warning_printer = runtime->node_os_error_proto = JS_UNDEFINED;
   runtime->node_path_value = JS_UNDEFINED;
   runtime->node_files_value = JS_UNDEFINED;
+  runtime->node_timers_value = JS_UNDEFINED;
+  runtime->node_abort_service = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
+  runtime->node_performance_exports=JS_UNDEFINED;
   if(resources)runtime->node_resource_limits=*resources;
   runtime->node_resources=(qaplet_node_resource_snapshot)QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   if(node){runtime->node=(qaplet_m3_snapshot)QAPLET_M3_SNAPSHOT_INIT;runtime->node.mode=QAPLET_MODE_NODE;runtime->node.partial=1;runtime->node.limits=node_limits(&node->limits);}
@@ -496,6 +500,16 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->snapshot = (qaplet_snapshot)QAPLET_SNAPSHOT_INIT;
   runtime->snapshot.limits = limits;
   runtime->snapshot.native_current_bytes = runtime->snapshot.native_peak_bytes = sizeof(*runtime);
+  if(node){
+    pthread_mutex_lock(&runtime->mutex);
+    int valid=qaplet_clock_locked(runtime,&runtime->node_execution.created_ns);
+    pthread_mutex_unlock(&runtime->mutex);
+    if(!valid){
+      if(detail){detail->primary_error_domain=detail->control_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;detail->primary_error=detail->control_error=runtime->control_error;}
+      pthread_cond_destroy(&runtime->native_condition);pthread_mutex_destroy(&runtime->mutex);free(runtime);
+      return qaplet_report(diagnostic,QAPLET_CONTROL_FAILURE);
+    }
+  }
   runtime->result = (qaplet_result)QAPLET_RESULT_INIT;
   const JSMallocFunctions allocator = {engine_malloc, engine_free, engine_realloc, engine_usable_size};
   runtime->engine = JS_NewRuntime2(&allocator, runtime);
@@ -525,7 +539,9 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_init(runtime);
   if (!code && node) code = qaplet_node_process_init(runtime);
   if (!code && node) code = qaplet_node_checkpoints_init(runtime);
+  if (!code && node) code = qaplet_node_execution_init(runtime);
   if (!code && node) code = qaplet_node_abort_init(runtime);
+  if (!code && node) code = qaplet_node_timers_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
@@ -665,6 +681,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
     qaplet_node_files_release(runtime);
+    qaplet_node_timers_release(runtime);
     qaplet_work_close(runtime);
     qaplet_node_warnings_shutdown(runtime);
     qaplet_loop_shutdown(runtime);
@@ -679,8 +696,10 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_node_buffer_dispose(runtime);
     qaplet_node_events_shutdown(runtime);
     qaplet_node_process_release(runtime);
+    qaplet_node_execution_dispose(runtime);
     qaplet_node_path_url_release(runtime);
     qaplet_node_events_release(runtime);
+    qaplet_node_abort_release(runtime);
     JS_FreeContext(runtime->context);
     JS_FreeRuntime(runtime->engine);
     qaplet_node_abort_dispose(runtime);

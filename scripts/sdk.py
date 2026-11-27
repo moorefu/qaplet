@@ -50,12 +50,21 @@ CONSUMERS = {
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-exit-consume": ("sdk_node_exit", (), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
+    "node-timers-consume": ("sdk_node_timers", ("timers",), True),
+    "node-execution-consume": ("sdk_node_execution", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
+    "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
 
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_package.c", "host-node-package.c", None, None),
+    ("tests/native/sdk_node_timers.c", "host-node-timers.c", None, None),
+    ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
+    ("tests/native/sdk_node_execution_deadline.c", "host-node-execution-deadline.c", None, None),
+    ("tests/native/sdk_node_execution_active.c", "host-node-execution-active.c", None, None),
+    ("tests/native/sdk_node_execution_probes.c", "host-node-execution-probes.c", None, None),
     ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
@@ -136,6 +145,9 @@ RECIPE = ("include/qaplet.h", "src/runtime_internal.h", "src/io_internal.h", "sr
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/modules").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
 RECIPE += ("scripts/sdk_node_abort.py", "scripts/node_abort_types.py", "types/node-abort.d.ts")
+RECIPE += ("scripts/node_timers_types.py", "types/node-timers.d.ts", "scripts/sdk_node_timers.py")
+RECIPE += ("src/node_timers.c", "src/node_timers.h", "src/node_timers.js", "src/node_timers_source.h", "scripts/embed_node_timers.py", "scripts/node_timers_acceptance.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-timers").rglob("*")) if path.is_file())
 RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-abort").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
@@ -148,7 +160,9 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
-RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_os_error.h")
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "types/cjs-types.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_package_resolver.c", "src/node_os_error.h")
+RECIPE += ("scripts/node_package_acceptance.py", "scripts/node_package_os_acceptance.py", "scripts/node_package_cache_mutation.py", "scripts/node_package_review_regression.py", "scripts/sdk_node_package.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-package").rglob("*")) if path.is_file())
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
 RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
@@ -161,6 +175,8 @@ RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "s
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
+RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "scripts/sdk_node_execution.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-execution").rglob("*")) if path.is_file())
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
@@ -554,7 +570,7 @@ def package_consume(args, report, directory):
         module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints"}
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "packages": external / "sdk/node-package", "timers": external / "sdk/node-timers"}
         module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
@@ -705,8 +721,26 @@ def relative_identity(path, root):
     return {"file": path.relative_to(root).as_posix(), "sha256": sha256(path), "size_bytes": path.stat().st_size}
 
 
+def type_reference_closure(directory):
+    """Verify the declaration files that an SDK consumer actually receives."""
+    import re
+    directory = directory.resolve()
+    declarations = sorted(directory.rglob("*.d.ts"))
+    references = []
+    for source in declarations:
+        text = source.read_text(encoding="utf-8")
+        for name in re.findall(r'///\s*<reference\s+path=[\x22\x27]([^\x22\x27]+)', text):
+            target = (source.parent / name).resolve()
+            if not target.is_relative_to(directory) or not target.is_file():
+                raise BuildError("SDK declaration reference is missing or outside types: " + source.name + " -> " + name)
+            references.append({"from": source.relative_to(directory).as_posix(),
+                               "to": target.relative_to(directory).as_posix()})
+    return {"declarations": len(declarations), "references": references}
+
+
 def seal_package(report, output):
     distribution = output / "sdk"
+    report["type_reference_closure"] = type_reference_closure(distribution / "types")
     manifest = {"schema_version": 1, "name": "qaplet-embed-sdk", "version": "0.1.0", **M2_RUNTIME_METADATA,
         "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
             "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
@@ -733,6 +767,9 @@ def seal_package(report, output):
 
 
 def check_package(producer, supplied, check_archive=True):
+    closure = type_reference_closure(supplied / "sdk/types")
+    if producer.get("type_reference_closure", closure) != closure:
+        raise BuildError("SDK declaration reference closure differs from producer")
     package = producer["package"]
     members = package["members"]
     expected = {item["file"]: item for item in members}
@@ -1065,9 +1102,10 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
-    shutil.copyfile(ROOT / "types/cjs.d.ts", distribution / "types/cjs.d.ts")
+    for name in ("cjs.d.ts", "cjs-types.d.ts"):
+        shutil.copyfile(ROOT / "types" / name, distribution / "types" / name)
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
@@ -1083,8 +1121,12 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
+    shutil.copytree(ROOT / "tests/fixtures/node-package", distribution / "node-package")
     shutil.copytree(ROOT / "tests/fixtures/node-exit", distribution / "node-exit")
     shutil.copytree(ROOT / "tests/fixtures/node-checkpoints", distribution / "node-checkpoints")
+    shutil.copytree(ROOT / "tests/fixtures/node-timers", distribution / "node-timers")
+    shutil.copytree(ROOT / "tests/fixtures/node-execution", distribution / "node-execution")
+    shutil.copyfile(ROOT / "docs/development/node-execution.md",distribution / "EXECUTION-README.md")
     shutil.copyfile(ROOT / "docs/development/node-checkpoints.md",distribution / "CHECKPOINTS-README.md")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
     shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
@@ -1114,7 +1156,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)

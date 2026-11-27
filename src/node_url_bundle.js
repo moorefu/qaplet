@@ -1,4 +1,4 @@
-(function(path, bounded, isWindows) {
+(function(path, bounded, isWindows, setModuleService) {
   'use strict';
   const apply=Reflect.apply,nativeDefine=Object.defineProperty,nativeDescriptors=Object.getOwnPropertyDescriptors,create=Object.create,getProto=Object.getPrototypeOf,setProto=Object.setPrototypeOf,ownKeys=Reflect.ownKeys;
   function define(object,key,desc){return nativeDefine(object,key,setProto(desc,null));}
@@ -3342,5 +3342,6 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
     const encoded=encodePath(resolved,windows);
     return new URL('file://'+(encoded[0]==='/'?'':'/')+encoded);
   }
+  setModuleService(input=>URLImpl.canParse(usv(input)));
   return {URL,URLSearchParams,fileURLToPath,pathToFileURL};
 })

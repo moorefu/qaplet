@@ -1,6 +1,7 @@
 """Public capability source generation/check command rejects declaration drift."""
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CapabilitySourceContract(unittest.TestCase):
+    def test_create_require_types_keep_commonjs_globals_in_the_commonjs_entry(self):
+        types = ROOT / 'types'
+
+        def declarations(entry):
+            text = (types / entry).read_text(encoding='utf-8')
+            references = re.findall(r'^/// <reference path="([^"]+)" />', text, re.MULTILINE)
+            return text + '\n' + '\n'.join(declarations(path) for path in references)
+
+        names = {'require', 'module', 'exports', '__filename', '__dirname'}
+        esm, cjs = declarations('node-module.d.ts'), declarations('cjs.d.ts')
+        for entry in (esm, cjs):
+            self.assertIn('interface QapletCommonJSRequire {', entry)
+        def declared(text):
+            return set(re.findall(r'\bdeclare var (\w+):', text))
+
+        self.assertTrue(names.isdisjoint(declared(esm)))
+        self.assertTrue(names.issubset(declared(cjs)))
+
     def copied_source(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -19,6 +38,7 @@ class CapabilitySourceContract(unittest.TestCase):
         files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
+                 'scripts/node_timers_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
                  *(case['source'] for case in matrix['cases'])]
         for name in set(files):
@@ -146,6 +166,58 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('runtime label/profile mismatch',result.stderr)
 
+    def test_timer_handle_and_option_declarations_cannot_drift(self):
+        for selector, edit in (
+            ('Timeout.prototype.refresh', {'declaration': '() => void'}),
+            ('Immediate.prototype.hasRef', {'declaration': '() => this'}),
+            ('TimerOptions.signal', {'declaration': 'EventTarget'}),
+            ('TimerOptions.ref', None),
+        ):
+            with self.subTest(selector=selector):
+                root, matrix = self.copied_source()
+                entry = next((e for e in matrix['entries'] if e['path'] == selector), None)
+                self.assertIsNotNone(entry)
+                if edit is None:
+                    matrix['entries'].remove(entry)
+                else:
+                    entry.update(edit)
+                result = self.generate_with_evidence(root, matrix, {})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertRegex(result.stderr, 'Declaration has no actual implemented export|Provider/declaration export mismatch')
+
+    def test_performance_declarations_cannot_drift_from_matrix(self):
+        root, matrix = self.copied_source()
+        generator = root / 'scripts/capabilities.py'
+        # An independently authored signature previously survived regeneration
+        # and the public check when it disagreed with the matrix.
+        generator.write_text(generator.read_text(encoding='utf-8').replace(
+            'now(): number;', 'now(): string;'), encoding='utf-8')
+        for args in ((), ('--check',)):
+            result = subprocess.run([sys.executable, '-B', str(generator), *args],
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected = next(e['declaration'] for e in matrix['entries']
+                        if e['id'] == '18-node-perf_hooks-performance.now')
+        declaration = (root / 'types/node-performance.d.ts').read_text(encoding='utf-8')
+        parameters, returns = expected.split(' => ', 1)
+        self.assertIn(f'now{parameters}: {returns};', declaration)
+
+    def test_perf_hooks_bare_declaration_follows_builtin_identity(self):
+        root, matrix = self.copied_source()
+        builtin = next(item for item in matrix['builtins'] if item['id'] == 'node:perf_hooks')
+        for bare in (True, False):
+            with self.subTest(bare=bare):
+                builtin['bare'] = bare
+                (root / 'compat/matrix.json').write_text(json.dumps(matrix), encoding='utf-8')
+                result = subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py')],
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                declaration = (root / 'types/node-performance.d.ts').read_text(encoding='utf-8')
+                self.assertIn('declare module "node:perf_hooks"', declaration)
+                self.assertEqual('declare module "perf_hooks"' in declaration, bare)
+                generated = (root / 'src/capabilities_generated.h').read_text(encoding='utf-8')
+                self.assertIn(f'{{"node:perf_hooks",{int(bare)},1}}', generated)
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -153,8 +225,9 @@ class CapabilitySourceContract(unittest.TestCase):
             files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
+                 'scripts/node_timers_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
-                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts',
+                     'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts', 'types/cjs-types.d.ts',
                      *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'types').glob('node-*.d.ts')),
                      *(case['source'] for case in matrix['cases'])]
             for name in set(files):

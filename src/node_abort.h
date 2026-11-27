@@ -5,4 +5,5 @@
 qaplet_code qaplet_node_abort_init(qaplet_runtime *);
 void qaplet_node_abort_shutdown(qaplet_runtime *);
 void qaplet_node_abort_dispose(qaplet_runtime *);
+void qaplet_node_abort_release(qaplet_runtime *);
 #endif

@@ -2,6 +2,7 @@
 #include "runtime_internal.h"
 #include "node_checkpoints.h"
 #include "node_abort.h"
+#include "node_timers.h"
 #include "node_warnings.h"
 #include "io_internal.h"
 #include <limits.h>
@@ -244,6 +245,7 @@ void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->m2_enabled) return;
   qaplet_work_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
+  qaplet_node_timers_shutdown(runtime);
   qaplet_timers_dispose(runtime);
   pthread_mutex_lock(&runtime->mutex);
   qaplet_notification notification = {0};
@@ -546,11 +548,9 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       if (timer_deadline <= before) { pthread_mutex_unlock(&runtime->mutex); continue; }
       if (duration > timer_deadline - before) duration = timer_deadline - before;
     }
-    if (runtime->execution_active && !runtime->node_enabled) {
-      if (before >= runtime->execution_deadline_ns) { pthread_mutex_unlock(&runtime->mutex); continue; }
-      uint64_t until_deadline = runtime->execution_deadline_ns - before;
-      if (duration > until_deadline) duration = until_deadline;
-    }
+    uint64_t until_deadline = qaplet_execution_wait_locked(runtime, before);
+    if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
+    if (duration > until_deadline) duration = until_deadline;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
     struct pollfd fd = {runtime->wake_fd[0], POLLIN, 0};

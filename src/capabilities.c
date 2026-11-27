@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "io_internal.h"
+#include "cjs.h"
 #include "node_buffer.h"
 #include "node_files.h"
+#include "node_timers.h"
 #include "capabilities_generated.h"
 #include "node_events.h"
 #include "node_process.h"
@@ -128,6 +130,8 @@ static JSValue builtin_modules(JSContext *context) {
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_value(r,name);
+  if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_value(r);
   if(!strcmp(name,"node:fs"))return qaplet_node_files_value(r);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_value(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_exports(r);
@@ -140,7 +144,13 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   JSValue object=JS_NewObject(context);if(JS_IsException(object))return object;
   for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i){
     const qaplet_builtin_export *e=&qaplet_module_exports[i];
-    JSValue value=e->kind==QAPLET_BUILTIN_MODULES ? builtin_modules(context) : JS_NewCFunction(context,is_builtin,"isBuiltin",1);
+    JSValue value;
+    switch(e->kind){
+      case QAPLET_BUILTIN_MODULES:value=builtin_modules(context);break;
+      case QAPLET_IS_BUILTIN:value=JS_NewCFunction(context,is_builtin,e->name,1);break;
+      case QAPLET_CREATE_REQUIRE:value=JS_NewCFunction(context,qaplet_cjs_create_require,e->name,1);break;
+      default:value=JS_ThrowInternalError(context,"Unknown node:module export kind");break;
+    }
     if(JS_IsException(value) || JS_SetPropertyStr(context,object,e->name,value)<0){JS_FreeValue(context,object);return JS_EXCEPTION;}
   }
   r->node_module_value=JS_DupValue(context,object);return object;
@@ -156,6 +166,8 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return 0;
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_load(r,name);
+  if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_load(r,name);
   if(!strcmp(name,"node:fs"))return qaplet_node_files_load(r,name);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_load(r,name);
   if(!strcmp(name,"node:process") || !strcmp(name,"node:os"))return qaplet_node_process_load(r,name);

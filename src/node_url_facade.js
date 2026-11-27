@@ -189,5 +189,6 @@
     const encoded=encodePath(resolved,windows);
     return new URL('file://'+(encoded[0]==='/'?'':'/')+encoded);
   }
+  setModuleService(input=>URLImpl.canParse(usv(input)));
   return {URL,URLSearchParams,fileURLToPath,pathToFileURL};
 })
