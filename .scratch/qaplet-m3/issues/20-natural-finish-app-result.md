@@ -38,3 +38,5 @@
 2026-11-27：按独立 Spec／Standards 发现完成组合未结算与 exit hook 异常、声明一致性及 runner 修整。固定产品 `1b4c0af0ba4a142a4b2df040c1b0c5b617dc44e1` 的两宿主 CLI 和封装外 C 定向复验、真实旧封装红线及完整身份见[审查修整记录](../20-review-fix-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
 
 2026-11-27：复审后的应用退出码与 driver stop 来源修整，合成已接收的 15。最终固定 `9a8afe3879c7a1bfc738b803e1c9ed0e76c7f37d` 的 paired CLI、`0a9da6c` 的同字节封装外 C 和受控边界、旧 red 及归档成员桥接证据见[来源与退出码复验](../20-provenance-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
+
+2026-11-27：最终 `38cbadd7acb32c042a8d748327e1e18a3e83cb69` 通过两宿主普通 12 项与编译矩阵复验。自定义未结算退出码的 stderr 差异单独保留为 mismatch，运行身份、回归控制与归档比对见[对照与证据范围](../20-differential-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
