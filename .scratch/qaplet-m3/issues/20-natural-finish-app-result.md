@@ -5,7 +5,7 @@
 **Blocked by:** [17 Node timers 与阶段偏序](17-node-timers-phases.md)、[19 process.exit 强终止传播](19-strong-process-exit.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q6、Q17、Q18、Q42
 **User stories:** US-051、US-052、US-055、US-056
