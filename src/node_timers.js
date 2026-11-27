@@ -30,7 +30,7 @@ class Timeout {
   ref(){return reference(this,true,false);}
   unref(){return reference(this,false,false);}
   hasRef(){return this[refKey];}
-  refresh(){const referenced=this[refKey],d=state(this);if(!d || d.kind===2 || d.cleared)return this;if(!native(3,d.token,d.delay)){d.token=native(0,d.delay,d.kind,d.run);if(!referenced)native(2,d.token,false);}return this;}
+  refresh(){const referenced=this[refKey],d=state(this);if(d && d.kind!==2 && !d.cleared)native(3,d.token,d.delay,d.kind,d.run,referenced);return this;}
 }
 class Immediate {
   ref(){return reference(this,true,true);}
@@ -41,26 +41,26 @@ function runner(d,handle){
   return ()=>{
     // The call frame owns these borrows through callback return, even if the
     // callback clears itself. The native slot remains charged independently.
-    const callback=d.callback,args=d.args;
+    const payload=native(5,d.token,d.kind===2);
     if(d.kind===2){
-      d.done=true;handle[refKey]=null;
-      d.callback=d.args=d.run=undefined;
+      handle[refKey]=null;
+      d.run=undefined;
     }
-    return apply(callback,handle,args);
+    return apply(payload[0],handle,payload[1]);
   };
 }
 function create(callback,ms,args,kind){
   if(typeof callback!=='function')throw bad();
   const duration=kind===2?0:delay(ms), handle=kind===2?new Immediate():new Timeout();
-  const d={kind,delay:duration,cleared:false,done:false,token:undefined,run:undefined,callback,args};
+  const d={kind,delay:duration,cleared:false,token:undefined,run:undefined};
   define(handle,ownerKey,{value:handle});define(handle,refKey,{value:true,writable:true,configurable:true});
   d.run=runner(d,handle);apply(set,states,[handle,d]);
-  d.token=native(0,duration,kind,d.run);return handle;
+  d.token=native(0,duration,kind,d.run,[callback,args]);return handle;
 }
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
 function setImmediate(callback,...args){return create(callback,0,args,2);}
-function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2){d.done=true;handle[refKey]=null;}native(1,d.token);d.callback=d.args=d.run=undefined;}}
+function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2)handle[refKey]=null;native(1,d.token);d.run=undefined;}}
 function clearInterval(handle){return clearTimeout(handle);}
 function clearImmediate(handle){return clearTimeout(handle);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
