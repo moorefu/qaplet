@@ -1,0 +1,75 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -378,6 +378,7 @@
+     struct list_head job_list; /* list of JSJobEntry.link */
+ 
+     JSModuleNormalizeFunc *module_normalize_func;
++    JSModuleNormalizeFunc2 *module_normalize_func2;
+     BOOL module_loader_has_attr;
+     union {
+         JSModuleLoaderFunc *module_loader_func;
+@@ -30971,6 +30972,7 @@
+                             JSModuleLoaderFunc *module_loader, void *opaque)
+ {
+     rt->module_normalize_func = module_normalize;
++    rt->module_normalize_func2 = NULL;
+     rt->module_loader_has_attr = FALSE;
+     rt->u.module_loader_func = module_loader;
+     rt->module_check_attrs = NULL;
+@@ -30984,10 +30986,17 @@
+                              void *opaque)
+ {
+     rt->module_normalize_func = module_normalize;
++    rt->module_normalize_func2 = NULL;
+     rt->module_loader_has_attr = TRUE;
+     rt->u.module_loader_func2 = module_loader;
+     rt->module_check_attrs = module_check_attrs;
+     rt->module_loader_opaque = opaque;
++}
++
++void JS_SetModuleNormalizeFunc2(JSRuntime *rt,
++                               JSModuleNormalizeFunc2 *module_normalize)
++{
++    rt->module_normalize_func2 = module_normalize;
+ }
+ 
+ /* default module filename normalizer */
+@@ -31075,7 +31084,10 @@
+     char *cname;
+     JSAtom module_name;
+ 
+-    if (!rt->module_normalize_func) {
++    if (rt->module_normalize_func2) {
++        cname = rt->module_normalize_func2(ctx, base_cname, cname1,
++                                           attributes, rt->module_loader_opaque);
++    } else if (!rt->module_normalize_func) {
+         cname = js_default_module_normalize_name(ctx, base_cname, cname1);
+     } else {
+         cname = rt->module_normalize_func(ctx, base_cname, cname1,
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1022,6 +1022,13 @@
+ typedef char *JSModuleNormalizeFunc(JSContext *ctx,
+                                     const char *module_base_name,
+                                     const char *module_name, void *opaque);
++/* The optional attribute-aware normalizer runs on every request,
++   including loaded modules. Return the unchanged canonical identity
++   for equivalent requests. Attributes are borrowed, or JS_UNDEFINED. */
++typedef char *JSModuleNormalizeFunc2(JSContext *ctx,
++                                    const char *module_base_name,
++                                    const char *module_name,
++                                    JSValueConst attributes, void *opaque);
+ typedef JSModuleDef *JSModuleLoaderFunc(JSContext *ctx,
+                                         const char *module_name, void *opaque);
+ typedef JSModuleDef *JSModuleLoaderFunc2(JSContext *ctx,
+@@ -1045,6 +1052,10 @@
+                              void *opaque);
+ /* return the import.meta object of a module */
+ JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
++/* Install after setting the loader. NULL restores its normalizer. */
++void JS_SetModuleNormalizeFunc2(JSRuntime *rt,
++                               JSModuleNormalizeFunc2 *module_normalize);
++
+ JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
+ JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
+ 

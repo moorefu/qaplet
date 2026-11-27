@@ -1,6 +1,6 @@
 --- a/quickjs.c
 +++ b/quickjs.c
-@@ -31604,6 +31604,12 @@
+@@ -31616,6 +31616,12 @@
      int i;
      JSModuleDef *m1;
  
@@ -13,7 +13,7 @@
      if (m->resolved)
          return 0;
  #ifdef DUMP_MODULE_RESOLVE
-@@ -31664,6 +31670,12 @@
+@@ -31676,6 +31682,12 @@
      int i;
      JSVarRef *var_ref;
  
@@ -26,7 +26,7 @@
      if (m->func_created)
          return 0;
  
-@@ -31711,6 +31723,8 @@
+@@ -31723,6 +31735,8 @@
      BOOL is_c_module;
      JSValue ret_val;
  
@@ -35,7 +35,7 @@
      if (js_check_stack_overflow(ctx->rt, 0)) {
          JS_ThrowStackOverflow(ctx);
          return -1;
-@@ -32479,7 +32493,8 @@
+@@ -32491,7 +32505,8 @@
  #endif
      if (m->init_func) {
          /* C module init : no asynchronous execution */
@@ -45,7 +45,7 @@
              goto fail;
      } else {
          JSValue promise;
-@@ -32522,6 +32537,10 @@
+@@ -32534,6 +32549,10 @@
      js_dump_module(ctx, __func__, m);
  #endif
  
@@ -56,7 +56,7 @@
      if (js_check_stack_overflow(ctx->rt, 0)) {
          JS_ThrowStackOverflow(ctx);
          *pvalue = JS_GetException(ctx);
-@@ -38639,6 +38658,101 @@
+@@ -38651,6 +38670,101 @@
                         eval_flags);
  }
  
@@ -160,7 +160,7 @@
      if (JS_VALUE_GET_TAG(obj) == JS_TAG_MODULE) {
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1102,6 +1102,16 @@
+@@ -1113,6 +1113,16 @@
  
  /* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
     returns a module. */

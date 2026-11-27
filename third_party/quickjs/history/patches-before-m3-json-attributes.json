@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "patches": [
+    {
+      "path": "patches/0001-arm64-full-pointer-values.patch",
+      "sha256": "6197ebf127147d917470759f603ff614f6eff68fe581a43f2a5dd37a2be26eff",
+      "origin": "Qaplet M0 actual ARM64 64K failure at pinned Bellard commit; project-owned portability overlay",
+      "reason": "ARM64 malloc returns valid 48-bit pointers; upstream 47-bit NaN boxing truncates bit47 and crashes JS_NewContextRaw. Select the existing full-pointer JSValue representation for ARM64; upstream commit and original tree remain unchanged."
+    },
+    {
+      "path": "patches/0002-module-name-no-nul.patch",
+      "sha256": "5c559b810cd1e280ec3426ad18f64f6ea49068a9edfd8712ed1e9b1ba1317b66",
+      "origin": "Qaplet M1 approved module-name no-NUL contract; project-owned boundary overlay",
+      "reason": "Reject embedded NUL at static and computed dynamic module-name conversions before length is lost to C-string-only host callbacks; preserve ordinary JavaScript strings and property atoms."
+    },
+    {
+      "path": "patches/0003-array-buffer-storage-observer.patch",
+      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
+      "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
+      "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+    },
+    {
+      "path": "patches/0004-module-compile-boundaries.patch",
+      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
+      "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
+      "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection. Mark only the evaluator-owned synchronous bytecode runner Promise handled after consuming its rejection; public module jobs and ordinary user Promises remain observable."
+    },
+    {
+      "path": "patches/0005-node-rejection-candidates.patch",
+      "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
+      "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
+      "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
+    },
+    {
+      "path": "patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "origin": "Qaplet M3 explicit application termination and nonrecoverable core cause; project-owned engine lifetime overlay",
+      "reason": "Owner-only irreversible typed Runtime termination is distinct from exception values and Promise rejection. Native/class-call return and job boundaries reassert the lifetime signal; synchronous unwind skips catch/finally. An optional non-JS handler publishes independent core failures before continuation. Existing non-opt-in Runtime behavior is unchanged."
+    },
+    {
+      "path": "patches/0007-termination-poll-hot-path.patch",
+      "sha256": "feb8a8ee617f2df6f741a7f6dfb1ffb8a7d746a1091a7e217a21eec9c1083532",
+      "origin": "Qaplet M3 actual public 50ms pending-root budget regression and forward-only physical clock A/B; project-owned termination hot-path overlay",
+      "reason": "Read the already-published owner lifetime latch at every bytecode poll without invoking the host clock on every poll. Preserve the existing interrupt cadence for deadline/stop detection and full host checks at native/class-call returns, job and exception boundaries; typed application/core propagation and ordinary exception policy remain unchanged."
+    },
+    {
+      "path": "patches/0008-termination-interrupt-return.patch",
+      "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374",
+      "origin": "Qaplet M3 actual controlled sync interrupt early-return permits pure-JS reentry before Core lifetime publication; project-owned termination boundary overlay",
+      "reason": "After the existing interrupt counter actually polls the host, publish the full host termination reason before returning to any caller, including synchronous entry early returns. Keep the per-bytecode hot path as a cheap lifetime-latch read; do not change interrupt frequency, clocks, deadline limits, layout or public ABI."
+    }
+  ]
+}

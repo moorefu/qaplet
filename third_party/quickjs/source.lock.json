@@ -3,7 +3,7 @@
   "repository": "https://github.com/bellard/quickjs.git",
   "ref": "refs/heads/master",
   "commit": "2833510432045f72915919cef680ba59e5153b16",
-  "fetched_at": "2026-11-01T18:28:03.097680+00:00",
+  "fetched_at": "2026-11-27T10:37:12.654294+00:00",
   "upstream": {
     "sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
     "files": [
@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "c20875337b681e3a883b6b070e22f6fa5342dea9d5fe29c19ec9b90daf43f5ac",
+    "sha256": "59298474c3179a3a1fa0c494acb5560f1c635c7ba466ab6b72d5ffe1ea2fd034",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2199570,
-        "sha256": "bb346bd1105d3698171418a62df690c67ccca753e1b8fb590901cb997f2da947"
+        "size": 2200071,
+        "sha256": "9f4aca0a4da1a718a351d57233b7dfad5a895bf07adae15a983b04c0884009ca"
       },
       {
         "path": "quickjs.h",
-        "size": 55740,
-        "sha256": "9aa73c7a5eb7cf600a8eafcd42ced91db8995f27a4a52864a7ae9b870cc74ae9"
+        "size": 56396,
+        "sha256": "439dc3ea61ce480739250c6f7f6bea0acbe67d3da7e79a5bf2dbb097738d2ac1"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "52300a26f7fd79875a6242d08884ad2f57f54b6a332a871c4e298dfdbdf35e17",
+  "patch_manifest_sha256": "274d827d8faef6aa2181daf063b5f0c7f7fda7cfb948ccb21f1ee0f73c936e8c",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1155,14 +1155,20 @@
       "reason": "After the existing interrupt counter actually polls the host, publish the full host termination reason before returning to any caller, including synchronous entry early returns. Keep the per-bytecode hot path as a cheap lifetime-latch read; do not change interrupt frequency, clocks, deadline limits, layout or public ABI."
     },
     {
-      "path": "patches/0009-guarded-sync-module.patch",
-      "sha256": "e638cce605b6863668297c6e7eb3bb7a152f083c529efd6aef76f19f1874e17f",
+      "path": "patches/0009-module-normalize-attributes.patch",
+      "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
+      "origin": "Qaplet M3 ticket 15 fixed Node import-attribute observations and QuickJS cached-module request boundary",
+      "reason": "Expose an opt-in attribute-aware normalizer before any engine module-cache lookup. Validated requests still use their canonical URL; legacy loaders retain the original normalizer."
+    },
+    {
+      "path": "patches/0010-guarded-sync-module.patch",
+      "sha256": "ee46a4230d3465bae0e2068763a56511f546b43da23fdda35b659b633b82bb46",
       "origin": "Qaplet M3 synchronous require(ESM) pre-body static graph boundary; project-owned engine overlay",
       "reason": "Resolve and inspect the entire static closure before evaluating any body; reject syntactic TLA and reentry through evaluating ESM ancestors, without draining jobs. Meter the temporary graph in engine heap, poll host termination during graph and recursive preparation, and preserve consumed ordinary evaluator rejection identity separately from the irreversible Runtime latch."
     },
     {
-      "path": "patches/0010-node-require-namespace.patch",
-      "sha256": "02e1172a6b8ae5de46ed2af7a94b2cf0d7e969223e4b12caeb7abc21e2364576",
+      "path": "patches/0011-node-require-namespace.patch",
+      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
       "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
       "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
     }
