@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q10、Q33、Q34
 **User stories:** US-028
@@ -14,13 +14,13 @@
 
 ## Acceptance criteria
 
-- [ ] CJS require JSON与ESM带with type=json均可用，ESM仅default；缺失/错误属性、非法JSON和文件解码逐case对照Oracle。
-- [ ] 无query/hash的同文件URL按Oracle桥接CJS缓存，分别覆盖两端先加载、修改/删除cache及对象身份；带后缀URL独立并占相应模块额。
-- [ ] 单JSON1MiB、单源码/缓存/模块及所属JS/native总额同时约束；预检超限、实际分配失败与解码失败不混同。
-- [ ] 普通失败与ESMjob固定失败按层分类，不把JSON失败一概永久负缓存，不因CJS删除回滚副作用/ESM图。
-- [ ] 旧M1源码入口/URL限制不改变；导出、类型、错误通道及精确已知差异可由CLI/包外C和Oracle复验。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] CJS require JSON与ESM带with type=json均可用，ESM仅default；缺失/错误属性、非法JSON和文件解码逐case对照Oracle。
+- [x] 无query/hash的同文件URL按Oracle桥接CJS缓存，分别覆盖两端先加载、修改/删除cache及对象身份；带后缀URL独立并占相应模块额。
+- [x] 单JSON1MiB、单源码/缓存/模块及所属JS/native总额同时约束；预检超限、实际分配失败与解码失败不混同。
+- [x] 普通失败与ESMjob固定失败按层分类，不把JSON失败一概永久负缓存，不因CJS删除回滚副作用/ESM图。
+- [x] 旧M1源码入口/URL限制不改变；导出、类型、错误通道及精确已知差异可由CLI/包外C和Oracle复验。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -99,3 +99,5 @@ Ubuntu 以公开 ZIP 编译并运行 55 项 format/JSON 和 21 项 package C，�
 普通修复供应绑定 `672ccbb69f1f3b2a5d0aab20924d595ec164c61b`。Ubuntu 独立 checkout `qaplet-m3-15-ordinary-672ccbb` 运行既有 pinned `dev.py build-sdk --source-ref`，工作流和 SDK 供应均已退出并通过。其 `out/qaplet-m3/15-ordinary-sdk-672ccbb/` 中 `workflow.json` SHA256 `3649da85a84c086173593d4705f06d63deb794d9b4846bec1d5e2a5b2c0edb9a`、`sdk-build.json` `c97d9f3f28ace35cfe38110c027c15891138c6485a0c228744caa05a6c4e8c5c`、recipe `2649dfd77111044b0c202c96365aa47f865fbd4277d92f3fb056792fae168a34`、SDK ZIP `416771b00d0978c623371404b2819d79fe5282771986fe2147e208416682b0aa`、CLI APE `05d51bd30fc8f85a910d838fab836e32ed80f482dfbff3513b2b5e5ec46f1b85`。
 
 相同 CLI APE 在 Ubuntu 和 Windows 各通过新增用例独立复跑、普通格式 42 项、已识别 deferred 拒绝六项、JSON 九项。真实 OS 权限和 canonical 路径在 Ubuntu 八项、Windows 七项通过，Windows 四项文件 symlink 因权限仍为未执行。复查助手从冻结 source inventory 校验测试和两个 `.xyz` 字节，单项产品与固定 Node 都退出 0、空 stderr/stdout、按限定等待实际回收。工作树 `out/qaplet-m3/15-unknown-extension-replay-672ccbb/report.json` SHA256 `294b41c2cebca54db249b592258de4e6608e0992ba7dbe0a64173dba15263996`。较广的包外 C、受控 IO、票 13 包解析和引擎 probe 成绩继续绑定原各自产物；本批记录扩展顺序修复的最新 CLI 定向证据。
+
+2026-11-27：以 `222700a8ea8e1ce18f33097ca422efd46b04430b` 无快进合入，完成声明的 Linux／Windows x86_64 本地范围。固定产品 `672ccbb69f1f3b2a5d0aab20924d595ec164c61b` 的 CLI 与包外 C 双端证据已核对。Windows 四项文件符号链接仍为 `not_run`，正式门禁继续开放。见[第 15 票合入验收](../validation-15-merge.md)。
