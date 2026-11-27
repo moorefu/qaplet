@@ -276,8 +276,8 @@
     {
       "id": "node:perf_hooks",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "performance"
     },
     {
       "id": "node:process",
@@ -1619,6 +1619,56 @@
       "id": "19-exit-resources",
       "source": "tests/native/sdk_node_exit.c",
       "seam": "sealed package public C; held physical executor, stop, core allocation, close and second Runtime"
+    },
+    {
+      "id": "18-performance.cjs",
+      "source": "tests/fixtures/node-execution/performance.cjs",
+      "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-performance.mjs",
+      "source": "tests/fixtures/node-execution/performance.mjs",
+      "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-performance-shape.cjs",
+      "source": "tests/fixtures/node-execution/performance-shape.cjs",
+      "seam": "same public descriptor/symbol/receiver/trap fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-performance-missing.mjs",
+      "source": "tests/fixtures/node-execution/performance-missing.mjs",
+      "seam": "Qaplet public CLI only; exact exports, missing named export SyntaxError and absent method TypeError"
+    },
+    {
+      "id": "18-execution-config",
+      "source": "tests/native/sdk_node_execution_config.c",
+      "seam": "Sealed package public C creation, effective limits, ABI compatibility, foreign-thread POD and HostNotify rejection"
+    },
+    {
+      "id": "18-application-deadline",
+      "source": "tests/native/sdk_node_execution_deadline.c",
+      "seam": "Sealed package public C with actual finite driver wait, native poll, Host dwell and stop/deadline ordering"
+    },
+    {
+      "id": "18-active-execution",
+      "source": "tests/native/sdk_node_execution_active.c",
+      "seam": "Sealed package public C, real Host dwell and synchronous native work, split drivers, infinite chains and held executor retirement"
+    },
+    {
+      "id": "18-long-root-wait",
+      "source": "tests/fixtures/node-execution/long-root-wait.mjs",
+      "seam": "Actual top-level timer wait exceeding 30 seconds and elapsed performance.now on each fixed public CLI profile"
+    },
+    {
+      "id": "18-controlled-execution",
+      "source": "tests/native/sdk_node_execution_probes.c",
+      "seam": "Separately linked engine GC, clock, wake and allocator probes with public SDK first-cause ordering"
+    },
+    {
+      "id": "18-performance-pre-entry",
+      "source": "tests/fixtures/node-execution/long-host-dwell.mjs",
+      "seam": "Sealed package public C; actual Host dwell after Runtime creation before the first JS sample, then after entry return"
     }
   ],
   "entries": [
@@ -9317,6 +9367,340 @@
         "19-exit-resources"
       ],
       "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-perf_hooks-default",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "object",
+      "callable": false,
+      "declaration": "PerfHooks",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-performance",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "performance",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Performance",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-performance.now",
+      "module": "node:perf_hooks",
+      "dimension": "method",
+      "path": "performance.now",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => number",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs",
+        "18-performance-shape.cjs",
+        "18-performance-pre-entry",
+        "18-long-root-wait"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-PerformanceObserver",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "PerformanceObserver",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "pass",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-performance-missing.mjs"
+      ],
+      "difference": "Qaplet does not export PerformanceObserver. Linking a named import yields a natural SyntaxError. The fixture checks Qaplet only.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-performance.mark",
+      "module": "node:perf_hooks",
+      "dimension": "method",
+      "path": "performance.mark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "pass",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-performance-missing.mjs"
+      ],
+      "difference": "Qaplet's performance object omits mark. Calling the absent property yields a natural TypeError. The fixture checks Qaplet only.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-global-performance",
+      "module": "global",
+      "dimension": "export",
+      "path": "performance",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:perf_hooks\").Performance",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs",
+        "18-performance-shape.cjs"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-execution-budget",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node execution budget",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-execution-config",
+        "18-application-deadline",
+        "18-active-execution",
+        "18-long-root-wait"
+      ],
+      "difference": "Qaplet bounds active execution to a default 30 seconds and 100,000 dispatches per ledger. The optional SDK application deadline starts when the file application is accepted and includes native waits and Host dwell. Zero leaves it unset. Node has no equivalent Qaplet SDK budget. Active limits can be tightened at entry and the query reports them until that ledger settles.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-perf-hooks-unrun-platforms",
+      "module": "node:perf_hooks",
+      "dimension": "platform",
+      "path": "performance clock platform coverage",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-arm64",
+        "darwin-x64",
+        "darwin-arm64",
+        "freebsd-x64",
+        "openbsd-x64",
+        "netbsd-x64"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-performance.cjs",
+        "18-performance.mjs",
+        "18-performance-shape.cjs",
+        "18-performance-pre-entry",
+        "18-long-root-wait"
+      ],
+      "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-execution-budget-unrun-platforms",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node execution budget",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-arm64",
+        "darwin-x64",
+        "darwin-arm64",
+        "freebsd-x64",
+        "openbsd-x64",
+        "netbsd-x64"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-execution-config",
+        "18-application-deadline",
+        "18-active-execution",
+        "18-long-root-wait"
+      ],
+      "difference": "Qaplet bounds active execution to a default 30 seconds and 100,000 dispatches per ledger. The optional SDK application deadline starts when the file application is accepted and includes native waits and Host dwell. Zero leaves it unset. Node has no equivalent Qaplet SDK budget. Active limits can be tightened at entry and the query reports them until that ledger settles.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-execution-controlled",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node execution controlled probes",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-controlled-execution"
+      ],
+      "difference": "Link-wrapped engine GC and monotonic clock faults are separate controlled cases. Public diagnostics, first cause and cleanup were checked at creation, pump and performance.now.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-execution-controlled-unrun-platforms",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node execution controlled probes",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-arm64",
+        "darwin-x64",
+        "darwin-arm64",
+        "freebsd-x64",
+        "openbsd-x64",
+        "netbsd-x64"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-controlled-execution"
+      ],
+      "difference": "Link-wrapped engine GC and monotonic clock faults are separate controlled cases.",
       "evidence": []
     }
   ],
