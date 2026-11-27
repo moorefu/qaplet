@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "scope": "Ticket 20 actual stderr differential observation for the fixed Node profile",
+  "status": "mismatch",
+  "source": "9a8afe3879c7a1bfc738b803e1c9ed0e76c7f37d",
+  "producer": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-sdk-9a8afe3\\sdk-build.json",
+    "sha256": "659cb1d050658f405a0ce95534323ae048809b37872ebf88da09ee1435d23dff",
+    "size_bytes": 2500462
+  },
+  "verification_receipt": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-review-final-9a8afe3\\supply-verification.json",
+    "sha256": "d13a48dace6ab9de21eb27be2c3acc6124a5c8424276ef1c24446a25f5cb5ab8",
+    "size_bytes": 2598
+  },
+  "recipe_sha256": "ba03676689a47ee9309f81d0fa00766abeaec81d041936a334bf7eec0e485fc0",
+  "sdk_sha256": "e15d4e0008615fd846872b3d025afcf4401e7af63d959df432191b097ef94907",
+  "sdk_zip": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-sdk-9a8afe3\\artifacts\\qaplet-sdk.zip",
+    "sha256": "87569e88dd2704a7890ff0eacf1c951d012bbff7154bca2c2623ad912c1862d6",
+    "size_bytes": 28825159
+  },
+  "cli_ape": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-sdk-9a8afe3\\artifacts\\qaplet.com",
+    "sha256": "9ae6ccee876783a9155b5e77621754ddb32b1e890b6be9c262ca2822ddcaa011",
+    "size_bytes": 4875016
+  },
+  "oracle_profile": {
+    "version": "v24.21.0",
+    "flags": [
+      "--require-module",
+      "--no-addons",
+      "--unhandled-rejections=throw"
+    ],
+    "profile": {
+      "module-sync": true,
+      "node-addons": false,
+      "unhandled-rejections": "throw"
+    }
+  },
+  "fixture": {
+    "path": "tests/fixtures/node-finish/unsettled-custom.mjs",
+    "sha256": "ffdae9f1368c172f7841d8864cc2b547fe55e07e60f7fcbbbfd317ee261b8281",
+    "size_bytes": 351
+  },
+  "case_id": "20-unsettled-custom",
+  "targets": {
+    "linux-x64": {
+      "status": "mismatch",
+      "observation": "expected_difference",
+      "report": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-differential-reporting-9a8afe3\\linux\\unsettled-custom\\report.json",
+        "sha256": "ce0c13aa60718e7310082be11000059243a63954861e4392025b955c072c0f28",
+        "size_bytes": 13249
+      },
+      "oracle": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/node-oracle/v24.21.0/executables/linux-x64/node",
+        "sha256": "7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c",
+        "size_bytes": 126595440
+      },
+      "oracle_archive": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/node-oracle/v24.21.0/node-v24.21.0-linux-x64.tar.xz",
+        "sha256": "fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6",
+        "size_bytes": 31890184
+      },
+      "results": {
+        "product": {
+          "exit_code": 255,
+          "trace": "before:-1:-1\nexit:-1:-1\n",
+          "stderr": {
+            "path": "/mnt/d/Workspace/dairn/qaplet/out/qaplet-m3/20-differential-reporting-9a8afe3/linux/unsettled-custom/unsettled-custom.mjs/product/command-capture/stderr.log",
+            "sha256": "1ee2cdf2a664f361f506e53b0ad0acfe2cde78f416e259190b3f1f267b01e71f",
+            "size_bytes": 24
+          }
+        },
+        "oracle": {
+          "exit_code": 255,
+          "trace": "before:-1:-1\nexit:-1:-1\n",
+          "stderr": {
+            "path": "/mnt/d/Workspace/dairn/qaplet/out/qaplet-m3/20-differential-reporting-9a8afe3/linux/unsettled-custom/unsettled-custom.mjs/oracle/command-capture/stderr.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size_bytes": 0
+          }
+        }
+      }
+    },
+    "win-x64": {
+      "status": "mismatch",
+      "observation": "expected_difference",
+      "report": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-differential-reporting-9a8afe3\\win\\unsettled-custom\\report.json",
+        "sha256": "12260db52e5d4c6e42f860667254bf43424c2be93a04565289ee325ec096143d",
+        "size_bytes": 13415
+      },
+      "oracle": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\node-oracle\\v24.21.0\\executables\\win-x64\\node.exe",
+        "sha256": "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32",
+        "size_bytes": 93580104
+      },
+      "oracle_archive": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\node-oracle\\v24.21.0\\node-v24.21.0-win-x64.zip",
+        "sha256": "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+        "size_bytes": 37618919
+      },
+      "results": {
+        "product": {
+          "exit_code": 4294967295,
+          "trace": "before:-1:-1\nexit:-1:-1\n",
+          "stderr": {
+            "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-differential-reporting-9a8afe3\\win\\unsettled-custom\\unsettled-custom.mjs\\product\\command-capture\\stderr.log",
+            "sha256": "1ee2cdf2a664f361f506e53b0ad0acfe2cde78f416e259190b3f1f267b01e71f",
+            "size_bytes": 24
+          }
+        },
+        "oracle": {
+          "exit_code": 4294967295,
+          "trace": "before:-1:-1\nexit:-1:-1\n",
+          "stderr": {
+            "path": "D:\\Workspace\\dairn\\qaplet\\out\\qaplet-m3\\20-differential-reporting-9a8afe3\\win\\unsettled-custom\\unsettled-custom.mjs\\oracle\\command-capture\\stderr.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size_bytes": 0
+          }
+        }
+      }
+    }
+  }
+}

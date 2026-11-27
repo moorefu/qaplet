@@ -9932,7 +9932,7 @@
         "win-x64"
       ],
       "status": "partial",
-      "execution": "pass",
+      "execution": "fail",
       "shape": "profile",
       "callable": false,
       "declaration": "",
@@ -9940,7 +9940,9 @@
         "20-unsettled-custom"
       ],
       "difference": "For this fixture with exitCode -1 before natural finish, Qaplet reports UNSETTLED_ENTRY on stderr while fixed Node leaves stderr empty. The signed application code and actual OS exit agree.",
-      "evidence": []
+      "evidence": [
+        ".scratch/qaplet-m3/20-unsettled-custom-evidence.json"
+      ]
     },
     {
       "id": "18-node-perf_hooks-default",
