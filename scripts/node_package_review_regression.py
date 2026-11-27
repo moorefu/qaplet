@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Public package-selection review regressions, identical CLI/Oracle drivers."""
 import argparse
+from contextlib import nullcontext
 import json
+import os
 import platform
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from node_package_acceptance import run
 from node_buffer_acceptance import identity, FLAGS
@@ -12,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
                 'bare-fallback': 'sub/entry.cjs', 'encoded-subpath': 'entry.mjs',
                 'colon-imports': 'entry.mjs', 'legacy-subpath-url': 'entry.mjs',
-                'package-target-url': 'entry.mjs'}
+                'package-target-url': 'entry.mjs', 'relative-backslash-posix': 'entry.cjs'}
 
 def inputs_for(case):
     if case == 'esm-selection':
@@ -20,10 +23,12 @@ def inputs_for(case):
                 'node_modules/one/a.js': b'export const value=42;'}
     if case == 'relative-dot':
         return {'package.json': b'{}', 'value.cjs': b'module.exports=42;', 'extension.js': b'module.exports=42;',
-                'directory/index.js': b'module.exports=42;',
+                'directory/index.js': b'module.exports=42;', '..hidden.cjs': b'module.exports=43;',
                 'node_modules/legacy/package.json': b'{"main":"missing/../a"}',
                 'node_modules/legacy/a.js': b'module.exports=42;',
                 'node_modules/sub/package.json': b'{}', 'node_modules/sub/value.cjs': b'module.exports=42;'}
+    if case == 'relative-backslash-posix':
+        return {'package.json': b'{}', '.\\value.cjs': b'module.exports=43;', '..\\value.cjs': b'module.exports=42;'}
     if case == 'bare-fallback':
         return {'sub/node_modules/single.js': b'module.exports=7;',
                 'sub/node_modules/nomatch': None, 'node_modules/nomatch/index.js': b'module.exports=42;',
@@ -62,30 +67,43 @@ def main():
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = dict(scope=__doc__, runner=identity(__file__), host=platform.platform(),
-                  artifact=identity(args.artifact), oracle=identity(args.oracle), flags=FLAGS, cases=[])
+                  artifact=identity(args.artifact), oracle=identity(args.oracle), flags=FLAGS, cases=[], not_run=[])
     for case in args.case or CASE_DRIVERS:
+        native_posix = case == 'relative-backslash-posix'
+        if native_posix and os.name == 'nt':
+            report['not_run'].append(dict(id=case, optional=True, reason='POSIX literal backslash file names'))
+            continue
         entry = Path(CASE_DRIVERS[case])
         driver = ROOT / 'tests/fixtures/node-package' / (case + entry.suffix)
         for kind, command in [('product', [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']),
                               ('oracle', [args.oracle, *FLAGS])]:
-            fixture = output / (case + '-' + kind)
+            label = case + '-' + kind
             inputs, empty_directories = [], []
-            for name, content in {**inputs_for(case), entry: driver.read_bytes()}.items():
-                path = fixture / name
-                if content is None:
-                    path.mkdir(parents=True)
-                    empty_directories.append(str(path))
-                else:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(content)
-                    inputs.append(identity(path))
-            row = run([*command, fixture / entry], output, case + '-' + kind)
+            retained = []
+            fixture_root = TemporaryDirectory(prefix='qaplet-package-posix-', dir='/tmp') if native_posix else nullcontext(output / label)
+            with fixture_root as fixture:
+                fixture = Path(fixture)
+                for name, content in {**inputs_for(case), entry: driver.read_bytes()}.items():
+                    path = fixture / name
+                    if content is None:
+                        path.mkdir(parents=True)
+                        empty_directories.append(str(path))
+                    else:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(content)
+                        inputs.append(identity(path))
+                        if native_posix:
+                            kept = output / f'{label}-{len(inputs)}.bin'
+                            kept.write_bytes(path.read_bytes())
+                            retained.append(dict(original=str(path), copy=identity(kept)))
+                row = run([*command, fixture / entry], output, label)
             stderr = Path(row['stderr']['path']).read_bytes()
             passed = row['reaped'] and not row['timed_out'] and row['exit_code'] == 0 and not row['stdout']['size_bytes']
             passed = passed and (stderr.count(b'DEP0151') == 1 if case == 'esm-selection' else not stderr)
             report['cases'].append(dict(id=case, kind=kind, driver=identity(driver), inputs=inputs, empty_directories=empty_directories,
+                                       retained_native_inputs=retained, native_fixture_removed=not fixture.exists() if native_posix else None,
                                        command=row, status='pass' if passed else 'fail'))
-    report['status'] = 'pass' if all(row['status'] == 'pass' for row in report['cases']) else 'fail'
+    report['status'] = ('pass' if all(row['status'] == 'pass' for row in report['cases']) else 'fail') if report['cases'] else 'partial'
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8', newline='\n')
     print(report['status'])
     return 0 if report['status'] == 'pass' else 1

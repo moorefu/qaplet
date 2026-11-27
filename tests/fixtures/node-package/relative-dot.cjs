@@ -10,14 +10,14 @@ if (require(path.join(__dirname, 'value.cjs')) !== 42) throw Error('absolute con
 
 const { createRequire } = require('node:module');
 for (const resolve of [require.resolve, createRequire(__filename).resolve]) {
-  for (const request of ['./value.cjs', '../value.cjs', '.', '..']) {
+  for (const request of ['./value.cjs', '../value.cjs', '.', '..', '..hidden.cjs']) {
     const paths = resolve.paths(request);
     if (paths.length !== 1 || paths[0] !== __dirname) throw Error('relative lookup paths: ' + request);
   }
   for (const request of ['.\\value.cjs', '..\\value.cjs']) {
     const paths = resolve.paths(request);
-    if (process.platform === 'win32' ? paths.length !== 1 || paths[0] !== __dirname
-                                     : paths[0] !== path.join(__dirname, 'node_modules')) {
+    const relative = process.platform === 'win32' || request.startsWith('..');
+    if (relative ? paths.length !== 1 || paths[0] !== __dirname : paths[0] !== path.join(__dirname, 'node_modules')) {
       throw Error('platform relative lookup paths: ' + request);
     }
   }
@@ -26,3 +26,4 @@ for (const resolve of [require.resolve, createRequire(__filename).resolve]) {
     throw Error('absolute lookup paths');
   }
 }
+if (require('..hidden.cjs') !== 43) throw Error('two-dot prefix uses parent lookup');

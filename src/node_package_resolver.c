@@ -131,10 +131,8 @@ static int request_separator(char ch){return ch=='/'||(IsWindows()&&ch=='\\');}
 qaplet_cjs_request_kind qaplet_node_cjs_request(const char *name) {
   if(request_separator(name[0])||(IsWindows()&&isalpha((unsigned char)name[0])&&
      name[1]==':'&&request_separator(name[2])))return QAPLET_CJS_ABSOLUTE;
-  if(name[0]=='.'){
-    if(name[1]=='.')++name;
-    if(!name[1]||request_separator(name[1]))return QAPLET_CJS_RELATIVE;
-  }
+  /* Two leading dots use the parent lookup even for a literal filename. */
+  if(name[0]=='.'&&(!name[1]||name[1]=='.'||request_separator(name[1])))return QAPLET_CJS_RELATIVE;
   return QAPLET_CJS_BARE;
 }
 /* All target validation happens before filesystem finalization. A valid missing
