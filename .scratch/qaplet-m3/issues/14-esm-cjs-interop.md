@@ -38,3 +38,5 @@
 2026-11-19：12与19均已接收声明范围；fresh implement_14_interop从已验集成基线8ea4374正式领取本票，独立工作树按Q5／Q47／Q53公开接缝实施。原DAG与Status不变；既有原版探索及8-patch源码准备不当作产品成绩，lexer／新增引擎输入仍须显式选择、版本化及实际验证。编译供包窗口由root协调；父M3和正式门禁保持未完成。
 
 2026-11-27，基于包含已接收 15 号票的固定产品源码完成 [输入晋级](../14-input-promotion.md) 和 [普通双宿主验证](../14-ordinary-validation.md)。Ubuntu 供应固定为 `4ccbb90cec9743d0ac55d33784e987c89ae10b0f`，Ubuntu x64 和 Windows x64 使用同一 CLI 与包外 C APE。普通证据索引封存于本票工作树 `out/qaplet-m3/14-ordinary-handoff-4ccbb90.json`。独立审查、集成接收及更广平台门禁待完成。
+
+2026-11-27，独立审查发现的 require 文件身份、混合循环、reexport 判型和分阶段回滚问题已修复并两宿主复验。新的普通供应固定为 `f40f2e5ec879d1ec17b91c8765a84ba3e9975c81`，包含已接收的第 20 票。固定可执行 manifest、公开 C 额度及源文件改写、M0/M1/M2 定向连续性和各自原件见 [复审修复验证](../14-review-repair-validation.md)。待独立复审及接收。

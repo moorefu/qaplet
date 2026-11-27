@@ -59,6 +59,10 @@ failure branch with its exact companion files. The SDK quota case uses
 `tests/native/sdk_node_interop_quota.c` with the supplied public header and
 archives in a fresh writable directory.
 
+`scripts/node_interop_acceptance.py` supports local development comparisons
+with an unverified executable and a separate `--core-deadline` probe. Both
+reports mark fixed Oracle eligibility as false.
+
 Each case has a unique simple `id`, `api`, `option`, `fixture` and `contract`.
 The contract states expected `exit_code` and a comparison mode for each stream:
 `empty`, byte-exact `raw`, parsed `json`, or explicitly `present` diagnostics.
