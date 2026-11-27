@@ -134,8 +134,8 @@ static const char *os_exports[]={"platform","arch","type","release","endianness"
 static int initialize(JSContext *c,JSModuleDef *module,int os){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue object=os ? qaplet_node_os_value(r) : qaplet_node_process_value(r);
   const char **names=os ? os_exports : process_exports;size_t count=os ? sizeof(os_exports)/sizeof(*os_exports) : sizeof(process_exports)/sizeof(*process_exports);
-  for(size_t i=0;i<count;++i){JSValue value=JS_GetPropertyStr(c,object,names[i]);if(JS_IsException(value) || JS_SetModuleExport(c,module,names[i],value)<0){JS_FreeValue(c,object);return -1;}}
-  return JS_SetModuleExport(c,module,"default",object);
+  for(size_t i=0;i<count;++i)if(qaplet_node_builtin_set_export(c,module,object,names[i])<0){JS_FreeValue(c,object);return -1;}
+  return qaplet_node_builtin_set_default(c,module,object);
 }
 static int initialize_process(JSContext *c,JSModuleDef *m){return initialize(c,m,0);}
 static int initialize_os(JSContext *c,JSModuleDef *m){return initialize(c,m,1);}

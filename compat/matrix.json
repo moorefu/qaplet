@@ -481,6 +481,11 @@
       "seam": "package-only C header/archive"
     },
     {
+      "id": "14-builtin-sync",
+      "source": "tests/fixtures/node-interop/builtin-sync.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node with regular-file stdio"
+    },
+    {
       "id": "06-event-target",
       "source": "tests/fixtures/node-abort/event-target.mjs",
       "seam": "public file CLI and fixed raw Oracle"
@@ -1919,7 +1924,7 @@
       "cases": [
         "04-discovery"
       ],
-      "difference": "builtinModules/isBuiltin/createRequire named exports; no Module constructor/default or syncBuiltinESMExports. Registration does not promise initialization success.",
+      "difference": "Named exports builtinModules, isBuiltin, createRequire and syncBuiltinESMExports; default Module constructor omitted. Registration reflects the supplied provider set.",
       "evidence": []
     },
     {
@@ -2037,15 +2042,15 @@
       "platforms": [
         "all"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
-      "callable": false,
-      "declaration": "",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
       "cases": [
-        "04-missing"
+        "14-builtin-sync"
       ],
-      "difference": "No default facade or placeholder method.",
+      "difference": "Copies canonical builtins' current own properties into their initialized, declared ESM named slots. The provider subset follows the Qaplet capability matrix.",
       "evidence": []
     },
     {

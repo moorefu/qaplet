@@ -149,6 +149,8 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
       case QAPLET_BUILTIN_MODULES:value=builtin_modules(context);break;
       case QAPLET_IS_BUILTIN:value=JS_NewCFunction(context,is_builtin,e->name,1);break;
       case QAPLET_CREATE_REQUIRE:value=JS_NewCFunction(context,qaplet_cjs_create_require,e->name,1);break;
+      case QAPLET_SYNC_BUILTIN_ESM_EXPORTS:
+        value=JS_NewCFunction(context,qaplet_node_sync_builtin_exports,e->name,0);break;
       default:value=JS_ThrowInternalError(context,"Unknown node:module export kind");break;
     }
     if(JS_IsException(value) || JS_SetPropertyStr(context,object,e->name,value)<0){JS_FreeValue(context,object);return JS_EXCEPTION;}
@@ -159,11 +161,9 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   qaplet_runtime *r=JS_GetContextOpaque(context);JSValue object=qaplet_node_builtin_value(r,"node:module");
   if(JS_IsException(object))return -1;
   for(size_t i=0;i<QAPLET_MODULE_EXPORT_COUNT;++i){
-    JSValue value=JS_GetPropertyStr(context,object,qaplet_module_exports[i].name);
-    if(JS_IsException(value) || JS_SetModuleExport(context,module,qaplet_module_exports[i].name,value)<0){JS_FreeValue(context,object);return -1;}
+    if(qaplet_node_builtin_set_export(context,module,object,qaplet_module_exports[i].name)<0){JS_FreeValue(context,object);return -1;}
   }
-  JS_FreeValue(context,object);
-  return 0;
+  return JS_SetModulePrivateValue(context,module,object);
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_load(r,name);
