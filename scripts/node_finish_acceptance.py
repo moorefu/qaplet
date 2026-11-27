@@ -20,6 +20,7 @@ CASES = {
     'unsettled-zero.mjs': ('exit:13:13\n', 0, True),
     'unsettled-throw.mjs': ('13', 0, True),
     'unsettled-tagged.mjs': ('13', 0, True),
+    'settled-tagged.mjs': ('0', 0, False),
     'unsettled-custom.mjs': ('before:-1:-1\nexit:-1:-1\n', -1, False),
     'settled-after-before-exit.mjs': ('before:0:undefined\nsettled\nexit:0:undefined\n', 0, False),
     'natural-signed.cjs': ('exit:0:undefined\nsigned:-2147483648\n', -2147483648, False),
@@ -30,6 +31,7 @@ CASES = {
 }
 EXIT_ERRORS = {name: b'natural-exit-hook-failure' for name in CASES if name.startswith('exit-throw-')}
 EXIT_ERRORS['unsettled-throw.mjs'] = b'final hook'
+TAGGED_EXITS = ('unsettled-tagged.mjs', 'settled-tagged.mjs')
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -75,7 +77,7 @@ def main():
             fixture = directory / name
             shutil.copyfile(original, fixture)
             result = run([*command, fixture], directory, 'command', cwd=directory)
-            if name in ('unsettled-throw.mjs', 'unsettled-tagged.mjs'):
+            if name == 'unsettled-throw.mjs' or name in TAGGED_EXITS:
                 trace = directory / 'events.log'
             else:
                 trace = fixture.with_name(fixture.name + '.trace')
@@ -89,7 +91,7 @@ def main():
                 expected_fields.append(EXIT_ERRORS[name])
                 if provider == 'product':
                     expected_fields.append(b'code=7 ')
-            if name == 'unsettled-tagged.mjs':
+            if name in TAGGED_EXITS:
                 expected_fields.append(b'code=6 UNSUPPORTED' if provider == 'product' else b'ERR_UNKNOWN_BUILTIN_MODULE')
             passed &= all(field in stderr for field in expected_fields) if expected_fields else not stderr
             passed &= (result['reaped'] and not result['supervisor_reason'] and result['exit_code'] == os_code

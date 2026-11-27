@@ -794,9 +794,10 @@ is unset or zero. An exit listener can change the code while the reason and
 unsettled root remain visible. The CLI emits `UNSETTLED_ENTRY` and returns
 the application's code through the native OS exit boundary.
 If a natural exit listener throws, an assigned code, including zero, remains
-the application code. An unset code falls back to 1. A throwing exit listener
-can return a JS exception diagnostic alongside an unsettled entry reason and
-a pending root phase.
+the application code. An unset code falls back to 1. The driver can report the
+execution diagnostic alongside an unsettled entry reason and a pending root
+phase. The CLI uses the finished application code after checking the core cause
+and completing host cleanup.
 
 After finish, ordinary event posts and another top-level entry return
 `QAPLET_BAD_STATE`. The Host still calls `close`, confirms `quiesce`, then

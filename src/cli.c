@@ -798,9 +798,7 @@ int main(int argc, char **argv) {
   if(node_mode && runtime){
     qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
     if(!qaplet_get_m3_snapshot(runtime,&app,NULL) && app.application==QAPLET_APP_FINISHED &&
-       app.lifecycle==QAPLET_OPEN && !app.termination_reason &&
-       (!execution_code || execution_code==QAPLET_JS_EXCEPTION ||
-        (unsettled && app.application_reason==QAPLET_APP_REASON_UNSETTLED_ENTRY))){
+       app.lifecycle==QAPLET_OPEN && !app.termination_reason){
       application_exit_code=app.exit_code;
       application_result=1;
     }
