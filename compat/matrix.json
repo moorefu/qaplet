@@ -461,6 +461,16 @@
       "seam": "Public file CLI and fixed Node compare error identity, class, code, origin, listener order, and application exit."
     },
     {
+      "id": "21-exception-error-channels",
+      "source": "tests/fixtures/node-exceptions/channels.cjs",
+      "seam": "Compare native file error fields through synchronous and callback throws and an actual timer Promise rejection."
+    },
+    {
+      "id": "21-exception-public-c",
+      "source": "tests/native/sdk_node_exceptions.c",
+      "seam": "Package-external C Host asserts diagnostics, Promise identity, application and core outcomes, and retirement."
+    },
+    {
       "id": "21-unsupported-exception-modes",
       "source": "tests/fixtures/node-exceptions/unsupported.cjs",
       "seam": "Public Node application checks capture methods and explicit domain loading."
@@ -9967,8 +9977,8 @@
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["21-root-handled"],
-      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text.",
+      "cases": ["21-root-handled", "21-exception-error-channels", "21-exception-public-c"],
+      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
       "evidence": []
     },
     {

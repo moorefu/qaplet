@@ -19,6 +19,46 @@ static int heap_lifetime(void){
  JS_SetMemoryLimit(r,0);JSValue functions[2];JSValue promise=JS_NewPromiseCapability(c,functions);CHECK(JS_IsException(promise));JS_FreeValue(c,JS_GetException(c));JS_SetMemoryLimit(r,(size_t)-1);
  JS_FreeContext(c);JS_FreeRuntime(r);return 0;
 }
+static int report_and_late(void) {
+ JSRuntime *runtime=JS_NewRuntime();CHECK(runtime);
+ JSContext *context=JS_NewContext(runtime);CHECK(context);
+ JS_SetNodeModulePolicy(context,1);
+ static const char source[]="globalThis.p=Promise.reject(11);p;";
+ JSValue original=JS_Eval(context,source,sizeof(source)-1,
+                          "rejections.js",JS_EVAL_TYPE_GLOBAL);
+ CHECK(!JS_IsException(original));
+ uint64_t cutoff=JS_NodeRejectionSequence(context), sequence=0;
+ CHECK(!evaluate(context,"Promise.reject(22)"));
+ CHECK(JS_NodeRejectionReady(context,0,cutoff) && !JS_NodeRejectionReady(context,1,UINT64_MAX));
+ JSValue promise,reason;
+ JS_TakeNodeRejection(context,0,cutoff,&promise,&reason,&sequence);
+ int32_t value=0;
+ CHECK(sequence==cutoff && JS_SameValue(context,promise,original));
+ CHECK(!JS_ToInt32(context,&value,reason) && value==11);
+ JS_FreeValue(context,promise);JS_FreeValue(context,reason);
+ CHECK(!JS_NodeRejectionReady(context,0,cutoff) && JS_NodeRejectionReady(context,0,UINT64_MAX));
+ CHECK(!evaluate(context,"p.catch(()=>{}); p.catch(()=>{});"));
+ CHECK(JS_NodeRejectionReady(context,1,UINT64_MAX));
+ JS_TakeNodeRejection(context,1,UINT64_MAX,&promise,&reason,&sequence);
+ CHECK(sequence==cutoff && JS_SameValue(context,promise,original) && JS_IsUndefined(reason));
+ CHECK(!JS_NodeRejectionReady(context,1,UINT64_MAX));
+ JS_FreeValue(context,promise);JS_FreeValue(context,reason);JS_FreeValue(context,original);
+ JS_ClearNodeUnhandledRejections(context);
+ JSContext *job;while(JS_IsJobPending(runtime))CHECK(JS_ExecutePendingJob(runtime,&job)>=0);
+ JSMemoryUsage held,released;
+ CHECK(!evaluate(context,"for(let i=0;i<64;i++)Promise.reject({text:'z'.repeat(2048)});"));
+ JS_RunGC(runtime);JS_ComputeMemoryUsage(runtime,&held);
+ while(JS_NodeRejectionReady(context,0,UINT64_MAX)){
+  JS_TakeNodeRejection(context,0,UINT64_MAX,&promise,&reason,&sequence);
+  JS_FreeValue(context,promise);JS_FreeValue(context,reason);
+ }
+ JS_RunGC(runtime);JS_ComputeMemoryUsage(runtime,&released);
+ CHECK(held.malloc_size>released.malloc_size+65536);
+ JS_SetNodeModulePolicy(context,0);
+ CHECK(!evaluate(context,"Promise.reject(33)") && !JS_NodeRejectionReady(context,0,UINT64_MAX));
+ JS_FreeContext(context);JS_FreeRuntime(runtime);
+ return 0;
+}
 int main(void){
  for(unsigned cycle=0;cycle<128;++cycle){
   JSRuntime *r=JS_NewRuntime();CHECK(r);JSContext *a=JS_NewContext(r),*b=JS_NewContext(r),*legacy=JS_NewContext(r);CHECK(a&&b&&legacy);
@@ -43,5 +83,5 @@ int main(void){
  }
  /* Runtime teardown must also remove candidate roots after host Context close. */
  JSRuntime *r=JS_NewRuntime();CHECK(r);JSContext *c=JS_NewContext(r);CHECK(c);JS_SetNodeModulePolicy(c,1);CHECK(!evaluate(c,"Promise.reject({retained:true});"));JS_FreeContext(c);JS_FreeRuntime(r);
- CHECK(handled>=128&&!heap_lifetime());puts("Node intrusive rejection candidates: pass");return 0;
+ CHECK(handled>=128&&!heap_lifetime()&&!report_and_late());puts("Node intrusive rejection candidates and late events: pass");return 0;
 }

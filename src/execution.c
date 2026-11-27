@@ -205,7 +205,10 @@ void qaplet_execution_rejection(qaplet_runtime *r, int late, uint64_t cutoff) {
        * admission. Refusing an advisory warning is recoverable. */
       qaplet_node_warning(r, result, "PromiseRejectionHandledWarning", message);
     } else if (!late && !JS_ToBool(context, result)) {
-      JSValue exception = JS_NodeRejectionErrorLike(reason) ? JS_DupValue(context, reason) :
+      /* An engine Error can carry lazy stack data with no materialized own
+       * stack property. Use its intrinsic brand before inspecting own shape. */
+      int error_like = JS_IsError(context, reason) || JS_NodeRejectionErrorLike(reason);
+      JSValue exception = error_like ? JS_DupValue(context, reason) :
                           qaplet_node_process_wrap_rejection(r, reason);
       if (JS_IsException(exception)) {
         exception = JS_GetException(context);
