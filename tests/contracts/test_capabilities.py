@@ -185,6 +185,34 @@ class CapabilitySourceContract(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertRegex(result.stderr, 'Declaration has no actual implemented export|Provider/declaration export mismatch')
 
+    def test_exit_code_accessor_declarations_follow_matrix(self):
+        root, matrix = self.copied_source()
+        entry = next(e for e in matrix['entries'] if e['id'] == 'node-process-exitCode')
+        read_type = 'number | undefined'
+        write_type = 'number | string | undefined | null'
+        self.assertEqual(entry['declaration'], read_type)
+        self.assertEqual(entry.get('setter_declaration'), write_type)
+        result = self.generate_with_evidence(root, matrix, {})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        declarations = (root / 'types/node-process.d.ts').read_text(encoding='utf-8')
+        self.assertEqual(declarations.count(f'get exitCode(): {read_type};'), 2)
+        self.assertEqual(declarations.count(f'set exitCode(code: {write_type});'), 2)
+        self.assertEqual(declarations.count(f'export const exitCode: {read_type};'), 2)
+        result = subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py'), '--check'],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        for field, wrong in (('setter_declaration', None), ('setter_declaration', 'number'),
+                             ('declaration', 'number')):
+            with self.subTest(field=field, wrong=wrong):
+                good = entry.pop(field)
+                if wrong is not None:
+                    entry[field] = wrong
+                result = self.generate_with_evidence(root, matrix, {})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertRegex(result.stderr, 'Exit code setter declaration drift|Declaration has no actual implemented export')
+                entry[field] = good
+
     def test_performance_declarations_cannot_drift_from_matrix(self):
         root, matrix = self.copied_source()
         generator = root / 'scripts/capabilities.py'

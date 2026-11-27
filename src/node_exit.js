@@ -21,13 +21,30 @@
     setCode(value);code=value;
   }
   define(process,'exitCode',{get(){return code},set:assign,enumerable:true,configurable:false});
-  process.exit=function exit(value) {
-    if(arguments.length) assign(value);
+  function emitExit(defaultCode, natural) {
     if(!exiting) {
       exiting=true;
-      try {process.emit('exit',code===undefined?0:code)}
-      catch(error) {setCode(code,true);throw error}
+      try {process.emit('exit',defaultCode)}
+      catch(error) {
+        // Natural exit keeps an assigned code, including an explicit zero.
+        if(!natural || code!==undefined) setCode(code,true);
+        throw error;
+      }
     }
+  }
+  process.exit=function exit(value) {
+    if(arguments.length) assign(value);
+    emitExit(code===undefined?0:code, false);
     return terminate(code===undefined?0:code);
+  };
+  return function(finished, unsettled) {
+    if(!finished) {
+      process.emit('beforeExit', code===undefined ? 0 : code);
+      return;
+    }
+    if(unsettled && !code) assign(13);
+    const defaultCode=code===undefined ? 0 : code;
+    emitExit(defaultCode, true);
+    return code===undefined ? defaultCode : code;
   };
 })

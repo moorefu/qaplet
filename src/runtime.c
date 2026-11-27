@@ -457,6 +457,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_enabled = node != NULL;
   runtime->node_events_value = JS_UNDEFINED;
   runtime->node_process_value = runtime->node_os_value = runtime->node_warning_printer = runtime->node_os_error_proto = JS_UNDEFINED;
+  runtime->node_exit_hooks = JS_UNDEFINED;
   runtime->node_path_value = JS_UNDEFINED;
   runtime->node_files_value = JS_UNDEFINED;
   runtime->node_timers_value = JS_UNDEFINED;

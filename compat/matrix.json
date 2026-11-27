@@ -1866,6 +1866,46 @@
       "seam": "sealed package public C; held physical executor, stop, core allocation, close and second Runtime"
     },
     {
+      "id": "20-hooks",
+      "source": "tests/fixtures/node-finish/hooks.mjs",
+      "seam": "public CLI and fixed Node; beforeExit revival, synchronous exit and actual signed OS mapping"
+    },
+    {
+      "id": "20-unsettled-zero",
+      "source": "tests/fixtures/node-finish/unsettled-zero.mjs",
+      "seam": "public CLI and fixed Node; unsettled TLA diagnostic alongside actual zero exit"
+    },
+    {
+      "id": "20-unsettled-custom",
+      "source": "tests/fixtures/node-finish/unsettled-custom.mjs",
+      "seam": "public CLI and fixed Node; pending TLA with a preselected nonzero code"
+    },
+    {
+      "id": "20-unsettled-throw",
+      "source": "tests/fixtures/node-finish/unsettled-throw.mjs",
+      "seam": "public CLI and fixed Node; unsettled TLA plus the final exit listener's exception and explicit zero code"
+    },
+    {
+      "id": "20-unsettled-tagged",
+      "source": "tests/fixtures/node-finish/unsettled-tagged.mjs",
+      "seam": "public CLI and fixed Node; unsettled TLA with a rethrown builtin error and explicit zero exit code"
+    },
+    {
+      "id": "20-settled-tagged",
+      "source": "tests/fixtures/node-finish/settled-tagged.mjs",
+      "seam": "public CLI and fixed Node; settled root with a rethrown builtin error and explicit zero exit code"
+    },
+    {
+      "id": "20-c-unsettled-throw",
+      "source": "tests/native/sdk_node_finish.c",
+      "seam": "sealed package public C; pending root, application reason, signed code and exception diagnostic"
+    },
+    {
+      "id": "20-c-held",
+      "source": "tests/native/sdk_node_finish.c",
+      "seam": "sealed package public C; application result and native ownership across natural finish and close"
+    },
+    {
       "id": "18-performance.cjs",
       "source": "tests/fixtures/node-execution/performance.cjs",
       "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
@@ -9858,15 +9898,51 @@
       "execution": "not_run",
       "shape": "number",
       "callable": false,
-      "declaration": "number | string | undefined | null",
+      "declaration": "number | undefined",
+      "setter_declaration": "number | string | undefined | null",
       "cases": [
         "19-strong-exit",
         "19-exit-code",
         "19-exit-listeners",
-        "19-exit-resources"
+        "19-exit-resources",
+        "20-hooks",
+        "20-unsettled-zero",
+        "20-unsettled-throw",
+        "20-unsettled-tagged",
+        "20-settled-tagged",
+        "20-c-unsettled-throw",
+        "20-c-held"
       ],
-      "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
+      "difference": "Reads are signed Int32 or undefined; writes also accept integer strings and null. A continuous Node drive emits beforeExit at true idle and may resume for referenced work. Final exit is synchronous and Qaplet runs no jobs queued by that hook. An unsettled root stays unsettled even when the exit hook sets code 0. SDK stop/core failure/close run no exit hooks. Application code, core reason and native retirement are independent. Platform evidence is input-bound; no unrun target is verified.",
       "evidence": []
+    },
+    {
+      "id": "20-node-process-unsettled-custom-diagnostic",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "exitCode.unsettledNonzeroDiagnostic",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "partial",
+      "execution": "fail",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "20-unsettled-custom"
+      ],
+      "difference": "For this fixture with exitCode -1 before natural finish, Qaplet reports UNSETTLED_ENTRY on stderr while fixed Node leaves stderr empty. The signed application code and actual OS exit agree.",
+      "evidence": [
+        ".scratch/qaplet-m3/20-unsettled-custom-evidence.json"
+      ]
     },
     {
       "id": "18-node-perf_hooks-default",
