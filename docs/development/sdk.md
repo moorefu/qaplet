@@ -783,8 +783,8 @@ and jobs checkpoint. Referenced work can revive the application and cause
 another `beforeExit` when that work finishes. A referenced worker retains
 liveness through owner result handoff and its checkpoint.
 
-The final `exit` hook runs synchronously once. Jobs scheduled by the hook
-are discarded and managed native retirement begins. The copied M3 snapshot
+The final `exit` hook runs synchronously once. The owner seals the application
+without another jobs checkpoint and begins managed native retirement. The copied M3 snapshot
 reports application state, reason, signed Int32 exit code, and root settlement
 alongside execution phase, core lifecycle and native cleanup state. A pending
 root can finish with reason `QAPLET_APP_REASON_UNSETTLED_ENTRY` and phase
@@ -792,6 +792,8 @@ root can finish with reason `QAPLET_APP_REASON_UNSETTLED_ENTRY` and phase
 is unset or zero. An exit listener can change the code while the reason and
 unsettled root remain visible. The CLI emits `UNSETTLED_ENTRY` and returns
 the application's code through the native OS exit boundary.
+If a natural exit listener throws, an assigned code, including zero, remains
+the application code. An unset code falls back to 1.
 
 After finish, ordinary event posts and another top-level entry return
 `QAPLET_BAD_STATE`. The Host still calls `close`, confirms `quiesce`, then
