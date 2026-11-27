@@ -56,6 +56,31 @@
         "stderr": "empty"
       },
       "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-file-decoding",
+      "api": "CJS require and ESM dynamic import",
+      "option": "decode UTF-8 replacement, BOM boundaries and scalars, and reject invalid JSON",
+      "fixture": "../modules/json/decoding/entry.cjs",
+      "inputs": ["bom.json", "double-bom.json", "utf8-in-string.json", "utf8-outside.json", "truncated-string.json", "embedded-nul.json", "utf16le.json", "lone-surrogate.json", "scalar-null.json", "scalar-number.json", "scalar-string.json", "trailing.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-load-repair",
+      "api": "CJS require and ESM dynamic import",
+      "option": "retry missing or malformed files and retain failed link and evaluation jobs",
+      "fixture": "../modules/json/failure-repair.cjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-before-bridge",
+      "api": "require.cache and ESM dynamic import",
+      "option": "use loaded cache replacement, and read disk after deletion or an unfinished replacement",
+      "fixture": "../modules/json/bridge-mutations.cjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
     }
   ]
 }
