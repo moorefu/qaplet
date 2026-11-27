@@ -548,11 +548,9 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       if (timer_deadline <= before) { pthread_mutex_unlock(&runtime->mutex); continue; }
       if (duration > timer_deadline - before) duration = timer_deadline - before;
     }
-    if (runtime->execution_active && !runtime->node_enabled) {
-      if (before >= runtime->execution_deadline_ns) { pthread_mutex_unlock(&runtime->mutex); continue; }
-      uint64_t until_deadline = runtime->execution_deadline_ns - before;
-      if (duration > until_deadline) duration = until_deadline;
-    }
+    uint64_t until_deadline = qaplet_execution_wait_locked(runtime, before);
+    if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
+    if (duration > until_deadline) duration = until_deadline;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
     struct pollfd fd = {runtime->wake_fd[0], POLLIN, 0};
