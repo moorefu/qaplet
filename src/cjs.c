@@ -144,7 +144,7 @@ static cjs_lookup *lookup_path(qaplet_runtime *r,JSValueConst value) {
   JSContext *c=r->context;if(!JS_IsString(value)){failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);return NULL;}
   size_t n;const char *text=JS_ToCStringLen(c,&n,value);if(!text)return NULL;
   if(memchr(text,0,n)){JS_FreeCString(c,text);failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);return NULL;}
-  JSValue url=qaplet_node_module_url(r,text,NULL,1);JS_FreeCString(c,text);
+  JSValue url=qaplet_node_module_url(r,text,NULL,QAPLET_URL_FROM_PATH);JS_FreeCString(c,text);
   JSValue href=JS_IsException(url)?JS_EXCEPTION:JS_GetPropertyStr(c,url,"href");JS_FreeValue(c,url);
   text=JS_IsException(href)?NULL:JS_ToCString(c,href);JS_FreeValue(c,href);char *path=text?qaplet_node_url_path(r,text):NULL;if(text)JS_FreeCString(c,text);if(!path)return NULL;
   n=strlen(path);while(n>1&&path[n-1]=='/')--n;size_t slash=n&&path[n-1]!='/'?1:0;
@@ -234,6 +234,7 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   cjs_record *parent=JS_GetOpaque(data[0],r->cjs->module_class);
   const char *base=parent?parent->path:JS_ToCString(c,data[1]);if(!base)goto done;
   char *key=request_key(r,base,name,NULL,0),*path=NULL;int legacy=0;
+  qaplet_package_status status=QAPLET_PACKAGE_FAILED;
   if(key){cjs_alias *a=find_alias(r,key);
     if(a){legacy=a->legacy_search;path=native_copy(r,a->canonical);
       if(path){JSValue display=filename(c,path);JSAtom atom=JS_ValueToAtom(c,display);JS_FreeValue(c,display);
@@ -242,11 +243,14 @@ static JSValue require_call(JSContext *c,JSValueConst self,int argc,JSValueConst
         if(!JS_IsUndefined(cached)){result=add_child(c,data[0],cached)<0?JS_EXCEPTION:JS_GetPropertyStr(c,cached,"exports");JS_FreeValue(c,cached);goto request_done;}
         JS_FreeValue(c,cached);if(legacy)legacy=2;else{qaplet_node_realpath_release(r,path);path=NULL;}
       }}
-    if(!path&&!JS_HasException(c))path=qaplet_node_package_resolve(r,name,base,1,&legacy);
+    if(!path&&!JS_HasException(c)){
+      qaplet_package_lookup lookup=qaplet_node_package_resolve(r,name,base,1);
+      path=lookup.path;legacy=lookup.legacy_search;status=lookup.status;
+    }
     if(path){
       if(!strncmp(path,"node:",5)){int provided=0;const char *id=qaplet_node_builtin(path,strlen(path),&provided);result=provided?qaplet_node_builtin_value(r,id):failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);}
       else result=load_file(r,path,data[0],0,NULL,key,legacy);
-    }else if(r->node_package_not_found==1&&JS_HasException(c)){JS_FreeValue(c,JS_GetException(c));result=missing(r,data[0]);}
+    }else if(status==QAPLET_PACKAGE_MISSING)result=missing(r,data[0]);
   }
  request_done:qaplet_node_realpath_release(r,key);qaplet_node_realpath_release(r,path);if(!parent)JS_FreeCString(c,base);
 done:JS_FreeCString(c,name);return result;
@@ -258,10 +262,11 @@ static char *require_base(qaplet_runtime *r,JSValue *data) {
   char *p=NULL;if(native_room(r,n+1)){p=qaplet_native_alloc(r,n+1);if(p)memcpy(p,text,n+1);}JS_FreeCString(r->context,text);return p;
 }
 static JSValue resolve_call(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data) {
-  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r))return JS_EXCEPTION;r->node_package_not_found=0;
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(check(r))return JS_EXCEPTION;
   if(!argc||!JS_IsString(argv[0]))return failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);
   size_t length;const char *name=JS_ToCStringLen(c,&length,argv[0]);if(!name)return JS_EXCEPTION;
-  JSValue result=JS_EXCEPTION;char *base=NULL,*path=NULL,*key=NULL;cjs_lookup *paths=NULL,*last=NULL;int options=0,legacy=0;
+  JSValue result=JS_EXCEPTION;char *base=NULL,*key=NULL;cjs_lookup *paths=NULL,*last=NULL;int options=0;
+  qaplet_package_lookup lookup={.status=QAPLET_PACKAGE_FAILED};
   if(length>r->node.limits.path_bytes){result=limit(r,QAPLET_RESOURCE_LIMIT);goto done;}
   if(!qaplet_utf8_valid(name,length)){result=failure(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);goto done;}
   base=require_base(r,data);if(!base)goto done;
@@ -286,22 +291,25 @@ static JSValue resolve_call(JSContext *c,JSValueConst self,int argc,JSValueConst
   key=request_key(r,base,name,paths,options);if(!key)goto done;
   cjs_alias *alias=find_alias(r,key);
   if(alias&&alias->legacy_search){result=filename(c,alias->canonical);goto done;}
-  if(!options)path=qaplet_node_package_resolve(r,name,base,1,&legacy);
+  if(!options)lookup=qaplet_node_package_resolve(r,name,base,1);
   else {
-    int handled=0;path=qaplet_node_package_local(r,name,base,&handled,&legacy);
-    if(!handled&&!JS_HasException(c)){
+    lookup=qaplet_node_package_local(r,name,base);
+    if(lookup.status==QAPLET_PACKAGE_UNHANDLED){
       int absolute=name[0]=='/'||(IsWindows()&&(name[0]=='\\'||(isalpha((unsigned char)name[0])&&name[1]==':'&&(name[2]=='/'||name[2]=='\\'))));
-      if(absolute)path=qaplet_node_package_resolve(r,name,base,1,&legacy);
-      else for(cjs_lookup *p=paths;p&&!path;p=p->next){path=qaplet_node_package_search(r,name,p->parent,&legacy);if(!path&&JS_HasException(c)){if(r->node_package_not_found!=1)break;JS_FreeValue(c,JS_GetException(c));r->node_package_not_found=0;}}
-      if(!path&&!JS_HasException(c))result=missing(r,data[0]);
+      if(absolute)lookup=qaplet_node_package_resolve(r,name,base,1);
+      else {
+        lookup.status=QAPLET_PACKAGE_MISSING;
+        for(cjs_lookup *p=paths;p&&lookup.status==QAPLET_PACKAGE_MISSING;p=p->next)
+          lookup=qaplet_node_package_search(r,name,p->parent);
+      }
     }
   }
-  if(path){char *canonical=NULL;int error=0;
-    if(!strncmp(path,"node:",5))result=JS_NewString(c,path);
+  if(lookup.path){char *canonical=NULL;int error=0;
+    if(!strncmp(lookup.path,"node:",5))result=JS_NewString(c,lookup.path);
     else {const char *old=resolved(r,key);if(old)result=filename(c,old);
-      else if(!qaplet_node_realpath(r,path,&canonical,&error)){if(canonical){if(!remember(r,key,canonical,legacy))result=filename(c,canonical);}else result=missing(r,data[0]);qaplet_node_realpath_release(r,canonical);}}
-  }else if(r->node_package_not_found==1&&JS_HasException(c)){JS_FreeValue(c,JS_GetException(c));result=missing(r,data[0]);}
- done:lookup_free(r,paths);qaplet_node_realpath_release(r,key);qaplet_node_realpath_release(r,path);qaplet_node_realpath_release(r,base);JS_FreeCString(c,name);return result;
+      else if(!qaplet_node_realpath(r,lookup.path,&canonical,&error)){if(canonical){if(!remember(r,key,canonical,lookup.legacy_search))result=filename(c,canonical);}else result=missing(r,data[0]);qaplet_node_realpath_release(r,canonical);}}
+  }else if(lookup.status==QAPLET_PACKAGE_MISSING)result=missing(r,data[0]);
+ done:lookup_free(r,paths);qaplet_node_realpath_release(r,key);qaplet_node_realpath_release(r,lookup.path);qaplet_node_realpath_release(r,base);JS_FreeCString(c,name);return result;
 }
 static JSValue require_function(qaplet_runtime *r,JSValueConst module,int decorated,const char *base) {
   JSContext *c=r->context;JSValue data[2]={module,JS_UNDEFINED};

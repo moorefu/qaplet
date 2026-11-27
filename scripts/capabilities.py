@@ -58,6 +58,13 @@ def controlled_or_probe(record):
                 for key, value in record.items()))
 
 
+CJS_RESOLVE = {
+    'require.resolve': ('method', 'function', '(specifier: string, options?: QapletRequireResolveOptions) => string'),
+    'require.resolve.paths': ('method', 'function', '(specifier: string) => string[] | null'),
+    'require.resolve.options.paths': ('option', 'array', 'string[]'),
+}
+
+
 def validate(matrix, root=ROOT):
     schema_check(matrix, read(root / 'compat/matrix.schema.json'))
     lock = read(root / 'toolchains/node-oracle.lock.json')
@@ -109,6 +116,7 @@ def validate(matrix, root=ROOT):
     }
     has_events=any(b['id']=='node:events' and b['registered'] for b in matrix['builtins'])
     actual = {('node:module',k):v for k,v in implemented.items()}
+    actual.update({('global', path): (shape, declaration) for path, (_, shape, declaration) in CJS_RESOLVE.items()})
     if has_events:actual.update({('node:events',k):v for k,v in events_implemented.items()})
     process_implemented = {name:('number' if name=='pid' else 'object' if name in ('default','versions','release','env') else 'string',
         'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
@@ -164,6 +172,10 @@ def validate(matrix, root=ROOT):
                 raise ValueError('Capability evidence leaves a platform unexecuted')
         if entry['callable'] and (entry['status'] == 'unsupported' or entry['shape'] != 'function'):
             raise ValueError('Unsupported or non-function callable declaration')
+        if entry['module'] == 'global' and entry['path'] in CJS_RESOLVE:
+            dimension, shape, declaration = CJS_RESOLVE[entry['path']]
+            if (entry['dimension'], entry['shape'], entry['declaration'], entry['callable']) != (dimension, shape, declaration, shape == 'function'):
+                raise ValueError('CommonJS resolver method/option declaration drift: ' + entry['path'])
         if entry['declaration']:
             selector=(entry['module'],entry['path'])
             expected = actual.get(selector)
@@ -237,8 +249,8 @@ def outputs(matrix, raw):
         result['types/node-events.d.ts']='\n'.join(events)+'\n'
     from node_abort_types import DECLARATIONS as abort_declarations
     result['types/node-abort.d.ts']=abort_declarations
-    if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
-        result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
+    resolver = {e['path']: e['declaration'] for e in matrix['entries'] if e['module'] == 'global' and e['path'] in CJS_RESOLVE}
+    result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
 // Package resolution and fixed conditions; no ESM bridge or Module constructor.
 interface QapletCommonJSModule {
   exports: unknown;
@@ -250,13 +262,18 @@ interface QapletCommonJSModule {
   children?: QapletCommonJSModule[];
   require?: (specifier: string) => unknown;
 }
+interface QapletRequireResolveOptions {
+  paths?: %(require.resolve.options.paths)s;
+}
 interface QapletCommonJSRequire {
   (specifier: string): unknown;
-  resolve: { (specifier: string, options?: {paths?: string[]}): string; paths(specifier: string): string[] | null };
+  resolve: (%(require.resolve)s) & { paths: %(require.resolve.paths)s };
   cache: Record<string, QapletCommonJSModule | undefined>;
   main: QapletCommonJSModule | undefined;
 }
-declare var require: QapletCommonJSRequire;
+''' % resolver
+    if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
+        result['types/cjs.d.ts'] += '''declare var require: QapletCommonJSRequire;
 declare var module: QapletCommonJSModule;
 declare var exports: unknown;
 declare var __filename: string;

@@ -119,7 +119,6 @@ struct qaplet_runtime {
   qaplet_cjs_state *cjs;
   qaplet_package_snapshot *node_packages;
   uint64_t node_package_count,node_package_bytes;
-  int node_package_not_found;
   qaplet_node_module_snapshot node_module_snapshot;
   JSValue node_module_url_service;
   uint64_t node_module_alias_count,node_module_alias_bytes;

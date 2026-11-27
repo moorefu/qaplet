@@ -10,9 +10,12 @@ interface QapletCommonJSModule {
   children?: QapletCommonJSModule[];
   require?: (specifier: string) => unknown;
 }
+interface QapletRequireResolveOptions {
+  paths?: string[];
+}
 interface QapletCommonJSRequire {
   (specifier: string): unknown;
-  resolve: { (specifier: string, options?: {paths?: string[]}): string; paths(specifier: string): string[] | null };
+  resolve: ((specifier: string, options?: QapletRequireResolveOptions) => string) & { paths: (specifier: string) => string[] | null };
   cache: Record<string, QapletCommonJSModule | undefined>;
   main: QapletCommonJSModule | undefined;
 }

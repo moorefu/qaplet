@@ -36,13 +36,15 @@ def main():
  def alias(link,target,name):
   try:os.symlink(target,link,target_is_directory=True);return dict(kind='symlink',link=str(link),target=str(target))
   except OSError as e:
-   if os.name!='nt':raise
+   if os.name!='nt' or getattr(e,'winerror',None)!=1314:raise
    row=command(name,['cmd','/c','mklink','/J',link,target]);return dict(kind='junction',link=str(link),target=str(target),original_symlink_winerror=e.winerror,command=row)
  report['directory_alias']=alias(fixture/'node_modules/alias',fixture/'real','junction-alias');report['broken_alias']=alias(fixture/'node_modules/broken',fixture/'absent-target','junction-broken')
  if(fixture/'node_modules/alias').resolve()!=(fixture/'real').resolve():raise RuntimeError('Alias did not route to actual target')
  names=['alias.cjs','alias.mjs','broken.cjs','broken.mjs']
  try:os.symlink(fixture/'real/esm.mjs',fixture/'file-alias.mjs');names.append('file-alias-driver.mjs')
- except OSError as e:report['not_run'].append(dict(id='file-alias',optional=True,reason=str(e),winerror=getattr(e,'winerror',None)))
+ except OSError as e:
+  if os.name!='nt' or getattr(e,'winerror',None)!=1314:raise
+  report['not_run'].append(dict(id='file-alias',optional=True,reason=str(e),winerror=e.winerror))
  def execute(name,entry):
   x=run([*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',entry],out,name+'-product');y=run([a.oracle,*FLAGS,entry],out,name+'-oracle')
   ok=lambda r:r['exit_code']==0 and r['reaped']and not r['timed_out']and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']

@@ -60,28 +60,39 @@ qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   static const char factory_source[]=
     "(function(url){const U=url.URL,f=url.fileURLToPath,p=url.pathToFileURL,"
     "a=Reflect.apply,d=Object.getOwnPropertyDescriptors(U.prototype),code=String.prototype.charCodeAt,"
-    "create=Object.create,define=Object.defineProperty,idx=String.prototype.indexOf,slice=String.prototype.slice,keys=['href','protocol','hostname','pathname'];"
-    "return function(input,base,native){const u=native===2?input:(native===1||native===5)?p(input):new U(input,base),"
+    "create=Object.create,define=Object.defineProperty,keys=['href','protocol','hostname','pathname'];"
+    "return function(input,base,mode){const checkObject=mode==='checkObject',fromPath=mode==='fromPath'||mode==='lookupPath',"
+    "u=checkObject?input:fromPath?p(input):new U(input,base),"
     "href=a(d.href.get,u,[]),o=create(null);"
     "for(let i=0;i<4;i++){const k=keys[i];define(o,k,{__proto__:null,value:a(d[k].get,u,[])});}"
     "let invalid=false;for(let i=0;i<o.pathname.length;i++)if(o.pathname[i]==='%'){const x=a(code,o.pathname,[i+1])|32,y=a(code,o.pathname,[i+2])|32;if(x===50&&y===102||x===53&&y===99)invalid=true;}"
     "const suffix=a(d.search.get,u,[])+a(d.hash.get,u,[]);let path;"
-    "if(o.protocol==='file:'&&(!invalid||native===4||native===5)&&native!==2)try{path=f(o);}catch(error){if(error!==null&&(typeof error==='object'||typeof error==='function')){define(error,'input',{__proto__:null,value:href,writable:true,configurable:true,enumerable:true});define(error,'module',{__proto__:null,value:base,writable:true,configurable:true,enumerable:true});}throw error;}"
+    "if(o.protocol==='file:'&&!checkObject&&(!invalid||mode==='requireBase'||mode==='lookupPath'))try{path=f(o);}catch(error){if(error!==null&&(typeof error==='object'||typeof error==='function')){define(error,'input',{__proto__:null,value:href,writable:true,configurable:true,enumerable:true});define(error,'module',{__proto__:null,value:base,writable:true,configurable:true,enumerable:true});}throw error;}"
     "return {__proto__:null,href,protocol:o.protocol,invalid,path,suffix};};})";
   JSContext *c=r->context;JSValue factory=JS_Eval(c,factory_source,sizeof(factory_source)-1,"qaplet:module-url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   r->node_module_url_service=JS_Call(c,factory,JS_UNDEFINED,1,&r->node_url_value);JS_FreeValue(c,factory);
   return JS_IsException(r->node_module_url_service) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
-JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *base,int native) {
+static JSValue call_url_service(qaplet_runtime *r,JSValue input,JSValue base,qaplet_module_url_mode mode) {
+  static const char *const modes[]={
+    [QAPLET_URL_RESOLVE]="resolve", [QAPLET_URL_FROM_PATH]="fromPath", [QAPLET_URL_CHECK_OBJECT]="checkObject",
+    [QAPLET_URL_REQUIRE_BASE]="requireBase", [QAPLET_URL_LOOKUP_PATH]="lookupPath"
+  };
+  JSContext *c=r->context;JSValue args[]={input,base,JS_NewString(c,modes[mode])};
+  unsigned previous=r->node_module_url_active;r->node_module_url_active=1;
+  JSValue result=JS_IsException(args[0])||JS_IsException(args[1])||JS_IsException(args[2])
+    ? JS_EXCEPTION : JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);
+  r->node_module_url_active=previous;
+  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
+}
+JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *base,qaplet_module_url_mode mode) {
   /* URL parsing owns temporary encoder backings. Retire their actual storage
    * around this closed service; fixed jobs and package snapshots are roots. */
   JS_RunGC(r->engine);
-  JSContext *c=r->context;JSValue args[]={JS_NewString(c,input),base ? JS_NewString(c,base) : JS_UNDEFINED,JS_NewInt32(c,native)};
-  unsigned previous=r->node_module_url_active;r->node_module_url_active=1;
-  JSValue result=JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION : JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);
-  r->node_module_url_active=previous;
-  for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
+  JSContext *c=r->context;JSValue value=JS_NewString(c,input);
+  JSValue parent=base?JS_NewString(c,base):JS_UNDEFINED;
+  return call_url_service(r,value,parent,mode);
 }
 
 int qaplet_node_url_can_parse(qaplet_runtime *r,const char *text) {
@@ -93,11 +104,8 @@ int qaplet_node_url_can_parse(qaplet_runtime *r,const char *text) {
 }
 
 static JSValue module_url_object(qaplet_runtime *r,JSValueConst input) {
-  JS_RunGC(r->engine);JSContext *c=r->context;
-  JSValue args[]={JS_DupValue(c,input),JS_UNDEFINED,JS_NewInt32(c,2)};
-  unsigned previous=r->node_module_url_active;r->node_module_url_active=1;
-  JSValue value=JS_Call(c,r->node_module_url_service,JS_UNDEFINED,3,args);
-  r->node_module_url_active=previous;JS_FreeValue(c,args[0]);JS_RunGC(r->engine);return value;
+  JS_RunGC(r->engine);
+  return call_url_service(r,JS_DupValue(r->context,input),JS_UNDEFINED,QAPLET_URL_CHECK_OBJECT);
 }
 
 static int check(qaplet_runtime *r) {
@@ -133,7 +141,7 @@ char *qaplet_node_normalize_lookup(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   JSContext *c=r->context;JSValue display=qaplet_node_filename(r,path);
   const char *native=JS_IsException(display)?NULL:JS_ToCString(c,display);JS_FreeValue(c,display);
-  JSValue normalized=native?qaplet_node_module_url(r,native,NULL,5):JS_EXCEPTION;
+  JSValue normalized=native?qaplet_node_module_url(r,native,NULL,QAPLET_URL_LOOKUP_PATH):JS_EXCEPTION;
   if(native)JS_FreeCString(c,native);
   JSValue value=JS_IsException(normalized)?JS_EXCEPTION:JS_GetPropertyStr(c,normalized,"path");JS_FreeValue(c,normalized);
   size_t length=0;const char *text=JS_IsException(value)?NULL:JS_ToCStringLen(c,&length,value);JS_FreeValue(c,value);char *out=NULL;
@@ -162,7 +170,7 @@ char *qaplet_node_create_require_base(qaplet_runtime *r,JSValueConst input,JSVal
     if(memchr(value,0,length)||!qaplet_utf8_valid(value,length))goto invalid;
     name=JS_DupValue(c,text);
   }else {
-    normalized=qaplet_node_module_url(r,value,NULL,4);if(JS_IsException(normalized))goto invalid;
+    normalized=qaplet_node_module_url(r,value,NULL,QAPLET_URL_REQUIRE_BASE);if(JS_IsException(normalized))goto invalid;
     JSValue protocol=JS_GetPropertyStr(c,normalized,"protocol");const char *scheme=JS_IsException(protocol)?NULL:JS_ToCString(c,protocol);JS_FreeValue(c,protocol);
     int file=scheme&&!strcmp(scheme,"file:");if(scheme)JS_FreeCString(c,scheme);if(!file)goto invalid;
     name=JS_GetPropertyStr(c,normalized,"path");if(!JS_IsString(name))goto invalid;
@@ -172,8 +180,8 @@ char *qaplet_node_create_require_base(qaplet_runtime *r,JSValueConst input,JSVal
   if(memchr(value,0,length)||!qaplet_utf8_valid(value,length))goto invalid;
   trailing=length&&(value[length-1]=='/'||(IsWindows()&&value[length-1]=='\\'));
   if(length>r->node.limits.path_bytes||((size_t)trailing*7)>r->node.limits.path_bytes-length){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);goto done;}
-  if(trailing){char *proxy=js_malloc(c,length+8);if(!proxy)goto done;memcpy(proxy,value,length);memcpy(proxy+length,"noop.js",8);normalized=qaplet_node_module_url(r,proxy,NULL,5);js_free(c,proxy);}
-  else normalized=qaplet_node_module_url(r,value,NULL,5);
+  if(trailing){char *proxy=js_malloc(c,length+8);if(!proxy)goto done;memcpy(proxy,value,length);memcpy(proxy+length,"noop.js",8);normalized=qaplet_node_module_url(r,proxy,NULL,QAPLET_URL_LOOKUP_PATH);js_free(c,proxy);}
+  else normalized=qaplet_node_module_url(r,value,NULL,QAPLET_URL_LOOKUP_PATH);
   JS_FreeCString(c,value);value=NULL;if(JS_IsException(normalized))goto invalid;
   JSValue path=JS_GetPropertyStr(c,normalized,"path");if(!JS_IsString(path)){JS_FreeValue(c,path);goto invalid;}
   value=JS_ToCStringLen(c,&length,path);if(!value){JS_FreeValue(c,path);goto done;}
