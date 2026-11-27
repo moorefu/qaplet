@@ -5,12 +5,14 @@ declare module "node:stream" {
   import type {EventEmitter} from "node:events";
   export type StreamCallback = (error?: Error | null) => void;
   export interface Stream extends EventEmitter {}
-  export interface Writable<Chunk = string | ArrayBufferView> extends Stream {
+  export type WritableByteChunk = string | ArrayBufferView;
+  export type WritableObjectChunk = {} | undefined;
+  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {
     write: (chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean;
     end: (chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this;
     destroy: (error?: Error | null) => this;
     setDefaultEncoding: (encoding: string) => this;
-    _write: (chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void;
+    _write: (chunk: HookChunk, encoding: string | null | undefined, callback: StreamCallback) => void;
     _destroy: (error: Error | null, callback: StreamCallback) => void;
     readonly writable: boolean;
     readonly writableLength: number;
@@ -23,8 +25,8 @@ declare module "node:stream" {
     readonly closed: boolean;
     readonly errored: Error | null;
   }
-  export interface WritableOptions<Chunk = string | ArrayBufferView> {
-    objectMode?: boolean;
+  export interface WritableOptions<Chunk = WritableByteChunk, Mode extends boolean = boolean> {
+    objectMode?: Mode;
     highWaterMark?: number;
     decodeStrings?: boolean;
     defaultEncoding?: string;
@@ -38,7 +40,12 @@ declare module "node:stream" {
     destroy?: (this: Writable<Chunk>, error: Error | null, callback: StreamCallback) => void;
   }
   export interface WritableConstructor {
-    new <Chunk = string | ArrayBufferView>(options?: WritableOptions<Chunk> | null): Writable<Chunk>;
+    new <Chunk extends WritableObjectChunk = WritableObjectChunk>(
+      options: WritableOptions<Chunk, true> & {objectMode: true}
+    ): Writable<Chunk>;
+    new <Chunk extends WritableByteChunk = WritableByteChunk>(
+      options?: WritableOptions | null
+    ): Writable<Chunk, WritableByteChunk>;
     readonly prototype: Writable;
   }
   export interface StreamConstructor {

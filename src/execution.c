@@ -3,6 +3,7 @@
 #include "node_abort.h"
 #include "node_files.h"
 #include "node_events.h"
+#include "node_process.h"
 #include "node_warnings.h"
 #include "node_checkpoints.h"
 #include "io_internal.h"
@@ -253,7 +254,12 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   int pending = 0;
   int root_pending = 0;
   if (qaplet_execution_check(runtime)) goto finished;
-  if(runtime->node_exit_requested){runtime->execution_code=QAPLET_OK;goto finished;}
+  if(runtime->node_exit_requested){
+    runtime->execution_code=QAPLET_OK;
+    pending=runtime->node_natural_reason==QAPLET_APP_REASON_UNSETTLED_ENTRY;
+    if(pending)runtime->execution_active=0;
+    goto finished;
+  }
   if(runtime->node_format_warning_failed)goto finished;
   /* Node default uncaught callback failure ends the application now. Legacy
    * retains its ordinary-error job settlement; Promise rejections are only
@@ -348,6 +354,72 @@ finished:
   return progress->code;
 }
 
+qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *progress,
+                                      qaplet_diagnostic *diagnostic, qaplet_application_reason reason,
+                                      qaplet_drive_reason *drive_reason) {
+  qaplet_code code = QAPLET_OK;
+  if (!runtime->execution_active) {
+    qaplet_execution_budget budget;
+    code = qaplet_execution_prepare(runtime, NULL, &budget);
+    if (!code) code = qaplet_execution_begin(runtime, &budget);
+    runtime->module_execution = 0;
+  }
+  if (!code) {
+    pthread_mutex_lock(&runtime->mutex);
+    code = qaplet_execution_dispatch_locked(runtime);
+    if (!code) runtime->snapshot.phase = QAPLET_PHASE_RUNNING;
+    pthread_mutex_unlock(&runtime->mutex);
+  }
+  unsigned delivered = !code;
+  int32_t exit_code = 0;
+  if (delivered) {
+    if (!reason) qaplet_node_checkpoint_delivery(runtime);
+    JSValue result = qaplet_node_process_exit_hook(runtime, reason);
+    if (JS_IsException(result)) {
+      JSValue exception = JS_GetException(runtime->context);
+      qaplet_execution_capture_callback_exception(runtime, exception);
+      JS_FreeValue(runtime->context, exception);
+    } else if (reason) JS_ToInt32(runtime->context, &exit_code, result);
+    JS_FreeValue(runtime->context, result);
+  }
+  if (code) runtime->execution_code = code;
+  code = runtime->execution_code;
+  int unsettled = reason == QAPLET_APP_REASON_UNSETTLED_ENTRY;
+  int unsettled_hook_error = unsettled && delivered && code;
+  if (!qaplet_execution_check(runtime) && unsettled_hook_error)
+    qaplet_node_warnings_finish(runtime);
+  pthread_mutex_lock(&runtime->mutex);
+  if (!reason || runtime->node_exit_requested || runtime->snapshot.termination_reason ||
+      (code && !unsettled_hook_error)) {
+    pthread_mutex_unlock(&runtime->mutex);
+    code = qaplet_execution_checkpoint(runtime, progress, delivered);
+    /* A stop can arrive after the hook commits the application result. */
+    if (code) *drive_reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR;
+    return qaplet_report_result(runtime, diagnostic, code);
+  }
+
+  /* The synchronous exit hook can queue jobs and native work. Commit its code
+   * without running a checkpoint. A throwing hook keeps its diagnostic and
+   * the previously determined unsettled root. */
+  if (unsettled_hook_error)
+    exit_code = runtime->node_exit_listener_failed ? runtime->node.exit_code : 1;
+  runtime->node.application = QAPLET_APP_FINISHED;
+  runtime->node.application_reason = reason;
+  runtime->node.exit_code = exit_code;
+  runtime->native_state = QAPLET_NATIVE_CLEANING;
+  runtime->snapshot.phase = unsettled ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
+  runtime->execution_active = 0;
+  runtime->has_result = !unsettled;
+  runtime->result.code = code;
+  progress->phase = runtime->snapshot.phase;
+  progress->progressed = delivered;
+  progress->code = code;
+  *drive_reason = unsettled ? QAPLET_DRIVE_UNSETTLED_ENTRY : QAPLET_DRIVE_IDLE;
+  pthread_mutex_unlock(&runtime->mutex);
+  qaplet_application_shutdown(runtime);
+  return qaplet_report_result(runtime, diagnostic, code);
+}
+
 qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,
                        qaplet_diagnostic *diagnostic) {
   qaplet_code code = qaplet_check_diagnostic(diagnostic);
@@ -359,14 +431,14 @@ qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,
       !(runtime->m2_enabled && lifecycle != QAPLET_CLOSED)) code = QAPLET_BAD_STATE;
   if (code) return qaplet_report(diagnostic, code);
   qaplet_driver_set(runtime, 1);
-  code = qaplet_pump_ready(runtime, progress, diagnostic, 0);
+  code = qaplet_pump_ready(runtime, progress, diagnostic, QAPLET_PUMP_MANUAL);
   if (code && runtime->m2_enabled && qaplet_get_lifecycle(runtime)!=QAPLET_OPEN) qaplet_process_shutdown(runtime);
   qaplet_driver_set(runtime, 0);
   return code;
 }
 
 qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress,
-                             qaplet_diagnostic *diagnostic, int automatic) {
+                             qaplet_diagnostic *diagnostic, qaplet_pump_mode mode) {
   qaplet_code code = QAPLET_OK;
   if(runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED && !runtime->snapshot.termination_reason)
     return qaplet_report(diagnostic,QAPLET_BAD_STATE);
@@ -424,7 +496,13 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
       }
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
       if (runtime->node_exit_requested || code || JS_IsJobPending(runtime->engine) || node_checkpoint_held || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
-      if (automatic == 2 && !runtime->execution_active) break;
+      if (mode == QAPLET_PUMP_ENTRY && !runtime->execution_active) break;
+    }
+    if (mode == QAPLET_PUMP_CHECKPOINT) {
+      progress->phase = runtime->snapshot.phase;
+      progress->progressed = progressed;
+      progress->code = QAPLET_OK;
+      break;
     }
     if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){
       if(!runtime->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;}
@@ -436,7 +514,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     qaplet_process_collect(runtime);
     if(runtime->m2_enabled)qaplet_js_io_poll(runtime);
     pthread_mutex_lock(&runtime->mutex);
-    int timer_eligible = !automatic || runtime->keepalive_tokens || runtime->snapshot.queue_depth || qaplet_work_referenced_locked(runtime) || qaplet_timers_ref_locked(runtime) || qaplet_process_referenced_locked(runtime) || qaplet_io_referenced_locked(runtime) || qaplet_node_warnings_pending(runtime);
+    int timer_eligible = mode == QAPLET_PUMP_MANUAL || qaplet_loop_referenced_locked(runtime);
     int work_ready = timer_eligible && qaplet_work_ready_locked(runtime);
     int process_ready = timer_eligible && qaplet_process_pending_locked(runtime);
     int io_ready = timer_eligible && qaplet_io_ready_locked(runtime);

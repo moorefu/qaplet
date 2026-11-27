@@ -229,6 +229,10 @@
           "declaration": {
             "type": "string"
           },
+          "setter_declaration": {
+            "type": "string",
+            "description": "Write type of a declared accessor. The declaration field supplies its read type."
+          },
           "cases": {
             "type": "array",
             "items": {

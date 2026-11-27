@@ -49,6 +49,7 @@ CONSUMERS = {
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-exit-consume": ("sdk_node_exit", (), True),
+    "node-finish-consume": ("sdk_node_finish", (), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
     "node-timers-consume": ("sdk_node_timers", ("timers",), True),
     "node-execution-consume": ("sdk_node_execution", (), True),
@@ -67,6 +68,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_execution_active.c", "host-node-execution-active.c", None, None),
     ("tests/native/sdk_node_execution_probes.c", "host-node-execution-probes.c", None, None),
     ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
+    ("tests/native/sdk_node_finish.c", "host-node-finish.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
@@ -169,6 +171,8 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py", "tests/native/engine_module_attributes.c")
 RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
+RECIPE += ("scripts/node_finish_acceptance.py", "scripts/sdk_node_finish.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-finish").rglob("*")) if path.is_file())
 RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
 RECIPE += ("src/node_files.c", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
@@ -180,6 +184,8 @@ RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
            "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py", "types/node-stream.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
+RECIPE += ("tests/fixtures/node-oracle/writable-default-hard-limits.mjs", "tests/fixtures/node-oracle/writable-types.ts",
+           "scripts/node_writable_acceptance.py")
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
 RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "scripts/sdk_node_execution.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-execution").rglob("*")) if path.is_file())
@@ -416,7 +422,7 @@ CLI_CASES = (
     ("eval-bool", ["eval", "--source", "true"], 0, "true\n", ""),
     ("eval-signed", ["eval", "--source", "-9223372036854775808n"], 0, "-9223372036854775808\n", ""),
     ("eval-unsigned", ["eval", "--source", "18446744073709551615n"], 0, "18446744073709551615\n", ""),
-    ("eval-string-nul", ["eval", "--source", "'a\\0馃榾'"], 0, "a\0馃榾\n", ""),
+    ("eval-string-nul", ["eval", "--source", "'a\\0😀'"], 0, "a\0😀\n", ""),
     ("eval-bytes", ["eval", "--source", "new Uint8Array([0,255,17])"], 0, "0x00ff11\n", ""),
     ("eval-object", ["eval", "--source", "({toString(){throw new Error('conversion ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
     ("eval-thenable", ["eval", "--source", "({get then(){throw new Error('getter ran')}})"], 1, "", "qaplet: code=8 VALUE_TYPE_UNSUPPORTED"),
@@ -430,7 +436,7 @@ CLI_CASES = (
     ("eval-no-base", ["eval", "--source", "import('./entry.mjs')"], 1, "", "qaplet: code=14 MODULE_RESOLVE"),
     ("eval-runtime", ["eval", "--source", "import('qaplet:runtime').then(m=>Object.isFrozen(m.argv)&&m.argv.length===0&&typeof m.cwd==='string'&&m.cwd[0]==='/')"], 0, "true\n", ""),
     ("eval-unknown-builtin", ["eval", "--source", "import('qaplet:future')"], 1, "", "qaplet: code=6 UNSUPPORTED"),
-    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "鍙傛暟 绌烘牸", "--literal"], 0, "", ""),
+    ("run-argv", ["run", "{modules}/cli-runtime.mjs", "--", "first", "参数 空格", "--literal"], 0, "", ""),
     ("run-cache-namespace", ["run", "{modules}/cli-cache.mjs"], 0, "", ""),
     ("run-rejection", ["run", "{modules}/cli-reject.mjs"], 1, "", "qaplet: code=7 "),
     ("run-unsettled", ["run", "{modules}/cli-unsettled.mjs"], 1, "", "qaplet: UNSETTLED_ENTRY"),
@@ -1124,6 +1130,8 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-buffer", distribution / "node-buffer")
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
+    shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
+                    distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
     shutil.copyfile(ROOT / "types/node-stream.d.ts",distribution / "types/node-stream.d.ts")
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")

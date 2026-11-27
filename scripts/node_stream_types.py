@@ -5,7 +5,7 @@ METHODS = {
     'end': '(chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this',
     'destroy': '(error?: Error | null) => this',
     'setDefaultEncoding': '(encoding: string) => this',
-    '_write': '(chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void',
+    '_write': '(chunk: HookChunk, encoding: string | null | undefined, callback: StreamCallback) => void',
     '_destroy': '(error: Error | null, callback: StreamCallback) => void',
 }
 PROPERTIES = {
@@ -21,7 +21,7 @@ PROPERTIES = {
     'errored': 'Error | null',
 }
 OPTIONS = {
-    'objectMode': 'boolean',
+    'objectMode': 'Mode',
     'highWaterMark': 'number',
     'decodeStrings': 'boolean',
     'defaultEncoding': 'string',
@@ -57,19 +57,26 @@ def declarations(matrix):
         '  import type {EventEmitter} from "node:events";',
         '  export type StreamCallback = (error?: Error | null) => void;',
         '  export interface Stream extends EventEmitter {}',
-        '  export interface Writable<Chunk = string | ArrayBufferView> extends Stream {',
+        '  export type WritableByteChunk = string | ArrayBufferView;',
+        '  export type WritableObjectChunk = {} | undefined;',
+        '  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {',
     ]
     for name in METHODS:
         lines.append(f"    {name}: {entries['Writable.prototype.' + name]};")
     for name in PROPERTIES:
         lines.append(f"    readonly {name}: {entries['Writable.prototype.' + name]};")
-    lines += ['  }', '  export interface WritableOptions<Chunk = string | ArrayBufferView> {']
+    lines += ['  }', '  export interface WritableOptions<Chunk = WritableByteChunk, Mode extends boolean = boolean> {']
     for name in OPTIONS:
         lines.append(f"    {name}?: {entries['WritableOptions.' + name]};")
     lines += [
         '  }',
         '  export interface WritableConstructor {',
-        '    new <Chunk = string | ArrayBufferView>(options?: WritableOptions<Chunk> | null): Writable<Chunk>;',
+        '    new <Chunk extends WritableObjectChunk = WritableObjectChunk>(',
+        '      options: WritableOptions<Chunk, true> & {objectMode: true}',
+        '    ): Writable<Chunk>;',
+        '    new <Chunk extends WritableByteChunk = WritableByteChunk>(',
+        '      options?: WritableOptions | null',
+        '    ): Writable<Chunk, WritableByteChunk>;',
         '    readonly prototype: Writable;',
         '  }',
         '  export interface StreamConstructor {',

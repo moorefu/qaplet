@@ -122,7 +122,7 @@ def validate(matrix, root=ROOT):
         'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
         for name in ('default','pid','platform','arch','version','versions','release','env')}
     process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string'),'nextTick':('function','(callback: (...args: any[]) => void, ...args: any[]) => void')})
-    process_implemented.update({'exit':('function','(code?: number | string | null) => never'),'exitCode':('number','number | string | undefined | null')})
+    process_implemented.update({'exit':('function','(code?: number | string | null) => never'),'exitCode':('number','number | undefined')})
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
@@ -181,6 +181,9 @@ def validate(matrix, root=ROOT):
             dimension, shape, declaration = CJS_RESOLVE[entry['path']]
             if (entry['dimension'], entry['shape'], entry['declaration'], entry['callable']) != (dimension, shape, declaration, shape == 'function'):
                 raise ValueError('CommonJS resolver method/option declaration drift: ' + entry['path'])
+        setter = 'number | string | undefined | null' if (entry['module'], entry['path']) == ('node:process', 'exitCode') else None
+        if entry.get('setter_declaration') != setter:
+            raise ValueError('Exit code setter declaration drift: ' + entry['path'])
         if entry['declaration']:
             selector=(entry['module'],entry['path'])
             expected = actual.get(selector)
@@ -306,7 +309,12 @@ interface ImportMeta {
             lines.append('declare module '+json.dumps(alias)+' {')
             if module=='process':lines.append('  import {EventEmitter} from "node:events";')
             lines.append('  export interface '+interface+(' extends EventEmitter' if module=='process' else '')+' {')
-            for e in entries:lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
+            for e in entries:
+                if 'setter_declaration' in e:
+                    lines.append('    get '+e['path']+'(): '+e['declaration']+';')
+                    lines.append('    set '+e['path']+'(code: '+e['setter_declaration']+');')
+                    continue
+                lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
             lines.append('  }')
             for e in entries:lines.append('  export const '+e['path']+': '+e['declaration']+';')
             lines+=['  const defaultExport: '+interface+';','  export default defaultExport;','}']

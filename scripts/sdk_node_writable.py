@@ -6,8 +6,12 @@ import shutil
 
 import ape_helpers
 from build_ape import audit, identity, publish_ape, run
+from node_package_acceptance import run as run_bounded
 from input_lock import consumption_purpose
 from sdk_link import link_portable
+from pathlib import Path
+
+C_STDOUT = b"Writable direct close with held writes: pass\nWritable budget and retirement: pass\n"
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
@@ -33,10 +37,11 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
 def run_supplied(args, report, directory, output, loader):
     binary = output / 'qaplet-node-writable.com'
     fixtures = [output / 'node-writable' / name for name in ('budget.mjs', 'stop.mjs')]
-    command, stdout, stderr = run(report, directory, '22-writable-budget', [*loader, binary, *fixtures],
-                                  args.timeout, output, expected=None)
-    passed = not command['timed_out'] and command['exit_code'] == 0 and not stderr and (
-        stdout == 'Writable budget and retirement: pass\n')
+    command = run_bounded([*loader, binary, *fixtures], directory, '22-writable-budget')
+    report['commands'].append(command)
+    passed = (not command['supervisor_reason'] and command['exit_code'] == 0 and
+              command['supervisor_cleanup']['complete'] is True and not command['stderr']['size_bytes'] and
+              Path(command['stdout_log']).read_bytes().replace(b'\r\n', b'\n') == C_STDOUT)
     report['cases'].append({'case_id': '22-writable-budget', 'required': True, 'status': 'pass' if passed else 'fail',
                             'commands': [command], 'artifact': identity(binary),
                             'fixtures': [identity(fixture) for fixture in fixtures],

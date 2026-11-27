@@ -5,6 +5,7 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "Writable line %d: %s\n", __LINE__, #test); return 1; } } while (0)
 enum { MOMENTS = 11 };
+typedef enum { SETTLE_WRITES, STOP_HELD_WRITES, CLOSE_HELD_WRITES } retirement;
 typedef struct {
   unsigned seen;
   int sampled_admission;
@@ -58,6 +59,9 @@ static int counts(const qaplet_node_resource_snapshot *s, uint64_t streams, uint
 static int close_runtime(qaplet_runtime *r, qaplet_code reason) {
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   qaplet_node_resource_snapshot resources = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  qaplet_resource_snapshot native = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  qaplet_timer_snapshot timers = QAPLET_TIMER_SNAPSHOT_INIT;
+  qaplet_m2_diagnostic cleanup = QAPLET_M2_DIAGNOSTIC_INIT;
   qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_close(r, NULL) == QAPLET_OK);
   CHECK(qaplet_get_node_resource_snapshot(r, &resources, NULL) == QAPLET_OK);
@@ -65,11 +69,19 @@ static int close_runtime(qaplet_runtime *r, qaplet_code reason) {
   CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK);
   CHECK(core.lifecycle == QAPLET_CLOSED && core.termination_reason == reason && core.engine_current_bytes == 0);
   CHECK(qaplet_quiesce(r, 1000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_get_resource_snapshot(r, &native, NULL) == QAPLET_OK &&
+        !native.operations && !native.operation_data_bytes && !native.io_endpoints &&
+        !native.io_operations && !native.helper_threads);
+  CHECK(qaplet_get_timer_snapshot(r, &timers, NULL) == QAPLET_OK && !timers.current);
+  CHECK(qaplet_get_m2_diagnostic(r, &cleanup, NULL) == QAPLET_OK &&
+        cleanup.native_state == QAPLET_NATIVE_QUIESCENT && !cleanup.cleanup_reason &&
+        !cleanup.native_uncertain_handles);
   CHECK(qaplet_destroy(r, NULL) == QAPLET_OK);
   return 0;
 }
 
-static int run(const char *fixture, int stop) {
+static int run(const char *fixture, retirement scenario) {
+  int held_writes = scenario != SETTLE_WRITES;
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (unsigned fd = 0; fd < 3; fd++) config.stdio[fd] = QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
@@ -80,14 +92,14 @@ static int run(const char *fixture, int stop) {
   limits.stream_queued_items = 3;
   qaplet_runtime *r = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &r, NULL, NULL) == QAPLET_OK);
-  observations trace = {.seen = stop ? 8 : 0};
+  observations trace = {.seen = held_writes ? 8 : 0};
   CHECK(register_host(r, &trace) == QAPLET_OK);
   qaplet_progress p = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(r, fixture, strlen(fixture), &p, NULL) == QAPLET_OK);
-  for (unsigned attempt = 0; trace.seen < (stop ? MOMENTS : 8) && attempt < 32; ++attempt)
+  for (unsigned attempt = 0; trace.seen < (held_writes ? MOMENTS : 8) && attempt < 32; ++attempt)
     CHECK(qaplet_pump(r, &p, NULL) == QAPLET_OK);
 
-  if (stop) {
+  if (held_writes) {
     CHECK(trace.seen == MOMENTS);
     CHECK(counts(&trace.resources[8], 1, 4, 1));
     uint64_t backing = trace.resources[8].backing_current_bytes;
@@ -95,10 +107,24 @@ static int run(const char *fixture, int stop) {
     for (unsigned i = 9; i < MOMENTS; ++i) CHECK(counts(&trace.resources[i], 2, 8, 2));
     for (unsigned i = 8; i < MOMENTS; ++i)
       CHECK(trace.resources[i].backing_current_bytes == backing && trace.operation_bytes[i] == 0);
+    qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
+    qaplet_timer_snapshot timers = QAPLET_TIMER_SNAPSHOT_INIT;
+    CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK &&
+          core.lifecycle == QAPLET_OPEN && !core.termination_reason &&
+          p.phase == QAPLET_PHASE_PENDING);
+    CHECK(qaplet_get_timer_snapshot(r, &timers, NULL) == QAPLET_OK && timers.current == 1);
+    qaplet_node_resource_snapshot held = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+    CHECK(qaplet_get_node_resource_snapshot(r, &held, NULL) == QAPLET_OK);
+    CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == backing);
+
+    if (scenario == CLOSE_HELD_WRITES) {
+      CHECK(!close_runtime(r, QAPLET_OK) && trace.seen == MOMENTS);
+      puts("Writable direct close with held writes: pass");
+      return 0;
+    }
     CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
     qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
     CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && trace.seen == MOMENTS);
-    qaplet_node_resource_snapshot held = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
     CHECK(qaplet_get_node_resource_snapshot(r, &held, NULL) == QAPLET_OK);
     /* Stop suppresses the timer and its late write callback. The JavaScript
      * heap still owns the write until the Context is physically closed. */
@@ -128,8 +154,9 @@ static int run(const char *fixture, int stop) {
 
 int main(int argc, char **argv) {
   CHECK(argc == 3);
-  CHECK(!run(argv[1], 0));
-  CHECK(!run(argv[2], 1));
+  CHECK(!run(argv[1], SETTLE_WRITES));
+  CHECK(!run(argv[2], STOP_HELD_WRITES));
+  CHECK(!run(argv[2], CLOSE_HELD_WRITES));
   puts("Writable budget and retirement: pass");
   return 0;
 }
