@@ -131,7 +131,13 @@ static char *search_normalized(qaplet_runtime *r,const char *path,const char *re
 }
 static char *search(qaplet_runtime *r,const char *path,const char *request,int directory_only) {
   char *normalized=qaplet_node_normalize_lookup(r,path);if(!normalized)return NULL;
-  char *out=search_normalized(r,normalized,request,directory_only);drop(r,normalized);return out;
+  size_t length=strlen(normalized);
+  /* File URL conversion preserves a final Windows separator. CommonJS allows
+   * extension lookup when the original request ends in a backslash. */
+  if(!directory_only&&IsWindows()&&length&&normalized[length-1]=='/'&&!root_path(normalized))
+    normalized[length-1]=0;
+  char *out=search_normalized(r,normalized,request,directory_only);
+  qaplet_native_free(r,normalized,length+1);return out;
 }
 static int request_separator(char ch){return ch=='/'||(IsWindows()&&ch=='\\');}
 qaplet_cjs_request_kind qaplet_node_cjs_request(const char *name) {
