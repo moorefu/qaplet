@@ -36,3 +36,5 @@
 2026-11-18：仍not_started并等待12。有限原版参考21组×CJS/ESM roots×Linux/Windows共84个完成driver，各宿主116项公开观察/21项捕获负向；固定flags、清理Node环境键、子进程PATH仅指向固定Node目录、三路常规文件、15秒限时均明示。索引 `out/qaplet-m3/14-interop-exploration/evidence-index.json`（`b1f1e6c10c4b4de9f674dc76e7fa40e7b265070bcd7fda069ea08202806ba5ac`）封存822项文件及报告。实际固定Node为merve1.2.2原生C++20 lexer，来源/许可已固定；纯JS cjs-module-lexer2.1.1只取得原包并验证SRI，未选择或执行QuickJS/语法一致性。静态CJS names/reexports不能用运行后枚举代替；require(ESM)需在执行前检查整个静态图TLA，不能执行后看Promise或偷drain jobs。Namespace/default/module.exports/require facade、缓存与builtin同步的实测组合见原件；唯一root-profile差异为sloppy CJS忽略namespace赋值、strict ESM抛TypeError。109项canonical引擎与16项repo/lock输入未改，无产品/原生编译/SDK/新输入晋级或本票通过。
 
 2026-11-19：12与19均已接收声明范围；fresh implement_14_interop从已验集成基线8ea4374正式领取本票，独立工作树按Q5／Q47／Q53公开接缝实施。原DAG与Status不变；既有原版探索及8-patch源码准备不当作产品成绩，lexer／新增引擎输入仍须显式选择、版本化及实际验证。编译供包窗口由root协调；父M3和正式门禁保持未完成。
+
+2026-11-27，基于包含已接收 15 号票的固定产品源码完成 [输入晋级](../14-input-promotion.md) 和 [普通双宿主验证](../14-ordinary-validation.md)。Ubuntu 供应固定为 `4ccbb90cec9743d0ac55d33784e987c89ae10b0f`，Ubuntu x64 和 Windows x64 使用同一 CLI 与包外 C APE。普通证据索引封存于本票工作树 `out/qaplet-m3/14-ordinary-handoff-4ccbb90.json`。独立审查、集成接收及更广平台门禁待完成。
