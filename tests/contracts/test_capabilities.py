@@ -19,6 +19,7 @@ class CapabilitySourceContract(unittest.TestCase):
         files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
+                 'scripts/node_timers_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
                  *(case['source'] for case in matrix['cases'])]
         for name in set(files):
@@ -146,6 +147,25 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('runtime label/profile mismatch',result.stderr)
 
+    def test_timer_handle_and_option_declarations_cannot_drift(self):
+        for selector, edit in (
+            ('Timeout.prototype.refresh', {'declaration': '() => void'}),
+            ('Immediate.prototype.hasRef', {'declaration': '() => this'}),
+            ('TimerOptions.signal', {'declaration': 'EventTarget'}),
+            ('TimerOptions.ref', None),
+        ):
+            with self.subTest(selector=selector):
+                root, matrix = self.copied_source()
+                entry = next((e for e in matrix['entries'] if e['path'] == selector), None)
+                self.assertIsNotNone(entry)
+                if edit is None:
+                    matrix['entries'].remove(entry)
+                else:
+                    entry.update(edit)
+                result = self.generate_with_evidence(root, matrix, {})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertRegex(result.stderr, 'Declaration has no actual implemented export|Provider/declaration export mismatch')
+
     def test_performance_declarations_cannot_drift_from_matrix(self):
         root, matrix = self.copied_source()
         generator = root / 'scripts/capabilities.py'
@@ -186,6 +206,7 @@ class CapabilitySourceContract(unittest.TestCase):
             files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
+                 'scripts/node_timers_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
                      'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts',
                      *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'types').glob('node-*.d.ts')),
