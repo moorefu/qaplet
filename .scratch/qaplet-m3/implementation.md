@@ -199,3 +199,9 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 新收据out/qaplet-m3/19-merge-4ca040a/含合并、byte/bindings/main验证及最终postcommit身份。01–12、16、19及26已接收声明local范围；13／17／18仍in_progress，14／15仍not_started，20仍等17，原DAG不变。父M3及正式五原生／64KiB／耐久／严格证据／旧M2／发布欠项未完成；无CI、push、PR、设置变更或工作树清理。
 
 2026-11-19：19声明范围已在8ea4374接收后，正式领取14的ESM/CJS互操作。fresh implement_14_interop在独立工作树从该已验基线实施，先固定公开red再逐纵向green；有限原版语法清单、8-patch源码准备与未选lexer候选保持参考身份。13继续新的19组合供包，17／18仍in_progress；不改变依赖或父规格，不将未编译源码与准备记录签发为当前通过。
+
+## 18 活跃预算、总期限与 performance 本地接收
+
+2026-11-27：`f78d8c5` 至 `12f200d` 的完整独立两轴材料复核通过。Standards 无 actionable 项，Spec 无 P0–P2，保留一项旧 M1/M2 期限用例的 P3 敏感度补强。候选以 `d24c06e` 无快进合入，树与候选一致，主工作区 746 个 recipe 文件逐字节核对通过。Ubuntu 预检、上下文、能力生成一致性和九项能力合同通过。见[合入验收](validation-18-merge.md)。
+
+Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。每端通过 21 项原公开 C 用例和四项固定 Node CLI 对照，随后通过九项新增包外 C 用例、更新的长等待 CLI 对照及一项 Qaplet 专属缺失接口用例。最终候选 `12f200d` 的精确 recipe 为静态验证。Execution completed，Status ready-for-agent。其余原生目标和实际 64 KiB 为 not_run，父 M3、耐久、严格证据和发布门禁待验。

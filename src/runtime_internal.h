@@ -3,6 +3,7 @@
 #define QAPLET_RUNTIME_INTERNAL_H
 #include "qaplet.h"
 #include "quickjs.h"
+#include "node_execution.h"
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -22,7 +23,7 @@ typedef struct { uint64_t generation; int active; } qaplet_keepalive_slot;
 typedef struct { qaplet_notify_function function; void *userdata; } qaplet_notification;
 extern _Thread_local unsigned qaplet_in_notify;
 typedef struct {
-  uint64_t deadline_ns, dispatch_limit;
+  uint64_t started_ns, deadline_ns, dispatch_limit;
 } qaplet_execution_budget;
 struct qaplet_runtime {
   pthread_t owner;
@@ -56,6 +57,9 @@ struct qaplet_runtime {
   double node_default_max_listeners;
   void *node_abort_state;
   void *node_checkpoints;
+  qaplet_node_execution_state node_execution;
+  JSValue node_performance_exports;
+  JSAtom node_performance_brand;
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
@@ -133,6 +137,7 @@ struct qaplet_runtime {
   qaplet_code module_exception_code;
   int module_execution;
   uint64_t execution_deadline_ns;
+  uint64_t execution_timeout_ms;
   uint64_t execution_dispatch_limit;
   int execution_active;
   qaplet_host_record *host_modules;
@@ -275,6 +280,9 @@ qaplet_code qaplet_check_execution_options(const qaplet_runtime *, const qaplet_
 qaplet_code qaplet_execution_prepare(qaplet_runtime *, const qaplet_execution_options *, qaplet_execution_budget *);
 qaplet_code qaplet_execution_begin(qaplet_runtime *, const qaplet_execution_budget *);
 qaplet_code qaplet_execution_check(qaplet_runtime *);
+/* Remaining time before an execution deadline can expire during a native wait.
+ * Requires the Runtime mutex and a validated monotonic sample. */
+uint64_t qaplet_execution_wait_locked(const qaplet_runtime *, uint64_t now);
 /* Owner-only; borrows an obtained exception, checking Core before application/error state. */
 void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);
