@@ -43,6 +43,34 @@ static JSValue bounded_path(JSContext *c,JSValueConst self,int argc,JSValueConst
   }
   return JS_DupValue(c,argv[0]);
 }
+static JSValue exit_control(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int terminate){
+  (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);int32_t code=0;
+  if(argc && !JS_IsUndefined(argv[0]) && JS_ToInt32(c,&code,argv[0]))return JS_EXCEPTION;
+  if(qaplet_execution_check(r))return JS_Terminate(c,JS_TERMINATION_CORE);
+  pthread_mutex_lock(&r->mutex);
+  /* Stop and accepted application exit share this publication boundary. A
+   * producer may publish stop after the clock check and before this lock. */
+  if(r->snapshot.termination_reason){pthread_mutex_unlock(&r->mutex);return JS_Terminate(c,JS_TERMINATION_CORE);}
+  r->node.exit_code=code;
+  if(!terminate && argc>1 && JS_ToBool(c,argv[1]))r->node_exit_listener_failed=1;
+  if(terminate){
+    r->node_exit_requested=1;r->event_accepting=0;
+    r->node.application=QAPLET_APP_FINISHED;
+    r->node.application_reason=QAPLET_APP_REASON_EXIT;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  return terminate ? JS_Terminate(c,JS_TERMINATION_APPLICATION) : JS_UNDEFINED;
+}
+static int install_exit(qaplet_runtime *r){
+  JSContext *c=r->context;JSValue factory=JS_Eval(c,node_exit_source,sizeof(node_exit_source)-1,"node:process",JS_EVAL_TYPE_GLOBAL);
+  if(JS_IsException(factory))return -1;
+  JSValue args[]={r->node_process_value,
+    JS_NewCFunctionMagic(c,exit_control,"",1,JS_CFUNC_generic_magic,0),
+    JS_NewCFunctionMagic(c,exit_control,"",1,JS_CFUNC_generic_magic,1)};
+  JSValue result=JS_IsException(args[1])||JS_IsException(args[2]) ? JS_EXCEPTION : JS_Call(c,factory,JS_UNDEFINED,3,args);
+  JS_FreeValue(c,args[1]);JS_FreeValue(c,args[2]);JS_FreeValue(c,factory);
+  int failed=JS_IsException(result);JS_FreeValue(c,result);return failed?-1:0;
+}
 static JSValue windows_tmpdir(qaplet_runtime *r){
   JSContext *c=r->context;JSValue factory=JS_Eval(c,node_process_source,sizeof(node_process_source)-1,"node:os",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return factory;
@@ -63,6 +91,7 @@ qaplet_code qaplet_node_process_init(qaplet_runtime *r){
   r->node_process_value=JS_CallConstructor(c,ctor,0,NULL);JS_FreeValue(c,ctor);
   if(JS_IsException(r->node_process_value)){r->node_process_value=JS_UNDEFINED;return QAPLET_MEMORY_LIMIT;}
   if((code=qaplet_node_warnings_init(r)))return code;
+  if(install_exit(r))return QAPLET_MEMORY_LIMIT;
   JSValue process=r->node_process_value,versions=JS_NewObject(c),release=JS_NewObject(c);
   if(JS_IsException(versions) || JS_IsException(release))goto failed;
   if(property(c,versions,"qaplet",JS_NewString(c,QAPLET_RUNTIME_VERSION))<0 ||
@@ -100,7 +129,7 @@ void qaplet_node_process_release(qaplet_runtime *r){
 }
 JSValue qaplet_node_process_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_process_value);}
 JSValue qaplet_node_os_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_os_value);}
-static const char *process_exports[]={"pid","platform","arch","version","versions","release","env","cwd","chdir","argv","execPath","nextTick"};
+static const char *process_exports[]={"pid","platform","arch","version","versions","release","env","cwd","chdir","argv","execPath","nextTick","exit","exitCode"};
 static const char *os_exports[]={"platform","arch","type","release","endianness","EOL","homedir","tmpdir"};
 static int initialize(JSContext *c,JSModuleDef *module,int os){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue object=os ? qaplet_node_os_value(r) : qaplet_node_process_value(r);

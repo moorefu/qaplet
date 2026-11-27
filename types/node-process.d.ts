@@ -14,6 +14,8 @@ declare module "process" {
     argv: string[];
     execPath: string;
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+    exit: (code?: number | string | null) => never;
+    exitCode: number | string | undefined | null;
   }
   export const pid: number;
   export const platform: string;
@@ -27,6 +29,8 @@ declare module "process" {
   export const argv: string[];
   export const execPath: string;
   export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+  export const exit: (code?: number | string | null) => never;
+  export const exitCode: number | string | undefined | null;
   const defaultExport: Process;
   export default defaultExport;
 }
@@ -45,6 +49,8 @@ declare module "node:process" {
     argv: string[];
     execPath: string;
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+    exit: (code?: number | string | null) => never;
+    exitCode: number | string | undefined | null;
   }
   export const pid: number;
   export const platform: string;
@@ -58,6 +64,8 @@ declare module "node:process" {
   export const argv: string[];
   export const execPath: string;
   export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+  export const exit: (code?: number | string | null) => never;
+  export const exitCode: number | string | undefined | null;
   const defaultExport: Process;
   export default defaultExport;
 }

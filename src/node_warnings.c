@@ -142,7 +142,7 @@ static qaplet_code deliver_record(qaplet_runtime *r,warning_record *w,unsigned *
   JSContext *c=r->context;JSValue emit=JS_GetPropertyStr(c,r->node_process_value,"emit"),args[]={JS_NewString(c,"warning"),w->warning};
   JSValue result=JS_IsException(emit) || JS_IsException(args[0]) ? JS_EXCEPTION : JS_Call(c,emit,r->node_process_value,2,args);
   JS_FreeValue(c,emit);JS_FreeValue(c,args[0]);r->node_warning_delivery=previous;
-  if(JS_IsException(result)){JSValue error=JS_GetException(c);code=qaplet_execution_check(r);if(!code){if(!sync)qaplet_capture_exception(r,error);code=qaplet_module_exception_code(r,error);}if(sync)JS_Throw(c,error);else JS_FreeValue(c,error);}
+  if(JS_IsException(result)){JSValue error=JS_GetException(c);code=qaplet_execution_check(r);if(!code&&!r->node_exit_requested){if(!sync)qaplet_capture_exception(r,error);code=qaplet_module_exception_code(r,error);}if(sync)JS_Throw(c,error);else JS_FreeValue(c,error);}
   JS_FreeValue(c,result);JS_FreeValue(c,w->warning);w->warning=JS_UNDEFINED;
   if(r->node.stdio[2]==QAPLET_NODE_STDIO_IGNORE)w->print_requested=0;
   if(w->active && !w->print_requested){
@@ -179,7 +179,7 @@ static void pop_warning(qaplet_runtime *r,warning_record *w){
   r->node_warnings=w->next;if(!w->next)r->node_warnings_tail=NULL;retire_record(r,w);
 }
 qaplet_code qaplet_node_warnings_checkpoint(qaplet_runtime *r){
-  if(!r->context || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;
+  if(!r->context || r->node_exit_requested || qaplet_get_lifecycle(r)!=QAPLET_OPEN)return QAPLET_OK;
   warning_record *w=r->node_warnings;
   while(w){
     if(w->event_pending)return QAPLET_OK;

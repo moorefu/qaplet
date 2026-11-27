@@ -1601,6 +1601,26 @@
       "seam": "public C CJS root fact and normal rejected/handled candidate REPORT result"
     },
     {
+      "id": "19-strong-exit",
+      "source": "tests/fixtures/node-exit/sync.cjs",
+      "seam": "public CLI and unchanged fixed Oracle; SDK pure-JS retained backing observer"
+    },
+    {
+      "id": "19-exit-code",
+      "source": "tests/fixtures/node-exit/exit-code.cjs",
+      "seam": "public CLI and unchanged fixed Oracle"
+    },
+    {
+      "id": "19-exit-listeners",
+      "source": "tests/fixtures/node-exit/listener-throw.cjs",
+      "seam": "public CLI and unchanged fixed Oracle"
+    },
+    {
+      "id": "19-exit-resources",
+      "source": "tests/native/sdk_node_exit.c",
+      "seam": "sealed package public C; held physical executor, stop, core allocation, close and second Runtime"
+    },
+    {
       "id": "18-performance.cjs",
       "source": "tests/fixtures/node-execution/performance.cjs",
       "seam": "same assertion-only public CLI fixture on fixed original Node and Qaplet"
@@ -9256,6 +9276,62 @@
         "16-c-cjs-handled-export"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-exit",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "exit",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(code?: number | string | null) => never",
+      "cases": [
+        "19-strong-exit",
+        "19-exit-code",
+        "19-exit-listeners",
+        "19-exit-resources"
+      ],
+      "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-exitCode",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "exitCode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number | string | undefined | null",
+      "cases": [
+        "19-strong-exit",
+        "19-exit-code",
+        "19-exit-listeners",
+        "19-exit-resources"
+      ],
+      "difference": "process.exit terminates only the current Qaplet Application, never the embedding host. Successful exit emits synchronous exit then prevents JS continuation across async/Promise boundaries; listener throws remain ordinary before acceptance. SDK stop/core failure/close do not run user exit hooks. Signed Int32 application code and physical native retirement remain separate. Platform evidence is input-bound; no unrun target is verified.",
       "evidence": []
     },
     {

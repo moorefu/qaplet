@@ -1,0 +1,1 @@
+let s='';try{throw Error('ordinary')}catch{s+='catch'}finally{s+='finally'}Promise.reject(Error('rejected')).catch(()=>s+='reject').finally(()=>{s+='finally';if(s!=='catchfinallyrejectfinally')throw Error('ordinary continuation');process.exit(47)});

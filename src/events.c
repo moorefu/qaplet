@@ -130,7 +130,7 @@ qaplet_code qaplet_events_deliver(qaplet_runtime *runtime, unsigned *claimed) {
   if (JS_IsException(returned)) {
     JSValue error = JS_GetException(context);
     code = qaplet_execution_check(runtime);
-    if (!code) {
+    if (!code && !runtime->node_exit_requested) {
       qaplet_capture_exception(runtime, error);
       code = qaplet_module_exception_code(runtime, error);
     }
