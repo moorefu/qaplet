@@ -25,6 +25,15 @@
       "stdio": "regular-files"
     },
     {
+      "id": "15-json-package-import",
+      "api": "Package imports with ESM and createRequire",
+      "option": "enforce attributes through a warm package alias and share the canonical unsuffixed object",
+      "fixture": "../modules/json/package-imports/entry.mjs",
+      "inputs": ["package.json", "sample.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
       "id": "15-json-cache-cjs-first",
       "api": "CJS require and ESM dynamic import",
       "option": "bridge unsuffixed CJS objects and preserve ESM identity after CJS replacement or deletion",

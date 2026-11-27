@@ -30,11 +30,42 @@ typedef struct qaplet_package_snapshot {
   qaplet_node_format format;
   int present;
   int typeless_warning;
+  unsigned resolver_warnings;
 } qaplet_package_snapshot;
 const qaplet_package_snapshot *qaplet_node_package_read(qaplet_runtime *,const char *);
+/* Owned native pathname (or node: identity for imports redirects). The parent
+ * is an absolute native filename. Selection does not create an execution job;
+ * ordinary missing targets remain retryable. Release with realpath_release. */
+typedef enum {
+  QAPLET_PACKAGE_FAILED, QAPLET_PACKAGE_FOUND, QAPLET_PACKAGE_MISSING, QAPLET_PACKAGE_UNHANDLED
+} qaplet_package_status;
+typedef struct {
+  qaplet_package_status status;
+  char *path;
+  int legacy_search;
+} qaplet_package_lookup;
+qaplet_package_lookup qaplet_node_package_resolve(qaplet_runtime *,const char *,const char *,int);
+qaplet_package_lookup qaplet_node_package_local(qaplet_runtime *,const char *,const char *);
+qaplet_package_lookup qaplet_node_package_search(qaplet_runtime *,const char *,const char *);
+int qaplet_node_package_warning(qaplet_runtime *,const char *,unsigned,const char *);
+typedef enum { QAPLET_CJS_BARE, QAPLET_CJS_RELATIVE, QAPLET_CJS_ABSOLUTE } qaplet_cjs_request_kind;
+qaplet_cjs_request_kind qaplet_node_cjs_request(const char *);
+JSValue qaplet_node_lookup_paths(qaplet_runtime *,const char *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
-JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,int);
+typedef enum {
+  QAPLET_URL_RESOLVE, QAPLET_URL_FROM_PATH, QAPLET_URL_CHECK_OBJECT,
+  QAPLET_URL_REQUIRE_BASE, QAPLET_URL_LOOKUP_PATH
+} qaplet_module_url_mode;
+JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,qaplet_module_url_mode);
+char *qaplet_node_create_require_base(qaplet_runtime *,JSValueConst,JSValue *);
+int qaplet_node_url_can_parse(qaplet_runtime *,const char *);
 char *qaplet_node_url_path(qaplet_runtime *,const char *);
+/* Convert host spelling in place; lexical lookup normalization precedes all
+ * filesystem probes and realpath, without changing the old-mode resolver. */
+void qaplet_node_native_path(char *);
+/* The first entry takes runtime path spelling; the second takes host input. */
+char *qaplet_node_normalize_lookup(qaplet_runtime *,const char *);
+char *qaplet_node_normalize_native_lookup(qaplet_runtime *,const char *);
 void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
 /* Native-ledger-owned physical pathname; ordinary filesystem errors are returned in
  * os_error. Resource/termination failures return a typed code with exception. */

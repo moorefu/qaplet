@@ -1,0 +1,1 @@
+import {createRequire} from 'node:module';import {act} from 'host:package';if(createRequire(import.meta.url)('one')!==42)throw Error('package body');act('observe');await new Promise(()=>{});act('unsafe');

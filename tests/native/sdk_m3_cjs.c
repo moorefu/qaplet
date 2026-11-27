@@ -146,14 +146,17 @@ static int native_budget(fixture_state *s){
 static int resolver_budgets(fixture_state *s){
   const char source[]="let first=require('./held.cjs');let error;try{require('./small.cjs')}catch(e){error=e}"
     "if(!(error instanceof RangeError)||error.code!=='ERR_QAPLET_LIMIT')throw Error('held resolver limit');"
-    "delete require.cache[first.filename];module.children.length=0;first=null;"
-    "if(require('./small.cjs')!==42)throw Error('resolver eviction after retirement');\n";
+    "const selected=first.filename;delete require.cache[selected];module.children.length=0;first=null;"
+    "let repeated;try{require('./small.cjs')}catch(e){repeated=e}"
+    "if(!(repeated instanceof RangeError)||repeated.code!=='ERR_QAPLET_LIMIT')throw Error('fixed resolver admission after retirement');"
+    "if(require('./held.cjs').filename!==selected)throw Error('fixed resolver identity reuse');\n";
   CHECK(!write_file(s->directory,"entry.cjs",source));char path[8192];snprintf(path,sizeof(path),"%s/entry.cjs",s->directory);
   qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.resolver_entries=2;
-  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK && !finish(r));
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK);
+  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && !finish(r));
   limits=(qaplet_node_resource_limits)QAPLET_NODE_RESOURCE_LIMITS_INIT;limits.resolver_bytes=1;
   CHECK(qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)==QAPLET_OK && execute(r,path)==QAPLET_RESOURCE_LIMIT);
-  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && !snapshot.source_cache_bytes && !finish(r));
+  snapshot=(qaplet_snapshot)QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN && !snapshot.termination_reason && !snapshot.source_cache_bytes && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","module.exports=1;\n"));
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_OK);uint64_t root_bytes=resolver_bytes(r);CHECK(root_bytes && root_bytes<UINT64_MAX && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","let e;try{require('./small.cjs')}catch(x){e=x}if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('resolver bytes');if(!require('node:module').isBuiltin('module'))throw Error('byte precheck recovery');\n"));

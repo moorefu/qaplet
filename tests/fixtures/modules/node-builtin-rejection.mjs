@@ -1,7 +1,7 @@
 import * as m from 'node:module';
-const provided=['buffer','events','module','os','path','path/posix','path/win32','process','url'];
+const provided=['buffer','events','fs','module','os','path','path/posix','path/win32','process','url'];
 if (JSON.stringify(m.builtinModules)!==JSON.stringify(provided)) throw new Error('truthful registered subset');
-for (const key of ['default','Module','createRequire','syncBuiltinESMExports','register','registerHooks']) {
+for (const key of ['default','Module','syncBuiltinESMExports','register','registerHooks']) {
   if (key in m) throw new Error('unimplemented export exists');
   try { m[key](); throw new Error('placeholder callable'); }
   catch (e) { if (!(e instanceof TypeError) || e.code !== undefined) throw e; }
