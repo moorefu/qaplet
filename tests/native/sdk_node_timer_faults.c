@@ -135,6 +135,9 @@ int main(int argc, char **argv) {
   qaplet_code code = qaplet_run_entry(r, argv[2], strlen(argv[2]), &progress, NULL);
   for (unsigned i = 0; i < 64 && !code; ++i) code = qaplet_run_once(r, 10, &drive, NULL);
   armed_allocator = 0;
+  if (seen.called != 1 || seen.unexpected)
+    fprintf(stderr, "timer fault %s: host calls=%u continuation calls=%u nulls=%u clock faults=%u drive code=%u\n",
+            mode, seen.called, seen.unexpected, observed_null, observed_clock, code);
   CHECK(seen.called == 1 && !seen.unexpected);
   qaplet_code expected = kind == ALLOCATION ? QAPLET_MEMORY_LIMIT :
     kind == CONTROL_FIRST ? QAPLET_CONTROL_FAILURE : QAPLET_EXECUTION_STOPPED;
