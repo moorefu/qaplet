@@ -147,6 +147,7 @@
               "module",
               "export",
               "method",
+              "property",
               "option",
               "profile",
               "platform"
@@ -218,7 +219,8 @@
               "profile",
               "object",
               "string",
-              "number"
+              "number",
+              "boolean"
             ]
           },
           "callable": {

@@ -67,7 +67,8 @@ struct qaplet_runtime {
   qaplet_m3_snapshot node;
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
-  JSValue node_buffer_exports, node_buffer_arraybuffer;
+  JSValue node_buffer_exports, node_buffer_arraybuffer, node_buffer_stream;
+  JSValue node_stream_value;
   int node_buffer_initialized;
   void *node_files_state;
   JSValue node_files_value;

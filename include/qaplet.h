@@ -398,6 +398,9 @@ typedef struct {
   uint32_t struct_size, abi_version;
   uint64_t listeners_current, listeners_peak;
   uint64_t backing_current_bytes, backing_peak_bytes;
+  uint64_t stream_objects_current, stream_objects_peak;
+  uint64_t stream_queued_current_bytes, stream_queued_peak_bytes;
+  uint64_t stream_queued_current_items, stream_queued_peak_items;
 } qaplet_node_resource_snapshot;
 #define QAPLET_NODE_RESOURCE_LIMITS_INIT {sizeof(qaplet_node_resource_limits),QAPLET_ABI_VERSION}
 #define QAPLET_NODE_RESOURCE_SNAPSHOT_INIT {sizeof(qaplet_node_resource_snapshot),QAPLET_ABI_VERSION}

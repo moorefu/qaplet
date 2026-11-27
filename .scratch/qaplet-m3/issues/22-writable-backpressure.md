@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q29、Q30
 **User stories:** US-071、US-072、US-074、US-075、US-076、US-078
@@ -32,3 +32,6 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+
+2026-11-27：从已接受源码 `6794aa3268ba963122a5d984cabb120471b0ddc1` 领取 22，分支 `codex/qaplet-m3-22`。预先封存的固定 Node v24.21.0 CJS/ESM 观察和 root 字节复核仍位于主工作区 `out/qaplet-m3/22-writable-exploration/` 与 `out/qaplet-m3/22-root-verification.json`；本票保留三个原始 fixture 的完全相同字节。普通 Windows red 使用由 Ubuntu 从 `672ccbb69f1f3b2a5d0aab20924d595ec164c61b` 供应的 APE `05d51bd30fc8f85a910d838fab836e32ed80f482dfbff3513b2b5e5ec46f1b85` 执行 `run --compat=node driver.cjs -- sync-hwm`，退出 1 / `UNSUPPORTED`。命令、输入身份与 stdout/stderr 见本工作树 `out/qaplet-m3/22-writable/red.json` 及 `red.*`。新增实现待当前冻结源码的 Ubuntu 供应、公开 CLI 差分和包外 SDK 验收，不提前记通过。
