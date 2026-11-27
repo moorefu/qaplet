@@ -25,6 +25,12 @@ static qaplet_code act(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_
  char word[64];if(args[0].length>=sizeof(word))return QAPLET_HOST_ERROR;memcpy(word,args[0].data,args[0].length);word[args[0].length]=0;
  qaplet_value result=QAPLET_VALUE_INIT;result.type=QAPLET_VALUE_UNDEFINED;
  if(!strcmp(word,"mode")){result.type=QAPLET_VALUE_STRING;result.data=s->mode;result.length=strlen(s->mode);}
+ else if(!strcmp(word,"native-room")){
+  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
+  if(qaplet_get_snapshot(r,&snapshot,NULL))return QAPLET_HOST_ERROR;
+  result.type=QAPLET_VALUE_DOUBLE;
+  result.number=(double)(snapshot.limits.native_storage_bytes-snapshot.native_current_bytes);
+ }
  else if(!strcmp(word,"unsafe"))++s->unsafe;
  else if(!strcmp(word,"quota"))++s->quota;
  else if(!strcmp(word,"observe")){++s->observed;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;}
@@ -55,11 +61,20 @@ static qaplet_code held_work(qaplet_work_context *c,const void *in,size_t n,qapl
 static int run_mode(state *s,const char *fixtures){
  CHECK(!make_dir(s,"node_modules")&&!write_file(s,"package.json","{}")&&!write_file(s,"plain.mjs","export const value=42;"));
  qaplet_m3_config c=config();qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
- if(!strcmp(s->mode,"native")){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
+ int cached_miss=!strcmp(s->mode,"cached-miss");
+ if(!strcmp(s->mode,"native")||cached_miss){c.native.limits.operation_data_bytes=c.native.limits.process_data_bytes=4096;c.native.limits.io_block_bytes=1024;c.native.limits.work_input_bytes=c.native.limits.work_output_bytes=1024;}
  int cache=!strcmp(s->mode,"cache"),retention=!strcmp(s->mode,"retention"),pending=!strcmp(s->mode,"pending")||!strcmp(s->mode,"stop")||!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held"),fault=!strcmp(s->mode,"fault")||!strcmp(s->mode,"esm-selection-fault"),selection=!strncmp(s->mode,"esm-selection",13),worker_held=!strcmp(s->mode,"held")||!strcmp(s->mode,"esm-selection-held");
  if(cache){CHECK(!cache_files(s)&&!copy_driver(s,fixtures,"cache-driver.mjs"));}
  else {CHECK(!package(s,"one","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL)&&!package(s,"two","{\"exports\":\"./a.cjs\"}","module.exports=42;",NULL));
-  if(selection){CHECK(!write_file(s,"node_modules/one/package.json","{\"type\":\"module\",\"main\":\"a\"}")&&!write_file(s,"node_modules/one/a.js","export const value=42;")&&!write_file(s,"retire.cjs","module.exports={value:42};"));
+  if(cached_miss){
+   char name[125],json[160],target[160];
+   memset(name,'a',120);memcpy(name+120,".cjs",5);
+   snprintf(json,sizeof(json),"{\"exports\":\"./%s\"}",name);
+   snprintf(target,sizeof(target),"node_modules/one/%s",name);
+   CHECK(!write_file(s,"node_modules/one/package.json",json)&&!write_file(s,target,"module.exports={value:42};"));
+   CHECK(!copy_driver(s,fixtures,"cached-miss-quota.mjs"));
+  }
+  else if(selection){CHECK(!write_file(s,"node_modules/one/package.json","{\"type\":\"module\",\"main\":\"a\"}")&&!write_file(s,"node_modules/one/a.js","export const value=42;")&&!write_file(s,"retire.cjs","module.exports={value:42};"));
    if(fault)CHECK(!write_file(s,"entry.mjs","import{act}from'host:package';act('arm');try{await import('one')}catch{}act('unsafe');"));
    else CHECK(!copy_driver(s,fixtures,"esm-selection-pressure.mjs"));}
   else if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
@@ -76,7 +91,7 @@ static int run_mode(state *s,const char *fixtures){
  if(!strcmp(s->mode,"esm-held"))limits.resolver_entries=4;
  if(selection&&!fault)limits.resolver_entries=4;
  if(!strcmp(s->mode,"resolver-byte"))limits.resolver_bytes=1;
- if(!strcmp(s->mode,"native")){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
+ if(!strcmp(s->mode,"native")||cached_miss){qaplet_runtime *baseline=NULL;qaplet_snapshot b=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_create_m3(&c,&baseline,NULL)&&!qaplet_get_snapshot(baseline,&b,NULL)&&!finish(baseline));c.base.limits.native_storage_bytes=b.native_peak_bytes+32768;}
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3_with_resources(&c,&limits,&r,NULL,NULL)&&!register_host(r,s));
  gate g={.mutex=PTHREAD_MUTEX_INITIALIZER,.condition=PTHREAD_COND_INITIALIZER};
  if(worker_held){qaplet_work_handler h=QAPLET_WORK_HANDLER_INIT;h.name="held";h.name_length=4;h.function=held_work;h.userdata=&g;h.input_bytes=h.output_bytes=1;qaplet_work_task task=QAPLET_WORK_TASK_INIT;unsigned char in=42;CHECK(!qaplet_register_work_handler(r,&h,NULL)&&!qaplet_work_submit(r,"held",4,&in,1,&task,NULL));pthread_mutex_lock(&g.mutex);while(!g.entered)pthread_cond_wait(&g.condition,&g.mutex);pthread_mutex_unlock(&g.mutex);}

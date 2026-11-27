@@ -29,7 +29,11 @@ def inputs_for(case):
                 'sub/node_modules/blocked/package.json': b'{"exports":{"./other":"./a.cjs"}}',
                 'sub/node_modules/blocked.js': b'module.exports=1;', 'node_modules/blocked/index.js': b'module.exports=1;',
                 'sub/node_modules/broken-config/package.json': b'{',
-                'node_modules/broken-config/index.js': b'module.exports=1;'}
+                'node_modules/broken-config/index.js': b'module.exports=1;',
+                'sub/node_modules/missing-target/package.json': b'{"exports":"./absent.cjs"}',
+                'node_modules/missing-target/index.js': b'module.exports=1;',
+                'sub/node_modules/invalid-main/package.json': b'{"main":"./absent.cjs"}',
+                'node_modules/invalid-main/index.js': b'module.exports=1;'}
     return {'package.json': b'{"imports":{"#codec:v1":"./node_modules-not-a-package.mjs"}}',
             'node_modules-not-a-package.mjs': b'export default 42;',
             'node_modules/encoded/package.json': b'{"exports":{"./a%20b":"./answer.mjs","./a:b":"./answer.mjs","./files/*":"./*.mjs"}}',
