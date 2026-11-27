@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "node_stream.h"
 #include "node_checkpoints.h"
 #include "node_events.h"

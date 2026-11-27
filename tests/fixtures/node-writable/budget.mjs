@@ -71,7 +71,7 @@ settleB();
 b.end();
 
 objects.push({}, 7);
-check(c.write(objects[0]) === false && c.write(objects[1]) === false, 'object items accepted');
+check(c.write(objects[0], () => {}) === false && c.write(objects[1], () => {}) === false, 'object items accepted');
 limited(() => c.write('one too many', onRefused));
 check(c.writableLength === 2 && objectCalls === 1, 'side item refusal preserves queue');
 observe(5);

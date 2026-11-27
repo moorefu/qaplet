@@ -446,6 +446,11 @@ static const char qaplet_node_buffer_js[] =
   "  stream.isEncoding = Buffer.isEncoding;\n"
   "  stream.measureText = (value, enc) => encode(value, encoding(enc)).written;\n"
   "  stream.fromText = fromText;\n"
-  "  stream.asBuffer = value => apply(has,brands,[value]) ? value : from(backing(value), offset(value), len(value));\n"
+  "  const viewInfo = value => apply(tag,value,[])===undefined ?\n"
+  "    [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :\n"
+  "    [backing(value),offset(value),apply(byteLength,value,[])];\n"
+  "  stream.viewBytes = value => apply(tag,value,[])===undefined ?\n"
+  "    apply(viewLength,value,[]) : apply(byteLength,value,[]);\n"
+  "  stream.asBuffer = value => apply(has,brands,[value]) ? value : apply(from,Buffer,viewInfo(value));\n"
   "  return {Buffer};\n"
   "})\n";

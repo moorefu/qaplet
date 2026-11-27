@@ -5,7 +5,7 @@ METHODS = {
     'end': '(chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this',
     'destroy': '(error?: Error | null) => this',
     'setDefaultEncoding': '(encoding: string) => this',
-    '_write': '(chunk: Chunk, encoding: string | null, callback: StreamCallback) => void',
+    '_write': '(chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void',
     '_destroy': '(error: Error | null, callback: StreamCallback) => void',
 }
 PROPERTIES = {
@@ -29,8 +29,8 @@ OPTIONS = {
     'emitClose': 'boolean',
     'signal': 'AbortSignal',
     'construct': '(this: Writable<Chunk>, callback: StreamCallback) => void',
-    'write': '(this: Writable<Chunk>, chunk: Chunk, encoding: string | null, callback: StreamCallback) => void',
-    'writev': '(this: Writable<Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null}>, callback: StreamCallback) => void',
+    'write': '(this: Writable<Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void',
+    'writev': '(this: Writable<Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void',
     'final': '(this: Writable<Chunk>, callback: StreamCallback) => void',
     'destroy': '(this: Writable<Chunk>, error: Error | null, callback: StreamCallback) => void',
 }
@@ -57,19 +57,19 @@ def declarations(matrix):
         '  import type {EventEmitter} from "node:events";',
         '  export type StreamCallback = (error?: Error | null) => void;',
         '  export interface Stream extends EventEmitter {}',
-        '  export interface Writable<Chunk = string | Uint8Array> extends Stream {',
+        '  export interface Writable<Chunk = string | ArrayBufferView> extends Stream {',
     ]
     for name in METHODS:
         lines.append(f"    {name}: {entries['Writable.prototype.' + name]};")
     for name in PROPERTIES:
         lines.append(f"    readonly {name}: {entries['Writable.prototype.' + name]};")
-    lines += ['  }', '  export interface WritableOptions<Chunk = string | Uint8Array> {']
+    lines += ['  }', '  export interface WritableOptions<Chunk = string | ArrayBufferView> {']
     for name in OPTIONS:
         lines.append(f"    {name}?: {entries['WritableOptions.' + name]};")
     lines += [
         '  }',
         '  export interface WritableConstructor {',
-        '    new <Chunk = string | Uint8Array>(options?: WritableOptions<Chunk> | null): Writable<Chunk>;',
+        '    new <Chunk = string | ArrayBufferView>(options?: WritableOptions<Chunk> | null): Writable<Chunk>;',
         '    readonly prototype: Writable;',
         '  }',
         '  export interface StreamConstructor {',

@@ -444,6 +444,11 @@
   stream.isEncoding = Buffer.isEncoding;
   stream.measureText = (value, enc) => encode(value, encoding(enc)).written;
   stream.fromText = fromText;
-  stream.asBuffer = value => apply(has,brands,[value]) ? value : from(backing(value), offset(value), len(value));
+  const viewInfo = value => apply(tag,value,[])===undefined ?
+    [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :
+    [backing(value),offset(value),apply(byteLength,value,[])];
+  stream.viewBytes = value => apply(tag,value,[])===undefined ?
+    apply(viewLength,value,[]) : apply(byteLength,value,[]);
+  stream.asBuffer = value => apply(has,brands,[value]) ? value : apply(from,Buffer,viewInfo(value));
   return {Buffer};
 })

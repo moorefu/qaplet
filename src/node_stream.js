@@ -3,15 +3,12 @@
   'use strict';
 
   const {apply} = Reflect;
-  const {assign, defineProperty, getOwnPropertyDescriptor, getPrototypeOf} = Object;
+  const {assign, defineProperty} = Object;
   const {push, shift, splice} = Array.prototype;
-  const typedArray = getPrototypeOf(Uint8Array.prototype);
-  const typedGetter = name => getOwnPropertyDescriptor(typedArray, name).get;
-  const typedTag = typedGetter(Symbol.toStringTag);
-  const typedBytes = typedGetter('byteLength');
+  const isView = ArrayBuffer.isView;
   const isInteger = Number.isInteger;
   const lower = String.prototype.toLowerCase;
-  const {isEncoding, measureText, fromText, asBuffer} = buffer;
+  const {isEncoding, measureText, fromText, viewBytes, asBuffer} = buffer;
   const {listen, remove, rollback} = abort;
   const ErrorType = Error, TypeErrorType = TypeError;
   const ignore = () => {};
@@ -27,7 +24,7 @@
   class Writable extends Stream {
     #token;
     #queue = [];
-    #writing = false;
+    #active = null;
     #flushing = false;
     #length = 0;
     #highWaterMark;
@@ -40,7 +37,6 @@
     #onAbort;
     #constructing = false;
     #ending = false;
-    #ended = false;
     #finalizing = false;
     #prefinished = false;
     #finished = false;
@@ -56,35 +52,38 @@
     #endCallbacks = [];
 
     constructor(options) {
-      super();
       const objectMode = !!options?.objectMode;
       const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);
       if (!isInteger(highWaterMark) || highWaterMark < 0)
         throw invalid('ERR_INVALID_ARG_VALUE', 'Invalid highWaterMark');
-      this.#objectMode = objectMode;
-      this.#highWaterMark = highWaterMark;
-      this.#decodeStrings = options?.decodeStrings !== false;
-      this.#defaultEncoding = options?.defaultEncoding || 'utf8';
-      if (!isEncoding(this.#defaultEncoding))
+      const defaultEncoding = options?.defaultEncoding || 'utf8';
+      if (!isEncoding(defaultEncoding))
         throw invalid('ERR_UNKNOWN_ENCODING', 'Unknown default encoding');
-      this.#autoDestroy = options?.autoDestroy !== false;
-      this.#emitClose = options?.emitClose !== false;
-      for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
-        const hook = options?.[name];
-        if (typeof hook === 'function')
-          defineProperty(this, '_' + name, {value: hook, writable: true, configurable: true, enumerable: true});
-      }
       const signal = options?.signal;
       if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal)))
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
-      this.#constructing = typeof this._construct === 'function';
-      this.#token = native(CREATE);
+
+      const token = native(CREATE);
+      super();
+      this.#token = token;
       try {
+        this.#objectMode = objectMode;
+        this.#highWaterMark = highWaterMark;
+        this.#defaultEncoding = defaultEncoding;
+        this.#decodeStrings = options?.decodeStrings !== false;
+        this.#autoDestroy = options?.autoDestroy !== false;
+        this.#emitClose = options?.emitClose !== false;
+        for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
+          const hook = options?.[name];
+          if (typeof hook === 'function')
+            defineProperty(this, '_' + name, {value: hook, writable: true, configurable: true, enumerable: true});
+        }
+        this.#constructing = typeof this._construct === 'function';
         if (signal !== undefined) this.#attachSignal(signal);
         if (this.#constructing) defer(() => this.#construct());
       } catch (error) {
         if (this.#signal) rollback(this.#signal, this.#onAbort);
-        native(RETIRE, this.#token);
+        native(RETIRE, token);
         throw error;
       }
     }
@@ -94,7 +93,7 @@
     get writableHighWaterMark() { return this.#highWaterMark; }
     get writableObjectMode() { return this.#objectMode; }
     get writableNeedDrain() { return !this.#destroyed && !this.#ending && this.#needDrain; }
-    get writableEnded() { return this.#ended; }
+    get writableEnded() { return this.#ending; }
     get writableFinished() { return this.#finished; }
     get destroyed() { return this.#destroyed; }
     get closed() { return this.#closed; }
@@ -108,18 +107,17 @@
 
     _write(chunk, encoding, callback) {
       if (typeof this._writev === 'function') this._writev([{chunk, encoding}], callback);
-      else callback(failure('ERR_METHOD_NOT_IMPLEMENTED', '_write is not implemented'));
+      else throw failure('ERR_METHOD_NOT_IMPLEMENTED', '_write is not implemented');
     }
 
     _destroy(error, callback) { callback(error); }
 
     write(chunk, encoding, callback) {
-      if (typeof encoding === 'function') { callback = encoding; encoding = undefined; }
+      if (typeof encoding === 'function') { callback = encoding; encoding = null; }
       if (typeof callback !== 'function') callback = ignore;
       const entry = this.#describe(chunk, encoding, callback);
-      if (this.#ending || this.#destroyed) {
-        const error = this.#ending && !this.#destroyed
-          ? failure('ERR_STREAM_WRITE_AFTER_END', 'Write after end') : destroyedError();
+      const error = this.#writeError();
+      if (error) {
         defer(() => callback(error));
         if (!this.#destroyed) this.#fail(error, true);
         return false;
@@ -136,21 +134,34 @@
 
     end(chunk, encoding, callback) {
       if (typeof chunk === 'function') { callback = chunk; chunk = undefined; }
-      else if (typeof encoding === 'function') { callback = encoding; encoding = undefined; }
-      if (chunk != null && !this.#ending && !this.#destroyed && !this.#errored)
-        this.#accept(this.#describe(chunk, encoding, ignore));
-      if (!this.#ending && !this.#destroyed && !this.#errored) {
+      else if (typeof encoding === 'function') { callback = encoding; encoding = null; }
+      let error = null;
+      if (chunk != null) {
+        const entry = this.#describe(chunk, encoding, ignore);
+        error = this.#writeError();
+        if (error) {
+          if (!this.#destroyed) this.#fail(error, true);
+        } else if (!this.#errored) this.#accept(entry);
+      }
+      if (!error && !this.#ending && !this.#destroyed && !this.#errored) {
         this.#ending = true;
         this.#maybeFinish();
-        this.#ended = true;
+      } else if (!error && this.#finished) {
+        error = failure('ERR_STREAM_ALREADY_FINISHED', 'Stream is already finished');
       }
       if (typeof callback === 'function') {
-        if (this.#finished) defer(() => callback());
-        else if (this.#errored) defer(() => callback(this.#errored));
-        else if (this.#destroyed && !this.#writing) defer(() => callback(destroyedError()));
+        error ??= this.#errored;
+        if (!error && this.#destroyed && !this.#active) error = destroyedError();
+        if (error) defer(() => callback(error));
         else apply(push, this.#endCallbacks, [callback]);
       }
       return this;
+    }
+
+    #writeError() {
+      if (this.#ending) return failure('ERR_STREAM_WRITE_AFTER_END', 'Write after end');
+      if (this.#destroyed) return destroyedError();
+      return null;
     }
 
     destroy(error) {
@@ -187,21 +198,22 @@
 
     #describe(chunk, encoding, callback) {
       if (chunk === null) throw invalid('ERR_STREAM_NULL_VALUES', 'May not write null');
+      if (this.#objectMode)
+        return {chunk, encoding, callback, length: 1, bytes: 0, decode: false, view: false};
       encoding = encoding || this.#defaultEncoding;
       if (encoding !== 'buffer' && !isEncoding(encoding))
         throw invalid('ERR_UNKNOWN_ENCODING', 'Unknown encoding');
-      if (this.#objectMode)
-        return {chunk, encoding: null, callback, length: 1, bytes: 0, decode: false, view: false};
       if (typeof chunk === 'string') {
-        const decode = this.#decodeStrings && encoding !== 'buffer';
+        if (encoding === 'buffer') throw invalid('ERR_UNKNOWN_ENCODING', 'Unknown encoding');
+        const decode = this.#decodeStrings;
         const bytes = measureText(chunk, decode ? encoding : 'utf8');
         return {chunk, encoding, callback, length: decode ? bytes : chunk.length, bytes, decode, view: false};
       }
-      if (apply(typedTag, chunk, []) === 'Uint8Array') {
-        const length = apply(typedBytes, chunk, []);
+      if (isView(chunk)) {
+        const length = viewBytes(chunk);
         return {chunk, encoding: 'buffer', callback, length, bytes: length, decode: false, view: true};
       }
-      throw invalid('ERR_INVALID_ARG_TYPE', 'Chunk must be a string, Buffer or Uint8Array');
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Chunk must be a string, Buffer or ArrayBuffer view');
     }
 
     #accept(entry) {
@@ -219,24 +231,26 @@
 
     #construct() {
       let settled = false;
-      this._construct(error => {
-        if (settled) { this.#fail(multipleCallback(), true); return; }
+      const complete = error => defer(() => {
+        if (settled) { this.#fail(error ?? multipleCallback(), true); return; }
         settled = true;
         this.#constructing = false;
         if (this.#destroyed) this.#startDestroy(this.#errored ?? error ?? null);
-        else if (error) this.#fail(error);
+        else if (error) this.#fail(error, true);
         else {
           this.#flush();
           this.#maybeFinish();
         }
       });
+      try { this._construct(complete); }
+      catch (error) { complete(error); }
     }
 
     #flush() {
       if (this.#constructing || this.#flushing || this.#destroyed || this.#errored) return;
       this.#flushing = true;
       try {
-        while (!this.#writing && !this.#destroyed && !this.#errored && this.#queue.length) {
+        while (!this.#active && !this.#destroyed && !this.#errored && this.#queue.length) {
           const vector = this.#queue.length > 1 && typeof this._writev === 'function';
           const entries = vector ? apply(splice, this.#queue, [0]) : [apply(shift, this.#queue, [])];
           this.#writeBatch(entries, vector);
@@ -248,12 +262,15 @@
 
     #writeBatch(entries, vector) {
       let synchronous = true;
-      this.#writing = true;
+      // The stream owns the batch until the hook settles, including when a
+      // hook drops its completion function. Stale callbacks own no payload.
+      const active = {entries};
+      this.#active = active;
       const done = error => {
-        if (!entries) { this.#fail(multipleCallback(), true); return; }
-        const batch = entries;
-        entries = null;
-        this.#writing = false;
+        if (this.#active !== active) { this.#fail(multipleCallback(), true); return; }
+        const batch = active.entries;
+        active.entries = null;
+        this.#active = null;
         if (error && !this.#errored) this.#errored = error;
         const callbacks = [];
         for (const entry of batch) {
@@ -268,15 +285,18 @@
           apply(push, this.#syncWrites, [{callbacks, error}]);
         } else this.#afterWrite(callbacks, error, false);
       };
-      if (vector) {
-        const chunks = [];
-        for (const {chunk, encoding} of entries) apply(push, chunks, [{chunk, encoding}]);
-        this._writev(chunks, done);
-      } else {
-        const {chunk, encoding} = entries[0];
-        this._write(chunk, encoding, done);
+      try {
+        if (vector) {
+          const chunks = [];
+          for (const {chunk, encoding} of entries) apply(push, chunks, [{chunk, encoding}]);
+          this._writev(chunks, done);
+        } else {
+          const {chunk, encoding} = entries[0];
+          this._write(chunk, encoding, done);
+        }
+      } finally {
+        synchronous = false;
       }
-      synchronous = false;
     }
 
     #deliverSyncWrites() {
@@ -291,7 +311,7 @@
         this.emit('drain');
       }
       this.#pendingCallbacks -= callbacks.length;
-      for (const callback of callbacks) callback(error);
+      for (const callback of callbacks) callback(error || null);
       if (error && !this.#destroyed) {
         if (!synchronous) this.#finishCallbacks(this.#errored);
         this.#fail(this.#errored);
@@ -302,12 +322,12 @@
 
     #maybeFinish() {
       if (!this.#ending || this.#errored || this.#destroyed || this.#constructing ||
-          this.#writing || this.#queue.length) return;
+          this.#active || this.#queue.length) return;
       if (!this.#prefinished && !this.#finalizing) {
         if (typeof this._final === 'function') {
           this.#finalizing = true;
           let settled = false;
-          this._final(error => {
+          const complete = error => {
             if (settled) { this.#fail(multipleCallback(), true); return; }
             settled = true;
             this.#finalizing = false;
@@ -316,7 +336,9 @@
               this.#finishCallbacks(error);
               this.#fail(error);
             } else this.#prefinish();
-          });
+          };
+          try { this._final(complete); }
+          catch (error) { if (settled) throw error; complete(error); }
         } else this.#prefinish();
       }
       this.#scheduleFinish();
@@ -335,7 +357,7 @@
         if (this.#destroyed || this.#errored) return;
         this.#finished = true;
         this.#detachSignal();
-        this.#finishCallbacks();
+        this.#finishCallbacks(null);
         this.emit('finish');
         if (this.#autoDestroy) this.destroy();
       });
@@ -369,11 +391,11 @@
 
     #startDestroy(error) {
       let settled = false;
-      this._destroy(error, destroyError => {
+      const complete = destroyError => {
         if (settled) return;
         settled = true;
         this.#closed = true;
-        const reported = destroyError || error;
+        const reported = destroyError;
         if (!this.#errored && reported) this.#errored = reported;
         defer(() => {
           try {
@@ -386,11 +408,13 @@
             this.#retireIfClosed();
           }
         });
-      });
+      };
+      try { this._destroy(error, complete); }
+      catch (error) { if (settled) throw error; complete(error); }
     }
 
     #abandonQueued() {
-      if (this.#writing) return;
+      if (this.#active) return;
       const queue = this.#queue;
       this.#queue = [];
       const error = this.#errored ?? destroyedError();
@@ -406,7 +430,7 @@
     }
 
     #retireIfClosed() {
-      if (this.#closeDelivered && !this.#constructing && !this.#finalizing && !this.#writing)
+      if (this.#closeDelivered && !this.#constructing && !this.#finalizing && !this.#active)
         native(RETIRE, this.#token);
     }
   }

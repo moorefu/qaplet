@@ -42,7 +42,7 @@ static JSValue internal_defer(JSContext *c,JSValueConst self,int argc,JSValueCon
   (void)self;
   qaplet_runtime *r=JS_GetContextOpaque(c);
   if(!argc || !JS_IsFunction(c,argv[0]))return invalid_callback(c);
-  if(r->node_exit_requested || qaplet_execution_check(r))return JS_EXCEPTION;
+  if(r->node_exit_requested || qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
   tick_record *tick=js_malloc(c,sizeof(*tick)+sizeof(JSValue));
   if(!tick)return JS_EXCEPTION;
   tick->bytes=0;tick->argc=0;tick->next=NULL;tick->values[0]=JS_DupValue(c,argv[0]);

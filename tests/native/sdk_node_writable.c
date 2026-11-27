@@ -81,8 +81,8 @@ static int run(const char *fixture, int stop) {
   if (stop) {
     CHECK(trace.seen == 10);
     for (unsigned i = 8; i < 10; ++i) {
-      CHECK(counts(&trace.resources[i], 1, 4, 1));
-      CHECK(trace.resources[i].backing_current_bytes == 6 && trace.operation_bytes[i] == 0);
+      CHECK(counts(&trace.resources[i], 2, 8, 2));
+      CHECK(trace.resources[i].backing_current_bytes == 10 && trace.operation_bytes[i] == 0);
     }
     CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
     qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
@@ -91,7 +91,7 @@ static int run(const char *fixture, int stop) {
     CHECK(qaplet_get_node_resource_snapshot(r, &held, NULL) == QAPLET_OK);
     /* Stop suppresses the timer and its late write callback. The JavaScript
      * heap still owns the write until the Context is physically closed. */
-    CHECK(counts(&held, 1, 4, 1) && held.backing_current_bytes == 6);
+    CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == 10);
     return close_runtime(r, QAPLET_EXECUTION_STOPPED);
   }
 

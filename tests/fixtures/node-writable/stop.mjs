@@ -2,8 +2,12 @@
 import {Writable} from 'node:stream';
 import {observe} from 'host:writable';
 
+const drop = new Writable({write() {}});
+if (!drop.write('held')) throw Error('dropped callback write accepted');
+drop.destroy();
+
 const backing = Buffer.from('abcdef');
-const source = new Uint8Array(backing.buffer, backing.byteOffset, 4);
+const source = new DataView(backing.buffer, backing.byteOffset, 4);
 let complete;
 const stream = new Writable({
   highWaterMark: 0,
@@ -15,7 +19,7 @@ const stream = new Writable({
 stream.on('close', () => observe(8));
 stream.on('drain', () => observe(10));
 if (stream.write(source, () => observe(10)) !== false) throw Error('expected backpressure');
-globalThis.heldWritable = stream;
+globalThis.heldWritable = [stream, drop];
 stream.destroy();
 await new Promise(resolve => setImmediate(resolve));
 if (stream.writableLength !== 4 || !stream.closed) throw Error('expected held write after close');

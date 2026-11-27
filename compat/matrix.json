@@ -11302,7 +11302,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(chunk: Chunk, encoding: string | null, callback: StreamCallback) => void",
+      "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void",
       "cases": [
         "22-writable-oracle"
       ],
@@ -11802,7 +11802,7 @@
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
-      "declaration": "(this: Writable<Chunk>, chunk: Chunk, encoding: string | null, callback: StreamCallback) => void",
+      "declaration": "(this: Writable<Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void",
       "cases": [
         "22-writable-oracle"
       ],
@@ -11827,7 +11827,7 @@
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
-      "declaration": "(this: Writable<Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null}>, callback: StreamCallback) => void",
+      "declaration": "(this: Writable<Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void",
       "cases": [
         "22-writable-oracle"
       ],
