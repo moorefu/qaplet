@@ -5,7 +5,7 @@
 **Blocked by:** [17 Node timers 与阶段偏序](17-node-timers-phases.md)、[19 process.exit 强终止传播](19-strong-process-exit.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q6、Q17、Q18、Q42
 **User stories:** US-051、US-052、US-055、US-056
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 真正无保活工作才发beforeExit，监听器新建工作可复活并再次自然空闲；有限pump/run_once返回和暂时无ready不触发。
-- [ ] 最终exit仅同步一次不能以异步工作复活；Promise本身不保活，未结算入口/TLA不能伪装根入口成功。
-- [ ] 应用状态/原因/有符号exitCode与执行phase、核心生命周期/首因、native阶段分别查询；exit(7)不是core FAILED，也不自动CLOSED。
-- [ ] exitCode转换/Int32读回、钩子修改、TLA有效13及实际OS退出映射按固定Oracle/同平台probe；最终码改0仍保留未结算原因。
-- [ ] 最终完成拒收新顶层入口与普通业务投递，重新启动创建新Runtime；启动托管清理且仍显式close/quiesce/destroy。
-- [ ] 保活释放以owner结果/Promise交接及完整检查点为屏障，worker仅发布完成不能提前自然退出；后续输出排空由30组合验证。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 真正无保活工作才发beforeExit，监听器新建工作可复活并再次自然空闲；有限pump/run_once返回和暂时无ready不触发。
+- [x] 最终exit仅同步一次不能以异步工作复活；Promise本身不保活，未结算入口/TLA不能伪装根入口成功。
+- [x] 应用状态/原因/有符号exitCode与执行phase、核心生命周期/首因、native阶段分别查询；exit(7)不是core FAILED，也不自动CLOSED。
+- [x] exitCode转换/Int32读回、钩子修改、TLA有效13及实际OS退出映射按固定Oracle/同平台probe；最终码改0仍保留未结算原因。
+- [x] 最终完成拒收新顶层入口与普通业务投递，重新启动创建新Runtime；启动托管清理且仍显式close/quiesce/destroy。
+- [x] 保活释放以owner结果/Promise交接及完整检查点为屏障，worker仅发布完成不能提前自然退出；后续输出排空由30组合验证。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -40,3 +40,5 @@
 2026-11-27：复审后的应用退出码与 driver stop 来源修整，合成已接收的 15。最终固定 `9a8afe3879c7a1bfc738b803e1c9ed0e76c7f37d` 的 paired CLI、`0a9da6c` 的同字节封装外 C 和受控边界、旧 red 及归档成员桥接证据见[来源与退出码复验](../20-provenance-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
 
 2026-11-27：最终 `38cbadd7acb32c042a8d748327e1e18a3e83cb69` 通过两宿主普通 12 项与编译矩阵复验。自定义未结算退出码的 stderr 差异单独保留为 mismatch，运行身份、回归控制与归档比对见[对照与证据范围](../20-differential-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
+
+2026-11-27：最终 Standards／Spec 均零发现，以 `ffbe06d54f8269ee91b8ddc8d61dd17352867b50` 无快进合入。声明的 Linux／Windows x86_64 本地范围已接收，解锁 21。已知 stderr 差异、受控 stop、公开 C 和原生退役各自保留原始运行范围。外部 producer 与最终 idle claim 的非受控特定交错仍待实测；正式门禁见[合入验收](../validation-20-merge.md)。
