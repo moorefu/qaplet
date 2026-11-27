@@ -56,7 +56,7 @@ static JSValue exit_control(JSContext *c,JSValueConst self,int argc,JSValueConst
   if(terminate){
     r->node_exit_requested=1;r->event_accepting=0;
     r->node.application=QAPLET_APP_FINISHED;
-    r->node.application_reason=QAPLET_APP_REASON_EXIT;
+    r->node.application_reason=r->node_natural_reason ? r->node_natural_reason : QAPLET_APP_REASON_EXIT;
   }
   pthread_mutex_unlock(&r->mutex);
   return terminate ? JS_Terminate(c,JS_TERMINATION_APPLICATION) : JS_UNDEFINED;
@@ -69,7 +69,14 @@ static int install_exit(qaplet_runtime *r){
     JS_NewCFunctionMagic(c,exit_control,"",1,JS_CFUNC_generic_magic,1)};
   JSValue result=JS_IsException(args[1])||JS_IsException(args[2]) ? JS_EXCEPTION : JS_Call(c,factory,JS_UNDEFINED,3,args);
   JS_FreeValue(c,args[1]);JS_FreeValue(c,args[2]);JS_FreeValue(c,factory);
-  int failed=JS_IsException(result);JS_FreeValue(c,result);return failed?-1:0;
+  if(JS_IsException(result))return -1;
+  r->node_exit_hooks=result;
+  return 0;
+}
+JSValue qaplet_node_process_exit_hook(qaplet_runtime *r, qaplet_application_reason reason){
+  JSValue args[]={JS_NewBool(r->context,reason!=QAPLET_APP_REASON_NONE),
+    JS_NewBool(r->context,reason==QAPLET_APP_REASON_UNSETTLED_ENTRY)};
+  return JS_Call(r->context,r->node_exit_hooks,JS_UNDEFINED,2,args);
 }
 static JSValue windows_tmpdir(qaplet_runtime *r){
   JSContext *c=r->context;JSValue factory=JS_Eval(c,node_process_source,sizeof(node_process_source)-1,"node:os",JS_EVAL_TYPE_GLOBAL);
@@ -122,6 +129,7 @@ failed:
   JS_FreeValue(c,versions);JS_FreeValue(c,release);return QAPLET_MEMORY_LIMIT;
 }
 void qaplet_node_process_release(qaplet_runtime *r){
+  JS_FreeValue(r->context,r->node_exit_hooks);r->node_exit_hooks=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_os_error_proto);r->node_os_error_proto=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_warning_printer);r->node_warning_printer=JS_UNDEFINED;
   JS_FreeValue(r->context,r->node_process_value);r->node_process_value=JS_UNDEFINED;

@@ -775,6 +775,36 @@ case. Env pair/byte and path defaults are1024 /1MiB /32KiB, with all owned Nativ
 storage inside the existing16MiB total. Deterministic refusal is an ordinary
 ERR_QAPLET_LIMIT; real allocation failure retains the first core cause.
 
+### Node application finish
+
+`qaplet_run` drives a started Node application until it finishes, stops, or
+fails. `qaplet_pump` and `qaplet_run_once` can return while the application is
+still running. At genuine idle, `beforeExit` runs with a complete nextTick
+and jobs checkpoint. Referenced work can revive the application and cause
+another `beforeExit` when that work finishes. A referenced worker retains
+liveness through owner result handoff and its checkpoint.
+
+The final `exit` hook runs synchronously once. The owner seals the application
+without another jobs checkpoint and begins managed native retirement. The copied M3 snapshot
+reports application state, reason, signed Int32 exit code, and root settlement
+alongside execution phase, core lifecycle and native cleanup state. A pending
+root can finish with reason `QAPLET_APP_REASON_UNSETTLED_ENTRY` and phase
+`PENDING`. The default exit code is 13 for that reason when the prior code
+is unset or zero. An exit listener can change the code while the reason and
+unsettled root remain visible. The CLI emits `UNSETTLED_ENTRY` and returns
+the application's code through the native OS exit boundary.
+If a natural exit listener throws, an assigned code, including zero, remains
+the application code. An unset code falls back to 1. The driver can report the
+execution diagnostic alongside an unsettled entry reason and a pending root
+phase. The CLI uses the finished application code after checking the core cause
+and completing host cleanup.
+
+After finish, ordinary event posts and another top-level entry return
+`QAPLET_BAD_STATE`. The Host still calls `close`, confirms `quiesce`, then
+calls `destroy`. Start another application in a new Runtime.
+
+### Process warnings
+
 The actual default process warning printer consumes one shared and per-process
 listener registration. Default hard limits remain256 per object and4096 total;
 warning thresholds remain separate. stderr IGNORE suppresses physical output
