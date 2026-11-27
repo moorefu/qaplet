@@ -248,5 +248,150 @@
     "netbsd-x64": {
       "execution": "not_run"
     }
+  },
+  "review_follow_up": {
+    "scope": "New fixtures and package-external C consumers against the fixed 1a49257 supply",
+    "build": {
+      "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-final-fixed-byte-consumers-v2\\compile\\report.json",
+      "sha256": "02e33fac37ea738574382f5e0d4fbc32f84ac636ac7404aa66ea308fa5fc8806",
+      "size_bytes": 193420
+    },
+    "consumer_sources": {
+      "config": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/tests/native/sdk_node_execution_config.c",
+        "sha256": "0d50a13c4c684db54038eeea4cf9fe2410388900f0d99dc07dd6e2e1064e6dd0",
+        "size_bytes": 6105
+      },
+      "deadline": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/tests/native/sdk_node_execution_deadline.c",
+        "sha256": "8816a6c8c4f39dd21c0828bf78c34fc73507c0ba5ea3b51661332737eb5740cd",
+        "size_bytes": 6348
+      },
+      "active": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/tests/native/sdk_node_execution_active.c",
+        "sha256": "bcc27f26371054e321a5ddb63f8e8efa7f9f4c99c67a98456a977bd58d2848f2",
+        "size_bytes": 18140
+      },
+      "probes": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/tests/native/sdk_node_execution_probes.c",
+        "sha256": "4f3ba8c6a3c2a695db956d49b44f879a2e63d04a89e3feef895cbf40b4692965",
+        "size_bytes": 15433
+      }
+    },
+    "consumer_apes": {
+      "config": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/out/qaplet-m3/18-final-fixed-byte-consumers-v2/consumers/qaplet-node-execution-config.com",
+        "sha256": "40e4334f9a64b31e7fdc4d5bae85b4fa737795e16db9e52a2658826e1bae926d",
+        "size_bytes": 4690378
+      },
+      "deadline": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/out/qaplet-m3/18-final-fixed-byte-consumers-v2/consumers/qaplet-node-execution-deadline.com",
+        "sha256": "40a3326abc087e0bb5a0f7f894f94e1b1c741754fece00b3369f16faf5a74e34",
+        "size_bytes": 4691491
+      },
+      "active": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/out/qaplet-m3/18-final-fixed-byte-consumers-v2/consumers/qaplet-node-execution-active.com",
+        "sha256": "6d9236faa395b4b54b732c8856bffad1ae42187e72cc1690fcb49eb83034842b",
+        "size_bytes": 4694409
+      },
+      "probes": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/worktrees/qaplet-m3-18/out/qaplet-m3/18-final-fixed-byte-consumers-v2/consumers/qaplet-node-execution-probes.com",
+        "sha256": "896f1375d2d8c2539ae7af2adfc95469dd5b926b4fcccd37a64527d753839638",
+        "size_bytes": 4697448
+      }
+    },
+    "fixture_sources": {
+      "pending.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\pending.mjs",
+        "sha256": "722424cc358cd12a053673e95f653568b40baa67cea21c94c51e6502f3a13487",
+        "size_bytes": 64
+      },
+      "long-host-dwell.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\long-host-dwell.mjs",
+        "sha256": "d6768f340263ce9935bcb6b7106fc8fdcc79aacc3323519eaf938cf81bcc6068",
+        "size_bytes": 490
+      },
+      "gc-job.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\gc-job.mjs",
+        "sha256": "f666e2b22bea41ba9d4642f2cea8d71df70b5be2b31ad8476d48bf9de6fe5af9",
+        "size_bytes": 96
+      },
+      "allocation-order.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\allocation-order.mjs",
+        "sha256": "d252488ea6a385658b176a016307b9916d84dc7acc18d5f54aec6c97e5bedc4f",
+        "size_bytes": 133
+      },
+      "performance-missing.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\performance-missing.mjs",
+        "sha256": "a064c754a46ac7b0f232e46a63159efd618ca6c81b1cef7bc2ca1f43c99b4526",
+        "size_bytes": 848
+      },
+      "performance-missing-export.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\performance-missing-export.mjs",
+        "sha256": "5faa8deca308226567d20d2ea475982e161eb9b1e16b78070b6e5871e916112e",
+        "size_bytes": 90
+      },
+      "long-root-wait.mjs": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\tests\\fixtures\\node-execution\\long-root-wait.mjs",
+        "sha256": "a7ff8d3fd632ec5868e3928ecd9bbe4bc7fc8f2c0874cf57aa8b425a341a97cb",
+        "size_bytes": 540
+      }
+    },
+    "targets": {
+      "linux-x64": {
+        "public_cli_report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-final-fixed-byte-cli-linux\\report.json",
+          "sha256": "9d25a3c1f48d4e2735ff156ae3a3b44afe36438acd131626d31b92ea8b6820c9",
+          "size_bytes": 8235
+        },
+        "product_only_absence": "18-performance-missing.mjs",
+        "long_root_wait": "18-long-root-wait.mjs",
+        "focused_public_c_report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-final-fixed-byte-consumers-v2\\linux\\report.json",
+          "sha256": "1723936f5d201399cd53878a535fc21036f22588449c5e2a50d7618f4f6e6823",
+          "size_bytes": 41368
+        },
+        "ordinary_cases": [
+          "18-c-execution-config",
+          "18-c-total-stop-first",
+          "18-c-long-host-dwell"
+        ],
+        "controlled_cases": [
+          "18-c-probe-clock",
+          "18-c-probe-stop-before-clock",
+          "18-c-probe-stop-before-allocation",
+          "18-c-probe-allocation-before-stop",
+          "18-c-probe-control-before-allocation",
+          "18-c-probe-allocation-before-control"
+        ]
+      },
+      "win-x64": {
+        "public_cli_report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-final-fixed-byte-cli-windows\\report.json",
+          "sha256": "ac43cc92ac486940e7ef3c4eff3e394567ce95cc8f83560e523f658a6a9d8e49",
+          "size_bytes": 18935
+        },
+        "product_only_absence": "18-performance-missing.mjs",
+        "long_root_wait": "18-long-root-wait.mjs",
+        "focused_public_c_report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-final-fixed-byte-consumers-v2\\windows\\report.json",
+          "sha256": "ae2f4f0e4e1fc626d9730b33b8105ecacfbdc6f7aff13651e81e6070eec038fc",
+          "size_bytes": 39650
+        },
+        "ordinary_cases": [
+          "18-c-execution-config",
+          "18-c-total-stop-first",
+          "18-c-long-host-dwell"
+        ],
+        "controlled_cases": [
+          "18-c-probe-clock",
+          "18-c-probe-stop-before-clock",
+          "18-c-probe-stop-before-allocation",
+          "18-c-probe-allocation-before-stop",
+          "18-c-probe-control-before-allocation",
+          "18-c-probe-allocation-before-control"
+        ]
+      }
+    }
   }
 }

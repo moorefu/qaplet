@@ -17,7 +17,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
         "qaplet-node-execution-config": (),
         "qaplet-node-execution-deadline": (),
         "qaplet-node-execution-active": (),
-        "qaplet-node-execution-probes": ("clock_gettime", "JS_ExecutePendingJob"),
+        "qaplet-node-execution-probes": ("clock_gettime", "JS_ExecutePendingJob", "poll", "malloc", "send"),
     }
     for name, wraps in consumers.items():
         here = work / name
@@ -49,7 +49,7 @@ def run_supplied(args, report, directory, output, loader):
                  [*loader, output / "qaplet-node-execution-config.com"], "execution config public C: pass\n", args.timeout)
     binary = output / "qaplet-node-execution-deadline.com"
     fixtures = output / "node-execution"
-    for mode, fixture in (("wait", "pending.mjs"), ("dwell", "settled.cjs")):
+    for mode, fixture in (("wait", "pending.mjs"), ("dwell", "settled.cjs"), ("stop-first", "pending.mjs")):
         source = fixtures / fixture
         regular_case(report, directory, "18-c-total-" + mode,
                      [*loader, binary, mode, source], "application elapsed deadline: pass\n", args.timeout)
@@ -87,6 +87,11 @@ def run_supplied(args, report, directory, output, loader):
         ("creation-clock", None),
         ("performance-reference", "performance-clock.mjs"),
         ("performance-clock", "performance-clock.mjs"),
+        ("stop-before-clock", "pending.mjs"),
+        ("stop-before-allocation", "allocation-order.mjs"),
+        ("allocation-before-stop", "allocation-order.mjs"),
+        ("control-before-allocation", "allocation-order.mjs"),
+        ("allocation-before-control", "allocation-order.mjs"),
     )
     for mode, fixture in probes:
         command = [*loader, binary, mode]
@@ -97,6 +102,8 @@ def run_supplied(args, report, directory, output, loader):
                      "controlled execution probe: pass\n", args.timeout, controlled=True)
         result = report["cases"][-1]
         result.update(artifact=identity(binary), controlled_engine_gc=mode == "gc",
-                      controlled_clock_failure=mode in ("clock", "creation-clock", "performance-clock"))
+                      controlled_clock_failure=mode in ("clock", "creation-clock", "performance-clock", "stop-before-clock"),
+                      controlled_allocation_failure=fixture == "allocation-order.mjs",
+                      controlled_wake_failure=mode in ("control-before-allocation", "allocation-before-control"))
         if fixture:
             result["fixture"] = identity(source)

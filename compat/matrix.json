@@ -1636,14 +1636,19 @@
       "seam": "same public descriptor/symbol/receiver/trap fixture on fixed original Node and Qaplet"
     },
     {
+      "id": "18-performance-missing.mjs",
+      "source": "tests/fixtures/node-execution/performance-missing.mjs",
+      "seam": "Qaplet public CLI only; exact exports, missing named export SyntaxError and absent method TypeError"
+    },
+    {
       "id": "18-execution-config",
       "source": "tests/native/sdk_node_execution_config.c",
-      "seam": "Sealed package public C creation, effective limit query and ABI compatibility"
+      "seam": "Sealed package public C creation, effective limits, ABI compatibility, foreign-thread POD and HostNotify rejection"
     },
     {
       "id": "18-application-deadline",
       "source": "tests/native/sdk_node_execution_deadline.c",
-      "seam": "Sealed package public C with actual finite driver wait, native poll and Host dwell"
+      "seam": "Sealed package public C with actual finite driver wait, native poll, Host dwell and stop/deadline ordering"
     },
     {
       "id": "18-active-execution",
@@ -1658,7 +1663,7 @@
     {
       "id": "18-controlled-execution",
       "source": "tests/native/sdk_node_execution_probes.c",
-      "seam": "Separately linked engine GC and injected clock failure, public SDK outcome and first cause"
+      "seam": "Separately linked engine GC, clock, wake and allocator probes with public SDK first-cause ordering"
     },
     {
       "id": "18-performance-pre-entry",
@@ -9452,6 +9457,62 @@
         "18-long-root-wait"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-PerformanceObserver",
+      "module": "node:perf_hooks",
+      "dimension": "export",
+      "path": "PerformanceObserver",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "pass",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-performance-missing.mjs"
+      ],
+      "difference": "Qaplet does not export PerformanceObserver. Linking a named import yields a natural SyntaxError. The fixture checks Qaplet only.",
+      "evidence": [
+        ".scratch/qaplet-m3/18-capability-evidence.json"
+      ]
+    },
+    {
+      "id": "18-node-perf_hooks-performance.mark",
+      "module": "node:perf_hooks",
+      "dimension": "method",
+      "path": "performance.mark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
+      "status": "unsupported",
+      "execution": "pass",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-performance-missing.mjs"
+      ],
+      "difference": "Qaplet's performance object omits mark. Calling the absent property yields a natural TypeError. The fixture checks Qaplet only.",
       "evidence": [
         ".scratch/qaplet-m3/18-capability-evidence.json"
       ]

@@ -163,6 +163,22 @@ class CapabilitySourceContract(unittest.TestCase):
         parameters, returns = expected.split(' => ', 1)
         self.assertIn(f'now{parameters}: {returns};', declaration)
 
+    def test_perf_hooks_bare_declaration_follows_builtin_identity(self):
+        root, matrix = self.copied_source()
+        builtin = next(item for item in matrix['builtins'] if item['id'] == 'node:perf_hooks')
+        for bare in (True, False):
+            with self.subTest(bare=bare):
+                builtin['bare'] = bare
+                (root / 'compat/matrix.json').write_text(json.dumps(matrix), encoding='utf-8')
+                result = subprocess.run([sys.executable, '-B', str(root / 'scripts/capabilities.py')],
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                declaration = (root / 'types/node-performance.d.ts').read_text(encoding='utf-8')
+                self.assertIn('declare module "node:perf_hooks"', declaration)
+                self.assertEqual('declare module "perf_hooks"' in declaration, bare)
+                generated = (root / 'src/capabilities_generated.h').read_text(encoding='utf-8')
+                self.assertIn(f'{{"node:perf_hooks",{int(bare)},1}}', generated)
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

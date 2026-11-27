@@ -80,10 +80,41 @@ static int deadline_case(const char *path, int dwell, int root_pending) {
   return 0;
 }
 
+static int stop_before_deadline(const char *path) {
+  qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
+  config.stdio[0] = config.stdio[1] = config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
+  qaplet_node_execution_config execution = QAPLET_NODE_EXECUTION_CONFIG_INIT;
+  execution.total_timeout_ms = total_ms;
+  qaplet_runtime *runtime = NULL;
+  CHECK(qaplet_create_m3_with_execution(&config, NULL, &execution, &runtime, NULL, NULL) == QAPLET_OK);
+  qaplet_progress progress = QAPLET_PROGRESS_INIT;
+  CHECK(qaplet_run_entry(runtime, path, strlen(path), &progress, NULL) == QAPLET_OK);
+  CHECK(progress.phase == QAPLET_PHASE_PENDING);
+  CHECK(qaplet_request_stop(runtime, NULL) == QAPLET_OK);
+  qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(runtime, &snapshot, NULL) == QAPLET_OK);
+  CHECK(snapshot.lifecycle == QAPLET_STOP_REQUESTED && snapshot.termination_reason == QAPLET_EXECUTION_STOPPED);
+  uint64_t before, after;
+  CHECK(read_ms(&before) && sleep_ms(total_ms + 30));
+  CHECK(read_ms(&after) && after >= before && after - before >= total_ms);
+
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_run_once(runtime, 0, &drive, NULL) == QAPLET_EXECUTION_STOPPED);
+  CHECK(drive.reason == QAPLET_DRIVE_STOPPED && drive.code == QAPLET_EXECUTION_STOPPED);
+  CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_quiesce(runtime, 1000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_get_snapshot(runtime, &snapshot, NULL) == QAPLET_OK);
+  CHECK(snapshot.lifecycle == QAPLET_CLOSED && snapshot.termination_reason == QAPLET_EXECUTION_STOPPED);
+  CHECK(!snapshot.engine_current_bytes && qaplet_run_entry(runtime, path, strlen(path), &progress, NULL) == QAPLET_BAD_STATE);
+  CHECK(qaplet_destroy(runtime, NULL) == QAPLET_OK);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
   int result = !strcmp(argv[1], "wait") ? deadline_case(argv[2], 0, 1) :
-               !strcmp(argv[1], "dwell") ? deadline_case(argv[2], 1, 0) : 2;
+               !strcmp(argv[1], "dwell") ? deadline_case(argv[2], 1, 0) :
+               !strcmp(argv[1], "stop-first") ? stop_before_deadline(argv[2]) : 2;
   if (!result) puts("application elapsed deadline: pass");
   return result;
 }

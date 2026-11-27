@@ -296,6 +296,10 @@ interface ImportMeta {
     performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
                    if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
     perf_module = 'node:perf_hooks'
+    perf_builtin = next(item for item in matrix['builtins'] if item['id'] == perf_module)
+    bare_alias = ''
+    if perf_builtin['bare']:
+        bare_alias = 'declare module "perf_hooks" { export * from "node:perf_hooks"; export {default} from "node:perf_hooks"; }\n'
     method_args, method_return = performance[perf_module, 'performance.now'].split(' => ', 1)
     object_type = performance[perf_module, 'performance']
     result['types/node-performance.d.ts']=f'''// Generated from compat/matrix.json; milliseconds since Runtime creation.
@@ -306,8 +310,7 @@ declare module "node:perf_hooks" {{
   const hooks: {performance[perf_module, 'default']};
   export default hooks;
 }}
-declare module "perf_hooks" {{ export * from "node:perf_hooks"; export {{default}} from "node:perf_hooks"; }}
-declare var performance: {performance['global', 'performance']};
+{bare_alias}declare var performance: {performance['global', 'performance']};
 '''
     return result
 
