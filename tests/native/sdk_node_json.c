@@ -2,22 +2,30 @@
 /* Public SDK only. Fault modes are separate executions of the same consumer. */
 #include "qaplet.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "JSON public C line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 static const size_t fault_bytes = 65537;
 static qaplet_runtime *armed_runtime;
-static uint64_t source_at_arm;
+static uint64_t source_at_arm, engine_at_arm, handles_at_arm;
 static uint64_t native_available_at_arm, backing_at_arm, heap_available_at_arm;
-static FILE *held_file;
+static FILE *held_file, *read_fault_file;
+static size_t shortened_bytes;
 static qaplet_code stop_result;
 static unsigned effects;
-enum { NO_FAULT, ALLOCATE, STOP, CLOSE } fault;
-static int armed, reached_fault;
+enum { NO_FAULT, ALLOCATE, STOP, CLOSE, READ_CLOSE, STREAM, SHORT } fault;
+static int armed, reached_fault, shortened_file;
+
+static int target_file(int fd) {
+  struct stat status;
+  return fstat(fd, &status) == 0 && status.st_size == (off_t)fault_bytes;
+}
 
 void *__real_malloc(size_t);
 void *__wrap_malloc(size_t size) {
@@ -39,17 +47,54 @@ void *__wrap_malloc(size_t size) {
 
 int __real_fclose(FILE *);
 int __wrap_fclose(FILE *file) {
-  if (armed && fault == CLOSE) {
-    struct stat status;
-    if (fstat(fileno(file), &status) == 0 && status.st_size == (off_t)fault_bytes) {
-      armed = 0;
-      reached_fault = 1;
-      held_file = file;
-      errno = EINTR;
-      return EOF;
-    }
+  if ((armed && fault == CLOSE && target_file(fileno(file))) || file == read_fault_file) {
+    armed = 0;
+    reached_fault = 1;
+    read_fault_file = NULL;
+    held_file = file;
+    errno = EINTR;
+    return EOF;
   }
   return __real_fclose(file);
+}
+
+FILE *__real_fdopen(int, const char *);
+FILE *__wrap_fdopen(int fd, const char *mode) {
+  if (armed && fault == STREAM && target_file(fd)) {
+    armed = 0;
+    reached_fault = 1;
+    errno = EMFILE;
+    return NULL;
+  }
+  return __real_fdopen(fd, mode);
+}
+
+size_t __real_fread(void *, size_t, size_t, FILE *);
+size_t __wrap_fread(void *bytes, size_t size, size_t count, FILE *file) {
+  if (armed && (fault == READ_CLOSE || fault == SHORT) && target_file(fileno(file))) {
+    armed = 0;
+    reached_fault = 1;
+    if (fault == READ_CLOSE) {
+      read_fault_file = file;
+      errno = EACCES;
+      return 0;
+    }
+    /* The original reader is still open. The actual OS read sees EOF after
+     * a controlled truncation between the size observation and the read. */
+    int fd = open("fault.json", O_WRONLY | O_TRUNC);
+    if (fd >= 0) {
+      ssize_t actual = write(fd, "42", 2);
+      shortened_file = close(fd) == 0 && actual == 2;
+    }
+    shortened_bytes = __real_fread(bytes, size, count, file);
+    return shortened_bytes;
+  }
+  return __real_fread(bytes, size, count, file);
+}
+
+int __real_ferror(FILE *);
+int __wrap_ferror(FILE *file) {
+  return file == read_fault_file || __real_ferror(file);
 }
 
 static qaplet_code arm(qaplet_runtime *runtime, uint64_t call, size_t argc,
@@ -61,8 +106,13 @@ static qaplet_code arm(qaplet_runtime *runtime, uint64_t call, size_t argc,
   qaplet_node_resource_snapshot resources = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   result = qaplet_get_node_resource_snapshot(runtime, &resources, NULL);
   if (result) return result;
+  qaplet_m2_snapshot native = QAPLET_M2_SNAPSHOT_INIT;
+  result = qaplet_get_m2_snapshot(runtime, &native, NULL);
+  if (result) return result;
   armed_runtime = runtime;
   source_at_arm = snapshot.source_cache_bytes;
+  engine_at_arm = snapshot.engine_current_bytes;
+  handles_at_arm = native.native_handles;
   native_available_at_arm = snapshot.limits.native_storage_bytes - snapshot.native_current_bytes;
   heap_available_at_arm = snapshot.limits.engine_heap_bytes - snapshot.engine_current_bytes;
   backing_at_arm = resources.backing_current_bytes;
@@ -254,40 +304,86 @@ static int legacy(void) {
 static int controlled(const char *mode) {
   qaplet_m3_config cfg = config();
   qaplet_runtime *runtime = NULL;
+  int commonjs = !strncmp(mode, "cjs-", 4);
+  int bridge = !strncmp(mode, "bridge-", 7);
+  if (commonjs) mode += 4;
+  if (bridge) mode += 7;
   if (!strcmp(mode, "allocation")) fault = ALLOCATE;
   else if (!strcmp(mode, "stop")) fault = STOP;
-  else { CHECK(!strcmp(mode, "close")); fault = CLOSE; }
+  else if (!strcmp(mode, "close")) fault = CLOSE;
+  else if (!strcmp(mode, "read-close")) fault = READ_CLOSE;
+  else if (!strcmp(mode, "stream")) fault = STREAM;
+  else { CHECK(!strcmp(mode, "short")); fault = SHORT; }
   CHECK(!json_file("fault.json", fault_bytes));
-  const char program[] =
-    "import{arm,mark}from'host:json';arm();let failed=false;"
-    "try{await import('./fault.json?one',{with:{type:'json'}})}catch(e){failed=e instanceof Error;}"
-    "if(!failed)throw Error('fault import resolved');mark();";
-  CHECK(!text_file("fault.mjs", program));
+  int wrapped = commonjs || bridge;
+  const char *entry = wrapped ? "fault.cjs" : "fault.mjs";
+  const char *prefix = wrapped ? "import('host:json').then(async({arm,mark})=>{" : "import{arm,mark}from'host:json';";
+  const char *directory = wrapped ? "__dirname" : "import.meta.dirname";
+  const char *load = commonjs ? "require('./fault.json')" : bridge ?
+    "(await import('./fault.json',options)).default" : "(await import('./fault.json?one',options)).default";
+  const char *name = fault == READ_CLOSE ? "EACCES" : fault == STREAM ? "EMFILE" : fault == SHORT ? "EIO" : "EINTR";
+  const char *operation = fault == CLOSE ? "close" : fault == STREAM ? "fdopen" : "read";
+  int linux_errno = fault == READ_CLOSE ? 13 : fault == STREAM ? 24 : fault == SHORT ? 5 : 4;
+  int windows_errno = fault == READ_CLOSE ? 4092 : fault == STREAM ? 4066 : fault == SHORT ? 4070 : 4072;
+  char program[4096];
+  int written = snprintf(program, sizeof(program),
+    "%sconst path=(await import('node:path')).join(%s,'fault.json');const options={with:{type:'json'}};"
+    "const cached=()=>%s;arm();let failed=false;"
+    "try{%s;}catch(e){failed=true;"
+    "if(e.name!=='Error'||e.code!=='%s'||e.errno!==-(process.platform==='win32'?%d:%d)||"
+    "e.syscall!=='%s'||e.path!==path||'dest'in e)throw Error('JSON I/O provenance '+"
+    "JSON.stringify({name:e.name,code:e.code,errno:e.errno,syscall:e.syscall,path:e.path,expected:path}));}"
+    "finally{globalThis.jsonContinuation=new Uint8Array(3*1024*1024)}"
+    "if(!failed||cached())throw Error('failed JSON published a cache entry');"
+    "if(%d){if((%s)!==42)throw Error('JSON I/O error poisoned retry');"
+    "if(%d&&!cached()?.loaded)throw Error('JSON retry did not publish loaded cache');}mark();%s",
+    prefix, directory, wrapped ? "require.cache[path]" : "undefined", load, name, windows_errno, linux_errno,
+    operation, fault == STREAM || fault == SHORT, load, wrapped, wrapped ? "});" : "");
+  CHECK(written > 0 && (size_t)written < sizeof(program) && !text_file(entry, program));
   CHECK(qaplet_create_m3(&cfg, &runtime, NULL) == QAPLET_OK);
   CHECK(register_fault_host(runtime) == QAPLET_OK);
-  qaplet_code code = run(runtime, "fault.mjs");
+  qaplet_code code = run(runtime, entry);
   armed = 0;
   CHECK(reached_fault);
+  if (fault == SHORT) CHECK(shortened_file && shortened_bytes == 2);
   qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
+  qaplet_m2_snapshot native = QAPLET_M2_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK);
-  if (fault != CLOSE) {
+  CHECK(qaplet_get_m2_snapshot(runtime, &native, NULL) == QAPLET_OK);
+  CHECK(core.source_cache_bytes <= source_at_arm && native.native_handles <= handles_at_arm);
+  /* The same catch/finally body retains 3 MiB in the recoverable controls.
+   * A post-failure Host callback alone cannot witness JS continuation. */
+  int continued = core.engine_current_bytes >= engine_at_arm + 1024u * 1024u;
+  if (fault == ALLOCATE || fault == STOP) {
     qaplet_code expected = fault == ALLOCATE ? QAPLET_MEMORY_LIMIT : QAPLET_EXECUTION_STOPPED;
-    CHECK(code == expected && core.termination_reason == expected && !effects);
+    CHECK(code == expected && core.termination_reason == expected && !effects && !continued);
+    CHECK(!native.native_uncertain_handles);
     if (fault == STOP) CHECK(stop_result == QAPLET_OK);
     CHECK(qaplet_request_stop(runtime, NULL) == QAPLET_OK);
     CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK && core.termination_reason == expected);
     return finish(runtime);
   }
-  CHECK(code == QAPLET_OK && effects == 1 && !core.termination_reason);
+  CHECK(code == QAPLET_OK && effects == 1 && !core.termination_reason && continued);
+  int native_error = fault == READ_CLOSE ? EACCES : fault == STREAM ? EMFILE : fault == SHORT ? EIO : EINTR;
+  char capabilities[4096] = {0}, expected_native[96];
+  qaplet_result result = QAPLET_RESULT_INIT;
+  result.buffer = capabilities;
+  result.capacity = sizeof(capabilities) - 1;
+  snprintf(expected_native, sizeof(expected_native), "\"last_native_error\":{\"domain\":\"errno\",\"value\":%d}", native_error);
+  CHECK(qaplet_get_instance_capabilities(runtime, &result, NULL) == QAPLET_OK && strstr(capabilities, expected_native));
+  if (fault == STREAM || fault == SHORT) {
+    CHECK(native.native_handles == handles_at_arm && !native.native_uncertain_handles);
+    return finish(runtime);
+  }
   qaplet_m2_diagnostic detail = QAPLET_M2_DIAGNOSTIC_INIT;
-  qaplet_m2_snapshot native = QAPLET_M2_SNAPSHOT_INIT;
   CHECK(qaplet_get_m2_diagnostic(runtime, &detail, NULL) == QAPLET_OK);
   CHECK(detail.cleanup_error_domain == QAPLET_ERROR_DOMAIN_ERRNO && detail.cleanup_error == EINTR);
-  CHECK(qaplet_get_m2_snapshot(runtime, &native, NULL) == QAPLET_OK && native.native_uncertain_handles == 1);
+  CHECK(native.native_uncertain_handles == 1);
   CHECK(qaplet_close(runtime, NULL) == QAPLET_IO_ERROR && !check_closed(runtime));
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_quiesce(runtime, 0, &drive, NULL) == QAPLET_IO_ERROR && drive.reason != QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_destroy(runtime, NULL) == QAPLET_BUSY && held_file && !__real_fclose(held_file));
+  CHECK(qaplet_get_m2_snapshot(runtime, &native, NULL) == QAPLET_OK && native.native_uncertain_handles == 1);
   return 0;
 }
 
@@ -378,7 +474,8 @@ int main(int argc, char **argv) {
   const char *mode = argv[1];
   int result;
   if (!strcmp(mode, "legacy")) result = legacy();
-  else if (!strcmp(mode, "allocation") || !strcmp(mode, "stop") || !strcmp(mode, "close")) result = controlled(mode);
+  else if (!strcmp(mode, "allocation") || !strcmp(mode, "stop") || !strcmp(mode, "close") ||
+           !strncmp(mode, "cjs-", 4) || !strncmp(mode, "bridge-", 7)) result = controlled(mode);
   else if (!strcmp(mode, "heap")) result = heap_pressure();
   else if (!strcmp(mode, "native")) result = native_pressure();
   else result = resources(mode);

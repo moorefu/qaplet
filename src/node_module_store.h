@@ -2,7 +2,9 @@
 #ifndef QAPLET_NODE_MODULE_STORE_H
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
+#include "node_os_error.h"
 #include <stdio.h>
+#include <sys/stat.h>
 /* Reserve Node source/canonicalization capacity without counting an OS handle.
  * A successful reservation must be completed exactly once after OS open.
  * Legacy readers retain their existing uncounted source behavior. */
@@ -10,6 +12,11 @@ qaplet_code qaplet_source_reserve(qaplet_runtime *);
 void qaplet_source_open_complete(qaplet_runtime *,int opened);
 /* Caller owns one actual open source; Node callers committed one native handle. */
 int qaplet_source_close(qaplet_runtime *,int,FILE *);
+typedef struct { const char *operation; qaplet_node_os_error cause; } qaplet_source_error;
+/* A null operation means success. Stat leaves the fd with its caller. Read
+ * consumes it exactly once and writes a terminator on a complete read. */
+qaplet_source_error qaplet_source_stat(int,struct stat *);
+qaplet_source_error qaplet_source_read(qaplet_runtime *,int,char *,size_t);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT, QAPLET_NODE_CJS_MAIN_ESM } qaplet_node_format;
 typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN } qaplet_node_request;
 /* Immutable accepted/absent configuration snapshots outlive CJS entries;

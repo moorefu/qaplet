@@ -72,6 +72,6 @@ Qaplet 已捕获服务的内部 loader URL 仍可加载；固定 Node 24.21.0 �
 
 `scripts/node_format_oracle_mutation.py` 从公开C消费者的实际源码取得相同driver与目标模块字节；显式公共环境桥接 `QAPLET_FORMAT_HOST` 选择原版Node的本地Host shim，原版三flags和四项环境清理保持不变，无自定义loader。成功／缺失配置固定、无效配置重试、CJS删除不清配置，以及parse／load修复和link／evaluation job固定分别实跑。repair driver的 `QAPLET_FORMAT_ORACLE=1` 只关闭产品独有的用户getter不读断言：原版Node读取所抛对象的name getter，Qaplet的安全typed诊断不读取；此受控差异不签发该getter case的parity，其余缓存和错误字段断言保持相同。
 
-模块源 open 在任何计量／释放前捕获失败 Win32 值：access denied 为 Node EPERM，sharing violation 为 EBUSY；两者都可能有 libc errno 13，不能仅凭 errno 推断。ESM／CJS 与同步 FS 共用 Node errno 身份表，Native 历史仍保存独立 errno。package 元数据继续遵循配置错误身份，realpath 失败与 source open 分开。真实 Windows ACL 夹具和已恢复读取由公开 CLI 对照；named Win32 受控拒绝另行验证资源及 native 历史，不冒充真实 ACL／junction。
+模块 source open、stat 和读取在后续操作前捕获对应 errno／Win32 值。真实 access denied 为 Node EPERM，sharing violation 为 EBUSY，两者都可能有 libc errno 13。ESM／CJS 与同步 FS 共用 Node errno 身份表，Native 历史保存独立 errno。读出短于原先文件长度或出现额外字节时以 `EIO`／`read` 拒绝。前序读取错误保留为 JS 原因，close 失败另进 cleanup 诊断并持续占用未知 handle。Package 元数据继续遵循配置错误身份，realpath 失败与 source open 分开。真实 Windows ACL 夹具和已恢复读取由公开 CLI 对照，受控读写顺序和 Win32 拒绝使用独立证据。
 
 locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_MAX1024结果缓冲保持此合同，Windows junction／UNC 后备转换仍沿原路径预算。缓冲先按 Native 额度预检，再由原分配器取得；额度拒绝可恢复，实际 NULL 保留核心首因。OS 单独返回 ENOMEM 为可恢复文件错误，不据此认定分配失败。历史名 `12-c-allocation-realpath` 的新执行验证这一 OS 错误来源，旧成绩保持旧source身份。

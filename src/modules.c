@@ -90,7 +90,8 @@ void qaplet_source_open_complete(qaplet_runtime *r,int opened) {
  * ownership uncertain: transfer the actual handle to the uncertainty ledger
  * and preserve the first cleanup failure instead of claiming quiescence. */
 int qaplet_source_close(qaplet_runtime *r,int fd,FILE *file) {
-  int result=file ? fclose(file) : close(fd),error=result ? errno : 0;
+  errno=0;
+  int result=file ? fclose(file) : close(fd),error=result ? (errno ? errno : EIO) : 0;
   if(r->node_enabled) {
     pthread_mutex_lock(&r->mutex);--r->native_handles;
     if(error){++r->native_uncertain_handles;if(!r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}}
@@ -313,10 +314,6 @@ static void node_error_url(qaplet_runtime *r,const char *url) {
   JS_DefinePropertyValueStr(r->context,error,"url",JS_NewString(r->context,url),JS_PROP_C_W_E);
   JS_Throw(r->context,error);
 }
-static void node_open_error(qaplet_runtime *r,const char *url,qaplet_node_os_error error) {
-  char *path=url_path(r,url);
-  if(path){qaplet_node_module_os_error(r,path,"open",error);qaplet_native_free(r,path,strlen(path)+1);}
-}
 static char *node_property_string(qaplet_runtime *r,JSValueConst object,const char *key) {
   JSValue value=JS_GetPropertyStr(r->context,object,key);size_t length;
   const char *text=JS_IsException(value) ? NULL : JS_ToCStringLen(r->context,&length,value);
@@ -379,6 +376,9 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
   if(stat(real,&status)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);node_error_url(r,request);goto done;}
   if(S_ISDIR(status.st_mode)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_UNSUPPORTED_DIR_IMPORT",0);node_error_url(r,request);goto done;}
   const char *extension=qaplet_node_file_extension(real);
+  if(!root && qaplet_node_deferred_extension(extension)){
+    node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;
+  }
   int json=extension && !strcmp(extension,".json");
   if(!root && node_import_attributes(r,attributes,json))goto done;
   char *canonical=path_url(r,real);if(!canonical)goto done;
@@ -555,7 +555,7 @@ static int initialize_json_module(JSContext *context,JSModuleDef *module) {
 
 static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   JSContext *context=runtime->context;
-  char *json_path=NULL;
+  char *source_path=NULL;
   JSValue json_value=JS_UNDEFINED;
   int json_cached=0;
   if(runtime->node_enabled && entry->code && entry->failure_stage<=MODULE_FAILURE_LOAD) {
@@ -574,22 +574,29 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     return 0;
   }
   if(entry->json) {
-    json_path=url_path(runtime,entry->url);
-    if(!json_path)goto failure;
-    if(entry->json_cjs_bridge){json_cached=qaplet_cjs_json_cached(runtime,json_path,&json_value);if(json_cached<0)goto failure;}
+    source_path=url_path(runtime,entry->url);
+    if(!source_path)goto failure;
+    if(entry->json_cjs_bridge){json_cached=qaplet_cjs_json_cached(runtime,source_path,&json_value);if(json_cached<0)goto failure;}
   }
   if(!entry->source && !json_cached) {
-    char *path=json_path ? json_path : url_path(runtime,entry->url);
-    if(!path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
+    if(!source_path)source_path=url_path(runtime,entry->url);
+    if(!source_path){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
     qaplet_code admission=qaplet_source_reserve(runtime);
-    if(admission){if(!json_path)qaplet_native_free(runtime,path,strlen(path)+1);module_throw(runtime,admission);goto failure;}
-    qaplet_node_os_error open_error;int fd=qaplet_node_source_open(path,&open_error);
+    if(admission){module_throw(runtime,admission);goto failure;}
+    qaplet_node_os_error open_error;int fd=qaplet_node_source_open(source_path,&open_error);
     qaplet_source_open_complete(runtime,fd>=0);
-    if(!json_path)qaplet_native_free(runtime,path,strlen(path)+1);
     struct stat status;
-    if(fd<0){if(runtime->node_enabled){node_open_error(runtime,entry->url,open_error);}else module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
-    if(fstat(fd,&status) || !S_ISREG(status.st_mode) || status.st_size<0) {
-      qaplet_source_close(runtime,fd,NULL);module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;
+    if(fd<0) {
+      if(runtime->node_enabled)qaplet_node_module_os_error(runtime,source_path,"open",open_error);
+      else module_throw(runtime,QAPLET_MODULE_LOAD);
+      goto failure;
+    }
+    qaplet_source_error read_error=qaplet_source_stat(fd,&status);
+    if(read_error.operation) {
+      qaplet_source_close(runtime,fd,NULL);
+      if(runtime->node_enabled)qaplet_node_module_os_error(runtime,source_path,read_error.operation,read_error.cause);
+      else module_throw(runtime,QAPLET_MODULE_LOAD);
+      goto failure;
     }
     uint64_t length=status.st_size;
     if(entry->json && length>runtime->node_resource_limits.json_bytes) {
@@ -601,29 +608,33 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes+=length;pthread_mutex_unlock(&runtime->mutex);
     char *source=malloc((size_t)length+1);
     if(!source){qaplet_source_close(runtime,fd,NULL);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;qaplet_record_termination_locked(runtime,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&runtime->mutex);module_throw(runtime,QAPLET_MEMORY_LIMIT);goto failure;}
-    FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-    if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(runtime,fd,file)||bad;}
-    else qaplet_source_close(runtime,fd,NULL);
     entry->source=source;entry->source_length=length;
-    if(!file || actual!=length || extra!=EOF || bad){module_throw(runtime,QAPLET_MODULE_LOAD);goto failure;}
-    source[length]=0;
+    read_error=qaplet_source_read(runtime,fd,source,length);
+    qaplet_code stopped=qaplet_execution_check(runtime);
+    if(stopped || read_error.operation) {
+      if(stopped)module_throw(runtime,stopped);
+      else if(runtime->node_enabled)qaplet_node_module_os_error(runtime,source_path,read_error.operation,read_error.cause);
+      else module_throw(runtime,QAPLET_MODULE_LOAD);
+      goto failure;
+    }
+    if(!entry->json){qaplet_native_free(runtime,source_path,strlen(source_path)+1);source_path=NULL;}
   }
   if(entry->json) {
     if(!json_cached) {
       entry->failure_stage=MODULE_FAILURE_PARSE;
-      json_value=qaplet_node_json_parse(runtime,entry->source,entry->source_length,json_path,1);
+      json_value=qaplet_node_json_parse(runtime,entry->source,entry->source_length,source_path,1);
       retire_module_source(runtime,entry);
       if(JS_IsException(json_value))goto failure;
     }
     qaplet_code stopped=qaplet_execution_check(runtime);
     if(stopped){module_throw(runtime,stopped);goto failure;}
-    if(!json_cached && entry->json_cjs_bridge && qaplet_cjs_json_publish(runtime,json_path,json_value))goto failure;
+    if(!json_cached && entry->json_cjs_bridge && qaplet_cjs_json_publish(runtime,source_path,json_value))goto failure;
     JSModuleDef *module=JS_NewCModule(context,entry->url,initialize_json_module);
     if(!module || JS_AddModuleExport(context,module,"default")<0)goto failure;
     JS_SetModulePrivateValue(context,module,json_value);
     entry->compiled=JS_DupValue(context,JS_MKPTR(JS_TAG_MODULE,module));
     entry->failure_stage=MODULE_FAILURE_LINK;
-    qaplet_native_free(runtime,json_path,strlen(json_path)+1);
+    qaplet_native_free(runtime,source_path,strlen(source_path)+1);
     return 0;
   }
   const char *source=entry->source;size_t length=entry->source_length;
@@ -675,7 +686,7 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   JS_FreeValue(runtime->context,meta);if(result<0)goto failure;
   return 0;
 failure:;
-  if(json_path)qaplet_native_free(runtime,json_path,strlen(json_path)+1);
+  if(source_path)qaplet_native_free(runtime,source_path,strlen(source_path)+1);
   JS_FreeValue(context,json_value);
   JSValue exception=JS_GetException(runtime->context);
   save_failure(runtime,entry,exception);

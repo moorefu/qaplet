@@ -315,8 +315,8 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   qaplet_node_os_error open_error;int fd=qaplet_node_source_open(canonical,&open_error);struct stat st;
   qaplet_source_open_complete(r,fd>=0);
   if(fd<0){JSValue result=qaplet_node_module_os_error(r,canonical,"open",open_error);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
-  int stat_error=fstat(fd,&st) ? errno : !S_ISREG(st.st_mode) || st.st_size<0 ? EISDIR : 0;
-  if(stat_error){qaplet_source_close(r,fd,NULL);JSValue result=qaplet_node_module_os_error(r,canonical,"open",(qaplet_node_os_error){stat_error,0});qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
+  qaplet_source_error read_error=qaplet_source_stat(fd,&st);
+  if(read_error.operation){qaplet_source_close(r,fd,NULL);JSValue result=qaplet_node_module_os_error(r,canonical,read_error.operation,read_error.cause);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
   uint64_t length=st.st_size;
   if(json && length>r->node_resource_limits.json_bytes){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_RESOURCE_LIMIT);}
   if(length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes)JS_RunGC(r->engine);
@@ -333,10 +333,14 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   pthread_mutex_lock(&r->mutex);r->snapshot.source_cache_bytes+=length;pthread_mutex_unlock(&r->mutex);
   char *source=malloc((size_t)length+1);
   if(!source){source_retire(r,NULL,length);qaplet_source_close(r,fd,NULL);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
-  FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-  if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(r,fd,file) || bad;}else qaplet_source_close(r,fd,NULL);
-  if(!file || actual!=length || extra!=EOF || bad){source_retire(r,source,length);JSValue result=qaplet_node_module_os_error(r,path,"open",(qaplet_node_os_error){EIO,0});qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;}
-  source[length]=0;record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
+  read_error=qaplet_source_read(r,fd,source,length);
+  int stopped=check(r);
+  if(stopped || read_error.operation){
+    source_retire(r,source,length);
+    JSValue result=stopped ? JS_EXCEPTION : qaplet_node_module_os_error(r,path,read_error.operation,read_error.cause);
+    qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;
+  }
+  record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
   qaplet_node_format format=QAPLET_NODE_CJS;JSValue function=JS_UNDEFINED;
   int selection=json ? 0 : qaplet_node_select_format(r,path,source,length,main?QAPLET_NODE_MAIN:QAPLET_NODE_REQUIRE,&format,&function);
   if(selection && selection!=QAPLET_NODE_CJS_SYNTAX_WARNING) {
