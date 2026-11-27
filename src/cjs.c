@@ -118,6 +118,39 @@ void qaplet_cjs_dispose(qaplet_runtime *r) {
 static JSValue filename(JSContext *c,const char *path) {
   return qaplet_node_filename(JS_GetContextOpaque(c),path);
 }
+int qaplet_cjs_json_cached(qaplet_runtime *r,const char *path,JSValue *value) {
+  if(!r->cjs)return 0;
+  JSContext *c=r->context;
+  JSValue key=filename(c,path);
+  if(JS_IsException(key))return -1;
+  JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
+  if(atom==JS_ATOM_NULL)return -1;
+  JSValue cached=JS_GetProperty(c,r->cjs->cache,atom);JS_FreeAtom(c,atom);
+  if(JS_IsException(cached))return -1;
+  if(JS_IsNull(cached) || JS_IsUndefined(cached)){JS_FreeValue(c,cached);return 0;}
+  JSValue loaded=JS_GetPropertyStr(c,cached,"loaded");
+  int found=JS_IsException(loaded) ? -1 : JS_ToBool(c,loaded);
+  JS_FreeValue(c,loaded);
+  if(found>0){*value=JS_GetPropertyStr(c,cached,"exports");if(JS_IsException(*value))found=-1;}
+  JS_FreeValue(c,cached);
+  return found;
+}
+int qaplet_cjs_json_publish(qaplet_runtime *r,const char *path,JSValueConst value) {
+  if(state(r))return -1;
+  JSContext *c=r->context;
+  JSValue key=filename(c,path);
+  if(JS_IsException(key))return -1;
+  JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
+  if(atom==JS_ATOM_NULL)return -1;
+  JSValue module=JS_NewObject(c);
+  int result=-1;
+  if(!JS_IsException(module) &&
+     JS_DefinePropertyValueStr(c,module,"exports",JS_DupValue(c,value),JS_PROP_C_W_E)>=0 &&
+     JS_DefinePropertyValueStr(c,module,"loaded",JS_TRUE,JS_PROP_C_W_E)>=0)
+    result=JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module));
+  JS_FreeValue(c,module);JS_FreeAtom(c,atom);
+  return result<0 ? -1 : 0;
+}
 static const char *resolved(qaplet_runtime *r,const char *request) {
   uint64_t scanned=0;
   for(cjs_alias *a=r->cjs->aliases;a;a=a->next){if(!(scanned++&255) && check(r))return NULL;if(!strcmp(a->request,request))return a->canonical;}
@@ -256,7 +289,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
    * extension fallback. Recognized deferred formats must not execute as JS. */
   const char *extension=qaplet_node_file_extension(canonical);
   int json=extension && !strcmp(extension,".json");
-  if(!json && qaplet_node_deferred_extension(extension)) {
+  if(qaplet_node_deferred_extension(extension)) {
     qaplet_node_realpath_release(r,canonical);return failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
   }
   size_t path_size=strlen(canonical)+1;
@@ -340,7 +373,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   if(selection==QAPLET_NODE_CJS_SYNTAX_WARNING){if(!qaplet_node_cjs_syntax_warning(r)){JS_Throw(c,compile_error);compile_error=JS_UNDEFINED;}goto failed;}
   if(JS_IsException(wrapper) || check(r))goto failed;
   if(json){
-    JSValue value=qaplet_node_json_parse(r,source,length,path);
+    JSValue value=qaplet_node_json_parse(r,source,length,path,0);
     source_retire(r,source,length);record->source=NULL;record->source_size=0;
     if(JS_IsException(value))goto failed;
     if(check(r)){JS_FreeValue(c,value);goto failed;}

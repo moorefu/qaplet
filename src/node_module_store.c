@@ -261,8 +261,10 @@ JSValue qaplet_node_source_string(qaplet_runtime *r,const char *source,size_t le
   decoded[out]=0;JSValue value=JS_NewStringLen(r->context,(char *)decoded,out);js_free(r->context,decoded);return value;
 }
 
-JSValue qaplet_node_json_parse(qaplet_runtime *r,const char *source,size_t length,const char *path) {
+JSValue qaplet_node_json_parse(qaplet_runtime *r,const char *source,size_t length,const char *path,int esm) {
   size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
+  /* The ESM translator strips a BOM after its UTF-8 decode strips the first. */
+  if(esm && offset && length>=6 && !memcmp(source+3,"\xef\xbb\xbf",3))offset=6;
   JSContext *c=r->context;
   JSValue text=qaplet_node_source_string(r,source+offset,length-offset);
   if(JS_IsException(text))return JS_EXCEPTION;
@@ -398,7 +400,7 @@ const char *qaplet_node_file_extension(const char *path) {
   return extension==base ? NULL : extension;
 }
 int qaplet_node_deferred_extension(const char *extension) {
-  static const char *const deferred[]={".json",".node",".wasm",".ts",".mts",".cts"};
+  static const char *const deferred[]={".node",".wasm",".ts",".mts",".cts"};
   for(size_t i=0;extension && i<sizeof(deferred)/sizeof(*deferred);++i)if(!strcmp(extension,deferred[i]))return 1;
   return 0;
 }

@@ -23,7 +23,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=False)
     if args.deferred_formats:
         args.product_only=True
-        args.case=['deferred-esm/deferred-'+ext+'.mjs' for ext in ('json','node','wasm','ts','mts','cts')]
+        args.case=['deferred-esm/deferred-'+ext+'.mjs' for ext in ('node','wasm','ts','mts','cts')]
     report = {'scope': 'node-format-known-unsupported-product-contract' if args.deferred_formats else 'node-format-controlled-intrinsic-hardening' if args.product_only else 'node-format-controlled-candidate-public-files' if args.controlled_candidate else 'node-format-public-files', 'controlled_probe': args.controlled_candidate or (args.product_only and not args.deferred_formats), 'runner': identity(Path(__file__)),
               'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
               'oracle_flags': FLAGS, 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES), 'cases': []}

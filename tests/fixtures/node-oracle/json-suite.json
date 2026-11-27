@@ -14,6 +14,48 @@
         "stderr": "empty"
       },
       "stdio": "regular-files"
+    },
+    {
+      "id": "15-esm-json-attributes",
+      "api": "ESM dynamic import",
+      "option": "validate JSON attributes on new and cached requests",
+      "fixture": "../modules/json/attributes.mjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-cjs-first",
+      "api": "CJS require and ESM dynamic import",
+      "option": "bridge unsuffixed CJS objects and preserve ESM identity after CJS replacement or deletion",
+      "fixture": "../modules/json/bridge-cjs-first.cjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-esm-first",
+      "api": "ESM dynamic import and CJS require",
+      "option": "publish unsuffixed ESM JSON to require.cache and keep query and hash identities independent",
+      "fixture": "../modules/json/bridge-esm-first.cjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-esm-static-json",
+      "api": "ESM static import",
+      "option": "parse a JSON file with type json and read its default export",
+      "fixture": "../modules/json/import.mjs",
+      "inputs": [
+        "data.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
     }
   ]
 }
