@@ -2,7 +2,6 @@
 #ifndef QAPLET_NODE_MODULE_STORE_H
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
-#include "node_os_error.h"
 #include <stdio.h>
 #include <sys/stat.h>
 /* Reserve Node source/canonicalization capacity without counting an OS handle.
@@ -12,7 +11,11 @@ qaplet_code qaplet_source_reserve(qaplet_runtime *);
 void qaplet_source_open_complete(qaplet_runtime *,int opened);
 /* Caller owns one actual open source; Node callers committed one native handle. */
 int qaplet_source_close(qaplet_runtime *,int,FILE *);
+typedef struct {int error;uint32_t windows_error;} qaplet_node_os_error;
 typedef struct { const char *operation; qaplet_node_os_error cause; } qaplet_source_error;
+/* Capture a failed source open before handle accounting or further I/O. */
+int qaplet_node_source_open(const char *,qaplet_node_os_error *);
+JSValue qaplet_node_module_os_error(qaplet_runtime *,const char *,const char *,qaplet_node_os_error);
 /* A null operation means success. Stat leaves the fd with its caller. Read
  * consumes it exactly once and writes a terminator on a complete read. */
 qaplet_source_error qaplet_source_stat(int,struct stat *);

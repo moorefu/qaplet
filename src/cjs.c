@@ -2,7 +2,6 @@
 #define _COSMO_SOURCE 1
 #include "cjs.h"
 #include "node_module_store.h"
-#include "node_os_error.h"
 #include "libc/dce.h"
 #include <ctype.h>
 #include <errno.h>
@@ -150,7 +149,6 @@ int qaplet_cjs_json_publish(qaplet_runtime *r,const char *path,JSValueConst valu
     result=JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module));
   JS_FreeValue(c,module);JS_FreeAtom(c,atom);
   return result<0 ? -1 : 0;
-}
 }
 typedef struct cjs_lookup {struct cjs_lookup *next;size_t size;char *parent;} cjs_lookup;
 static cjs_alias *find_alias(qaplet_runtime *r,const char *request) {

@@ -79,3 +79,7 @@ Windows Git 的保留文件名 `nul.json` 改用 `embedded-nul.json`，原始字
 修复源码、包外 C fixture 在 Ubuntu 已分别编译 x86_64/AArch64 对象，`out/qaplet-m3/15-review-object-check-final/report.json` SHA256 `23e2a9e99873531f16ad6c6e89275693f69601a224147fc987a48969875c7519`。本批仅确认旧产物红本与修复源可编译，新普通 SDK/CLI 的动态复验待供应。引擎、输入锁及原 75e066d/551276f 证据保持原范围。
 
 修复提交 `6179ce947d54feac005b32b52d646bbeed3f298d` 上合成已验收票 13 `d19d581a3c74d874d71a485f95fa7069a235caf9`。保留 ESM 的 package specifier 固定选择和 URL alias，两者命中时均重新判定 import 属性；新增 `15-json-package-import` 公开用例，验证 cold/warm 缺属性、合法属性、相对 URL 和 CJS 缓存对象身份。原 13 以 JSON 代表 deferred 的公开 C 用例改用 native addon 文件，继续验证解析与拒绝执行边界。
+
+首次普通合成供应 `b411fb3` 在 Ubuntu 已实际退出。首个编译 `runtime.c` 发现公共私有模块头间接引入需要 Cosmopolitan 特性的错误身份实现；将 source error 的结构和声明保留在模块头，平台实现只供调用它的源文件。失败原件位于独立 b411fb3 checkout `out/qaplet-m3/15-ordinary-sdk-b411fb3/sdk-build.json`，SHA256 `cf440be66bbcd78cd50cc1168f851ab5acbfed5ffb487168628cd7ff1686aebf`。定向对象编译另发现并纠正 CJS 合成时多余的结束括号。
+
+修复后 `runtime.c`、CJS／ESM 加载器、模块存储、package resolver、同步文件和两份包外 C 共八份源码分别编译双目标对象通过。工作树 `out/qaplet-m3/15-review-composed-object-check-final/report.json` SHA256 `68e1065fc4c9fed4abb54c87ac7c5d9e8e2af89fe7207d2be4bf45604f6b3081`。

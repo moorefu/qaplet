@@ -4,7 +4,6 @@
 #include "node_checkpoints.h"
 #include "cjs.h"
 #include "node_module_store.h"
-#include "node_os_error.h"
 #include "node_process.h"
 #include <ctype.h>
 #include <errno.h>
