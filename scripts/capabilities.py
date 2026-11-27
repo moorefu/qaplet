@@ -216,7 +216,7 @@ def outputs(matrix, raw):
               'typedef struct { const char *name; qaplet_builtin_export_kind kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
     declarations = ['/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
-                    '/// <reference path="./cjs.d.ts" />', '// This partial module has no default Module constructor.']
+                    '/// <reference path="./cjs-types.d.ts" />', '// This partial module has no default Module constructor.']
     module_export_kinds = {'builtinModules': 'QAPLET_BUILTIN_MODULES', 'isBuiltin': 'QAPLET_IS_BUILTIN',
                            'createRequire': 'QAPLET_CREATE_REQUIRE'}
     for e in matrix['entries']:
@@ -253,7 +253,7 @@ def outputs(matrix, raw):
     from node_abort_types import DECLARATIONS as abort_declarations
     result['types/node-abort.d.ts']=abort_declarations
     resolver = {e['path']: e['declaration'] for e in matrix['entries'] if e['module'] == 'global' and e['path'] in CJS_RESOLVE}
-    result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
+    result['types/cjs-types.d.ts'] = '''// Generated from compat/matrix.json; CommonJS module and require types.
 // Package resolution and fixed conditions; no ESM bridge or Module constructor.
 interface QapletCommonJSModule {
   exports: unknown;
@@ -275,6 +275,9 @@ interface QapletCommonJSRequire {
   main: QapletCommonJSModule | undefined;
 }
 ''' % resolver
+    result['types/cjs.d.ts'] = '''/// <reference path="./cjs-types.d.ts" />
+// Generated from compat/matrix.json; Node-selected CommonJS files.
+'''
     if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
         result['types/cjs.d.ts'] += '''declare var require: QapletCommonJSRequire;
 declare var module: QapletCommonJSModule;

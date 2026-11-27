@@ -1431,7 +1431,7 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
-      "id": "13-entry",
+      "id": "13-entry.cjs",
       "source": "tests/fixtures/node-package/entry.cjs",
       "seam": "unchanged assertion-only CLI and fixed Oracle"
     },
@@ -1952,7 +1952,7 @@
       "callable": true,
       "declaration": "(filename: string | import(\"node:url\").URL) => QapletCommonJSRequire",
       "cases": [
-        "13-entry",
+        "13-create-require.mjs",
         "13-c-legacy-held"
       ],
       "difference": "Absolute filename and file URL bases; fixed conditions; no custom hooks or Module constructor.",

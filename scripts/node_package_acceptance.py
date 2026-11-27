@@ -53,8 +53,8 @@ def package_oracle(args, output, report):
     return [oracle, *lock['flags']]
 
 
-def run(argv, output, name, environment=None):
-    argv = list(map(str, argv))
+def run(argv, output, name, environment=None, *, cwd=None):
+    argv = [str(arg.absolute()) if isinstance(arg, Path) else str(arg) for arg in argv]
     executable = Path(argv[0])
     if executable.is_file():
         argv[0] = str(executable.resolve())
@@ -63,8 +63,12 @@ def run(argv, output, name, environment=None):
     env = dict(os.environ if environment is None else environment)
     sentinels = {key: 'QAPLET_PACKAGE_ENVIRONMENT_SENTINEL' for key in NODE_ENVIRONMENT_VARIABLES}
     env.update(sentinels)
-    record = supervised(argv, output.resolve() / name, 30, node_environment(env), 8 * 1024 * 1024,
-                        'regular-files', cwd=Path.cwd())
+    directory = output.resolve() / name
+    if cwd is None:
+        cwd = directory
+        cwd.mkdir()
+    record = supervised(argv, directory, 30, node_environment(env), 8 * 1024 * 1024,
+                        'regular-files', cwd=cwd.resolve())
     record.update(reaped=record['exit_code'] is not None, environment_sentinels=sentinels,
                   cleared_environment_variables=list(NODE_ENVIRONMENT_VARIABLES), **record['logs'])
     return record

@@ -17,9 +17,18 @@ CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
                 'colon-imports': 'entry.mjs', 'legacy-subpath-url': 'entry.mjs',
                 'package-target-url': 'entry.mjs', 'relative-backslash-posix': 'entry.cjs',
                 'directory-index-cjs': 'entry.cjs', 'directory-index-esm': 'entry.mjs',
-                'exact-target-url': 'entry.mjs', 'imports-subpath-url': 'entry.cjs'}
+                'exact-target-url': 'entry.mjs', 'imports-subpath-url': 'entry.cjs',
+                'directory-request': 'entry.cjs', 'lookup-backslash-posix': 'entry.cjs'}
+POSIX_CASES = {'relative-backslash-posix', 'lookup-backslash-posix'}
 
 def inputs_for(case):
+    if case == 'directory-request':
+        return {'package.json': b'{}', 'library.js': b'module.exports = "sibling";',
+                'library/index.js': b'module.exports = "directory";',
+                'library/part': None}
+    if case == 'lookup-backslash-posix':
+        return {'package.json': b'{}',
+                'lookup\\path/node_modules/ordinary-lookup/index.js': b'module.exports = 42;'}
     if case == 'directory-index-esm':
         return {'package.json': b'{}',
                 'node_modules/index-fixture/package.json': b'{"type":"module"}',
@@ -103,9 +112,9 @@ def main():
     if oracle is None:
         return 1
     for case in args.case or CASE_DRIVERS:
-        native_posix = case == 'relative-backslash-posix'
+        native_posix = case in POSIX_CASES
         if native_posix and os.name == 'nt':
-            report['not_run'].append(dict(id=case, optional=True, reason='POSIX literal backslash file names'))
+            report['not_run'].append(dict(id=case, optional=True, reason='POSIX literal backslash path components'))
             continue
         entry = Path(CASE_DRIVERS[case])
         driver = ROOT / 'tests/fixtures/node-package' / (case + entry.suffix)
@@ -130,7 +139,7 @@ def main():
                             kept = output / f'{label}-{len(inputs)}.bin'
                             kept.write_bytes(path.read_bytes())
                             retained.append(dict(original=str(path), copy=identity(kept)))
-                row = run([*command, fixture / entry], output, label)
+                row = run([*command, fixture / entry], output, label, cwd=fixture)
             stderr = Path(row['stderr']['path']).read_bytes()
             passed = completed(row) and not row['stdout']['size_bytes']
             deprecation = case in ('esm-selection', 'directory-index-esm')

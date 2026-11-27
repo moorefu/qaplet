@@ -143,9 +143,7 @@ static cjs_lookup *lookup_path(qaplet_runtime *r,JSValueConst value) {
   JSContext *c=r->context;if(!JS_IsString(value)){failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_TYPE",1);return NULL;}
   size_t n;const char *text=JS_ToCStringLen(c,&n,value);if(!text)return NULL;
   if(memchr(text,0,n)){JS_FreeCString(c,text);failure(r,QAPLET_INVALID_ARGUMENT,"ERR_INVALID_ARG_VALUE",1);return NULL;}
-  JSValue url=qaplet_node_module_url(r,text,NULL,QAPLET_URL_FROM_PATH);JS_FreeCString(c,text);
-  JSValue href=JS_IsException(url)?JS_EXCEPTION:JS_GetPropertyStr(c,url,"href");JS_FreeValue(c,url);
-  text=JS_IsException(href)?NULL:JS_ToCString(c,href);JS_FreeValue(c,href);char *path=text?qaplet_node_url_path(r,text):NULL;if(text)JS_FreeCString(c,text);if(!path)return NULL;
+  char *path=qaplet_node_normalize_native_lookup(r,text);JS_FreeCString(c,text);if(!path)return NULL;
   n=strlen(path);while(n>1&&path[n-1]=='/')--n;size_t slash=n&&path[n-1]!='/'?1:0;
   size_t size=sizeof(cjs_lookup)+n+slash+6;cjs_lookup *p=NULL;
   if(native_room(r,size)){p=qaplet_native_alloc(r,size);if(p){p->size=size;p->parent=(char *)(p+1);memcpy(p->parent,path,n);if(slash)p->parent[n]='/';memcpy(p->parent+n+slash,"_.cjs",6);}else failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}

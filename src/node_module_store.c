@@ -137,12 +137,10 @@ void qaplet_node_native_path(char *path) {
   for(char *p=path;*p;++p)if(*p=='\\')*p='/';
   if(isalpha((unsigned char)path[0])&&path[1]==':'){char drive=path[0];path[0]='/';path[1]=toupper((unsigned char)drive);}
 }
-char *qaplet_node_normalize_lookup(qaplet_runtime *r,const char *path) {
+char *qaplet_node_normalize_native_lookup(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
-  JSContext *c=r->context;JSValue display=qaplet_node_filename(r,path);
-  const char *native=JS_IsException(display)?NULL:JS_ToCString(c,display);JS_FreeValue(c,display);
-  JSValue normalized=native?qaplet_node_module_url(r,native,NULL,QAPLET_URL_LOOKUP_PATH):JS_EXCEPTION;
-  if(native)JS_FreeCString(c,native);
+  JSContext *c=r->context;
+  JSValue normalized=qaplet_node_module_url(r,path,NULL,QAPLET_URL_LOOKUP_PATH);
   JSValue value=JS_IsException(normalized)?JS_EXCEPTION:JS_GetPropertyStr(c,normalized,"path");JS_FreeValue(c,normalized);
   size_t length=0;const char *text=JS_IsException(value)?NULL:JS_ToCStringLen(c,&length,value);JS_FreeValue(c,value);char *out=NULL;
   if(text){
@@ -150,6 +148,14 @@ char *qaplet_node_normalize_lookup(qaplet_runtime *r,const char *path) {
     else if(room(r,length+1)){out=qaplet_native_alloc(r,length+1);if(out){memcpy(out,text,length+1);qaplet_node_native_path(out);}else JS_ThrowOutOfMemory(c);}
     JS_FreeCString(c,text);
   }
+  return out;
+}
+char *qaplet_node_normalize_lookup(qaplet_runtime *r,const char *path) {
+  if(check(r))return NULL;
+  JSContext *c=r->context;JSValue display=qaplet_node_filename(r,path);
+  const char *native=JS_IsException(display)?NULL:JS_ToCString(c,display);JS_FreeValue(c,display);
+  char *out=native?qaplet_node_normalize_native_lookup(r,native):NULL;
+  if(native)JS_FreeCString(c,native);
   return out;
 }
 /* createRequire owns a synthetic parent, not an execution job. Keep its

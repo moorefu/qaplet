@@ -118,17 +118,20 @@ static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,const ch
     if(flag){char *path=join(r,dir,"package.json");if(!path||qaplet_node_package_warning(r,path,flag,code)){drop(r,result);result=NULL;}drop(r,path);}}
   drop(r,requested);return result;
 }
-static char *search_normalized(qaplet_runtime *r,const char *path,const char *request) {
-  size_t length=strlen(request);
-  int trailing_slash=length&&request[length-1]=='/';
-  char *out=trailing_slash?NULL:file(r,path);if(out||!active(r))return out;
+static int directory_request(const char *request) {
+  const char *slash=strrchr(request,'/');
+  const char *last=slash?slash+1:request;
+  return (slash&&!*last)||!strcmp(last,".")||!strcmp(last,"..");
+}
+static char *search_normalized(qaplet_runtime *r,const char *path,const char *request,int directory_only) {
+  char *out=directory_only?NULL:file(r,path);if(out||!active(r))return out;
   if(kind(r,path)!=2)return NULL;
   int present=0;JSValue json=config(r,path,&present);if(JS_IsException(json))return NULL;
   out=legacy(r,path,json,request);JS_FreeValue(r->context,json);return out;
 }
-static char *search(qaplet_runtime *r,const char *path,const char *request) {
+static char *search(qaplet_runtime *r,const char *path,const char *request,int directory_only) {
   char *normalized=qaplet_node_normalize_lookup(r,path);if(!normalized)return NULL;
-  char *out=search_normalized(r,normalized,request);drop(r,normalized);return out;
+  char *out=search_normalized(r,normalized,request,directory_only);drop(r,normalized);return out;
 }
 static int request_separator(char ch){return ch=='/'||(IsWindows()&&ch=='\\');}
 qaplet_cjs_request_kind qaplet_node_cjs_request(const char *name) {
@@ -306,7 +309,7 @@ static char *resolve_exports(qaplet_runtime *r,const char *dir,JSValueConst expo
   if(target_failed(result)){drop(r,out);return NULL;}
   return external?out:finish(r,out,require,dir,namespaced);
 }
-static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,int require,int external,int local_only,int skip_local,qaplet_package_lookup *lookup,char **redirect_parent) {
+static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,int require,int external,int local_only,int skip_local,int directory_only,qaplet_package_lookup *lookup,char **redirect_parent) {
   if(!active(r))return NULL;
   if(external&&name[0]=='#'){fail(r,require?"MODULE_NOT_FOUND":"ERR_MODULE_NOT_FOUND",0);return NULL;}
   JSContext *c=r->context;int registered=0;const char *builtin=qaplet_node_builtin(name,strlen(name),&registered);
@@ -318,7 +321,7 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
     char *dir=request_kind==QAPLET_CJS_RELATIVE?directory(r,parent):NULL;
     char *path=dir?join(r,dir,name):request_kind==QAPLET_CJS_ABSOLUTE?copy(r,name):NULL;
     drop(r,dir);
-    out=path?search(r,path,name):NULL;drop(r,path);if(!out&&active(r))lookup->status=QAPLET_PACKAGE_MISSING;goto done;
+    out=path?search(r,path,name,directory_only):NULL;drop(r,path);if(!out&&active(r))lookup->status=QAPLET_PACKAGE_MISSING;goto done;
   }
   if(name[0]=='#'&&!external&&!skip_local) {
     if(!name[1]||name[1]=='/'){fail(r,"ERR_INVALID_MODULE_SPECIFIER",1);goto done;}
@@ -354,7 +357,7 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
         }else if(commonjs_search&&active(r)){
           if(*sub){
             char *path=join(r,candidate,sub+1);
-            if(path)out=search(r,path,name);
+            if(path)out=search(r,path,name,directory_only);
             drop(r,path);
           }else{
             out=file(r,candidate);
@@ -389,6 +392,9 @@ static qaplet_package_lookup resolve_request(qaplet_runtime *r,const char *name,
   qaplet_package_lookup lookup={.status=QAPLET_PACKAGE_FAILED};
   redirect_frame *seen=NULL;char *request=NULL,*base=copy(r,parent),*out=NULL,*origin=NULL;int external=0;
   qaplet_cjs_request_kind request_kind=qaplet_node_cjs_request(name);
+  /* Absolute Windows conversion and lexical normalization can erase the final
+   * slash or dot segment before the file-versus-directory decision. */
+  int directory_only=require&&directory_request(name);
   if(require&&IsWindows()&&request_kind==QAPLET_CJS_ABSOLUTE){
     JSContext *c=r->context;JSValue url=qaplet_node_module_url(r,name,NULL,QAPLET_URL_FROM_PATH),href=JS_IsException(url)?JS_EXCEPTION:JS_GetPropertyStr(c,url,"href");JS_FreeValue(c,url);
     const char *text=JS_IsException(href)?NULL:JS_ToCString(c,href);JS_FreeValue(c,href);if(text){request=qaplet_node_url_path(r,text);JS_FreeCString(c,text);}
@@ -398,7 +404,7 @@ static qaplet_package_lookup resolve_request(qaplet_runtime *r,const char *name,
     if(cycle){if(cycle>0)JS_ThrowRangeError(r->context,"Package imports cycle");break;}
     size_t x=strlen(request)+1,y=strlen(base)+1,size=sizeof(redirect_frame)+x+y;redirect_frame *f=alloc(r,size);if(!f)break;
     f->size=size;f->name=(char *)(f+1);f->parent=f->name+x;memcpy(f->name,request,x);memcpy(f->parent,base,y);f->next=seen;seen=f;
-    char *next_parent=NULL;out=resolve_once(r,request,base,require,external,local_only&&!external,skip_local&&!external,&lookup,&next_parent);
+    char *next_parent=NULL;out=resolve_once(r,request,base,require,external,local_only&&!external,skip_local&&!external,directory_only,&lookup,&next_parent);
     if(!next_parent){if(external&&out)out=finish(r,out,require,origin,1);break;}
     if(!origin)origin=copy(r,next_parent);external=1;lookup.legacy_search=0;drop(r,request);drop(r,base);request=out;out=NULL;base=next_parent;
   }

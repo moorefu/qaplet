@@ -28,7 +28,7 @@ def main():
      (f/done).write_text('done',encoding='utf-8',newline='\n');row['completion_path']=str(f/done);events.append(row)
    except Exception as e:errors.append(str(e))
   observer=threading.Thread(target=observe);observer.start()
-  try:row=run([*command,f/'entry.cjs'],out,kind)
+  try:row=run([*command,f/'entry.cjs'],out,kind,cwd=f)
   finally:stop.set();observer.join(timeout=20)
   if observer.is_alive():raise RuntimeError('Owned mutation observer did not exit')
   # The child has been reaped and the observer joined; no owned reader can

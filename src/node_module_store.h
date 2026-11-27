@@ -56,7 +56,9 @@ char *qaplet_node_url_path(qaplet_runtime *,const char *);
 /* Convert host spelling in place; lexical lookup normalization precedes all
  * filesystem probes and realpath, without changing the old-mode resolver. */
 void qaplet_node_native_path(char *);
+/* The first entry takes runtime path spelling; the second takes host input. */
 char *qaplet_node_normalize_lookup(qaplet_runtime *,const char *);
+char *qaplet_node_normalize_native_lookup(qaplet_runtime *,const char *);
 void qaplet_node_resolver_snapshot_locked(qaplet_runtime *);
 /* Native-ledger-owned physical pathname; ordinary filesystem errors are returned in
  * os_error. Resource/termination failures return a typed code with exception. */
