@@ -1261,6 +1261,91 @@
       "seam": "CLI/Node"
     },
     {
+      "id": "15-cjs-require-json",
+      "source": "tests/fixtures/modules/json/require.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-esm-static-json",
+      "source": "tests/fixtures/modules/json/import.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-esm-json-attributes",
+      "source": "tests/fixtures/modules/json/attributes.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-package-import",
+      "source": "tests/fixtures/modules/json/package-imports/entry.mjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-cache-cjs-first",
+      "source": "tests/fixtures/modules/json/bridge-cjs-first.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-cache-esm-first",
+      "source": "tests/fixtures/modules/json/bridge-esm-first.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-cache-before-bridge",
+      "source": "tests/fixtures/modules/json/bridge-mutations.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-file-decoding",
+      "source": "tests/fixtures/modules/json/decoding/entry.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-json-load-repair",
+      "source": "tests/fixtures/modules/json/failure-repair.cjs",
+      "seam": "CLI/Node"
+    },
+    {
+      "id": "15-c-json-default",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-json",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-source",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-cache",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-count",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-handles",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-heap",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
+      "id": "15-c-json-native",
+      "source": "tests/native/sdk_node_json.c",
+      "seam": "public C"
+    },
+    {
       "id": "12-captured-url-service",
       "source": "tests/fixtures/node-format/captured-url-service.mjs",
       "seam": "owned URL profile"
@@ -9062,6 +9147,41 @@
         "12-captured-url-service"
       ],
       "difference": "Controlled loader href: Qaplet0/Node1; no parity or public URL waiver.",
+      "evidence": []
+    },
+    {
+      "id": "15-node-json-modules",
+      "module": "node:module",
+      "dimension": "profile",
+      "path": "CommonJS require and ESM JSON imports with type json",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "experimental",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "15-cjs-require-json",
+        "15-esm-static-json",
+        "15-esm-json-attributes",
+        "15-json-package-import",
+        "15-json-cache-cjs-first",
+        "15-json-cache-esm-first",
+        "15-json-cache-before-bridge",
+        "15-json-file-decoding",
+        "15-json-load-repair",
+        "15-c-json-default",
+        "15-c-json-json",
+        "15-c-json-source",
+        "15-c-json-cache",
+        "15-c-json-count",
+        "15-c-json-handles",
+        "15-c-json-heap",
+        "15-c-json-native"
+      ],
+      "difference": "JSON uses the finite instance json_bytes, source, cache and module limits. ESM exposes default; query and fragment identities have independent jobs.",
       "evidence": []
     },
     {

@@ -2,7 +2,6 @@
 #define _COSMO_SOURCE 1
 #include "cjs.h"
 #include "node_module_store.h"
-#include "node_os_error.h"
 #include "libc/dce.h"
 #include <ctype.h>
 #include <errno.h>
@@ -117,6 +116,39 @@ void qaplet_cjs_dispose(qaplet_runtime *r) {
  * Cosmopolitan's /C/... spelling and are never passed to JS as Windows paths. */
 static JSValue filename(JSContext *c,const char *path) {
   return qaplet_node_filename(JS_GetContextOpaque(c),path);
+}
+int qaplet_cjs_json_cached(qaplet_runtime *r,const char *path,JSValue *value) {
+  if(!r->cjs)return 0;
+  JSContext *c=r->context;
+  JSValue key=filename(c,path);
+  if(JS_IsException(key))return -1;
+  JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
+  if(atom==JS_ATOM_NULL)return -1;
+  JSValue cached=JS_GetProperty(c,r->cjs->cache,atom);JS_FreeAtom(c,atom);
+  if(JS_IsException(cached))return -1;
+  if(JS_IsNull(cached) || JS_IsUndefined(cached)){JS_FreeValue(c,cached);return 0;}
+  JSValue loaded=JS_GetPropertyStr(c,cached,"loaded");
+  int found=JS_IsException(loaded) ? -1 : JS_ToBool(c,loaded);
+  JS_FreeValue(c,loaded);
+  if(found>0){*value=JS_GetPropertyStr(c,cached,"exports");if(JS_IsException(*value))found=-1;}
+  JS_FreeValue(c,cached);
+  return found;
+}
+int qaplet_cjs_json_publish(qaplet_runtime *r,const char *path,JSValueConst value) {
+  if(state(r))return -1;
+  JSContext *c=r->context;
+  JSValue key=filename(c,path);
+  if(JS_IsException(key))return -1;
+  JSAtom atom=JS_ValueToAtom(c,key);JS_FreeValue(c,key);
+  if(atom==JS_ATOM_NULL)return -1;
+  JSValue module=JS_NewObject(c);
+  int result=-1;
+  if(!JS_IsException(module) &&
+     JS_DefinePropertyValueStr(c,module,"exports",JS_DupValue(c,value),JS_PROP_C_W_E)>=0 &&
+     JS_DefinePropertyValueStr(c,module,"loaded",JS_TRUE,JS_PROP_C_W_E)>=0)
+    result=JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module));
+  JS_FreeValue(c,module);JS_FreeAtom(c,atom);
+  return result<0 ? -1 : 0;
 }
 typedef struct cjs_lookup {struct cjs_lookup *next;size_t size;char *parent;} cjs_lookup;
 static cjs_alias *find_alias(qaplet_runtime *r,const char *request) {
@@ -365,6 +397,7 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   /* Exact-file require uses the canonical target and Node's unregistered
    * extension fallback. Recognized deferred formats must not execute as JS. */
   const char *extension=qaplet_node_file_extension(canonical);
+  int json=extension && !strcmp(extension,".json");
   if(qaplet_node_deferred_extension(extension)) {
     qaplet_node_realpath_release(r,canonical);return failure(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
   }
@@ -391,9 +424,10 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   qaplet_node_os_error open_error;int fd=qaplet_node_source_open(canonical,&open_error);struct stat st;
   qaplet_source_open_complete(r,fd>=0);
   if(fd<0){JSValue result=qaplet_node_module_os_error(r,canonical,"open",open_error);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
-  int stat_error=fstat(fd,&st) ? errno : !S_ISREG(st.st_mode) || st.st_size<0 ? EISDIR : 0;
-  if(stat_error){qaplet_source_close(r,fd,NULL);JSValue result=qaplet_node_module_os_error(r,canonical,"open",(qaplet_node_os_error){stat_error,0});qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
+  qaplet_source_error read_error=qaplet_source_stat(fd,&st);
+  if(read_error.operation){qaplet_source_close(r,fd,NULL);JSValue result=qaplet_node_module_os_error(r,canonical,read_error.operation,read_error.cause);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;}
   uint64_t length=st.st_size;
+  if(json && length>r->node_resource_limits.json_bytes){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_RESOURCE_LIMIT);}
   if(length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes)JS_RunGC(r->engine);
   if(check(r)){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return JS_EXCEPTION;}
   if(length>r->snapshot.limits.source_bytes || length>r->snapshot.limits.source_cache_bytes-r->snapshot.source_cache_bytes){qaplet_source_close(r,fd,NULL);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return limit(r,QAPLET_SOURCE_TOO_LARGE);}
@@ -408,12 +442,16 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
   pthread_mutex_lock(&r->mutex);r->snapshot.source_cache_bytes+=length;pthread_mutex_unlock(&r->mutex);
   char *source=malloc((size_t)length+1);
   if(!source){source_retire(r,NULL,length);qaplet_source_close(r,fd,NULL);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);pthread_mutex_lock(&r->mutex);qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);pthread_mutex_unlock(&r->mutex);return failure(r,QAPLET_MEMORY_LIMIT,NULL,0);}
-  FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-  if(file){actual=fread(source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(r,fd,file) || bad;}else qaplet_source_close(r,fd,NULL);
-  if(!file || actual!=length || extra!=EOF || bad){source_retire(r,source,length);JSValue result=qaplet_node_module_os_error(r,path,"open",(qaplet_node_os_error){EIO,0});qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;}
-  source[length]=0;record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
-  qaplet_node_format format;JSValue function=JS_UNDEFINED;
-  int selection=qaplet_node_select_format(r,path,source,length,main?QAPLET_NODE_MAIN:QAPLET_NODE_REQUIRE,&format,&function);
+  read_error=qaplet_source_read(r,fd,source,length);
+  int stopped=check(r);
+  if(stopped || read_error.operation){
+    source_retire(r,source,length);
+    JSValue result=stopped ? JS_EXCEPTION : qaplet_node_module_os_error(r,path,read_error.operation,read_error.cause);
+    qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return result;
+  }
+  record->runtime=r;record->path=path;record->path_size=path_size;record->source=source;record->source_size=length;
+  qaplet_node_format format=QAPLET_NODE_CJS;JSValue function=JS_UNDEFINED;
+  int selection=json ? 0 : qaplet_node_select_format(r,path,source,length,main?QAPLET_NODE_MAIN:QAPLET_NODE_REQUIRE,&format,&function);
   if(selection && selection!=QAPLET_NODE_CJS_SYNTAX_WARNING) {
     source_retire(r,source,length);qaplet_native_free(r,path,path_size);qaplet_native_free(r,record,sizeof(*record));JS_FreeAtom(c,atom);return JS_EXCEPTION;
   }
@@ -447,10 +485,18 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     JS_SetProperty(c,r->cjs->cache,atom,JS_DupValue(c,module))<0 || add_child(c,parent,module)<0)goto failed;
   if(selection==QAPLET_NODE_CJS_SYNTAX_WARNING){if(!qaplet_node_cjs_syntax_warning(r)){JS_Throw(c,compile_error);compile_error=JS_UNDEFINED;}goto failed;}
   if(JS_IsException(wrapper) || check(r))goto failed;
-  JSValue args[5]={exports,require,module,filename(c,path),dirname};
-  result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);JS_FreeValue(c,args[3]);
-  if(JS_IsException(result) || check(r)){JS_FreeValue(c,result);result=JS_EXCEPTION;goto failed;}
-  JS_FreeValue(c,result);result=JS_UNDEFINED;
+  if(json){
+    JSValue value=qaplet_node_json_parse(r,source,length,path,0);
+    source_retire(r,source,length);record->source=NULL;record->source_size=0;
+    if(JS_IsException(value))goto failed;
+    if(check(r)){JS_FreeValue(c,value);goto failed;}
+    if(JS_SetPropertyStr(c,module,"exports",value)<0)goto failed;
+  }else{
+    JSValue args[5]={exports,require,module,filename(c,path),dirname};
+    result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);JS_FreeValue(c,args[3]);
+    if(JS_IsException(result) || check(r)){JS_FreeValue(c,result);result=JS_EXCEPTION;goto failed;}
+    JS_FreeValue(c,result);result=JS_UNDEFINED;
+  }
   if(JS_SetPropertyStr(c,module,"loaded",JS_TRUE)<0)goto failed;
   result=JS_GetPropertyStr(c,module,"exports");goto finished;
 failed:{

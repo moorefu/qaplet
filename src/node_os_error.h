@@ -14,9 +14,4 @@ static inline void qaplet_node_os_identity(int error,int windows_access_denied,c
   if(windows_access_denied){name="EPERM";number=-4048;}
   *code=name;*value=number;
 }
-typedef struct {int error;uint32_t windows_error;} qaplet_node_os_error;
-/* Source open resets/captures thread-local Win32 status at the failed OS call,
- * before handle accounting, free, fdopen or JS construction can change it. */
-int qaplet_node_source_open(const char *,qaplet_node_os_error *);
-JSValue qaplet_node_module_os_error(qaplet_runtime *,const char *,const char *,qaplet_node_os_error);
 #endif

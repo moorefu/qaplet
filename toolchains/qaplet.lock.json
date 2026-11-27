@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "d0b785ad3983ce6027bf17ebdd7b7f967df833827c54865e7d06665cfdd906fd",
-      "size_bytes": 40869
+      "sha256": "9d3135a3c954a0573d78eb513253d7a707dc4161eb788877aba964ad225c2f9c",
+      "size_bytes": 41351
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "9f2280ac432f2ba5d1ae9f09d50793de847f5488dd87a7f16ef2969a98278143",
-      "size_bytes": 5054
+      "sha256": "c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c",
+      "size_bytes": 5536
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -88,6 +88,11 @@
       "path": "third_party/quickjs/patches/0008-termination-interrupt-return.patch",
       "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374",
       "size_bytes": 581
+    },
+    {
+      "path": "third_party/quickjs/patches/0009-module-normalize-attributes.patch",
+      "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
+      "size_bytes": 3126
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -164,8 +169,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "5dcc17fa5b0671e4d68c6333b8938176ef67b594ae9a508590e1845a35063e1f",
-      "patchset_sha256": "9f2280ac432f2ba5d1ae9f09d50793de847f5488dd87a7f16ef2969a98278143"
+      "source_sha256": "960ea746e0d62fa1f163385e3575754fef6a00dd809717773c98bfab891fd555",
+      "patchset_sha256": "c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c"
     },
     "cosmocc": {
       "archive": {

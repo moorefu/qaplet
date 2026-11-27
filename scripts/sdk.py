@@ -71,6 +71,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
+    ("tests/native/sdk_node_json.c", "host-node-json.c", None, None),
     ("tests/native/sdk_node_format_faults.c", "node-format-faults.c", None, None),
     ("tests/native/sdk_node_format_close_faults.c", "node-format-close-faults.c", None, None),
     ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
@@ -165,7 +166,7 @@ RECIPE += ("src/pipe_write.h",)
 RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "types/cjs-types.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_package_resolver.c", "src/node_os_error.h")
 RECIPE += ("scripts/node_package_acceptance.py", "scripts/node_package_os_acceptance.py", "scripts/node_package_cache_mutation.py", "scripts/node_package_review_regression.py", "scripts/sdk_node_package.py")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-package").rglob("*")) if path.is_file())
-RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
+RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py", "tests/native/engine_module_attributes.c")
 RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
 RECIPE += ("scripts/node_finish_acceptance.py", "scripts/sdk_node_finish.py")

@@ -21,21 +21,63 @@
 /* Existing pinned scalar thunks avoid files.h's duplicate SID declaration. */
 extern int64_t CreateFile(const char16_t *,uint32_t,uint32_t,void *,uint32_t,uint32_t,int64_t);
 
-int qaplet_node_source_open(const char *path,qaplet_node_os_error *error) {
+static void source_error_reset(void) {
+  errno=0;
 #ifdef __x86_64__
   if(IsWindows())SetLastError(0);
 #endif
-  int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
-  error->error=fd<0 ? errno : 0;error->windows_error=0;
+}
+static qaplet_node_os_error source_error_snapshot(void) {
+  qaplet_node_os_error error={errno ? errno : EIO,0};
 #ifdef __x86_64__
-  if(fd<0 && IsWindows())error->windows_error=GetLastError();
+  if(IsWindows())error.windows_error=GetLastError();
 #endif
+  return error;
+}
+int qaplet_node_source_open(const char *path,qaplet_node_os_error *error) {
+  source_error_reset();
+  int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+  *error=fd<0 ? source_error_snapshot() : (qaplet_node_os_error){0};
   return fd;
+}
+qaplet_source_error qaplet_source_stat(int fd,struct stat *status) {
+  source_error_reset();
+  if(fstat(fd,status))return (qaplet_source_error){"fstat",source_error_snapshot()};
+  if(!S_ISREG(status->st_mode) || status->st_size<0)
+    return (qaplet_source_error){"read",{S_ISDIR(status->st_mode) ? EISDIR : EIO,0}};
+  return (qaplet_source_error){0};
+}
+qaplet_source_error qaplet_source_read(qaplet_runtime *r,int fd,char *source,size_t length) {
+  source_error_reset();
+  FILE *file=fdopen(fd,"rb");
+  if(!file) {
+    qaplet_source_error error={"fdopen",source_error_snapshot()};
+    qaplet_source_close(r,fd,NULL);
+    return error;
+  }
+  source_error_reset();
+  size_t actual=fread(source,1,length,file);
+  qaplet_node_os_error read_error=source_error_snapshot();
+  qaplet_source_error error={0};
+  if(ferror(file))error=(qaplet_source_error){"read",read_error};
+  else if(actual!=length)error=(qaplet_source_error){"read",{EIO,0}};
+  else {
+    source_error_reset();
+    int extra=fgetc(file);
+    read_error=source_error_snapshot();
+    if(ferror(file))error=(qaplet_source_error){"read",read_error};
+    else if(extra!=EOF)error=(qaplet_source_error){"read",{EIO,0}};
+  }
+  int close_error=qaplet_source_close(r,fd,file);
+  if(error.operation)return error;
+  if(close_error)return (qaplet_source_error){"close",{close_error,0}};
+  source[length]=0;
+  return error;
 }
 JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const char *syscall,qaplet_node_os_error error) {
   const char *name;int number,normalized=error.error;
-  /* Node 24.21.0 deps/uv/src/win/error.c. Only actual failed source opens
-   * carry this Win32 value; a successful realpath's stale status never does. */
+  /* Node 24.21.0 deps/uv/src/win/error.c. Source operations capture the
+   * failed call's Win32 value before any later read or cleanup. */
   if(IsWindows())switch(error.windows_error) {
     case 5:case 1314:normalized=EPERM;break;
     case 32:case 33:case 231:normalized=EBUSY;break;
@@ -363,6 +405,22 @@ JSValue qaplet_node_source_string(qaplet_runtime *r,const char *source,size_t le
   decoded[out]=0;JSValue value=JS_NewStringLen(r->context,(char *)decoded,out);js_free(r->context,decoded);return value;
 }
 
+JSValue qaplet_node_json_parse(qaplet_runtime *r,const char *source,size_t length,const char *path,int esm) {
+  size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
+  /* The ESM translator strips a BOM after its UTF-8 decode strips the first. */
+  if(esm && offset && length>=6 && !memcmp(source+3,"\xef\xbb\xbf",3))offset=6;
+  JSContext *c=r->context;
+  JSValue text=qaplet_node_source_string(r,source+offset,length-offset);
+  if(JS_IsException(text))return JS_EXCEPTION;
+  size_t decoded_length;
+  const char *decoded=JS_ToCStringLen(c,&decoded_length,text);
+  JS_FreeValue(c,text);
+  if(!decoded)return JS_EXCEPTION;
+  JSValue json=JS_ParseJSON(c,decoded,decoded_length,path);
+  JS_FreeCString(c,decoded);
+  return json;
+}
+
 static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
@@ -499,7 +557,7 @@ const char *qaplet_node_file_extension(const char *path) {
   return extension==base ? NULL : extension;
 }
 int qaplet_node_deferred_extension(const char *extension) {
-  static const char *const deferred[]={".json",".node",".wasm",".ts",".mts",".cts"};
+  static const char *const deferred[]={".node",".wasm",".ts",".mts",".cts"};
   for(size_t i=0;extension && i<sizeof(deferred)/sizeof(*deferred);++i)if(!strcmp(extension,deferred[i]))return 1;
   return 0;
 }
