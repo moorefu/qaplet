@@ -20,7 +20,15 @@ CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
                 'exact-target-url': 'entry.mjs', 'imports-subpath-url': 'entry.cjs'}
 
 def inputs_for(case):
-    if case in ('directory-index-cjs', 'directory-index-esm'):
+    if case == 'directory-index-esm':
+        return {'package.json': b'{}',
+                'node_modules/index-fixture/package.json': b'{"type":"module"}',
+                'node_modules/index-fixture/index': b'export default 11;',
+                'node_modules/index-fixture/index.js': b'export default 42;',
+                'node_modules/main-fixture/package.json': b'{"type":"module","main":"./index"}',
+                'node_modules/main-fixture/index': b'export default 43;',
+                'node_modules/main-fixture/index.js': b'export default 13;'}
+    if case == 'directory-index-cjs':
         return {'package.json': b'{}',
                 'node_modules/index-fixture/package.json': b'{}',
                 'node_modules/index-fixture/index': b'module.exports = 11;',
@@ -125,7 +133,8 @@ def main():
                 row = run([*command, fixture / entry], output, label)
             stderr = Path(row['stderr']['path']).read_bytes()
             passed = completed(row) and not row['stdout']['size_bytes']
-            passed = passed and (stderr.count(b'DEP0151') == 1 if case == 'esm-selection' else not stderr)
+            deprecation = case in ('esm-selection', 'directory-index-esm')
+            passed = passed and (stderr.count(b'DEP0151') == 1 if deprecation else not stderr)
             report['cases'].append(dict(id=case, kind=kind, driver=identity(driver), inputs=inputs, empty_directories=empty_directories,
                                        retained_native_inputs=retained, native_fixture_removed=not fixture.exists() if native_posix else None,
                                        command=row, status='pass' if passed else 'fail'))

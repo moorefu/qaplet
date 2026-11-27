@@ -885,7 +885,10 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
   if(runtime->node_enabled){
     /* Syntactic/limit preflight is complete. Resolving and loading this file
      * now belongs to the one accepted application, including its failures. */
-    pthread_mutex_lock(&runtime->mutex);runtime->node.application=QAPLET_APP_RUNNING;pthread_mutex_unlock(&runtime->mutex);
+    pthread_mutex_lock(&runtime->mutex);
+    runtime->node_execution.application_started_ns = budget.started_ns;
+    runtime->node.application = QAPLET_APP_RUNNING;
+    pthread_mutex_unlock(&runtime->mutex);
     qaplet_driver_set(runtime,1);
     code=qaplet_execution_begin(runtime,&budget);
     if(code)return entry_failure(runtime,code,diagnostic);

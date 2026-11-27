@@ -580,6 +580,26 @@
       "path": ".scratch/qaplet-m3/issues/19-strong-process-exit.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/18-active-budget-performance.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/18-progress.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/18-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-18-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

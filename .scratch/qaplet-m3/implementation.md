@@ -202,8 +202,13 @@ Ubuntu12条轻量主入口及七capability合同PASS，三常规stdio和有限wa
 
 2026-11-19：19声明范围已在8ea4374接收后，正式领取14的ESM/CJS互操作。fresh implement_14_interop在独立工作树从该已验基线实施，先固定公开red再逐纵向green；有限原版语法清单、8-patch源码准备与未选lexer候选保持参考身份。13继续新的19组合供包，17／18仍in_progress；不改变依赖或父规格，不将未编译源码与准备记录签发为当前通过。
 
-
 2026-11-19：13正常合入已接收19（8ea4374/input405）为组合产品d585a2d，新供应4ed6fc45／cdd0ea0b，后合最新586d275三份领取docs为00c3629且918 recipe逐字不变。定向双host及235目录实际通过并退出；完整native两次CIreuse valid失败、bootstrap未run，focused23 metadata subcases通过不是完整native成绩。见[13组合验证](validation-13-composed-19.md)；partial索引688bbcf3及原失败原件保留，等待native缺口与fresh完整两轴。13仍in_progress、AC全未勾选，不解锁14／15或自接收；不采用未接收14／17／18产品。
 
 
 2026-11-20客户端：13新增一次明确instrumented native原完整入口527／248skip＋实际bootstrap PASS（UTC11-19，124.340s／PID392实际回收），23 synthetic CI reuse fixture保留。旧两次uninstrumented native FAIL与partial688b索引不变；新extension680e52ad只链接旧parent，postassert留证改变inter-case wall timing，不证明旧bug消失。见[13组合验证更新](validation-13-composed-19.md)；CI flake根因由fresh diagnoser继续，13仍in_progress／非review-ready／AC未勾选，不自接收或解锁14／15。
+
+## 18 活跃预算、总期限与 performance 本地接收
+
+2026-11-27：`f78d8c5` 至 `12f200d` 的完整独立两轴材料复核通过。Standards 无 actionable 项，Spec 无 P0–P2，保留一项旧 M1/M2 期限用例的 P3 敏感度补强。候选以 `d24c06e` 无快进合入，树与候选一致，主工作区 746 个 recipe 文件逐字节核对通过。Ubuntu 预检、上下文、能力生成一致性和九项能力合同通过。见[合入验收](validation-18-merge.md)。
+
+Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。每端通过 21 项原公开 C 用例和四项固定 Node CLI 对照，随后通过九项新增包外 C 用例、更新的长等待 CLI 对照及一项 Qaplet 专属缺失接口用例。最终候选 `12f200d` 的精确 recipe 为静态验证。Execution completed，Status ready-for-agent。其余原生目标和实际 64 KiB 为 not_run，父 M3、耐久、严格证据和发布门禁待验。

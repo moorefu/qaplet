@@ -104,3 +104,5 @@
 2026-11-19：19声明local范围接收，完整审查及根验收见[validation-19-merge](validation-19-merge.md)。当前接收01–12、16、19、26；13／17／18仍in_progress、14／15仍not_started，20仍等待17，直接依赖与Status不变。
 
 2026-11-19：19在8ea4374完成本地声明范围验收；当前已接收01–12、16、19、26，13／17／18继续in_progress。14由fresh implement_14_interop从已验8ea4374正式领取，Execution为in_progress；15及其他解锁未领取票仍not_started，20继续等待17。原DAG、Status、父spec和正式门禁保持。
+
+2026-11-27：18 以 `d24c06e` 合入并完成声明的 Linux/Windows x86_64 本地范围验收，见[18 合入验收](validation-18-merge.md)。已接收 01–12、16、18、19、26 各自声明范围。正式 M3、其余原生目标、实际 64 KiB、耐久、严格证据及发布门禁待验。

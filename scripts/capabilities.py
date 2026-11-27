@@ -86,7 +86,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('performance','node:perf_hooks')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -130,6 +130,7 @@ def validate(matrix, root=ROOT):
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
     actual[('global','queueMicrotask')]=('function','(callback: () => void) => void')
+    actual.update({('node:perf_hooks','default'):('object','PerfHooks'),('node:perf_hooks','performance'):('object','Performance'),('node:perf_hooks','performance.now'):('function','() => number'),('global','performance'):('object','import("node:perf_hooks").Performance')})
     actual.update(buffer_implemented)
     from node_path_url_types import IMPLEMENTED as path_url_implemented
     actual.update(path_url_implemented)
@@ -214,7 +215,7 @@ def outputs(matrix, raw):
               'typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE } qaplet_builtin_export_kind;',
               'typedef struct { const char *name; qaplet_builtin_export_kind kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
-    declarations = ['/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
+    declarations = ['/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '/// <reference path="./cjs.d.ts" />', '// This partial module has no default Module constructor.']
     module_export_kinds = {'builtinModules': 'QAPLET_BUILTIN_MODULES', 'isBuiltin': 'QAPLET_IS_BUILTIN',
                            'createRequire': 'QAPLET_CREATE_REQUIRE'}
@@ -313,6 +314,25 @@ interface ImportMeta {
     from node_files_types import declarations as files_declarations
     result['types/node-fs.d.ts']=files_declarations()
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
+    performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
+                   if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
+    perf_module = 'node:perf_hooks'
+    perf_builtin = next(item for item in matrix['builtins'] if item['id'] == perf_module)
+    bare_alias = ''
+    if perf_builtin['bare']:
+        bare_alias = 'declare module "perf_hooks" { export * from "node:perf_hooks"; export {default} from "node:perf_hooks"; }\n'
+    method_args, method_return = performance[perf_module, 'performance.now'].split(' => ', 1)
+    object_type = performance[perf_module, 'performance']
+    result['types/node-performance.d.ts']=f'''// Generated from compat/matrix.json; milliseconds since Runtime creation.
+declare module "node:perf_hooks" {{
+  export interface {object_type} {{ now{method_args}: {method_return}; }}
+  export interface {performance[perf_module, 'default']} {{ performance: {object_type}; }}
+  export const performance: {object_type};
+  const hooks: {performance[perf_module, 'default']};
+  export default hooks;
+}}
+{bare_alias}declare var performance: {performance['global', 'performance']};
+'''
     return result
 
 
