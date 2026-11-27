@@ -3300,7 +3300,7 @@
         "11-retry",
         "11-root-metadata"
       ],
-      "difference": "Node-selected CJS uses exact FunctionBody compilation; package resolution and require.resolve/createRequire are supplied by ticket 13. No CJS/ESM bridge or Module constructor. Execution and immutable metadata owners remain separate.",
+      "difference": "Node-selected CJS uses exact FunctionBody compilation. The interop manifest covers synchronous require(ESM), static CJS namespace names and reexports. Package resolution, require.resolve and createRequire are partial. Module constructor is absent. Execution and immutable metadata owners remain separate.",
       "evidence": []
     },
     {

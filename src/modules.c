@@ -21,7 +21,7 @@ struct qaplet_module {
   size_t source_length;
   JSValue compiled, failure;
   qaplet_code code;
-  int main,cjs_main_esm,json,json_cjs_bridge;
+  int main,cjs_main_esm,json,json_cjs_bridge,cjs_facade;
   enum { MODULE_FAILURE_NONE, MODULE_FAILURE_PARSE, MODULE_FAILURE_LOAD, MODULE_FAILURE_LINK, MODULE_FAILURE_EVAL } failure_stage;
   qaplet_module *next;
 };
@@ -791,6 +791,7 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
       JSModuleDef *module=compile_cjs_facade(runtime,entry,path);
       qaplet_native_free(runtime,path,strlen(path)+1);
       if(!module)goto failure;
+      entry->cjs_facade=1;
       entry->compiled=JS_DupValue(runtime->context,JS_MKPTR(JS_TAG_MODULE,module));
       entry->failure_stage=MODULE_FAILURE_LINK;
       return 0;
@@ -871,30 +872,28 @@ static JSValue require_esm_exports(JSContext *context, JSModuleDef *module) {
   return value;
 }
 
+static JSValue require_esm_error(JSContext *c,const char *code) {
+  JSValue error=JS_NewError(c);
+  if(JS_IsException(error))return error;
+  if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0) {
+    JS_FreeValue(c,error);return JS_EXCEPTION;
+  }
+  return JS_Throw(c,error);
+}
+
 /* A nested require shares ESM identity and source ownership, but never changes
  * the application's root checkpoint or drains the surrounding job queue. */
-JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *source,size_t length) {
+static JSValue require_esm_module(qaplet_runtime *runtime,qaplet_module *entry) {
   JSContext *c=runtime->context;
-  char *url=path_url(runtime,path);
-  qaplet_module *entry=url ? resolve(runtime,NULL,url,0,JS_UNDEFINED) : NULL;
-  if(url)qaplet_native_free(runtime,url,strlen(url)+1);
-  if(!entry || entry->source) {
-    free(source);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;pthread_mutex_unlock(&runtime->mutex);
-    if(!entry)return JS_EXCEPTION;
-  } else {entry->source=source;entry->source_length=length;}
   if(compile_module(runtime,entry) || qaplet_execution_check(runtime))return JS_EXCEPTION;
   JSModuleSyncOutcome outcome;
+  qaplet_cjs_sync_scope(runtime,1);
   JSValue value=JS_EvalModuleSync(c,entry->compiled,&outcome);
+  qaplet_cjs_sync_scope(runtime,0);
   if(qaplet_execution_check(runtime)){JS_FreeValue(c,value);return JS_EXCEPTION;}
   if(outcome==JS_MODULE_SYNC_ASYNC || outcome==JS_MODULE_SYNC_CYCLE) {
     JS_FreeValue(c,value);
-    JSValue error=JS_NewError(c);
-    if(JS_IsException(error))return error;
-    if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,outcome==JS_MODULE_SYNC_ASYNC ?
-        "ERR_REQUIRE_ASYNC_MODULE" : "ERR_REQUIRE_CYCLE_MODULE"),JS_PROP_C_W_E)<0) {
-      JS_FreeValue(c,error);return JS_EXCEPTION;
-    }
-    return JS_Throw(c,error);
+    return require_esm_error(c,outcome==JS_MODULE_SYNC_ASYNC ? "ERR_REQUIRE_ASYNC_MODULE" : "ERR_REQUIRE_CYCLE_MODULE");
   }
   if(!JS_IsException(value)) {
     JS_FreeValue(c,value);
@@ -904,12 +903,43 @@ JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *s
   return value;
 }
 
+int qaplet_node_esm_require_cached(qaplet_runtime *runtime,const char *path,JSValue *value) {
+  char *url=path_url(runtime,path);
+  if(!url)return -1;
+  qaplet_module *entry=find_module(runtime,url);
+  qaplet_native_free(runtime,url,strlen(url)+1);
+  if(!entry||entry->cjs_facade||JS_IsUndefined(entry->compiled))return 0;
+  *value=require_esm_module(runtime,entry);
+  return 1;
+}
+
+JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *source,size_t length) {
+  char *url=path_url(runtime,path);
+  qaplet_module *entry=url ? resolve(runtime,NULL,url,0,JS_UNDEFINED) : NULL;
+  if(url)qaplet_native_free(runtime,url,strlen(url)+1);
+  if(!entry || entry->source) {
+    free(source);pthread_mutex_lock(&runtime->mutex);runtime->snapshot.source_cache_bytes-=length;pthread_mutex_unlock(&runtime->mutex);
+    if(!entry)return JS_EXCEPTION;
+  } else {entry->source=source;entry->source_length=length;}
+  return require_esm_module(runtime,entry);
+}
+
 static char *normalize_module_node(JSContext *context, const char *base, const char *name, JSValueConst attributes, void *opaque) {
   qaplet_runtime *runtime = opaque;
   char *cjs_base=NULL;
   if(runtime->node_enabled && base && base[0]=='/')cjs_base=path_url(runtime,base);
   qaplet_module *entry = resolve(runtime, cjs_base ? cjs_base : base, name, 0, attributes);
   if(cjs_base)qaplet_native_free(runtime,cjs_base,strlen(cjs_base)+1);
+  if(entry&&qaplet_cjs_sync_active(runtime)&&!strncmp(entry->url,"file:",5)) {
+    char *path=url_path(runtime,entry->url);
+    if(!path)return NULL;
+    int cycle=qaplet_cjs_executing(runtime,path);
+    qaplet_native_free(runtime,path,strlen(path)+1);
+    if(cycle) {
+      require_esm_error(context,"ERR_REQUIRE_CYCLE_MODULE");
+      return NULL;
+    }
+  }
   return entry ? js_strdup(context, entry->url) : NULL;
 }
 

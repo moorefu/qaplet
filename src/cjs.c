@@ -17,6 +17,7 @@
 typedef struct {char *bytes;size_t length;} cjs_source;
 typedef struct cjs_preparse {
   struct cjs_preparse *next;
+  const void *transaction;
   cjs_source source;
   JSValue names;
   size_t size;
@@ -28,17 +29,32 @@ typedef struct cjs_record {
   char *path, *source;
   size_t path_size, source_size;
   JSValue names;
-  struct cjs_record *previous,*next;
+  struct cjs_record *previous,*next,*caller;
 } cjs_record;
 typedef struct cjs_alias {struct cjs_alias *next;size_t size;char *request,*canonical;int legacy_search;} cjs_alias;
 struct qaplet_cjs_state {
   JSValue cache, main;
   JSClassID module_class;
-  cjs_record *records;
+  cjs_record *records,*executing;
+  unsigned sync_requires;
   cjs_preparse *preparsed;
   cjs_alias *aliases,*last_alias;
   uint64_t alias_count,alias_bytes;
 };
+void qaplet_cjs_sync_scope(qaplet_runtime *r,int enter) {
+  if(r->cjs) {
+    if(enter)++r->cjs->sync_requires;
+    else --r->cjs->sync_requires;
+  }
+}
+int qaplet_cjs_sync_active(qaplet_runtime *r) {
+  return r->cjs&&r->cjs->sync_requires&&r->cjs->executing;
+}
+int qaplet_cjs_executing(qaplet_runtime *r,const char *path) {
+  for(cjs_record *record=r->cjs->executing;record;record=record->caller)
+    if(!strcmp(record->path,path))return 1;
+  return 0;
+}
 static JSClassID module_class;
 static pthread_once_t module_class_once=PTHREAD_ONCE_INIT;
 static void initialize_class(void) { JS_NewClassID(&module_class); }
@@ -423,12 +439,13 @@ static JSValue cached_cjs_record(qaplet_runtime *r,const char *path) {
   return descriptor.value;
 }
 
-static cjs_preparse *stage_cjs_source(qaplet_runtime *r,const char *path,cjs_source *provided) {
+static cjs_preparse *stage_cjs_source(qaplet_runtime *r,const char *path,cjs_source *provided,const void *transaction) {
   size_t size=sizeof(cjs_preparse)+strlen(path)+1;
   if(admit_cjs_module(r)||!native_room(r,size))return NULL;
   cjs_preparse *staged=qaplet_native_alloc(r,size);
   if(!staged)return NULL;
   staged->size=size;
+  staged->transaction=transaction;
   staged->names=JS_UNDEFINED;
   memcpy(staged->path,path,strlen(path)+1);
   if(provided&&provided->bytes) {
@@ -443,6 +460,28 @@ static cjs_preparse *stage_cjs_source(qaplet_runtime *r,const char *path,cjs_sou
   r->cjs->preparsed=staged;
   pthread_mutex_lock(&r->mutex);++r->snapshot.module_count;pthread_mutex_unlock(&r->mutex);
   return staged;
+}
+
+/* A reexport follows require's canonical format rules. Read a typeless target
+ * once for syntax detection and pass those charged bytes to the CJS stage. */
+static int reexport_format(qaplet_runtime *r,const char *path,cjs_source *source) {
+  const char *extension=qaplet_node_file_extension(path);
+  if((extension&&!strcmp(extension,".json"))||qaplet_node_deferred_extension(extension))return 0;
+  qaplet_node_format format;
+  if(qaplet_node_classify_require(r,path,&format))return -1;
+  if(format!=QAPLET_NODE_DETECT)return format==QAPLET_NODE_CJS;
+  int fd=open_cjs_source(r,path,0,&source->length);
+  if(fd<0)return -1;
+  source->bytes=read_cjs_source(r,path,fd,source->length);
+  if(!source->bytes)return -1;
+  JSValue compiled;
+  int selected=qaplet_node_select_format(r,path,source->bytes,source->length,QAPLET_NODE_SCAN_REQUIRE,&format,&compiled);
+  JS_FreeValue(r->context,compiled);
+  if(selected||format!=QAPLET_NODE_CJS) {
+    source_retire(r,source->bytes,source->length);
+    source->bytes=NULL;
+  }
+  return selected ? -1 : format==QAPLET_NODE_CJS;
 }
 
 static int collect_names(qaplet_runtime *r,cjs_preparse_frame *frame,JSValueConst names,int append) {
@@ -482,7 +521,7 @@ static void retire_preparse_frame(qaplet_runtime *r,cjs_preparse_frame *frame,in
   qaplet_native_free(r,frame,sizeof(*frame));
 }
 
-static JSValue prepare_cjs_path(qaplet_runtime *r,const char *path,cjs_source *source,cjs_preparse_frame **top) {
+static JSValue prepare_cjs_path(qaplet_runtime *r,const char *path,cjs_source *source,cjs_preparse_frame **top,const void *transaction) {
   JSContext *c=r->context;
   cjs_preparse *staged=*preparse_slot(r,path);
   if(staged)return JS_DupValue(c,staged->names);
@@ -495,7 +534,14 @@ static JSValue prepare_cjs_path(qaplet_runtime *r,const char *path,cjs_source *s
     return names;
   }
   if(!record) {
-    staged=stage_cjs_source(r,path,source);
+    cjs_source detected={0};
+    if(!source) {
+      int commonjs=reexport_format(r,path,&detected);
+      if(commonjs<=0){JS_FreeValue(c,holder);return commonjs ? JS_EXCEPTION : JS_UNDEFINED;}
+      source=&detected;
+    }
+    staged=stage_cjs_source(r,path,source,transaction);
+    if(detected.bytes)source_retire(r,detected.bytes,detected.length);
     if(!staged){JS_FreeValue(c,holder);return JS_EXCEPTION;}
   }
   JSValue *published=record ? &record->names : &staged->names;
@@ -574,19 +620,26 @@ static int reexport_path(qaplet_runtime *r,cjs_preparse_frame *frame,char **reso
     code=qaplet_node_realpath(r,selected.path,resolved,&error);
   qaplet_node_realpath_release(r,selected.path);
   if(code)return -1;
-  const char *extension=*resolved ? qaplet_node_file_extension(*resolved) : NULL;
-  if(*resolved&&(!extension||(strcmp(extension,".js")&&strcmp(extension,".cjs")))) {
-    qaplet_node_realpath_release(r,*resolved);
-    *resolved=NULL;
-  }
   return 0;
+}
+
+static void finish_preparse(qaplet_runtime *r,const void *transaction,int failed) {
+  cjs_preparse **slot=&r->cjs->preparsed;
+  while(*slot) {
+    cjs_preparse *staged=*slot;
+    if(staged->transaction==transaction) {
+      if(failed){drop_preparse(r,slot,1);continue;}
+      staged->transaction=NULL;
+    }
+    slot=&staged->next;
+  }
 }
 
 JSValue qaplet_cjs_preparse(qaplet_runtime *r,const char *path,char *source,size_t length) {
   JSContext *c=r->context;
   cjs_source input={source,length};
-  cjs_preparse_frame *top=NULL;
-  JSValue names=state(r) ? JS_EXCEPTION : prepare_cjs_path(r,path,&input,&top);
+  cjs_preparse_frame *top=NULL,*completed_records=NULL;
+  JSValue names=state(r) ? JS_EXCEPTION : prepare_cjs_path(r,path,&input,&top,&input);
   if(input.bytes)source_retire(r,input.bytes,input.length);
   int failed=JS_IsException(names);
   /* Publish each module's direct names before following its edges. When an
@@ -597,24 +650,34 @@ JSValue qaplet_cjs_preparse(qaplet_runtime *r,const char *path,char *source,size
     if(frame->edge==frame->edge_count) {
       top=frame->parent;
       if(top)failed=collect_names(r,top,*frame->names,1)<0;
-      retire_preparse_frame(r,frame,0);
+      if(frame->staged)retire_preparse_frame(r,frame,0);
+      else {
+        frame->parent=completed_records;
+        completed_records=frame;
+      }
     } else {
       char *target=NULL;
       failed=reexport_path(r,frame,&target)<0;
       if(!failed&&target) {
-        JSValue child=prepare_cjs_path(r,target,NULL,&top);
-        failed=JS_IsException(child)||(top==frame&&collect_names(r,frame,child,1)<0);
+        JSValue child=prepare_cjs_path(r,target,NULL,&top,&input);
+        failed=JS_IsException(child)||(!JS_IsUndefined(child)&&top==frame&&collect_names(r,frame,child,1)<0);
         JS_FreeValue(c,child);
       }
       qaplet_node_realpath_release(r,target);
     }
   }
-  if(!failed)return names;
   while(top) {
     cjs_preparse_frame *frame=top;
     top=frame->parent;
     retire_preparse_frame(r,frame,1);
   }
+  while(completed_records) {
+    cjs_preparse_frame *frame=completed_records;
+    completed_records=frame->parent;
+    retire_preparse_frame(r,frame,failed);
+  }
+  if(r->cjs)finish_preparse(r,&input,failed);
+  if(!failed)return names;
   JS_FreeValue(c,names);
   return JS_EXCEPTION;
 }
@@ -828,6 +891,14 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     JS_FreeValue(c,cached);qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);return result;
   }
   JS_FreeValue(c,cached);
+  if(!main&&!from_import&&!json&&(!extension||strcmp(extension,".cjs"))) {
+    JSValue value;
+    int existing=qaplet_node_esm_require_cached(r,canonical,&value);
+    if(existing) {
+      qaplet_node_realpath_release(r,canonical);JS_FreeAtom(c,atom);
+      return existing<0 ? JS_EXCEPTION : value;
+    }
+  }
   cjs_preparse **staged_slot=preparse_slot(r,canonical);
   cjs_preparse *staged=*staged_slot;
   int counted=staged!=NULL;
@@ -907,7 +978,12 @@ static JSValue load_file(qaplet_runtime *r,const char *request,JSValueConst pare
     if(JS_SetPropertyStr(c,module,"exports",value)<0)goto failed;
   }else{
     JSValue args[5]={exports,require,module,filename(c,path),dirname};
-    result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);JS_FreeValue(c,args[3]);
+    record->caller=r->cjs->executing;
+    r->cjs->executing=record;
+    result=JS_IsException(args[3]) ? JS_EXCEPTION : JS_Call(c,wrapper,exports,5,args);
+    r->cjs->executing=record->caller;
+    record->caller=NULL;
+    JS_FreeValue(c,args[3]);
     if(JS_IsException(result) || check(r)){JS_FreeValue(c,result);result=JS_EXCEPTION;goto failed;}
     JS_FreeValue(c,result);result=JS_UNDEFINED;
   }

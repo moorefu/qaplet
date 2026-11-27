@@ -21,7 +21,7 @@ JSValue qaplet_node_module_os_error(qaplet_runtime *,const char *,const char *,q
 qaplet_source_error qaplet_source_stat(int,struct stat *);
 qaplet_source_error qaplet_source_read(qaplet_runtime *,int,char *,size_t);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT, QAPLET_NODE_CJS_MAIN_ESM } qaplet_node_format;
-typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN } qaplet_node_request;
+typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN, QAPLET_NODE_SCAN_REQUIRE } qaplet_node_request;
 /* Immutable accepted/absent configuration snapshots outlive CJS entries;
  * typeless_warning is separate once-per-scope delivery state.
  * Invalid JSON and OS errors do not publish a snapshot. All returned storage
@@ -84,6 +84,7 @@ int qaplet_node_deferred_extension(const char *);
 /* Filename is the canonical physical target, never the request alias. */
 int qaplet_node_check_esm_extension(qaplet_runtime *,const char *);
 int qaplet_node_select_format(qaplet_runtime *,const char *,const char *,size_t,qaplet_node_request,qaplet_node_format *,JSValue *);
+int qaplet_node_classify_require(qaplet_runtime *,const char *,qaplet_node_format *);
 /* Typed selection result: preserve the pending compile exception; CJS must
  * publish its provisional cache entry before synchronous warning listeners. */
 enum {QAPLET_NODE_CJS_SYNTAX_WARNING=-2};
@@ -91,4 +92,5 @@ int qaplet_node_cjs_syntax_warning(qaplet_runtime *);
 /* Consumes already reserved raw source bytes on every return path. */
 JSValue qaplet_node_esm_entry(qaplet_runtime *,const char *,char *,size_t,int);
 JSValue qaplet_node_esm_require(qaplet_runtime *,const char *,char *,size_t);
+int qaplet_node_esm_require_cached(qaplet_runtime *,const char *,JSValue *);
 #endif

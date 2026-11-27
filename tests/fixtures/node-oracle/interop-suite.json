@@ -1,0 +1,254 @@
+{
+  "grammar_scope": "Tracked case options define the supported lexical and interop combinations. A CommonJS static export name containing U+0000 has no named ESM slot because the current native export-name interface uses NUL-terminated names; the CommonJS default value retains its own property.",
+  "cases": [
+    {
+      "id": "14-sync",
+      "api": "require(ESM)",
+      "option": "synchronous static graph ordering, stable file identity, live namespace and no hidden job checkpoint",
+      "fixture": "../node-interop/sync.cjs",
+      "inputs": [
+        "sync-dep.mjs",
+        "sync.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-tla",
+      "api": "require(ESM)",
+      "option": "direct and transitive top-level await refuse before body execution and still reject after successful import",
+      "fixture": "../node-interop/tla.cjs",
+      "inputs": [
+        "tla-async.mjs",
+        "tla-root.mjs",
+        "tla-side.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-ordinary-failure",
+      "api": "require(ESM) / import(ESM)",
+      "option": "preserve the same ordinary evaluation exception and execute the failed module once",
+      "fixture": "../node-interop/throw.cjs",
+      "inputs": [
+        "throw.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-esm-cycles",
+      "api": "require(ESM)",
+      "option": "legal static ESM cycle and immediate reentrant ESM require",
+      "fixture": "../node-interop/cycle.cjs",
+      "inputs": [
+        "cycle-a.mjs",
+        "cycle-b.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-default",
+      "api": "require(ESM)",
+      "option": "default facade and __esModule marker preserve canonical namespace semantics",
+      "fixture": "../node-interop/default.cjs",
+      "inputs": [
+        "default.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-special-export",
+      "api": "require(ESM)",
+      "option": "module.exports string export overrides the returned value while preserving ESM bindings",
+      "fixture": "../node-interop/module-exports.cjs",
+      "inputs": [
+        "module-exports.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-names",
+      "api": "import(CJS)",
+      "option": "direct and bracket literal names, computed exclusion, default and module.exports markers, named snapshots",
+      "fixture": "../node-interop/commonjs-names.mjs",
+      "inputs": [
+        "commonjs-names.cjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-strings",
+      "api": "import(CJS)",
+      "option": "quoted and escaped Unicode, dead declarations, value descriptors and getter exclusion",
+      "fixture": "../node-interop/commonjs-strings.mjs",
+      "inputs": [
+        "commonjs-strings.cjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-reexports",
+      "api": "import(CJS)",
+      "option": "static CommonJS assignment, spread and __exportStar; computed helper exports stay on default",
+      "fixture": "../node-interop/commonjs-reexports.mjs",
+      "inputs": [
+        "cjs-reexports/assign.cjs",
+        "cjs-reexports/spread.cjs",
+        "cjs-reexports/star.cjs",
+        "cjs-reexports/helper.cjs",
+        "commonjs-strings.cjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-reexport-cycle",
+      "api": "import(CJS)",
+      "option": "transitive reexport cycle, direct name publication order and finite graph",
+      "fixture": "../node-interop/commonjs-reexport-cycle.mjs",
+      "inputs": [
+        "cjs-reexports/cycle-a.cjs",
+        "cjs-reexports/cycle-b.cjs",
+        "cjs-reexports/cycle-tail.cjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-require-first",
+      "api": "require(CJS) / import(CJS)",
+      "option": "CommonJS-first load shares execution identity and freezes named values at import",
+      "fixture": "../node-interop/commonjs-require-first.cjs",
+      "inputs": [
+        "commonjs-strings.cjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-builtin-sync",
+      "api": "syncBuiltinESMExports",
+      "option": "update the named ESM binding explicitly and preserve the canonical default",
+      "fixture": "../node-interop/builtin-sync.cjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-builtin-cache",
+      "api": "syncBuiltinESMExports / require.cache",
+      "option": "pre-import mutation, deleted and newly added fields, bare cache replacement and node: bypass",
+      "fixture": "../node-interop/builtin-cache.cjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-require-file-identity",
+      "api": "require(ESM)",
+      "option": "keep the accepted typeless .js ESM job after the file is rewritten as CommonJS",
+      "fixture": "../node-interop/require-file-identity.cjs",
+      "inputs": [
+        "require-format.js"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-immediate-mixed-cycle",
+      "api": "require(ESM) / import(CJS)",
+      "option": "reject a synchronous back edge to the running CommonJS file with ERR_REQUIRE_CYCLE_MODULE",
+      "fixture": "../node-interop/immediate-mixed-cycle.cjs",
+      "inputs": [
+        "immediate-mixed-a.cjs",
+        "immediate-mixed-b.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-reexport-format",
+      "api": "import(CJS)",
+      "option": "classify extensionless CommonJS and exclude package-declared ESM names",
+      "fixture": "../node-interop/commonjs-reexport-format.mjs",
+      "inputs": [
+        "reexport-format/extensionless.cjs",
+        "reexport-format/plain",
+        "reexport-format/typed.cjs",
+        "reexport-format/typed/package.json",
+        "reexport-format/typed/entry.js"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    }
+  ]
+}
