@@ -220,11 +220,9 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
     JSValue returned = JS_Call(runtime->context, selected->function, JS_UNDEFINED, 0, NULL);
     if (JS_IsException(returned)) {
       JSValue error = JS_GetException(runtime->context);
+      qaplet_execution_capture_callback_exception(runtime, error);
       code = qaplet_execution_check(runtime);
-      if (!code && !runtime->node_exit_requested) {
-        qaplet_capture_exception(runtime, error);
-        code = qaplet_module_exception_code(runtime, error);
-      }
+      if (!code) code = runtime->execution_code;
       JS_FreeValue(runtime->context, error);
     }
     JS_FreeValue(runtime->context, returned);

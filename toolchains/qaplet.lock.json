@@ -1,11 +1,11 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "pinned",
+  "lock_state": "selected_pending_validation",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "9d3135a3c954a0573d78eb513253d7a707dc4161eb788877aba964ad225c2f9c",
-      "size_bytes": 41351
+      "sha256": "f16c3a4b967b495f27b8885b8bc865167b95f3c68157885f2bd34930ea6d2463",
+      "size_bytes": 41811
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c",
-      "size_bytes": 5536
+      "sha256": "c69185bd2f2eae400e0e117f49bcfccfcaea5f0cc77ff1b809be507c7eed422c",
+      "size_bytes": 5996
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -93,6 +93,11 @@
       "path": "third_party/quickjs/patches/0009-module-normalize-attributes.patch",
       "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
       "size_bytes": 3126
+    },
+    {
+      "path": "third_party/quickjs/patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "size_bytes": 7771
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -169,8 +174,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "960ea746e0d62fa1f163385e3575754fef6a00dd809717773c98bfab891fd555",
-      "patchset_sha256": "c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c"
+      "source_sha256": "70b2b223f7f0918c9a182eff613caafc4aaab7f355d291ac954888759923068b",
+      "patchset_sha256": "c69185bd2f2eae400e0e117f49bcfccfcaea5f0cc77ff1b809be507c7eed422c"
     },
     "cosmocc": {
       "archive": {

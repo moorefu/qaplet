@@ -54,7 +54,7 @@ struct qaplet_runtime {
   int node_enabled;
   /* Owner-side successful process.exit; independent of the core first cause. */
   unsigned node_exit_requested;
-  unsigned node_exit_listener_failed;
+  unsigned node_failure_exit_code_set;
   qaplet_application_reason node_natural_reason;
   JSValue node_exit_hooks;
   double node_default_max_listeners;
@@ -300,6 +300,9 @@ qaplet_code qaplet_execution_check(qaplet_runtime *);
 uint64_t qaplet_execution_wait_locked(const qaplet_runtime *, uint64_t now);
 /* Owner-only; borrows an obtained exception, checking Core before application/error state. */
 void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
+void qaplet_execution_uncaught(qaplet_runtime *, JSValueConst, int from_promise);
+void qaplet_execution_entry_rejection(qaplet_runtime *);
+void qaplet_execution_rejection(qaplet_runtime *,int late,uint64_t cutoff);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);
 /* Same check/claim as dispatch, while holding the acceptance mutex. */
 qaplet_code qaplet_execution_dispatch_locked(qaplet_runtime *);

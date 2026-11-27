@@ -37,14 +37,14 @@ TAGGED_EXITS = ('unsettled-tagged.mjs', 'settled-tagged.mjs')
 OBSERVED_DIFFERENCE = 'unsettled-custom.mjs'
 
 
-def product_inputs(receipt, artifact):
+def product_inputs(receipt, artifact, *, controlled_probe=False):
     raw = receipt.read_bytes()
     build = json.loads(raw)
     recipe = build['sdk_recipe']
     if (build['report_kind'], build['scope'], build['status']) != ('qaplet-sdk', 'build', 'pass'):
         raise ValueError('Expected a successful SDK build receipt')
-    if build['controlled_probe'] is not False or recipe['working_tree_dirty'] is not False:
-        raise ValueError('Expected an ordinary fixed-source SDK build')
+    if build['controlled_probe'] is not controlled_probe or recipe['working_tree_dirty'] is not False:
+        raise ValueError('SDK build scope differs from the requested fixed-source comparison')
     source, recipe_sha, sdk_sha = recipe['git_commit'], recipe['sha256'], build['sdk']['sha256']
     if not re.fullmatch(r'[0-9a-f]{40}', source) or not all(
             re.fullmatch(r'[0-9a-f]{64}', digest) for digest in (recipe_sha, sdk_sha)):

@@ -54,6 +54,12 @@
       "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
       "origin": "Qaplet M3 ticket 15 fixed Node import-attribute observations and QuickJS cached-module request boundary",
       "reason": "Expose an opt-in attribute-aware normalizer before any engine module-cache lookup. Validated requests still use their canonical URL; legacy loaders retain the original normalizer."
+    },
+    {
+      "path": "patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
+      "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
     }
   ]
 }
