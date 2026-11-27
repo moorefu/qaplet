@@ -428,10 +428,8 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
   if(stat(real,&status)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_MODULE_NOT_FOUND",0);node_error_url(r,request);goto done;}
   if(S_ISDIR(status.st_mode)){node_file_error(r,QAPLET_MODULE_RESOLVE,"ERR_UNSUPPORTED_DIR_IMPORT",0);node_error_url(r,request);goto done;}
   const char *extension=qaplet_node_file_extension(real);
-  if(!root && qaplet_node_deferred_extension(extension)){
-    node_file_error(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);goto done;
-  }
   int json=extension && !strcmp(extension,".json");
+  if(!json && qaplet_node_check_esm_extension(r,real))goto done;
   if(!root && node_import_attributes(r,attributes,json))goto done;
   char *canonical=path_url(r,real);if(!canonical)goto done;
   size_t canonical_length=strlen(canonical),suffix_length=strlen(suffix),bytes=canonical_length+suffix_length+1;
