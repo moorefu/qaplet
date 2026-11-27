@@ -293,16 +293,21 @@ interface ImportMeta {
     from node_files_types import declarations as files_declarations
     result['types/node-fs.d.ts']=files_declarations()
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
-    result['types/node-performance.d.ts']='''// Generated from compat/matrix.json; milliseconds since Runtime creation.
-declare module "node:perf_hooks" {
-  export interface Performance { now(): number; }
-  export interface PerfHooks { performance: Performance; }
-  export const performance: Performance;
-  const hooks: PerfHooks;
+    performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
+                   if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
+    perf_module = 'node:perf_hooks'
+    method_args, method_return = performance[perf_module, 'performance.now'].split(' => ', 1)
+    object_type = performance[perf_module, 'performance']
+    result['types/node-performance.d.ts']=f'''// Generated from compat/matrix.json; milliseconds since Runtime creation.
+declare module "node:perf_hooks" {{
+  export interface {object_type} {{ now{method_args}: {method_return}; }}
+  export interface {performance[perf_module, 'default']} {{ performance: {object_type}; }}
+  export const performance: {object_type};
+  const hooks: {performance[perf_module, 'default']};
   export default hooks;
-}
-declare module "perf_hooks" { export * from "node:perf_hooks"; export {default} from "node:perf_hooks"; }
-declare var performance: import("node:perf_hooks").Performance;
+}}
+declare module "perf_hooks" {{ export * from "node:perf_hooks"; export {{default}} from "node:perf_hooks"; }}
+declare var performance: {performance['global', 'performance']};
 '''
     return result
 

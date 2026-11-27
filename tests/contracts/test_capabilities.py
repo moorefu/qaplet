@@ -146,6 +146,23 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('runtime label/profile mismatch',result.stderr)
 
+    def test_performance_declarations_cannot_drift_from_matrix(self):
+        root, matrix = self.copied_source()
+        generator = root / 'scripts/capabilities.py'
+        # An independently authored signature previously survived regeneration
+        # and the public check when it disagreed with the matrix.
+        generator.write_text(generator.read_text(encoding='utf-8').replace(
+            'now(): number;', 'now(): string;'), encoding='utf-8')
+        for args in ((), ('--check',)):
+            result = subprocess.run([sys.executable, '-B', str(generator), *args],
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected = next(e['declaration'] for e in matrix['entries']
+                        if e['id'] == '18-node-perf_hooks-performance.now')
+        declaration = (root / 'types/node-performance.d.ts').read_text(encoding='utf-8')
+        parameters, returns = expected.split(' => ', 1)
+        self.assertIn(f'now{parameters}: {returns};', declaration)
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

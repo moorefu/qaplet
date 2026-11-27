@@ -83,6 +83,7 @@ qaplet_code qaplet_execution_begin(qaplet_runtime *runtime, const qaplet_executi
     return QAPLET_BAD_STATE;
   }
   runtime->execution_deadline_ns = budget->deadline_ns;
+  runtime->execution_timeout_ms = (budget->deadline_ns - budget->started_ns) / 1000000;
   runtime->node_pause_ns=0;
   runtime->execution_dispatch_limit = budget->dispatch_limit;
   runtime->snapshot.execution_dispatches = 0;

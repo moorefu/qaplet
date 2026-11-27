@@ -2,6 +2,9 @@
 import { onEvent } from 'qaplet:events';
 import { performance } from 'node:perf_hooks';
 const before = performance.now();
+if (before < 600) {
+  throw new Error('first performance sample excluded pre-entry Host dwell');
+}
 await new Promise(resolve => onEvent(resolve));
 if (performance.now() - before <= 30000) {
   throw new Error('performance clock excluded real Host dwell');

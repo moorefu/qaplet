@@ -90,18 +90,63 @@ static qaplet_code advance(qaplet_runtime *runtime, qaplet_progress *progress, u
   return code;
 }
 
-static int budget_case(const char *entry, int callback, int independent) {
+static int effective_limits_case(const char *entry) {
+  qaplet_runtime *runtime = NULL;
+  qaplet_m3_config options = config();
+  options.base.limits.execution_timeout_ms = 5000;
+  options.base.limits.execution_dispatches = 97;
+  options.base.limits.pump_jobs = 1;
+  qaplet_execution_options entry_limits = QAPLET_EXECUTION_OPTIONS_INIT;
+  entry_limits.timeout_ms = 1200;
+  entry_limits.max_dispatches = 11;
+  observation observed = {0};
+  CHECK(qaplet_create_m3(&options, &runtime, NULL) == QAPLET_OK);
+  CHECK(register_host(runtime, &observed));
+  qaplet_progress progress = QAPLET_PROGRESS_INIT;
+  CHECK(qaplet_run_entry_with_options(runtime, entry, strlen(entry), &entry_limits, &progress, NULL) == QAPLET_OK);
+  qaplet_node_execution_snapshot limits = QAPLET_NODE_EXECUTION_SNAPSHOT_INIT;
+  for (unsigned i = 0; i < 3; ++i) {
+    CHECK(progress.phase == QAPLET_PHASE_PENDING);
+    CHECK(qaplet_get_node_execution_snapshot(runtime, &limits, NULL) == QAPLET_OK);
+    CHECK(limits.ledger_active && limits.application_started);
+    CHECK(limits.active_timeout_ms == 1200 && limits.dispatch_limit == 11);
+    if (i < 2) CHECK(advance(runtime, &progress, i) == QAPLET_OK);
+  }
+  for (unsigned i = 0; i < 12 && progress.phase == QAPLET_PHASE_PENDING; ++i)
+    CHECK(advance(runtime, &progress, i) == QAPLET_OK);
+  CHECK(progress.phase == QAPLET_PHASE_DONE);
+  CHECK(qaplet_get_node_execution_snapshot(runtime, &limits, NULL) == QAPLET_OK);
+  CHECK(!limits.ledger_active && limits.application_started);
+  CHECK(limits.active_timeout_ms == 5000 && limits.dispatch_limit == 97);
+  CHECK(qaplet_post_event(runtime, 1, 0, NULL, 0, NULL) == QAPLET_OK);
+  CHECK(advance(runtime, &progress, 0) == QAPLET_OK);
+  CHECK(qaplet_get_node_execution_snapshot(runtime, &limits, NULL) == QAPLET_OK);
+  CHECK(limits.ledger_active && limits.active_timeout_ms == 5000 && limits.dispatch_limit == 97);
+  for (unsigned i = 0; i < 8 && progress.phase == QAPLET_PHASE_PENDING; ++i)
+    CHECK(advance(runtime, &progress, i) == QAPLET_OK);
+  CHECK(progress.phase == QAPLET_PHASE_DONE && observed.marks == 1);
+  CHECK(!close_runtime(runtime));
+  return 0;
+}
+
+typedef enum {
+  ROOT_LEDGER,
+  CALLBACK_CHECKPOINT,
+  INDEPENDENT_CALLBACKS,
+} budget_scenario;
+
+static int budget_case(const char *entry, budget_scenario scenario) {
   qaplet_runtime *runtime = NULL;
   qaplet_m3_config options = config();
   options.base.limits.execution_timeout_ms = 900;
   options.base.limits.pump_jobs = 1;
-  if (independent) options.base.limits.execution_dispatches = 2;
+  if (scenario == INDEPENDENT_CALLBACKS) options.base.limits.execution_dispatches = 2;
   observation observed = {.milliseconds = 550};
   CHECK(qaplet_create_m3(&options, &runtime, NULL) == QAPLET_OK);
   CHECK(register_host(runtime, &observed));
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(runtime, entry, strlen(entry), &progress, NULL) == QAPLET_OK);
-  if (callback) {
+  if (scenario != ROOT_LEDGER) {
     for (unsigned i = 0; i < 8 && progress.phase == QAPLET_PHASE_PENDING; ++i)
       CHECK(advance(runtime, &progress, i) == QAPLET_OK);
     CHECK(progress.phase == QAPLET_PHASE_DONE);
@@ -112,7 +157,7 @@ static int budget_case(const char *entry, int callback, int independent) {
   CHECK(observed.delays == 1);
   CHECK(sleep_ms(1100));
   qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
-  if (independent) {
+  if (scenario == INDEPENDENT_CALLBACKS) {
     for (unsigned repeat = 0; repeat < 3; ++repeat) {
       for (unsigned i = 0; i < 8 && (observed.marks < repeat + 1 || progress.phase == QAPLET_PHASE_PENDING); ++i)
         CHECK(advance(runtime, &progress, i) == QAPLET_OK);
@@ -141,6 +186,7 @@ static int host_dwell_case(const char *entry) {
   qaplet_runtime *runtime = NULL;
   qaplet_m3_config options = config();
   CHECK(qaplet_create_m3(&options, &runtime, NULL) == QAPLET_OK);
+  CHECK(sleep_ms(650));
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(runtime, entry, strlen(entry), &progress, NULL) == QAPLET_OK);
   CHECK(progress.phase == QAPLET_PHASE_PENDING);
@@ -168,6 +214,37 @@ static int dispatch_case(const char *entry) {
   CHECK(qaplet_get_snapshot(runtime, &state, NULL) == QAPLET_OK);
   CHECK(state.lifecycle == QAPLET_FAILED && state.termination_reason == QAPLET_DISPATCH_LIMIT);
   CHECK(state.execution_dispatches == 100000);
+  CHECK(!close_runtime(runtime));
+  return 0;
+}
+
+static int shared_dispatch_case(const char *entry) {
+  qaplet_runtime *runtime = NULL;
+  qaplet_m3_config options = config();
+  options.base.limits.pump_jobs = 256;
+  observation observed = {0};
+  CHECK(qaplet_create_m3(&options, &runtime, NULL) == QAPLET_OK);
+  CHECK(register_host(runtime, &observed));
+  qaplet_progress progress = QAPLET_PROGRESS_INIT;
+  CHECK(qaplet_run_entry(runtime, entry, strlen(entry), &progress, NULL) == QAPLET_OK);
+  CHECK(progress.phase == QAPLET_PHASE_PENDING && !observed.marks);
+  CHECK(qaplet_post_event(runtime, 1, 0, NULL, 0, NULL) == QAPLET_OK);
+
+  qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
+  for (unsigned i = 0; i < 2; ++i) {
+    uint64_t before = state.execution_dispatches;
+    CHECK(advance(runtime, &progress, i) == QAPLET_OK && progress.phase == QAPLET_PHASE_PENDING);
+    CHECK(qaplet_get_snapshot(runtime, &state, NULL) == QAPLET_OK);
+    CHECK(state.execution_dispatches > before && state.execution_dispatches < 50000);
+    CHECK(observed.marks == 1);
+  }
+  qaplet_code code = QAPLET_OK;
+  for (unsigned i = 2; i < 500 && !code && progress.phase == QAPLET_PHASE_PENDING; ++i)
+    code = advance(runtime, &progress, i);
+  CHECK(code == QAPLET_DISPATCH_LIMIT && progress.phase == QAPLET_PHASE_DONE);
+  CHECK(qaplet_get_snapshot(runtime, &state, NULL) == QAPLET_OK);
+  CHECK(state.lifecycle == QAPLET_FAILED && state.termination_reason == QAPLET_DISPATCH_LIMIT);
+  CHECK(state.execution_dispatches == 100000 && observed.marks == 4);
   CHECK(!close_runtime(runtime));
   return 0;
 }
@@ -311,11 +388,13 @@ int main(int argc, char **argv) {
   const char *mode = argv[1];
   const char *entry = argv[2];
   int result = 2;
-  if (!strcmp(mode, "root")) result = budget_case(entry, 0, 0);
-  if (!strcmp(mode, "checkpoint")) result = budget_case(entry, 1, 0);
-  if (!strcmp(mode, "callbacks")) result = budget_case(entry, 1, 1);
+  if (!strcmp(mode, "root")) result = budget_case(entry, ROOT_LEDGER);
+  if (!strcmp(mode, "checkpoint")) result = budget_case(entry, CALLBACK_CHECKPOINT);
+  if (!strcmp(mode, "callbacks")) result = budget_case(entry, INDEPENDENT_CALLBACKS);
+  if (!strcmp(mode, "effective-limits")) result = effective_limits_case(entry);
   if (!strcmp(mode, "long-host-dwell")) result = host_dwell_case(entry);
   if (!strcmp(mode, "dispatch")) result = dispatch_case(entry);
+  if (!strcmp(mode, "shared-dispatch")) result = shared_dispatch_case(entry);
   if (!strcmp(mode, "owner-js")) result = owner_js_case(entry);
   if (!strcmp(mode, "held-deadline")) result = held_deadline_case(entry);
   if (!result) puts("active execution: pass");

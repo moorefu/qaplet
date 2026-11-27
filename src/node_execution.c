@@ -30,7 +30,8 @@ qaplet_code qaplet_get_node_execution_snapshot(qaplet_runtime *runtime,qaplet_no
   if(!runtime->node_enabled)code=QAPLET_UNSUPPORTED;
   else{
     qaplet_node_execution_snapshot value=QAPLET_NODE_EXECUTION_SNAPSHOT_INIT;
-    value.active_timeout_ms=runtime->snapshot.limits.execution_timeout_ms;value.dispatch_limit=runtime->snapshot.limits.execution_dispatches;
+    value.active_timeout_ms=runtime->execution_active ? runtime->execution_timeout_ms : runtime->snapshot.limits.execution_timeout_ms;
+    value.dispatch_limit=runtime->execution_active ? runtime->execution_dispatch_limit : runtime->snapshot.limits.execution_dispatches;
     value.total_timeout_ms=runtime->node_execution.total_timeout_ms;
     value.ledger_active=runtime->execution_active;value.application_started=runtime->node.application!=QAPLET_APP_NOT_STARTED;
     memcpy((char *)output+8,(char *)&value+8,sizeof(value)-8);

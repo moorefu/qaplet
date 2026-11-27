@@ -137,6 +137,7 @@ struct qaplet_runtime {
   qaplet_code module_exception_code;
   int module_execution;
   uint64_t execution_deadline_ns;
+  uint64_t execution_timeout_ms;
   uint64_t execution_dispatch_limit;
   int execution_active;
   qaplet_host_record *host_modules;

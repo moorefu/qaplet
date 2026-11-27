@@ -418,8 +418,8 @@ qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *,const qaple
 /* Additive creation configuration; existing structures and factories retain
  * their ABI. NULL/zero leaves the optional application total deadline unset.
  * A finite total deadline counts elapsed time from the accepted file start,
- * including native waits and time outside a driver. Active timeout and
- * dispatch limits remain solely in base.limits. Inputs are
+ * including native waits and time outside a driver. base.limits supplies the
+ * configured active timeout and dispatch limits. Inputs are
  * copied, fixed after creation, and borrowed only until the factory returns. */
 typedef struct {
   uint32_t struct_size, abi_version;
@@ -434,8 +434,10 @@ typedef struct {
 #define QAPLET_NODE_EXECUTION_CONFIG_INIT {sizeof(qaplet_node_execution_config),QAPLET_ABI_VERSION,0,{0}}
 #define QAPLET_NODE_EXECUTION_SNAPSHOT_INIT {sizeof(qaplet_node_execution_snapshot),QAPLET_ABI_VERSION}
 qaplet_code qaplet_create_m3_with_execution(const qaplet_m3_config *,const qaplet_node_resource_limits *,const qaplet_node_execution_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
-/* Allocation-free copied POD, thread-safe through CLOSED; no JS/clock/OS
- * query or HostNotify reentry. Legacy returns UNSUPPORTED, output untouched. */
+/* Reports the current ledger's effective limits while ledger_active is set
+ * and the configured base limits between ledgers. Allocation-free copied POD,
+ * thread-safe through CLOSED; no JS/clock/OS query or HostNotify reentry.
+ * Legacy returns UNSUPPORTED, output untouched. */
 qaplet_code qaplet_get_node_execution_snapshot(qaplet_runtime *,qaplet_node_execution_snapshot *,qaplet_diagnostic *);
 /* Allocation-free, thread-safe copied PODs through CLOSED; no HostNotify
  * reentry; legacy instances return UNSUPPORTED without changing output. */

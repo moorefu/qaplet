@@ -60,9 +60,11 @@ def run_supplied(args, report, directory, output, loader):
         ("root", "active-root.mjs", "root-ledger"),
         ("checkpoint", "active-callback.mjs", "callback-ledger"),
         ("callbacks", "independent-callback.mjs", "separate-ledgers"),
+        ("effective-limits", "effective-limits.mjs", "effective-limits"),
         ("long-host-dwell", "long-host-dwell.mjs", "long-host-dwell"),
         ("dispatch", "infinite-jobs.cjs", "infinite-jobs"),
         ("dispatch", "infinite-ticks.cjs", "infinite-ticks"),
+        ("shared-dispatch", "shared-dispatch.mjs", "shared-dispatch"),
         ("owner-js", "owner-js.cjs", "owner-js"),
         ("held-deadline", "pending.mjs", "held-deadline"),
     )
@@ -78,9 +80,23 @@ def run_supplied(args, report, directory, output, loader):
         report["cases"][-1].update(artifact=identity(binary))
 
     binary = output / "qaplet-node-execution-probes.com"
-    source = fixtures / "gc-job.mjs"
-    for mode in ("reference", "gc", "clock"):
-        regular_case(report, directory, "18-c-probe-" + mode, [*loader, binary, mode, source],
+    probes = (
+        ("reference", "gc-job.mjs"),
+        ("gc", "gc-job.mjs"),
+        ("clock", "gc-job.mjs"),
+        ("creation-clock", None),
+        ("performance-reference", "performance-clock.mjs"),
+        ("performance-clock", "performance-clock.mjs"),
+    )
+    for mode, fixture in probes:
+        command = [*loader, binary, mode]
+        if fixture:
+            source = fixtures / fixture
+            command.append(source)
+        regular_case(report, directory, "18-c-probe-" + mode, command,
                      "controlled execution probe: pass\n", args.timeout, controlled=True)
-        report["cases"][-1].update(artifact=identity(binary), fixture=identity(source),
-                                   controlled_engine_gc=mode == "gc", controlled_clock_failure=mode == "clock")
+        result = report["cases"][-1]
+        result.update(artifact=identity(binary), controlled_engine_gc=mode == "gc",
+                      controlled_clock_failure=mode in ("clock", "creation-clock", "performance-clock"))
+        if fixture:
+            result["fixture"] = identity(source)
