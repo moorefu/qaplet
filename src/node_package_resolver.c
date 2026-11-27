@@ -74,17 +74,20 @@ static int kind(qaplet_runtime *r,const char *path) {
   if(!active(r))return -1;struct stat st;if(stat(path,&st))return 0;
   return S_ISREG(st.st_mode)?1:S_ISDIR(st.st_mode)?2:0;
 }
-static char *file(qaplet_runtime *r,const char *path,int extensions) {
-  int k=kind(r,path);if(k<0)return NULL;if(k==1)return copy(r,path);
+static char *file_extensions(qaplet_runtime *r,const char *path) {
   const char *ext[]={".js",".json",".node"};
-  for(unsigned i=0;extensions&&i<3;++i){size_t x=strlen(path),y=strlen(ext[i]);
+  for(unsigned i=0;i<3;++i){size_t x=strlen(path),y=strlen(ext[i]);
     if(x+y>r->node.limits.path_bytes){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}
     char *p=alloc(r,x+y+1);if(!p)return NULL;memcpy(p,path,x);memcpy(p+x,ext[i],y+1);
-    k=kind(r,p);if(k==1)return p;drop(r,p);if(k<0)return NULL;}
+    int k=kind(r,p);if(k==1)return p;drop(r,p);if(k<0)return NULL;}
   return NULL;
 }
+static char *file(qaplet_runtime *r,const char *path) {
+  int k=kind(r,path);if(k<0)return NULL;if(k==1)return copy(r,path);
+  return file_extensions(r,path);
+}
 static char *index_file(qaplet_runtime *r,const char *path) {
-  char *p=join(r,path,"index");if(!p)return NULL;char *out=file(r,p,1);drop(r,p);return out;
+  char *p=join(r,path,"index");if(!p)return NULL;char *out=file_extensions(r,p);drop(r,p);return out;
 }
 /* A named CommonJS main with neither a target nor a fallback index is a
  * package error. The caller may continue only after a plain legacy miss. */
@@ -101,7 +104,7 @@ static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,const ch
   JSContext *c=r->context;JSValue main=own(c,json,"main");char *result=NULL,*requested=NULL;int has_main=0,root_fallback=0;
   if(JS_IsException(main))return NULL;
   if(JS_IsString(main)) {const char *s=JS_ToCString(c,main);if(!s){JS_FreeValue(c,main);return NULL;}
-    if(*s){has_main=1;char *joined=join(r,dir,s);requested=joined?qaplet_node_normalize_lookup(r,joined):NULL;drop(r,joined);if(requested){result=file(r,requested,1);if(!result&&active(r))result=index_file(r,requested);}}
+    if(*s){has_main=1;char *joined=join(r,dir,s);requested=joined?qaplet_node_normalize_lookup(r,joined):NULL;drop(r,joined);if(requested){result=file(r,requested);if(!result&&active(r))result=index_file(r,requested);}}
     JS_FreeCString(c,s);}
   JS_FreeValue(c,main);if(!result&&active(r)){root_fallback=1;result=index_file(r,dir);}
   if(!result&&request&&has_main&&active(r))invalid_main(r,dir,request);
@@ -118,7 +121,7 @@ static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,const ch
 static char *search_normalized(qaplet_runtime *r,const char *path,const char *request) {
   size_t length=strlen(request);
   int trailing_slash=length&&request[length-1]=='/';
-  char *out=trailing_slash?NULL:file(r,path,1);if(out||!active(r))return out;
+  char *out=trailing_slash?NULL:file(r,path);if(out||!active(r))return out;
   if(kind(r,path)!=2)return NULL;
   int present=0;JSValue json=config(r,path,&present);if(JS_IsException(json))return NULL;
   out=legacy(r,path,json,request);JS_FreeValue(r->context,json);return out;
@@ -155,6 +158,10 @@ static int encoded_path_separator(const char *s){
   return 0;
 }
 static char *substitute(qaplet_runtime *r,const char *target,const char *match) {
+  if(!match){
+    if(strlen(target)>r->node.limits.path_bytes){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}
+    return copy(r,target);
+  }
   size_t length=0,m=strlen(match);for(const char *p=target;*p;++p){size_t n=*p=='*'?m:1;if(n>r->node.limits.path_bytes-length){fail(r,"ERR_QAPLET_LIMIT",0);return NULL;}length+=n;}
   char *out=alloc(r,length+1);if(!out)return NULL;char *at=out;
   for(const char *p=target;*p;++p)if(*p=='*'){memcpy(at,match,m);at+=m;}else *at++=*p;*at=0;return out;
@@ -206,7 +213,7 @@ static target_result target(qaplet_runtime *r,const char *dir,JSValueConst initi
       else if(JS_IsNull(value))result=TARGET_NULL;
       else if(JS_IsUndefined(value))result=TARGET_UNMATCHED;
       else if(JS_IsString(value)){
-        const char *text=JS_ToCString(c,value);char *expanded=text?substitute(r,text,match?match:""):NULL;if(text)JS_FreeCString(c,text);
+        const char *text=JS_ToCString(c,value);char *expanded=text?substitute(r,text,match):NULL;if(text)JS_FreeCString(c,text);
         if(!expanded)result=TARGET_ERROR;
         else if(strncmp(expanded,"./",2)){
           int url=imports?qaplet_node_url_can_parse(r,expanded):0;
@@ -248,7 +255,8 @@ static target_result mapping(qaplet_runtime *r,const char *dir,JSValueConst valu
   if(!JS_IsObject(value)||JS_IsArray(c,value))return TARGET_UNMATCHED;
   JSPropertyEnum *keys=NULL;uint32_t count=0;if(JS_GetOwnPropertyNames(c,&keys,&count,value,JS_GPN_STRING_MASK|JS_GPN_ENUM_ONLY))return TARGET_ERROR;
   int dots=0,conditions=0;target_result result=TARGET_UNMATCHED;uint32_t selected=UINT32_MAX;size_t best_prefix=0,best_length=0;char *match=NULL;
-  for(uint32_t i=0;i<count;++i){const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
+  for(uint32_t i=0;!imports&&i<count;++i){if(!active(r)){result=TARGET_ERROR;break;}
+    const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
     if(*s=='.')dots=1;else conditions=1;JS_FreeCString(c,s);}
   if(result==TARGET_UNMATCHED&&!imports&&dots&&conditions){fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);result=TARGET_ERROR;}
   if(result==TARGET_UNMATCHED&&!imports&&!dots){result=!strcmp(key,".")?target(r,dir,value,NULL,0,require,out):TARGET_UNMATCHED;goto done;}
@@ -349,14 +357,14 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
             if(path)out=search(r,path,name);
             drop(r,path);
           }else{
-            out=file(r,candidate,1);
+            out=file(r,candidate);
             if(!out&&candidate_kind==2&&active(r))out=legacy(r,candidate,pkg,name);
           }
           if(out)lookup->legacy_search=1;
         }else if(candidate_kind==2&&active(r)){
           decisive=1;
           if(*sub){
-            char *path=require?join(r,candidate,sub+1):target_url(r,candidate,key,0);
+            char *path=target_url(r,candidate,key,require);
             if(path)out=external?path:finish(r,path,0,NULL,0);
           }else{
             out=legacy(r,candidate,pkg,NULL);

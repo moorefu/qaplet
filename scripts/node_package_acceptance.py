@@ -1,38 +1,116 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Public assertion-only package fixtures; three actual regular streams, bounded reap."""
-import argparse,json,os,platform,signal,stat,subprocess,time
+"""Public package fixtures with locked Node and bounded regular-file capture."""
+import argparse
+import os
 from pathlib import Path
-from node_buffer_acceptance import identity,FLAGS,NODE_ENVIRONMENT_VARIABLES,node_environment
-ROOT=Path(__file__).resolve().parents[1]
-CASES=('entry.cjs','conditions.cjs','conditions.mjs','targets.cjs','targets.mjs','search.cjs','search.mjs','legacy.cjs','legacy.mjs','create-require.mjs')
-def run(argv,out,name,environment=None):
- paths=[out/(name+'.'+key)for key in ('stdin','stdout','stderr')];paths[0].write_bytes(b'');started=time.time();timed_out=False
- env=dict(os.environ if environment is None else environment)
- sentinel={key:('--qaplet-package-environment-sentinel'if key=='NODE_OPTIONS'else'QAPLET_PACKAGE_ENVIRONMENT_SENTINEL')for key in NODE_ENVIRONMENT_VARIABLES};env.update(sentinel);env=node_environment(env)
- with paths[0].open('rb')as i,paths[1].open('wb')as o,paths[2].open('wb')as e:
-  regular=[stat.S_ISREG(os.fstat(f.fileno()).st_mode)for f in (i,o,e)]
-  if not all(regular):raise ValueError("Ordinary input routes must be actual regular files")
-  options={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP}if os.name=='nt'else{'start_new_session':True}
-  with subprocess.Popen(list(map(str,argv)),stdin=i,stdout=o,stderr=e,env=env,**options)as child:
-   try:child.wait(timeout=30)
-   except subprocess.TimeoutExpired:
-    timed_out=True
-    if os.name=='nt':
-     subprocess.run([str(Path(os.environ['SystemRoot'])/'System32/taskkill.exe'),'/PID',str(child.pid),'/T','/F'],capture_output=True,timeout=5)
-     if child.poll()is None:child.kill()
-    else:os.killpg(child.pid,signal.SIGKILL)
-    child.wait(timeout=5)
- return dict(argv=list(map(str,argv)),cwd=str(Path.cwd()),pid=child.pid,reaped=child.returncode is not None,exit_code=child.returncode,timed_out=timed_out,timeout_seconds=30,started_at=started,finished_at=time.time(),stdio='three actual opened regular files explicitly passed to child',parent_fstat_regular=regular,child_fstat_scope='Original Node asserts public fstatSync; Qaplet metadata API belongs to ticket 28 and is not added here',environment_sentinels=sentinel,cleared_environment_variables=list(NODE_ENVIRONMENT_VARIABLES),stdin=identity(paths[0]),stdout=identity(paths[1]),stderr=identity(paths[2]))
+import platform
+import shutil
+import tarfile
+import zipfile
+
+from foundation import host_facts
+from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
+from node_oracle import LOCK, configured_oracle, load, supervised
+from workflow_support import identity, write_json
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = ('entry.cjs', 'conditions.cjs', 'conditions.mjs', 'targets.cjs', 'targets.mjs',
+         'search.cjs', 'search.mjs', 'legacy.cjs', 'legacy.mjs', 'create-require.mjs')
+
+
+def package_arguments(parser):
+    parser.add_argument('--artifact', type=Path, required=True)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--oracle-cache', type=Path,
+                        help='Local locked Node archives, defaulting to the cache of executables/TARGET/node')
+    parser.add_argument('--loader', type=Path)
+    parser.add_argument('--output-dir', type=Path, required=True)
+
+
+def package_oracle(args, output, report):
+    evidence = report['oracle_configuration'] = {}
+    report['oracle_lock'] = identity(LOCK)
+    try:
+        lock = load(LOCK)
+        host = host_facts()
+        system = {'Linux': 'linux', 'Darwin': 'darwin', 'Windows': 'win'}[host['os']]
+        arch = {'x86_64': 'x64', 'aarch64': 'arm64'}[host['execution_arch']]
+        target = system + '-' + arch
+        executable = args.oracle.resolve()
+        cache = args.oracle_cache if args.oracle_cache else executable.parents[2]
+        evidence.update(target=target, profile=lock['profile'], flags=lock['flags'])
+        oracle = configured_oracle(cache.resolve(), target, lock, output / 'oracle-profile',
+                                   node_environment(), evidence, executable_override=executable)
+    except (OSError, ValueError, KeyError, IndexError, tarfile.TarError, zipfile.BadZipFile) as error:
+        evidence.update(status='not_run', error=str(error))
+        report['status'] = 'not_run'
+        write_json(output / 'report.json', report)
+        print('not_run: ' + str(error))
+        return None
+    evidence['status'] = 'pass'
+    report.update(oracle=evidence['executable'], flags=lock['flags'])
+    return [oracle, *lock['flags']]
+
+
+def run(argv, output, name, environment=None):
+    argv = list(map(str, argv))
+    executable = Path(argv[0])
+    if executable.is_file():
+        argv[0] = str(executable.resolve())
+    elif found := shutil.which(argv[0]):
+        argv[0] = str(Path(found).resolve())
+    env = dict(os.environ if environment is None else environment)
+    sentinels = {key: 'QAPLET_PACKAGE_ENVIRONMENT_SENTINEL' for key in NODE_ENVIRONMENT_VARIABLES}
+    env.update(sentinels)
+    record = supervised(argv, output.resolve() / name, 30, node_environment(env), 8 * 1024 * 1024,
+                        'regular-files', cwd=Path.cwd())
+    record.update(reaped=record['exit_code'] is not None, environment_sentinels=sentinels,
+                  cleared_environment_variables=list(NODE_ENVIRONMENT_VARIABLES), **record['logs'])
+    return record
+
+
+def completed(command):
+    return command['exit_code'] == 0 and command['supervisor_reason'] is None
+
+
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--fixture-root',type=Path,default=ROOT/'tests/fixtures/node-package');p.add_argument('--case',action='append');a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
- report=dict(scope='13 ordinary public package resolution; unchanged assertion-only fixtures',runner=identity(__file__),host=platform.platform(),artifact=identity(a.artifact),oracle=identity(a.oracle),oracle_flags=FLAGS,oracle_lock=identity(ROOT/'toolchains/node-oracle.lock.json'),inputs=[identity(x)for x in sorted(a.fixture_root.rglob('*'))if x.is_file()],cases=[])
- for name in a.case or CASES:
-  f=(a.fixture_root/name).resolve();x=run([*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',f],a.output_dir,name+'-product');y=run([a.oracle,*FLAGS,f],a.output_dir,name+'-oracle')
-  warning='DEP0128'if name=='legacy.cjs'else'DEP0151'if name=='legacy.mjs'else None
-  warning_count=2 if name=='legacy.mjs'else 1
-  def passed(v):
-   stderr=Path(v['stderr']['path']).read_bytes();return v['reaped']and not v['timed_out']and v['exit_code']==0 and not v['stdout']['size_bytes']and (stderr.count(warning.encode())==warning_count if warning else not stderr)
-  report['cases'].append(dict(id='13-'+name,fixture=identity(f),product=x,oracle=y,status='pass'if passed(x)and passed(y)else'fail',expected_warning=warning))
- report['status']='pass'if all(x['status']=='pass'for x in report['cases'])else'fail';(a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return 0 if report['status']=='pass'else 1
-if __name__=='__main__':raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    package_arguments(parser)
+    parser.add_argument('--fixture-root', type=Path, default=ROOT / 'tests/fixtures/node-package')
+    parser.add_argument('--case', action='append')
+    args = parser.parse_args()
+    output = args.output_dir.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report = dict(scope='13 ordinary public package resolution; unchanged assertion-only fixtures',
+                  runner=identity(__file__), host=platform.platform(), artifact=identity(args.artifact),
+                  inputs=[identity(path) for path in sorted(args.fixture_root.rglob('*')) if path.is_file()], cases=[])
+    oracle = package_oracle(args, output, report)
+    if oracle is None:
+        return 1
+    report['oracle_flags'] = report['flags']
+    product = [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']
+    warnings = {'legacy.cjs': (b'DEP0128', 1), 'legacy.mjs': (b'DEP0151', 2)}
+    for name in args.case or CASES:
+        fixture = (args.fixture_root / name).resolve()
+        qaplet = run([*product, fixture], output, name + '-product')
+        reference = run([*oracle, fixture], output, name + '-oracle')
+        warning, count = warnings.get(name, (None, 0))
+
+        def passed(command):
+            if not completed(command) or command['stdout']['size_bytes']:
+                return False
+            stderr = Path(command['stderr']['path']).read_bytes()
+            return stderr.count(warning) == count if warning else not stderr
+
+        report['cases'].append(dict(id='13-' + name, fixture=identity(fixture), product=qaplet, oracle=reference,
+                                    status='pass' if passed(qaplet) and passed(reference) else 'fail',
+                                    expected_warning=warning.decode() if warning else None))
+    report['status'] = 'pass' if all(row['status'] == 'pass' for row in report['cases']) else 'fail'
+    write_json(output / 'report.json', report)
+    print(report['status'])
+    return 0 if report['status'] == 'pass' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -3,12 +3,14 @@
 """Same public driver for loaded-cache, positive legacy and exports-finalize layers."""
 import argparse,json,os,shutil,tempfile,threading,time
 from pathlib import Path
-from node_package_acceptance import run
-from node_buffer_acceptance import identity,FLAGS
+from node_package_acceptance import completed, package_arguments, package_oracle, run
+from workflow_support import identity
 ROOT=Path(__file__).resolve().parents[1]
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--driver',type=Path,default=ROOT/'tests/fixtures/node-package/cache-files-driver.cjs');a=p.parse_args();out=a.output_dir.resolve();out.mkdir(parents=True,exist_ok=False);report=dict(scope='13 actual owned file mutation; same assertion-only CLI/Node driver; independent cache layers',runner=identity(__file__),driver=identity(a.driver),artifact=identity(a.artifact),oracle=identity(a.oracle),flags=FLAGS,cases=[])
- for kind,command in [('product',[*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node']),('oracle',[a.oracle,*FLAGS])]:
+ p=argparse.ArgumentParser(description=__doc__);package_arguments(p);p.add_argument('--driver',type=Path,default=ROOT/'tests/fixtures/node-package/cache-files-driver.cjs');a=p.parse_args();out=a.output_dir.resolve();out.mkdir(parents=True,exist_ok=False);report=dict(scope='13 actual owned file mutation; same assertion-only CLI/Node driver; independent cache layers',runner=identity(__file__),driver=identity(a.driver),artifact=identity(a.artifact),cases=[])
+ oracle=package_oracle(a,out,report)
+ if oracle is None:return 1
+ for kind,command in [('product',[*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node']),('oracle',oracle)]:
   f=out/kind;f.mkdir();(f/'node_modules/cached').mkdir(parents=True);history=f/'history';history.mkdir();events=[];initial={'package.json':'{}','node_modules/cached/package.json':'{"exports":"./a.cjs"}','node_modules/cached/a.cjs':'module.exports={value:60};','priority.js':'module.exports={value:61,ordinal:globalThis.priorityRuns=(globalThis.priorityRuns||0)+1};'}
   for name,body in initial.items():(f/name).write_bytes(body.encode());saved=history/(name.replace('/','-')+'.before');saved.write_bytes(body.encode())
   (f/'entry.cjs').write_bytes(a.driver.read_bytes());inputs=[identity(f/name)for name in [*initial,'entry.cjs']];stop=threading.Event();errors=[]
@@ -32,7 +34,7 @@ def main():
   # The child has been reaped and the observer joined; no owned reader can
   # retain a Windows share-denying handle to the completion publication.
   for event in events:event['completion']=identity(event.pop('completion_path'))
-  passed=row['exit_code']==0 and row['reaped']and not row['timed_out']and not row['stdout']['size_bytes']and not row['stderr']['size_bytes']and len(events)==2 and not errors
+  passed=completed(row)and not row['stdout']['size_bytes']and not row['stderr']['size_bytes']and len(events)==2 and not errors
   report['cases'].append(dict(id=kind,status='pass'if passed else'fail',inputs=inputs,retained=[identity(p)for p in sorted(history.iterdir())],events=events,observer_errors=errors,command=row))
  report['status']='pass'if all(c['status']=='pass'for c in report['cases'])else'fail';(out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n');print(report['status']);return 0 if report['status']=='pass'else 1
 if __name__=='__main__':raise SystemExit(main())

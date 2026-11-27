@@ -3,11 +3,14 @@
 """Actual package aliases and recoverable metadata read errors; no simulated OS success."""
 import argparse,csv,io,json,os,tempfile,threading,time
 from pathlib import Path
-from node_package_acceptance import run
-from node_buffer_acceptance import identity,FLAGS
+from node_package_acceptance import completed, package_arguments, package_oracle, run
+from workflow_support import identity
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--output-dir',type=Path,required=True);a=p.parse_args();out=a.output_dir.resolve();out.mkdir(parents=True,exist_ok=False)
+ p=argparse.ArgumentParser(description=__doc__);package_arguments(p);a=p.parse_args();out=a.output_dir.resolve();out.mkdir(parents=True,exist_ok=False)
+ report=dict(scope='13 actual OS package aliases and same-runtime denied metadata repair',runner=identity(__file__),artifact=identity(a.artifact),cases=[],commands=[],not_run=[])
+ oracle=package_oracle(a,out,report)
+ if oracle is None:return 1
  fixture=out/'fixture'if os.name=='nt'else Path(tempfile.mkdtemp(prefix='qaplet-package-os-',dir='/tmp'));fixture.mkdir(exist_ok=True);(fixture/'node_modules').mkdir();(fixture/'real').mkdir();(fixture/'node_modules/denied').mkdir()
  sources={
  'package.json':'{}\n',
@@ -28,10 +31,10 @@ def main():
  retained=out/'retained-fixtures';retained.mkdir()
  for name in sources:
   path=retained/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((fixture/name).read_bytes())
- report=dict(scope='13 actual OS package aliases and same-runtime denied metadata repair',runner=identity(__file__),artifact=identity(a.artifact),oracle=identity(a.oracle),flags=FLAGS,fixture_root=str(fixture),inputs=[identity(p)for p in sorted(retained.rglob('*'))if p.is_file()],cases=[],commands=[],not_run=[])
+ report.update(fixture_root=str(fixture),inputs=[identity(p)for p in sorted(retained.rglob('*'))if p.is_file()])
  def command(name,argv):
   row=run(argv,out,name);report['commands'].append(row)
-  if row['exit_code']or row['timed_out']:raise RuntimeError('OS fixture command failed '+name)
+  if not completed(row):raise RuntimeError('OS fixture command failed '+name)
   return row
  def alias(link,target,name):
   try:os.symlink(target,link,target_is_directory=True);return dict(kind='symlink',link=str(link),target=str(target))
@@ -46,8 +49,8 @@ def main():
   if os.name!='nt' or getattr(e,'winerror',None)!=1314:raise
   report['not_run'].append(dict(id='file-alias',optional=True,reason=str(e),winerror=e.winerror))
  def execute(name,entry):
-  x=run([*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',entry],out,name+'-product');y=run([a.oracle,*FLAGS,entry],out,name+'-oracle')
-  ok=lambda r:r['exit_code']==0 and r['reaped']and not r['timed_out']and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']
+  x=run([*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',entry],out,name+'-product');y=run([*oracle,entry],out,name+'-oracle')
+  ok=lambda r:completed(r)and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']
   report['cases'].append(dict(id=name,fixture=identity(entry),product=x,oracle=y,status='pass'if ok(x)and ok(y)else'fail'))
  for name in names:execute(name,fixture/name)
  blocked=fixture/'node_modules/denied/package.json';sid=None
@@ -65,7 +68,7 @@ def main():
   restored=[]
   for name in permission_cases:
    rows=[]
-   for kind,argv in [('product', [*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',fixture/name]),('oracle',[a.oracle,*FLAGS,fixture/name])]:
+   for kind,argv in [('product', [*([a.loader]if a.loader else[]),a.artifact,'run','--compat=node',fixture/name]),('oracle',[*oracle,fixture/name])]:
     label=name+'-'+kind;ready=fixture/'permission-ready';ready.unlink(missing_ok=True);permission(True,label+'-deny');errors=[];observed=[]
     try:
      try:blocked.read_bytes();raise RuntimeError('Actual read denial was not established')
@@ -84,7 +87,7 @@ def main():
      if worker.is_alive():raise RuntimeError('Restoration observer did not exit')
      row.update(actual_denial=denial,restoration_observed=observed,observer_errors=errors);rows.append(row)
     finally:permission(False,label+'-final-restore')
-   ok=lambda r:r['exit_code']==0 and r['reaped']and not r['timed_out']and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']and len(r['restoration_observed'])==1 and not r['observer_errors']
+   ok=lambda r:completed(r)and not r['stdout']['size_bytes']and not r['stderr']['size_bytes']and len(r['restoration_observed'])==1 and not r['observer_errors']
    report['cases'].append(dict(id=name,fixture=identity(fixture/name),product=rows[0],oracle=rows[1],status='pass'if all(map(ok,rows))else'fail'))
    restored.extend(len(row['restoration_observed'])==1 and not row['observer_errors'] for row in rows)
   report['permissions_restored']=all(restored) and blocked.read_bytes()==expected_configuration

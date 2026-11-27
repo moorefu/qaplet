@@ -8,16 +8,42 @@ import os
 import platform
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from node_package_acceptance import run
-from node_buffer_acceptance import identity, FLAGS
+from node_package_acceptance import completed, package_arguments, package_oracle, run
+from workflow_support import identity
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
                 'bare-fallback': 'sub/entry.cjs', 'encoded-subpath': 'entry.mjs',
                 'colon-imports': 'entry.mjs', 'legacy-subpath-url': 'entry.mjs',
-                'package-target-url': 'entry.mjs', 'relative-backslash-posix': 'entry.cjs'}
+                'package-target-url': 'entry.mjs', 'relative-backslash-posix': 'entry.cjs',
+                'directory-index-cjs': 'entry.cjs', 'directory-index-esm': 'entry.mjs',
+                'exact-target-url': 'entry.mjs', 'imports-subpath-url': 'entry.cjs'}
 
 def inputs_for(case):
+    if case in ('directory-index-cjs', 'directory-index-esm'):
+        return {'package.json': b'{}',
+                'node_modules/index-fixture/package.json': b'{}',
+                'node_modules/index-fixture/index': b'module.exports = 11;',
+                'node_modules/index-fixture/index.js': b'module.exports = 42;',
+                'node_modules/index-fixture/index.json': b'12',
+                'node_modules/main-fixture/package.json': b'{"main":"./index"}',
+                'node_modules/main-fixture/index': b'module.exports = 43;',
+                'node_modules/main-fixture/index.js': b'module.exports = 13;',
+                'node_modules/json-fixture/package.json': b'{}',
+                'node_modules/json-fixture/index': b'module.exports = 14;',
+                'node_modules/json-fixture/index.json': b'44'}
+    if case == 'exact-target-url':
+        return {'package.json': b'{}',
+                'node_modules/exact-fixture/package.json': b'{"exports":{".":"./answer.mjs?mode=*#literal*",'
+                    b'"./same":"./answer.mjs?mode=*#literal*","./pattern/*":"./answer.mjs?mode=*#pattern*"}}',
+                'node_modules/exact-fixture/answer.mjs': b'export const url = import.meta.url;'}
+    if case == 'imports-subpath-url':
+        return {'package.json': b'{"imports":{"#suffix":"imports-fixture/answer.cjs?mode=check#step",'
+                    b'"#encoded":"imports-fixture/a%20b.cjs","#extensionless":"imports-fixture/a%20b"}}',
+                'node_modules/imports-fixture/package.json': b'{}',
+                'node_modules/imports-fixture/answer.cjs': b'module.exports = {value: 42};',
+                'node_modules/imports-fixture/a b.cjs': b'module.exports = 43;',
+                'node_modules/imports-fixture/a b.js': b'module.exports = 44;'}
     if case == 'esm-selection':
         return {'package.json': b'{}', 'node_modules/one/package.json': b'{"type":"module","main":"a"}',
                 'node_modules/one/a.js': b'export const value=42;'}
@@ -58,16 +84,16 @@ def inputs_for(case):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--artifact', type=Path, required=True)
-    parser.add_argument('--oracle', type=Path, required=True)
-    parser.add_argument('--loader', type=Path)
-    parser.add_argument('--output-dir', type=Path, required=True)
+    package_arguments(parser)
     parser.add_argument('--case', choices=CASE_DRIVERS, action='append')
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = dict(scope=__doc__, runner=identity(__file__), host=platform.platform(),
-                  artifact=identity(args.artifact), oracle=identity(args.oracle), flags=FLAGS, cases=[], not_run=[])
+                  artifact=identity(args.artifact), cases=[], not_run=[])
+    oracle = package_oracle(args, output, report)
+    if oracle is None:
+        return 1
     for case in args.case or CASE_DRIVERS:
         native_posix = case == 'relative-backslash-posix'
         if native_posix and os.name == 'nt':
@@ -76,7 +102,7 @@ def main():
         entry = Path(CASE_DRIVERS[case])
         driver = ROOT / 'tests/fixtures/node-package' / (case + entry.suffix)
         for kind, command in [('product', [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']),
-                              ('oracle', [args.oracle, *FLAGS])]:
+                              ('oracle', oracle)]:
             label = case + '-' + kind
             inputs, empty_directories = [], []
             retained = []
@@ -98,7 +124,7 @@ def main():
                             retained.append(dict(original=str(path), copy=identity(kept)))
                 row = run([*command, fixture / entry], output, label)
             stderr = Path(row['stderr']['path']).read_bytes()
-            passed = row['reaped'] and not row['timed_out'] and row['exit_code'] == 0 and not row['stdout']['size_bytes']
+            passed = completed(row) and not row['stdout']['size_bytes']
             passed = passed and (stderr.count(b'DEP0151') == 1 if case == 'esm-selection' else not stderr)
             report['cases'].append(dict(id=case, kind=kind, driver=identity(driver), inputs=inputs, empty_directories=empty_directories,
                                        retained_native_inputs=retained, native_fixture_removed=not fixture.exists() if native_posix else None,
