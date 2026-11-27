@@ -11,6 +11,7 @@ struct qaplet_node_timer_token {
   qaplet_runtime *runtime;
   qaplet_node_timer_token *previous, *next;
   JSValue payload;
+  JSValue state;
 };
 
 /* The owner list does not root handles. The opaque object's GC edge keeps
@@ -27,12 +28,15 @@ static void retire_payload(JSRuntime *engine, qaplet_node_timer_token *token) {
 }
 static void mark(JSRuntime *engine, JSValueConst value, JS_MarkFunc *visit) {
   qaplet_node_timer_token *token = JS_GetOpaque(value, token_class);
-  if (token) JS_MarkValue(engine, token->payload, visit);
+  if (!token) return;
+  JS_MarkValue(engine, token->payload, visit);
+  JS_MarkValue(engine, token->state, visit);
 }
 static void finalize(JSRuntime *engine, JSValue value) {
   qaplet_node_timer_token *token = JS_GetOpaque(value, token_class);
   if (!token) return;
   retire_payload(engine, token);
+  JS_FreeValueRT(engine, token->state);
   js_free_rt(engine, token);
 }
 void qaplet_node_timers_shutdown(qaplet_runtime *runtime) {
@@ -50,10 +54,14 @@ static qaplet_code schedule(qaplet_runtime *r, qaplet_timer *timer, uint32_t del
 }
 /* Private owner operations. No user JS runs while an accepted native token
  * or slot is being manipulated. */
-enum timer_operation { CREATE, CANCEL, REFERENCE, REFRESH, WARNING, PAYLOAD };
+enum timer_operation { CREATE, CANCEL, REFERENCE, REFRESH, WARNING, PAYLOAD, STATE };
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *v){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);int op=0;
   if(!argc||JS_ToInt32(c,&op,v[0]))return JS_EXCEPTION;
+  if(op==STATE){
+    qaplet_node_timer_token *token=argc>1?JS_GetOpaque(v[1],token_class):NULL;
+    return token?JS_DupValue(c,token->state):JS_UNDEFINED;
+  }
   if(qaplet_execution_check(r))return JS_ThrowInternalError(c,"Application terminated");
   if(op==WARNING){
     const char *name=JS_ToCString(c,v[1]),*message=JS_ToCString(c,v[2]);
@@ -64,16 +72,18 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *v){
   int prior=r->timer_callback_active;r->timer_callback_active=1;qaplet_code code=QAPLET_OK;
   JSValue result=JS_UNDEFINED;
   if(op==CREATE){
-    uint32_t delay,kind;if(argc<5||JS_ToUint32(c,&delay,v[1])||JS_ToUint32(c,&kind,v[2])||!JS_IsFunction(c,v[3])){r->timer_callback_active=prior;return JS_ThrowTypeError(c,"Invalid timer operation");}
+    uint32_t delay,kind;if(argc<6||JS_ToUint32(c,&delay,v[1])||JS_ToUint32(c,&kind,v[2])||!JS_IsFunction(c,v[3])){r->timer_callback_active=prior;return JS_ThrowTypeError(c,"Invalid timer operation");}
     result=JS_NewObjectClass(c,token_class);
     qaplet_node_timer_token *token=JS_IsException(result)?NULL:js_mallocz(c,sizeof(*token));
     if(!token){JS_FreeValue(c,result);r->timer_callback_active=prior;return JS_EXCEPTION;}
     token->runtime=r;
     token->payload=JS_UNDEFINED;
+    token->state=JS_UNDEFINED;
     JS_SetOpaque(result,token);
     code=schedule(r,&token->timer,delay,kind,v[3]);
     if(!code){
       token->payload=JS_DupValue(c,v[4]);
+      token->state=JS_DupValue(c,v[5]);
       token->next=r->node_timer_payloads;
       if(token->next)token->next->previous=token;
       r->node_timer_payloads=token;

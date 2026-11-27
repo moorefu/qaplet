@@ -1,11 +1,10 @@
 (function(native,abort) {
 'use strict';
 const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorType=Error, trunc=Math.trunc, isArray=Array.isArray, PromiseType=Promise;
-const states=new WeakMap(), get=WeakMap.prototype.get, set=WeakMap.prototype.set;
-// The owner marker forwards through a genuine handle Proxy. The WeakMap still
-// authenticates the native owner; a plain or forged prototype has no token.
+// The opaque token forwards through a genuine handle Proxy. Its marked state
+// lets the engine collect a cycle even when a callback refers to its handle.
 const ownerKey=Symbol('timer owner'),refKey=Symbol('timer reference');
-const state=value=>value==null?undefined:apply(get,states,[value[ownerKey]]);
+const state=value=>value==null?undefined:native(6,value[ownerKey]);
 const bad=()=>{const e=new Type('Invalid timer callback');e.code='ERR_INVALID_ARG_TYPE';return e;};
 function warning(name,message){const error=new ErrorType(message);define(error,'name',{value:name,writable:true,configurable:true});native(4,name,message,error);}
 function delay(value){
@@ -53,9 +52,10 @@ function create(callback,ms,args,kind){
   if(typeof callback!=='function')throw bad();
   const duration=kind===2?0:delay(ms), handle=kind===2?new Immediate():new Timeout();
   const d={kind,delay:duration,cleared:false,token:undefined,run:undefined};
-  define(handle,ownerKey,{value:handle});define(handle,refKey,{value:true,writable:true,configurable:true});
-  d.run=runner(d,handle);apply(set,states,[handle,d]);
-  d.token=native(0,duration,kind,d.run,[callback,args]);return handle;
+  define(handle,refKey,{value:true,writable:true,configurable:true});
+  d.run=runner(d,handle);
+  d.token=native(0,duration,kind,d.run,[callback,args],d);
+  define(handle,ownerKey,{value:d.token});return handle;
 }
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
