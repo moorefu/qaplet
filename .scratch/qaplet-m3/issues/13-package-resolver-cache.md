@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q8、Q33、Q34、Q35
 **User stories:** US-019、US-020、US-025、US-028
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 真实文件包通过node_modules、exports/imports/main、自引用及bare legacy-main回退加载；ESM exact与require扩展/目录搜索不能互相套用。
-- [ ] 提供声明的createRequire/require.resolve核心选项，import/require条件与node/module-sync/default对象规则分别验收，node-addons禁用及Oracle对应flags明确。
-- [ ] 默认realpath及symlink成功/失败按实际OS证明；preserve-symlinks系列、自定义conditions、loader hooks、.node和隐式网络安装明确拒绝。
-- [ ] package首次成功/缺失元数据固定，CJS删除不清元数据；普通缺文件、无效JSON配置、已建ESMjob失败逐层probe，不统一永久负缓存。
-- [ ] 单package.json256KiB、缓存256作用域/2MiB、resolver1024项/1MiB均在native16MiB内；淘汰仅重算允许项，不改变固定身份/配置。
-- [ ] 声明API/选项的正向与缺失/非法/越界case、错误通道和缓存重载资源计费齐全；未持有source可释放、逃逸对象保留，不提供ESM图重置。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 真实文件包通过node_modules、exports/imports/main、自引用及bare legacy-main回退加载；ESM exact与require扩展/目录搜索不能互相套用。
+- [x] 提供声明的createRequire/require.resolve核心选项，import/require条件与node/module-sync/default对象规则分别验收，node-addons禁用及Oracle对应flags明确。
+- [x] 默认realpath及symlink成功/失败按实际OS证明；preserve-symlinks系列、自定义conditions、loader hooks、.node和隐式网络安装明确拒绝。
+- [x] package首次成功/缺失元数据固定，CJS删除不清元数据；普通缺文件、无效JSON配置、已建ESMjob失败逐层probe，不统一永久负缓存。
+- [x] 单package.json256KiB、缓存256作用域/2MiB、resolver1024项/1MiB均在native16MiB内；淘汰仅重算允许项，不改变固定身份/配置。
+- [x] 声明API/选项的正向与缺失/非法/越界case、错误通道和缓存重载资源计费齐全；未持有source可释放、逃逸对象保留，不提供ESM图重置。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -53,3 +53,5 @@
 ### 2026-11-20客户端 — observed native extension，仅新增实际context
 
 UTC11-19 16:37:07–16:39:38，固定152ddc的原完整native入口在明确instrumented context实际527／248skip／124.340s及system-C bootstrap PASS，PID392 actualexit0/reaped。observer只于原unit parent assertions后／原cleanup前留存23 synthetic metadata fixture（2465文件／0errors）；旧两次uninstrumented native FAIL不改记，本次124s与旧66s context／inter-case wall timing不同，旧CI flake根因仍UNRESOLVED，不宣告消失。新layer680e52ad链接旧partial688b而不改写；小manifest f71a50e8与原valid timestamp／公共refusal原件已交fresh diagnoser。参见[组合验证更新](../validation-13-composed-19.md)。无source／fixture／assertion／clock／freshness tolerance变更或额外pipeline执行；13仍in_progress、AC全未勾选、尚非review-ready／非接收。
+
+2026-11-27：最终候选 `d20fc7e` 经独立 Standards／Spec 复审，以 `601d8ef` 无快进合入并完成声明的 Ubuntu WSL／原生 Windows x86_64 本地范围。Execution completed，Status ready-for-agent。保留 `8fee9a0`／`427711a` 的原始失败与 Windows 文件符号链接权限 1314 的可选未运行项。正式平台、实际 64 KiB 页、耐久、严格证据和发布门禁待验。见[合入验收](../validation-13-merge.md)。
