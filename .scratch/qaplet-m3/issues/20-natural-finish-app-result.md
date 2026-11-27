@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-27：产品候选 `e79d3fa847e8915b7c22a617af4596f8e343574b` 合成已接收的 13／17／19。固定 Ubuntu 供应的 CLI 与包外 C 在 Linux x86_64、Windows x86_64 完成本票纵向对照与适用定向回归。应用结果、微任务 scope 差异、真实资源回收、封装和 raw 报告详见[20 验收记录](../20-validation.md)。Execution 保持 in_progress，交独立审查与根接收。
+
+2026-11-27：按独立 Spec／Standards 发现完成组合未结算与 exit hook 异常、声明一致性及 runner 修整。固定产品 `1b4c0af0ba4a142a4b2df040c1b0c5b617dc44e1` 的两宿主 CLI 和封装外 C 定向复验、真实旧封装红线及完整身份见[审查修整记录](../20-review-fix-validation.md)。Execution 保持 in_progress，交独立复审与根接收。
