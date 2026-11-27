@@ -4,9 +4,11 @@
 #include <string.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "Writable line %d: %s\n", __LINE__, #test); return 1; } } while (0)
-enum { MOMENTS = 10 };
+enum { MOMENTS = 11 };
 typedef struct {
   unsigned seen;
+  int sampled_admission;
+  qaplet_node_resource_snapshot before_admission;
   qaplet_node_resource_snapshot resources[MOMENTS];
   uint64_t operation_bytes[MOMENTS];
 } observations;
@@ -15,14 +17,21 @@ static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *userdata) {
   (void)call;
   observations *trace = userdata;
-  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE ||
+  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE) return QAPLET_HOST_ERROR;
+  int before_admission = argv[0].number == -1;
+  if (before_admission ? trace->seen || trace->sampled_admission :
       argv[0].number != trace->seen || trace->seen >= MOMENTS) return QAPLET_HOST_ERROR;
   qaplet_node_resource_snapshot resources = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
-  qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
+  qaplet_resource_snapshot native = QAPLET_RESOURCE_SNAPSHOT_INIT;
   if (qaplet_get_node_resource_snapshot(r, &resources, NULL) ||
-      qaplet_get_work_snapshot(r, &work, NULL)) return QAPLET_HOST_ERROR;
-  trace->resources[trace->seen] = resources;
-  trace->operation_bytes[trace->seen++] = work.operation_data_bytes;
+      qaplet_get_resource_snapshot(r, &native, NULL)) return QAPLET_HOST_ERROR;
+  if (before_admission) {
+    trace->before_admission = resources;
+    trace->sampled_admission = 1;
+  } else {
+    trace->resources[trace->seen] = resources;
+    trace->operation_bytes[trace->seen++] = native.operation_data_bytes;
+  }
   return QAPLET_OK;
 }
 
@@ -54,7 +63,7 @@ static int close_runtime(qaplet_runtime *r, qaplet_code reason) {
   CHECK(qaplet_get_node_resource_snapshot(r, &resources, NULL) == QAPLET_OK);
   CHECK(counts(&resources, 0, 0, 0) && resources.backing_current_bytes == 0 && resources.listeners_current == 0);
   CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK);
-  CHECK(core.lifecycle == QAPLET_CLOSED && core.termination_reason == reason);
+  CHECK(core.lifecycle == QAPLET_CLOSED && core.termination_reason == reason && core.engine_current_bytes == 0);
   CHECK(qaplet_quiesce(r, 1000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_destroy(r, NULL) == QAPLET_OK);
   return 0;
@@ -75,28 +84,33 @@ static int run(const char *fixture, int stop) {
   CHECK(register_host(r, &trace) == QAPLET_OK);
   qaplet_progress p = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(r, fixture, strlen(fixture), &p, NULL) == QAPLET_OK);
-  for (unsigned attempt = 0; trace.seen < (stop ? 10 : 8) && attempt < 32; ++attempt)
+  for (unsigned attempt = 0; trace.seen < (stop ? MOMENTS : 8) && attempt < 32; ++attempt)
     CHECK(qaplet_pump(r, &p, NULL) == QAPLET_OK);
 
   if (stop) {
-    CHECK(trace.seen == 10);
-    for (unsigned i = 8; i < 10; ++i) {
-      CHECK(counts(&trace.resources[i], 2, 8, 2));
-      CHECK(trace.resources[i].backing_current_bytes == 10 && trace.operation_bytes[i] == 0);
-    }
+    CHECK(trace.seen == MOMENTS);
+    CHECK(counts(&trace.resources[8], 1, 4, 1));
+    uint64_t backing = trace.resources[8].backing_current_bytes;
+    CHECK(backing >= 10);
+    for (unsigned i = 9; i < MOMENTS; ++i) CHECK(counts(&trace.resources[i], 2, 8, 2));
+    for (unsigned i = 8; i < MOMENTS; ++i)
+      CHECK(trace.resources[i].backing_current_bytes == backing && trace.operation_bytes[i] == 0);
     CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
     qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
-    CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && trace.seen == 10);
+    CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && trace.seen == MOMENTS);
     qaplet_node_resource_snapshot held = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
     CHECK(qaplet_get_node_resource_snapshot(r, &held, NULL) == QAPLET_OK);
     /* Stop suppresses the timer and its late write callback. The JavaScript
      * heap still owns the write until the Context is physically closed. */
-    CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == 10);
+    CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == backing);
     return close_runtime(r, QAPLET_EXECUTION_STOPPED);
   }
 
   CHECK(trace.seen == 8);
-  CHECK(counts(&trace.resources[0], 2, 0, 0) && trace.resources[0].backing_peak_bytes == 0);
+  CHECK(trace.sampled_admission && counts(&trace.before_admission, 2, 0, 0));
+  CHECK(counts(&trace.resources[0], 2, 0, 0));
+  CHECK(trace.resources[0].backing_current_bytes == trace.before_admission.backing_current_bytes &&
+        trace.resources[0].backing_peak_bytes == trace.before_admission.backing_peak_bytes);
   for (unsigned i = 1; i <= 3; ++i) CHECK(counts(&trace.resources[i], 2, 8, 3));
   CHECK(counts(&trace.resources[4], 1, 4, 2));
   CHECK(counts(&trace.resources[5], 2, 0, 2));

@@ -19,7 +19,17 @@
   const destroyedError = () => failure('ERR_STREAM_DESTROYED', 'Stream is destroyed');
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
-  class Stream extends EventEmitter {}
+  const writableConstruction = Symbol();
+
+  class Stream extends EventEmitter {
+    #record;
+
+    constructor(key, record = undefined) {
+      const token = key === writableConstruction ? record : native(CREATE);
+      super();
+      this.#record = token;
+    }
+  }
 
   class Writable extends Stream {
     #token;
@@ -64,7 +74,7 @@
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
 
       const token = native(CREATE);
-      super();
+      super(writableConstruction, token);
       this.#token = token;
       try {
         this.#objectMode = objectMode;

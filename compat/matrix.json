@@ -11096,13 +11096,13 @@
       ],
       "status": "partial",
       "execution": "not_run",
-      "shape": "object",
+      "shape": "module",
       "callable": false,
       "declaration": "",
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Registered Stream/EventEmitter base identity with Writable only; other stream classes and combinators are absent.",
+      "difference": "Registered Stream/EventEmitter base identity and Writable share the instance stream object cap; other stream classes and combinators are absent.",
       "evidence": []
     },
     {

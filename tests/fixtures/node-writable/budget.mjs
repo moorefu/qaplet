@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-import {Writable} from 'node:stream';
+import {Stream, Writable} from 'node:stream';
 import {observe} from 'host:writable';
 
 const check = (condition, property) => { if (!condition) throw Error(property); };
@@ -24,6 +24,8 @@ const b = new Writable({
   write(chunk, encoding, done) { callsB++; settleB = done; },
 });
 limited(() => new Writable());
+limited(() => new Stream());
+observe(-1);
 let refusedCallbacks = 0;
 const onRefused = () => refusedCallbacks++;
 limited(() => a.end('abcd12345678', 'hex', onRefused));
