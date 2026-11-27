@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] Writable自定义核心hooks、字节/object模式、write/end/destroy及相应回调/错误/emitClose/autoDestroy/signal选项可在公开fixture运行。
-- [ ] 按Oracle验证同步/异步完成与write true/false、drain顺序；false表示接受数据，不能要求重试或把同步已排空强制改false。
-- [ ] 通用byte HWM为Windows16KiB/其他64KiB、object16；HWM与硬限分开，合法0不免除容量。
-- [ ] Stream对象128、每侧1MiB或256项、实例8MiB/4096项在修改/接收前检查；硬限同步RangeError/ERR_QAPLET_LIMIT，队列无新增，非core FAILED。
-- [ ] decodeStrings/defaultEncoding及声明编码参数、end与destroy的不同责任可验；取消/错误不伪装drain。
-- [ ] 队列/backing实际持有计入64MiB引擎堆，不额外扩大native16MiB/操作8MiB；迟到完成和关闭保留到真实退役，能力/类型随实装更新。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] Writable自定义核心hooks、字节/object模式、write/end/destroy及相应回调/错误/emitClose/autoDestroy/signal选项可在公开fixture运行。
+- [x] 按Oracle验证同步/异步完成与write true/false、drain顺序；false表示接受数据，不能要求重试或把同步已排空强制改false。
+- [x] 通用byte HWM为Windows16KiB/其他64KiB、object16；HWM与硬限分开，合法0不免除容量。
+- [x] Stream对象128、每侧1MiB或256项、实例8MiB/4096项在修改/接收前检查；硬限同步RangeError/ERR_QAPLET_LIMIT，队列无新增，非core FAILED。
+- [x] decodeStrings/defaultEncoding及声明编码参数、end与destroy的不同责任可验；取消/错误不伪装drain。
+- [x] 队列/backing实际持有计入64MiB引擎堆，不额外扩大native16MiB/操作8MiB；迟到完成和关闭保留到真实退役，能力/类型随实装更新。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -35,3 +35,12 @@
 
 
 2026-11-27：从已接受源码 `6794aa3268ba963122a5d984cabb120471b0ddc1` 领取 22，分支 `codex/qaplet-m3-22`。预先封存的固定 Node v24.21.0 CJS/ESM 观察和 root 字节复核仍位于主工作区 `out/qaplet-m3/22-writable-exploration/` 与 `out/qaplet-m3/22-root-verification.json`；本票保留三个原始 fixture 的完全相同字节。普通 Windows red 使用由 Ubuntu 从 `672ccbb69f1f3b2a5d0aab20924d595ec164c61b` 供应的 APE `05d51bd30fc8f85a910d838fab836e32ed80f482dfbff3513b2b5e5ec46f1b85` 执行 `run --compat=node driver.cjs -- sync-hwm`，退出 1 / `UNSUPPORTED`。命令、输入身份与 stdout/stderr 见本工作树 `out/qaplet-m3/22-writable/red.json` 及 `red.*`。新增实现待当前冻结源码的 Ubuntu 供应、公开 CLI 差分和包外 SDK 验收，不提前记通过。
+
+
+2026-11-27，独立分支的本地验收完成，根工作区的合并与接受仍按集成流程处理。干净供应源码为 `39691604afc26a42cbdeaa2c23590baca4436b7c`。Ubuntu 以锁定输入执行 `scripts/dev.py build-sdk --source-ref 39691604afc26a42cbdeaa2c23590baca4436b7c`，114 条供应命令完成，工作流和 SDK 收据均通过。主工作区证据索引为 `out/qaplet-m3/22-final-3969160/evidence-index.json`，SHA256 `204df2075b546c000e2eca202ada7fd9e248a80dd2629e67277235a17be3e31c`。SDK recipe、SDK 聚合、ZIP、CLI APE 身份依次为 `90e61033fa2986e22e7d8d0acda2c1b7e6f4f31f79b21ab07a48a0829a143606`、`628fb6fa496c97c49a59013c9baff22112cabc87609078147c3f2d4935a50857`、`9529383acc5ae4ec2ac3c3e2923b8dba01906f9781ac4d1ea205938589124047`、`0e7282709a9314d4547f35ba6f36ef2d2c474cec50c20eaca47a3fbaa8cbb20c`。本票没有 npm 输入。
+
+Ubuntu WSL Linux x64 和 Windows x64 各执行 16 组 × CJS/ESM 展开的 32 份公开结果。固定 v24.21.0 原版和 Qaplet 消费相同的适配输入，均与封存的每份结果体逐字段完全一致。公共入口与结果输送由 [可复用 runner](../../../scripts/node_writable_acceptance.py) 从封存输入生成。结果写入本进程打开的逻辑文件，ESM 入口直接导入 `node:stream`；两种格式保留同一份逐字节用例体。原始驱动在早期产品上的实际失败单独保留。其数值 fd 1 映射和静态 ESM 导入 CJS 分别属于 30 和 14。普通报告为 `out/qaplet-m3/22-cli-linux-3969160/report.json` 和 `out/qaplet-m3/22-cli-c-win-3969160/report.json`。
+
+两宿主的导出同一性、缺失方法、完整 CLI 矩阵与供应类型字节核对均通过。默认限额实测覆盖 Stream/Writable 混合构造的第 129 个对象拒绝、每侧 1 MiB／256 项和实例 8 MiB／4096 项，并在真实结算后重试。跨平台字节 HWM 与 object HWM 各由固定原版对应结果验收。前一普通供应件 `2309e59` 通过全部旧结果体，唯独在新增的裸 Stream 对象额度检查失败，保留在 `out/qaplet-m3/22-tracked-replay-2309e59-win/report.json`。已有 nextTick、Abort 和旧模式 eval 两宿主共十项回归通过。注册范围仍标 partial，包含带 `new` 的 Writable 构造和 Stream/EventEmitter 基类身份；旧式 pipe、其他流类和组合器仍没有提供。
+
+包外纯 C 消费者在 Ubuntu 只用封存 ZIP 的公开头文件和静态库编译，通过后在 Windows 执行同一字节 APE。低限额下同步拒绝时 JS 队列和共享 backing 观测保持原值，Runtime 保持 OPEN。已发出 close 的未结算写入、主动丢弃完成函数的 hook 和共享 DataView backing 在实际占用期间继续计费；真实 stop 阻断迟到 timer 回调，close 后队列、backing、监听器和引擎字节回到零，经 quiesce 后 destroy。原件为 `out/qaplet-m3/22-sdk-c-3969160/report.json` 与上列 Windows 收据。单独的 Linux 受控引擎证据 `out/qaplet-m3/22-controlled-heap-3969160/report.json` 观察到可恢复的超额拒绝及随后真实引擎分配拒绝。迟到 stop 无法替换 MEMORY_LIMIT 首因，关闭清理完成；该条记录与普通差分等级分开。其余宿主和 64KiB guest 未执行。
