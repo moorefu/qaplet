@@ -179,6 +179,9 @@ def validate(matrix, root=ROOT):
             dimension, shape, declaration = CJS_RESOLVE[entry['path']]
             if (entry['dimension'], entry['shape'], entry['declaration'], entry['callable']) != (dimension, shape, declaration, shape == 'function'):
                 raise ValueError('CommonJS resolver method/option declaration drift: ' + entry['path'])
+        setter = 'number | string | undefined | null' if (entry['module'], entry['path']) == ('node:process', 'exitCode') else None
+        if entry.get('setter_declaration') != setter:
+            raise ValueError('Exit code setter declaration drift: ' + entry['path'])
         if entry['declaration']:
             selector=(entry['module'],entry['path'])
             expected = actual.get(selector)
@@ -305,9 +308,9 @@ interface ImportMeta {
             if module=='process':lines.append('  import {EventEmitter} from "node:events";')
             lines.append('  export interface '+interface+(' extends EventEmitter' if module=='process' else '')+' {')
             for e in entries:
-                if module=='process' and e['path']=='exitCode':
-                    lines.append('    get exitCode(): '+e['declaration']+';')
-                    lines.append('    set exitCode(code: '+e['declaration']+' | string | null);')
+                if 'setter_declaration' in e:
+                    lines.append('    get '+e['path']+'(): '+e['declaration']+';')
+                    lines.append('    set '+e['path']+'(code: '+e['setter_declaration']+');')
                     continue
                 lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
             lines.append('  }')

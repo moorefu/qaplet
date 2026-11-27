@@ -791,7 +791,7 @@ int main(int argc, char **argv) {
   }
   if (!code && !unsettled && !application_finished) {
     code=qaplet_run(runtime,&drive,&diagnostic);
-    if (!code && drive.reason==QAPLET_DRIVE_UNSETTLED_ENTRY) unsettled=1;
+    if (drive.reason==QAPLET_DRIVE_UNSETTLED_ENTRY) unsettled=1;
   }
   qaplet_code execution_code=code,cleanup=QAPLET_OK,restoration=QAPLET_OK;
   if((!code || code==QAPLET_JS_EXCEPTION) && node_mode){qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;

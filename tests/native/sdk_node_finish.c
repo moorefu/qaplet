@@ -106,7 +106,8 @@ int main(int argc, char **argv) {
   const char *mode = argv[1];
   int revive = !strcmp(mode, "revive"), ref = !strcmp(mode, "ref"), held = !strcmp(mode, "held");
   int budget = !strcmp(mode, "budget"), stop = !strcmp(mode, "stop"), close_pending = !strcmp(mode, "close");
-  int unsettled = !strcmp(mode, "unsettled") || close_pending || stop;
+  int unsettled_throw = !strcmp(mode, "unsettled-throw");
+  int unsettled = !strcmp(mode, "unsettled") || unsettled_throw || close_pending || stop;
   CHECK(revive || ref || held || budget || unsettled);
   observation seen = {.mutex = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER};
   qaplet_runtime *runtime = NULL;
@@ -125,8 +126,10 @@ int main(int argc, char **argv) {
               "function deferred(tag){globalThis.kept=new Uint8Array(3*1024*1024);record(tag)}\n"
               "process.on('exit', code => {record('x',code);process.exitCode=CODE;"
               "process.nextTick(() => deferred('n'));queueMicrotask(() => deferred('q'));"
-              "Promise.resolve().then(() => deferred('p'));setImmediate(() => deferred('i'))});\n",
+              "Promise.resolve().then(() => deferred('p'));setImmediate(() => deferred('i'));",
               source) >= 0);
+  if (unsettled_throw) CHECK(fputs("throw Error('unsettled final hook');", source) >= 0);
+  CHECK(fputs("});\n", source) >= 0);
   CHECK(fprintf(source, "const CODE=%d;\n", unsettled ? 0 : 7) > 0);
   if (revive) {
     CHECK(fputs("let passes=0;process.on('beforeExit',()=>{record('b');"
@@ -182,19 +185,26 @@ int main(int argc, char **argv) {
     CHECK(work.completed == 1 && work.pending_handoffs == 1 && !seen.used);
   }
   if (stop) CHECK(qaplet_request_stop(runtime, NULL) == QAPLET_OK);
-  qaplet_code expected = budget ? QAPLET_DISPATCH_LIMIT : stop ? QAPLET_EXECUTION_STOPPED : QAPLET_OK;
+  qaplet_code termination = budget ? QAPLET_DISPATCH_LIMIT : stop ? QAPLET_EXECUTION_STOPPED : QAPLET_OK;
+  qaplet_code expected = unsettled_throw ? QAPLET_JS_EXCEPTION : termination;
   qaplet_application_reason reason = budget ? QAPLET_APP_REASON_CORE_FAILURE : stop ? QAPLET_APP_REASON_STOP :
     close_pending ? QAPLET_APP_REASON_CLOSED : unsettled ? QAPLET_APP_REASON_UNSETTLED_ENTRY : QAPLET_APP_REASON_NATURAL;
   if (!close_pending) {
-    CHECK(qaplet_run(runtime, &drive, NULL) == expected);
+    char message[128];
+    qaplet_diagnostic diagnostic = QAPLET_DIAGNOSTIC_INIT;
+    diagnostic.message = message;
+    diagnostic.capacity = sizeof(message);
+    CHECK(qaplet_run(runtime, &drive, &diagnostic) == expected && drive.code == expected);
+    if (unsettled_throw) CHECK(diagnostic.code == QAPLET_JS_EXCEPTION &&
+                               strstr(message, "unsettled final hook"));
     CHECK(qaplet_get_m3_snapshot(runtime, &app, NULL) == QAPLET_OK &&
           app.application == QAPLET_APP_FINISHED && app.application_reason == reason &&
           app.lifecycle == (budget ? QAPLET_FAILED : stop ? QAPLET_STOPPED : QAPLET_OPEN) &&
-          app.termination_reason == expected && app.root_settled == !unsettled);
+          app.termination_reason == termination && app.root_settled == !unsettled);
     qaplet_m2_diagnostic native = QAPLET_M2_DIAGNOSTIC_INIT;
     CHECK(qaplet_get_m2_diagnostic(runtime, &native, NULL) == QAPLET_OK &&
-          native.primary_reason == expected && native.cleanup_reason == QAPLET_OK);
-    if (!expected) {
+          native.primary_reason == termination && native.cleanup_reason == QAPLET_OK);
+    if (!termination) {
       qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
       CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK &&
             core.engine_current_bytes < seen.heap_before_exit + 2 * 1024 * 1024);
@@ -204,7 +214,8 @@ int main(int argc, char **argv) {
       CHECK(qaplet_pump(runtime, &progress, NULL) == QAPLET_BAD_STATE);
       if (unsettled) {
         qaplet_result result = QAPLET_RESULT_INIT;
-        CHECK(drive.reason == QAPLET_DRIVE_UNSETTLED_ENTRY && drive.phase == QAPLET_PHASE_PENDING);
+        CHECK(drive.reason == QAPLET_DRIVE_UNSETTLED_ENTRY && drive.phase == QAPLET_PHASE_PENDING &&
+              app.phase == QAPLET_PHASE_PENDING);
         CHECK(qaplet_get_result(runtime, &result, NULL) == QAPLET_BAD_STATE);
       } else CHECK(drive.reason == QAPLET_DRIVE_IDLE && drive.phase == QAPLET_PHASE_DONE);
     }

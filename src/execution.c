@@ -382,17 +382,24 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
     JS_FreeValue(runtime->context, result);
   }
   if (code) runtime->execution_code = code;
-  qaplet_execution_check(runtime);
+  code = runtime->execution_code;
+  int unsettled = reason == QAPLET_APP_REASON_UNSETTLED_ENTRY;
+  int unsettled_hook_error = unsettled && delivered && code;
+  if (!qaplet_execution_check(runtime) && unsettled_hook_error)
+    qaplet_node_warnings_finish(runtime);
   pthread_mutex_lock(&runtime->mutex);
-  if (!reason || runtime->node_exit_requested || runtime->execution_code || runtime->snapshot.termination_reason) {
+  if (!reason || runtime->node_exit_requested || runtime->snapshot.termination_reason ||
+      (code && !unsettled_hook_error)) {
     pthread_mutex_unlock(&runtime->mutex);
     code = qaplet_execution_checkpoint(runtime, progress, delivered);
     return qaplet_report_result(runtime, diagnostic, code);
   }
 
   /* The synchronous exit hook can queue jobs and native work. Commit its code
-   * without running a checkpoint, then retire the application's managed work. */
-  int unsettled = reason == QAPLET_APP_REASON_UNSETTLED_ENTRY;
+   * without running a checkpoint. A throwing hook keeps its diagnostic and
+   * the previously determined unsettled root. */
+  if (unsettled_hook_error)
+    exit_code = runtime->node_exit_listener_failed ? runtime->node.exit_code : 1;
   runtime->node.application = QAPLET_APP_FINISHED;
   runtime->node.application_reason = reason;
   runtime->node.exit_code = exit_code;
@@ -400,13 +407,13 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
   runtime->snapshot.phase = unsettled ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
   runtime->execution_active = 0;
   runtime->has_result = !unsettled;
-  runtime->result.code = QAPLET_OK;
+  runtime->result.code = code;
   progress->phase = runtime->snapshot.phase;
   progress->progressed = delivered;
-  progress->code = QAPLET_OK;
+  progress->code = code;
   pthread_mutex_unlock(&runtime->mutex);
   qaplet_application_shutdown(runtime);
-  return qaplet_report(diagnostic, QAPLET_OK);
+  return qaplet_report_result(runtime, diagnostic, code);
 }
 
 qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,

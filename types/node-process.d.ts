@@ -16,7 +16,7 @@ declare module "process" {
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
     exit: (code?: number | string | null) => never;
     get exitCode(): number | undefined;
-    set exitCode(code: number | undefined | string | null);
+    set exitCode(code: number | string | undefined | null);
   }
   export const pid: number;
   export const platform: string;
@@ -52,7 +52,7 @@ declare module "node:process" {
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
     exit: (code?: number | string | null) => never;
     get exitCode(): number | undefined;
-    set exitCode(code: number | undefined | string | null);
+    set exitCode(code: number | string | undefined | null);
   }
   export const pid: number;
   export const platform: string;

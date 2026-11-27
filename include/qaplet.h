@@ -553,6 +553,8 @@ qaplet_code qaplet_get_m2_snapshot(qaplet_runtime *, qaplet_m2_snapshot *, qaple
  * beforeExit and synchronous exit. Query the application result separately:
  * a finite driver can observe an unsettled entry while the app is RUNNING,
  * whereas run can finish the app with its root entry still PENDING.
+ * A throwing final exit listener can supply an exception diagnostic alongside
+ * reason UNSETTLED_ENTRY. The signed exit code remains in the M3 snapshot.
  * An idle call without a delivery preserves the last completed result.
  * No call closes the Runtime. */
 qaplet_code qaplet_run_once(qaplet_runtime *, uint64_t max_wait_ms,

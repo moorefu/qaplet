@@ -14,7 +14,7 @@ from sdk_link import link_portable
 from sdk_node_format import regular_case
 
 NAME = 'qaplet-node-finish'
-MODES = ('revive', 'unsettled', 'ref', 'held', 'budget', 'stop', 'close')
+MODES = ('revive', 'unsettled', 'unsettled-throw', 'ref', 'held', 'budget', 'stop', 'close')
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
     (work / 'tmp').mkdir(parents=True)
