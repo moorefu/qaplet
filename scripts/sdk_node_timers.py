@@ -9,7 +9,7 @@ from sdk_link import link_portable
 from sdk_node_format import regular_case
 import ape_helpers
 
-CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs','phase-small':'host-phases.mjs','phase-roomy':'host-phases.mjs','io-small':'host-io-phases.mjs','io-roomy':'host-io-phases.mjs'}
+CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs','phase-small':'host-phases.mjs','phase-roomy':'host-phases.mjs','io-small':'host-io-phases.mjs','io-roomy':'host-io-phases.mjs','limits':None}
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     (work/'tmp').mkdir(parents=True)
@@ -25,4 +25,7 @@ def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
 def run_supplied(args,report,directory,output,loader,fixtures):
     for mode,name in CASES.items():
         expected=('\x11'*65536 if mode.startswith('io-') else '')+'timer public C '+mode+': pass\n'
-        regular_case(report,directory,'17-c-'+mode,[*loader,output/'qaplet-node-timers.com',mode,output/'node-timers'/name],expected,args.timeout)
+        command=[*loader,output/'qaplet-node-timers.com',mode]
+        if name is not None:
+            command.append(output/'node-timers'/name)
+        regular_case(report,directory,'17-c-'+mode,command,expected,args.timeout)

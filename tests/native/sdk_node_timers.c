@@ -172,7 +172,67 @@ static int io_phases(const char *fixture,unsigned quota){
   struct stat status;CHECK(!fstat(1,&status)&&status.st_size==65536&&!fseek(stdout,0,SEEK_END));
   return 0;
 }
+static int measure_limits(const qaplet_m3_config *config, qaplet_m2_snapshot *native,
+                          qaplet_timer_snapshot *timers) {
+  qaplet_runtime *runtime = NULL;
+  CHECK(qaplet_create_m3(config, &runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_m2_snapshot(runtime, native, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_timer_snapshot(runtime, timers, NULL) == QAPLET_OK);
+  CHECK(!timers->current && timers->reserved_bytes &&
+        native->native_current_bytes >= timers->reserved_bytes);
+  return finish(runtime);
+}
+static int aggregate_limits(void) {
+  qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
+  config.stdio[0] = config.stdio[1] = config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
+  config.native.limits.operation_data_bytes = config.native.limits.process_data_bytes = 8192;
+  config.native.limits.io_block_bytes = 4096;
+  qaplet_m2_snapshot small = QAPLET_M2_SNAPSHOT_INIT, large = QAPLET_M2_SNAPSHOT_INIT;
+  qaplet_timer_snapshot first = QAPLET_TIMER_SNAPSHOT_INIT, others = QAPLET_TIMER_SNAPSHOT_INIT;
+  config.native.limits.timers = 1;
+  CHECK(!measure_limits(&config, &small, &first));
+  config.native.limits.timers = 1024;
+  CHECK(!measure_limits(&config, &large, &others));
+  CHECK(others.reserved_bytes > first.reserved_bytes &&
+        large.native_current_bytes > small.native_peak_bytes && small.native_handles_peak > 1 &&
+        large.m2_limits.timers == 1024);
+
+  config.base.limits.native_storage_bytes = small.native_peak_bytes +
+    (large.native_current_bytes - small.native_peak_bytes) / 2;
+  config.native.limits.native_handles = small.native_handles_peak;
+  qaplet_runtime *runtime = NULL;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_RESOURCE_LIMIT && !runtime);
+  config.native.limits.timers = 1;
+  config.native.limits.native_handles = 1;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_RESOURCE_LIMIT && !runtime);
+  config.native.limits.native_handles = small.native_handles_peak;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_m2_snapshot(runtime, &small, NULL) == QAPLET_OK &&
+        small.native_current_bytes <= config.base.limits.native_storage_bytes &&
+        small.native_handles <= config.native.limits.native_handles);
+  observation observed = {0};
+  qaplet_timer timer, refused = {17, 31, 42};
+  const qaplet_timer unchanged = refused;
+  CHECK(qaplet_timer_create(runtime, 60000, forbidden, &observed, &timer, NULL) == QAPLET_OK);
+  CHECK(qaplet_timer_ref(runtime, &timer, 0, NULL) == QAPLET_OK);
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_run_once(runtime, 0, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_IDLE);
+  CHECK(qaplet_get_timer_snapshot(runtime, &first, NULL) == QAPLET_OK && first.current == 1 && !first.referenced);
+  CHECK(qaplet_immediate_create(runtime, forbidden, &observed, &refused, NULL) == QAPLET_RESOURCE_LIMIT &&
+        !memcmp(&refused, &unchanged, sizeof(refused)));
+  CHECK(qaplet_timer_ref(runtime, &timer, 1, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_timer_snapshot(runtime, &first, NULL) == QAPLET_OK && first.current == 1 && first.referenced == 1);
+  CHECK(qaplet_timer_cancel(runtime, &timer, NULL) == QAPLET_OK);
+  CHECK(qaplet_immediate_create(runtime, forbidden, &observed, &refused, NULL) == QAPLET_OK);
+  CHECK(!finish(runtime) && !observed.bad);
+  return 0;
+}
 int main(int argc,char **argv){
+  if(argc==2&&!strcmp(argv[1],"limits")){
+    int code=aggregate_limits();
+    if(!code)puts("timer public C limits: pass");
+    return code;
+  }
   if(argc!=3)return 2;
   int code=!strcmp(argv[1],"unsafe-refresh")?unsafe_refresh(argv[2]):!strcmp(argv[1],"promise-listener")?promise_listener(argv[2]):!strcmp(argv[1],"phase-small")?phases(argv[2],1):!strcmp(argv[1],"phase-roomy")?phases(argv[2],256):!strcmp(argv[1],"io-small")?io_phases(argv[2],1):!strcmp(argv[1],"io-roomy")?io_phases(argv[2],256):2;
   if(!code)printf("timer public C %s: pass\n",argv[1]);return code;

@@ -138,6 +138,11 @@ int main(int argc, char **argv) {
   CHECK(s.submitted);
   wait_for(&s, &s.entered);
   CHECK(retained_work(r, 1));
+  const unsigned char input = 17;
+  qaplet_work_task refused = {17, 31, 42};
+  const qaplet_work_task unchanged = refused;
+  CHECK(qaplet_work_submit(r, "held", 4, &input, 1, &refused, NULL) == QAPLET_RESOURCE_LIMIT &&
+        !memcmp(&refused, &unchanged, sizeof(refused)));
   CHECK(qaplet_post_event(r, 1, 0, NULL, 0, NULL) == QAPLET_OK);
   qaplet_code code = QAPLET_OK;
   for (unsigned i = 0; i < 64 && !code; ++i) code = qaplet_run_once(r, 10, &drive, NULL);
