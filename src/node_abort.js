@@ -315,7 +315,7 @@ for(const constructor of [Event,EventTarget]) {
 // methods still preserve the Oracle's public getter/override behavior.
 return {
   listen(value,callback){
-    const type='abort',opt={};
+    const type='abort',opt={__proto__:null};
     apply(weakSet,resistantOptions,[opt,{target:value,type,callback}]);
     try{apply(value.addEventListener,value,[type,callback,opt]);}
     finally{apply(weakDelete,resistantOptions,[opt]);}

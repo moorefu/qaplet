@@ -64,13 +64,14 @@ def main():
     }
     product_command = [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']
     for case_id, fixture in cases:
-        product = run([*product_command, fixture], args.output_dir, case_id + '-product', env=environment)
+        timeout = 5 if case_id == '17-timer-unref-exit' else 60
+        product = run([*product_command, fixture], args.output_dir, case_id + '-product', env=environment, timeout=timeout)
         oracle = None if case_id in PRODUCT_ONLY else run(
-            [args.oracle, *FLAGS, fixture], args.output_dir, case_id + '-oracle', env=environment)
+            [args.oracle, *FLAGS, fixture], args.output_dir, case_id + '-oracle', env=environment, timeout=timeout)
         status = 'pass' if passed(product) and (oracle is None or passed(oracle)) else 'fail'
         report['cases'].append({
             'id': case_id, 'fixture': identity(fixture), 'product': product,
-            'oracle': oracle, 'status': status,
+            'oracle': oracle, 'timeout_seconds': timeout, 'status': status,
         })
     report['status'] = 'pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail'
     (args.output_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8', newline='\n')

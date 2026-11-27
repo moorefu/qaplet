@@ -1729,6 +1729,11 @@
       "id": "17-timer-refresh-quota",
       "source": "tests/fixtures/node-timers/refresh-unsafe-quota.cjs",
       "seam": "Product-only public CLI timer refresh and capacity"
+    },
+    {
+      "id": "17-timer-unref-exit",
+      "source": "tests/fixtures/node-timers/unref-exit.cjs",
+      "seam": "Public CLI natural exit with only unreferenced timers and fixed Node Oracle"
     }
   ],
   "entries": [
@@ -10229,7 +10234,8 @@
       "declaration": "() => this",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-unref-exit"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -10333,7 +10339,8 @@
       "declaration": "() => this",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-unref-exit"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -10584,7 +10591,8 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "17-promise-contract"
+        "17-promise-contract",
+        "17-timer-unref-exit"
       ],
       "difference": "Applies to the declared Promise setTimeout and setImmediate subset.",
       "evidence": []

@@ -21,10 +21,15 @@ observe('refused');
 controller.abort(reason);controller.abort({});await pending;
 if(count!==1)throw new Error('settlement count');
 observe('aborted');
-const recovered=sleep(1,99,{signal:new AbortController().signal});
-observe('recovered');
-if(await recovered!==99)throw new Error('recovered timer value');
-observe('settled');
+Object.defineProperty(Object.prototype,'capture',{configurable:true,get(){throw new Error('inherited capture getter');}});
+try{
+  const recovered=sleep(1,99,{signal:new AbortController().signal});
+  observe('recovered');
+  if(await recovered!==99)throw new Error('recovered timer value');
+  observe('settled');
+}finally{
+  delete Object.prototype.capture;
+}
 for(const [tag,create] of [['timeout-unref',options=>sleep(60000,17,options)],['immediate-unref',options=>immediate(17,options)]]){
   const owner=new AbortController();
   const unreferenced=create({signal:owner.signal,ref:false});

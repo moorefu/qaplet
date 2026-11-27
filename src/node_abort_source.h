@@ -316,7 +316,7 @@
 "// methods still preserve the Oracle's public getter/override behavior.\n"
 "return {\n"
 "  listen(value,callback){\n"
-"    const type='abort',opt={};\n"
+"    const type='abort',opt={__proto__:null};\n"
 "    apply(weakSet,resistantOptions,[opt,{target:value,type,callback}]);\n"
 "    try{apply(value.addEventListener,value,[type,callback,opt]);}\n"
 "    finally{apply(weakDelete,resistantOptions,[opt]);}\n"

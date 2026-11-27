@@ -33,6 +33,30 @@ for(const call of [options=>sleep(1,0,options),options=>immediate(0,options)]){
   await call({signal:{aborted:false,addEventListener(type,callback,options){check(type==='abort' && options && typeof options==='object','duck registration');duckTrace.push('add');},removeEventListener(type,callback){check(type==='abort' && typeof callback==='function','duck removal');duckTrace.push('remove');}}});
   check(duckTrace.join(',')==='add,remove','duck signal accepted protocol');
 }
+for(const schedule of [options=>sleep(1,value,options),options=>immediate(value,options)]){
+  const {signal}=new AbortController();
+  const add=signal.addEventListener,remove=signal.removeEventListener;
+  const expected=new Error('inherited capture getter');
+  let listener, removals=0, ordinaryFailure;
+  signal.addEventListener=function(type,callback,options){
+    check(this===signal && type==='abort' && typeof callback==='function','private registration call');
+    listener=callback;
+    return add.call(this,type,callback,options);
+  };
+  signal.removeEventListener=function(type,callback){
+    check(this===signal && type==='abort' && callback===listener && arguments.length===2,'default cleanup call');
+    ++removals;
+    return remove.call(this,type,callback);
+  };
+  Object.defineProperty(Object.prototype,'capture',{configurable:true,get(){throw expected;}});
+  try{
+    try{new EventTarget().addEventListener('event',()=>{},{})}catch(error){ordinaryFailure=error;}
+    check(ordinaryFailure===expected,'ordinary inherited capture getter');
+    check(await schedule({signal})===value && removals===1,'isolated timer options and cleanup');
+  }finally{
+    delete Object.prototype.capture;
+  }
+}
 const early=new AbortController(),reason={why:'early'};early.abort(reason);
 let error;try{await sleep(1,0,{signal:early.signal});}catch(e){error=e;}
 check(error?.name==='AbortError' && error.code==='ABORT_ERR' && error.cause===reason,'already aborted cause');
