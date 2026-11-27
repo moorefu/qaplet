@@ -79,11 +79,11 @@ static qaplet_code stop(qaplet_runtime *r, uint64_t call, size_t n,
   return qaplet_request_stop(r, NULL);
 }
 
-static int retained_work(qaplet_runtime *r) {
+static int retained_work(qaplet_runtime *r, uint64_t pending_handoffs) {
   qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
   return qaplet_get_work_snapshot(r, &work, NULL) == QAPLET_OK &&
     work.operations == 1 && work.running == 1 && work.data_bytes == 2 &&
-    !work.queued && !work.pending_handoffs;
+    !work.queued && work.pending_handoffs == pending_handoffs;
 }
 
 static int still_cleaning(qaplet_runtime *r) {
@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
     CHECK(qaplet_run_once(r, 10, &drive, NULL) == QAPLET_OK);
   CHECK(s.submitted);
   wait_for(&s, &s.entered);
-  CHECK(retained_work(r));
+  CHECK(retained_work(r, 1));
   CHECK(qaplet_post_event(r, 1, 0, NULL, 0, NULL) == QAPLET_OK);
   qaplet_code code = QAPLET_OK;
   for (unsigned i = 0; i < 64 && !code; ++i) code = qaplet_run_once(r, 10, &drive, NULL);
@@ -151,11 +151,11 @@ int main(int argc, char **argv) {
         app.application == QAPLET_APP_FINISHED && app.application_reason == QAPLET_APP_REASON_STOP);
   CHECK(qaplet_get_timer_snapshot(r, &timers, NULL) == QAPLET_OK && !timers.current);
   CHECK(qaplet_get_node_resource_snapshot(r, &data, NULL) == QAPLET_OK && !data.backing_current_bytes);
-  CHECK(retained_work(r));
+  CHECK(retained_work(r, 0));
   CHECK(qaplet_close(r, NULL) == QAPLET_OK && qaplet_close(r, NULL) == QAPLET_OK);
   CHECK(qaplet_get_m2_snapshot(r, &core, NULL) == QAPLET_OK && core.lifecycle == QAPLET_CLOSED &&
         core.native_state == QAPLET_NATIVE_CLEANING && !core.engine_current_bytes);
-  CHECK(still_cleaning(r) && retained_work(r));
+  CHECK(still_cleaning(r) && retained_work(r, 0));
 
   signal_flag(&s, &s.release_callback);
   wait_for(&s, &s.tls_entered);
