@@ -666,6 +666,22 @@ JSValue qaplet_node_esm_entry(qaplet_runtime *runtime,const char *path,char *sou
   return JS_EvalFunction(runtime->context,JS_DupValue(runtime->context,entry->compiled));
 }
 
+static JSValue require_esm_exports(JSContext *context, JSModuleDef *module) {
+  JSValue namespace = JS_GetModuleNamespace(context, module);
+  if(JS_IsException(namespace))return namespace;
+  JSAtom name = JS_NewAtom(context, "module.exports");
+  if(name == JS_ATOM_NULL) {
+    JS_FreeValue(context, namespace);
+    return JS_EXCEPTION;
+  }
+  int has_override = JS_HasProperty(context, namespace, name);
+  JSValue value = has_override > 0 ? JS_GetProperty(context, namespace, name) : JS_EXCEPTION;
+  JS_FreeAtom(context, name);
+  JS_FreeValue(context, namespace);
+  if(has_override == 0)return JS_GetModuleRequireNamespace(context, module);
+  return value;
+}
+
 /* A nested require shares ESM identity and source ownership, but never changes
  * the application's root checkpoint or drains the surrounding job queue. */
 JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *source,size_t length) {
@@ -693,7 +709,7 @@ JSValue qaplet_node_esm_require(qaplet_runtime *runtime,const char *path,char *s
   }
   if(!JS_IsException(value)) {
     JS_FreeValue(c,value);
-    value=JS_GetModuleRequireNamespace(c,JS_VALUE_GET_PTR(entry->compiled));
+    value=require_esm_exports(c,JS_VALUE_GET_PTR(entry->compiled));
     if(qaplet_execution_check(runtime)){JS_FreeValue(c,value);return JS_EXCEPTION;}
   }
   return value;
