@@ -772,7 +772,7 @@ int main(int argc, char **argv) {
   if (!code) code=is_run ? qaplet_run_entry(runtime,input,strlen(input),&progress,&diagnostic) :
                           qaplet_eval(runtime,input,strlen(input),&progress,&diagnostic);
   int unsettled=0;int32_t application_exit_code=0;int application_finished=0;
-  while (!code && progress.phase==QAPLET_PHASE_PENDING) {
+  while (!code && !node_mode && progress.phase==QAPLET_PHASE_PENDING) {
     code=qaplet_drive_entry(runtime,&drive,&diagnostic);
     progress.phase=drive.phase;
     if (!code && drive.reason==QAPLET_DRIVE_UNSETTLED_ENTRY) { unsettled=1; break; }
@@ -822,5 +822,5 @@ int main(int argc, char **argv) {
   if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST) && execution_code!=QAPLET_EXECUTION_STOPPED){report_error("qaplet: EXECUTION_STOPPED (OS interrupt)\n");interrupt_reported=1;code=QAPLET_EXECUTION_STOPPED;}
   if(__atomic_load_n(&interrupt_error,__ATOMIC_SEQ_CST)){report_error("qaplet: interrupt control failure; native storage retained until process exit\n");code=QAPLET_CONTROL_FAILURE;}
   if(cleanup || restoration)code=cleanup ? cleanup : restoration;
-  return finish((code && !(node_mode && code==QAPLET_JS_EXCEPTION)) || unsettled ? 1 : application_exit_code);
+  return finish((code && !(node_mode && code==QAPLET_JS_EXCEPTION)) || (unsettled && !node_mode) ? 1 : application_exit_code);
 }

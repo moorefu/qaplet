@@ -497,6 +497,13 @@ static qaplet_code drive_preflight(qaplet_runtime *runtime, uint64_t wait,
   return code;
 }
 
+int qaplet_loop_referenced_locked(qaplet_runtime *runtime) {
+  return runtime->keepalive_tokens || runtime->snapshot.queue_depth ||
+      qaplet_work_referenced_locked(runtime) || qaplet_process_referenced_locked(runtime) ||
+      qaplet_timers_ref_locked(runtime) || qaplet_io_referenced_locked(runtime) ||
+      qaplet_node_warnings_pending(runtime);
+}
+
 static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous, int entry_only,
                          qaplet_drive_result *output, qaplet_diagnostic *diagnostic) {
   qaplet_code code = drive_preflight(runtime, wait, output, diagnostic);
@@ -509,14 +516,18 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
   unsigned progressed = 0;
   uint64_t remaining = wait * 1000000;
   qaplet_drive_reason reason = QAPLET_DRIVE_IDLE;
+  qaplet_pump_mode mode = entry_only ? QAPLET_PUMP_ENTRY :
+      continuous ? QAPLET_PUMP_AUTOMATIC : QAPLET_PUMP_MANUAL;
+  int before_exit = 0;
   for (;;) {
-    code = qaplet_pump_ready(runtime, &progress, diagnostic, entry_only ? 2 : continuous);
+    code = qaplet_pump_ready(runtime, &progress, diagnostic, before_exit ? QAPLET_PUMP_CHECKPOINT : mode);
     progressed |= progress.progressed;
     if (code) { if(qaplet_get_lifecycle(runtime)!=QAPLET_OPEN)qaplet_process_shutdown(runtime); reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR; break; }
     if(runtime->node_exit_requested){reason=QAPLET_DRIVE_IDLE;break;}
     if (entry_only && progress.phase == QAPLET_PHASE_DONE) { reason = QAPLET_DRIVE_PROGRESS; break; }
     if (!continuous && progress.progressed) { reason = QAPLET_DRIVE_PROGRESS; break; }
-    if (JS_IsJobPending(runtime->engine) || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime)) || qaplet_events_pending(runtime) || qaplet_node_warnings_ready(runtime)) continue;
+    if (JS_IsJobPending(runtime->engine) || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) continue;
+    if (!before_exit && (qaplet_events_pending(runtime) || qaplet_node_warnings_ready(runtime))) continue;
     pthread_mutex_lock(&runtime->mutex);
     /* Drain and clear the coalescing flag under the same acceptance lock used
      * by every publisher. Recheck authoritative state before unlocking to poll.
@@ -529,12 +540,37 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
         qaplet_control_failure_locked(runtime, got < 0 ? errno : EIO);
       runtime->wake_pending = 0;
     }
-    if (runtime->snapshot.termination_reason || runtime->snapshot.queue_depth) {
+    if (runtime->snapshot.termination_reason) {
       pthread_mutex_unlock(&runtime->mutex); continue;
     }
-    if (!runtime->keepalive_tokens && !qaplet_work_referenced_locked(runtime) && !qaplet_process_referenced_locked(runtime) && !qaplet_timers_ref_locked(runtime) && !qaplet_io_referenced_locked(runtime) && !qaplet_node_warnings_pending(runtime)) {
+    int referenced = qaplet_loop_referenced_locked(runtime);
+    if (!referenced) {
       reason = progress.phase == QAPLET_PHASE_PENDING ? QAPLET_DRIVE_UNSETTLED_ENTRY : QAPLET_DRIVE_IDLE;
-      pthread_mutex_unlock(&runtime->mutex); break;
+      if (mode != QAPLET_PUMP_AUTOMATIC || !runtime->node_enabled ||
+          runtime->node.application != QAPLET_APP_RUNNING) {
+        pthread_mutex_unlock(&runtime->mutex); break;
+      }
+      qaplet_application_reason completion = QAPLET_APP_REASON_NONE;
+      if (before_exit) {
+        completion = reason == QAPLET_DRIVE_UNSETTLED_ENTRY ?
+            QAPLET_APP_REASON_UNSETTLED_ENTRY : QAPLET_APP_REASON_NATURAL;
+        /* The last empty observation and rejection of later posts must
+         * share the publication lock with cross-thread event producers. */
+        runtime->event_accepting = 0;
+        runtime->node_natural_reason = completion;
+      }
+      pthread_mutex_unlock(&runtime->mutex);
+      code = qaplet_application_finish(runtime, &progress, diagnostic, completion);
+      progressed |= progress.progressed;
+      if (code) reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR;
+      else if (runtime->node_exit_requested && !completion) reason = QAPLET_DRIVE_IDLE;
+      if (code || completion || runtime->node_exit_requested) break;
+      before_exit = 1;
+      continue;
+    }
+    if (before_exit || runtime->snapshot.queue_depth) {
+      before_exit = 0;
+      pthread_mutex_unlock(&runtime->mutex); continue;
     }
     if (qaplet_work_ready_locked(runtime) || qaplet_process_pending_locked(runtime) || qaplet_io_ready_locked(runtime) || qaplet_io_issuable_locked(runtime)) { pthread_mutex_unlock(&runtime->mutex); continue; }
     if (!continuous && !remaining) {

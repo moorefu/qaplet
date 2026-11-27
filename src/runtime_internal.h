@@ -55,6 +55,8 @@ struct qaplet_runtime {
   /* Owner-side successful process.exit; independent of the core first cause. */
   unsigned node_exit_requested;
   unsigned node_exit_listener_failed;
+  qaplet_application_reason node_natural_reason;
+  JSValue node_exit_hooks;
   double node_default_max_listeners;
   void *node_abort_state;
   JSValue node_abort_service;
@@ -197,6 +199,8 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *,const char *);
 /* Owner only. Application finalization retires managed native work without
  * changing the independent core lifecycle or discarding physical ownership. */
 void qaplet_application_shutdown(qaplet_runtime *);
+qaplet_code qaplet_application_finish(qaplet_runtime *, qaplet_progress *,
+                                      qaplet_diagnostic *, qaplet_application_reason);
 qaplet_code qaplet_m2_configure(const qaplet_m2_config *, const qaplet_limits *, qaplet_m2_limits *);
 void qaplet_driver_set(qaplet_runtime *, int);
 qaplet_code qaplet_loop_init(qaplet_runtime *);
@@ -233,7 +237,12 @@ int qaplet_work_referenced_locked(qaplet_runtime *);
 void qaplet_work_checkpoint(qaplet_runtime *);
 JSModuleDef *qaplet_work_load(qaplet_runtime *);
 /* Internal ready-work drive; caller holds the whole-call owner guard. */
-qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, int automatic);
+typedef enum {
+  QAPLET_PUMP_MANUAL, QAPLET_PUMP_AUTOMATIC, QAPLET_PUMP_ENTRY,
+  QAPLET_PUMP_CHECKPOINT
+} qaplet_pump_mode;
+qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, qaplet_pump_mode);
+int qaplet_loop_referenced_locked(qaplet_runtime *);
 /* CLI-only automatic drive, returning at entry completion before a new ledger. */
 qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);
 qaplet_code qaplet_timers_init(qaplet_runtime *);

@@ -329,7 +329,9 @@ typedef enum { QAPLET_APP_REASON_NONE, QAPLET_APP_REASON_CLOSED,
   QAPLET_APP_REASON_CORE_FAILURE,
   /* Accepted process.exit is successful application completion. It does not
    * change the core lifecycle to FAILED or close the Runtime. */
-  QAPLET_APP_REASON_EXIT } qaplet_application_reason;
+  QAPLET_APP_REASON_EXIT, QAPLET_APP_REASON_NATURAL,
+  /* The application is finished and the root entry remains unsettled. */
+  QAPLET_APP_REASON_UNSETTLED_ENTRY } qaplet_application_reason;
 typedef struct {
   uint32_t struct_size, abi_version;
   uint64_t env_pairs, env_bytes, argv_items, argv_bytes, path_bytes;
@@ -546,10 +548,13 @@ qaplet_code qaplet_get_m2_snapshot(qaplet_runtime *, qaplet_m2_snapshot *, qaple
  * calls wait only while a ref source (currently a Host keepalive) exists.
  * Ready work runs before any wait. max_wait is cumulative active waiting,
  * never reset by redundant wakes; it does not bound JS/native call duration.
- * An unresolvable entry Promise
- * returns reason UNSETTLED_ENTRY, code OK and phase PENDING; pump keeps its M1
- * no-progress behavior. run continues until natural idle/error/stop.
- * An idle call preserves the last completed result. No call closes the Runtime. */
+ * An unresolvable entry Promise returns reason UNSETTLED_ENTRY, code OK and
+ * phase PENDING. In Node mode only run performs natural finish, including
+ * beforeExit and synchronous exit. Query the application result separately:
+ * a finite driver can observe an unsettled entry while the app is RUNNING,
+ * whereas run can finish the app with its root entry still PENDING.
+ * An idle call without a delivery preserves the last completed result.
+ * No call closes the Runtime. */
 qaplet_code qaplet_run_once(qaplet_runtime *, uint64_t max_wait_ms,
                            qaplet_drive_result *, qaplet_diagnostic *);
 qaplet_code qaplet_run(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);
