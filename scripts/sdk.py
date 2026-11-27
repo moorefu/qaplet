@@ -59,6 +59,8 @@ CONSUMERS = {
 HOST_UNITS = (
     ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
     ("tests/native/sdk_node_execution_deadline.c", "host-node-execution-deadline.c", None, None),
+    ("tests/native/sdk_node_execution_active.c", "host-node-execution-active.c", None, None),
+    ("tests/native/sdk_node_execution_probes.c", "host-node-execution-probes.c", None, None),
     ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),

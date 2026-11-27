@@ -13,7 +13,13 @@ import ape_helpers
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
     shutil.copytree(sdk / "node-execution", output / "node-execution")
-    for name in ("qaplet-node-execution-config", "qaplet-node-execution-deadline"):
+    consumers = {
+        "qaplet-node-execution-config": (),
+        "qaplet-node-execution-deadline": (),
+        "qaplet-node-execution-active": (),
+        "qaplet-node-execution-probes": ("clock_gettime", "JS_ExecutePendingJob"),
+    }
+    for name, wraps in consumers.items():
         here = work / name
         (here / "tmp").mkdir(parents=True)
         source = sdk / (name.replace("qaplet-", "host-", 1) + ".c")
@@ -21,7 +27,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
         headers = sdk / "include"
         report.setdefault("node_execution_consumers", []).append({
             "source": identity(source), "header": identity(headers / "qaplet.h"),
-            "archive": identity(archive), "private_headers": False,
+            "archive": identity(archive), "private_headers": False, "wrapped_symbols": wraps,
         })
         environment = dict(os.environ, TMPDIR=str(here / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                            BUILDLOG=str(output / (name + ".build-commands.log")))
@@ -30,7 +36,9 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
         run(report, directory, name + "-compile",
             [tree / "bin/cosmocc", "-Os", "-D_GNU_SOURCE", "-I" + str(headers), "-c", source, "-o", obj],
             args.compile_timeout, here, environment)
-        link_portable(args, report, directory, tree, helpers, name, [obj, archive], target, here, environment)
+        libraries = (*("-Wl,--wrap=" + symbol for symbol in wraps), "-lm", "-lpthread")
+        link_portable(args, report, directory, tree, helpers, name, [obj, archive], target, here, environment,
+                      libraries=libraries)
         publish_ape(here, output, name, helpers,
                     ape_helpers.source_cache(args.helper_source_cache.resolve(), consumption_purpose("build", args.controlled_probe)))
         report["artifacts"].append(audit(args, report, directory, tree, name, output))
@@ -40,8 +48,39 @@ def run_supplied(args, report, directory, output, loader):
     regular_case(report, directory, "18-c-execution-config",
                  [*loader, output / "qaplet-node-execution-config.com"], "execution config public C: pass\n", args.timeout)
     binary = output / "qaplet-node-execution-deadline.com"
+    fixtures = output / "node-execution"
     for mode, fixture in (("wait", "pending.mjs"), ("dwell", "settled.cjs")):
-        source = output / "node-execution" / fixture
+        source = fixtures / fixture
         regular_case(report, directory, "18-c-total-" + mode,
                      [*loader, binary, mode, source], "application elapsed deadline: pass\n", args.timeout)
         report["cases"][-1].update(artifact=identity(binary), fixture=identity(source))
+
+    binary = output / "qaplet-node-execution-active.com"
+    active_cases = (
+        ("root", "active-root.mjs", "root-ledger"),
+        ("checkpoint", "active-callback.mjs", "callback-ledger"),
+        ("callbacks", "independent-callback.mjs", "separate-ledgers"),
+        ("long-host-dwell", "long-host-dwell.mjs", "long-host-dwell"),
+        ("dispatch", "infinite-jobs.cjs", "infinite-jobs"),
+        ("dispatch", "infinite-ticks.cjs", "infinite-ticks"),
+        ("owner-js", "owner-js.cjs", "owner-js"),
+        ("held-deadline", "pending.mjs", "held-deadline"),
+    )
+    for mode, fixture, case in active_cases:
+        source = fixtures / fixture
+        timeout = max(args.timeout, 45) if mode == "long-host-dwell" else args.timeout
+        regular_case(report, directory, "18-c-" + case, [*loader, binary, mode, source],
+                     "active execution: pass\n", timeout)
+        report["cases"][-1].update(artifact=identity(binary), fixture=identity(source))
+    for mode in ("legacy-m1", "legacy-m2"):
+        regular_case(report, directory, "18-c-" + mode, [*loader, binary, mode],
+                     "legacy absolute deadline: pass\n", max(args.timeout, 45))
+        report["cases"][-1].update(artifact=identity(binary))
+
+    binary = output / "qaplet-node-execution-probes.com"
+    source = fixtures / "gc-job.mjs"
+    for mode in ("reference", "gc", "clock"):
+        regular_case(report, directory, "18-c-probe-" + mode, [*loader, binary, mode, source],
+                     "controlled execution probe: pass\n", args.timeout, controlled=True)
+        report["cases"][-1].update(artifact=identity(binary), fixture=identity(source),
+                                   controlled_engine_gc=mode == "gc", controlled_clock_failure=mode == "clock")

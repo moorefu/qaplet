@@ -1644,6 +1644,21 @@
       "id": "18-application-deadline",
       "source": "tests/native/sdk_node_execution_deadline.c",
       "seam": "Sealed package public C with actual finite driver wait, native poll and Host dwell"
+    },
+    {
+      "id": "18-active-execution",
+      "source": "tests/native/sdk_node_execution_active.c",
+      "seam": "Sealed package public C, real Host dwell and synchronous native work, split drivers, infinite chains and held executor retirement"
+    },
+    {
+      "id": "18-long-root-wait",
+      "source": "tests/fixtures/node-execution/long-root-wait.mjs",
+      "seam": "Actual top-level timer wait exceeding 30 seconds and elapsed performance.now on each fixed public CLI profile"
+    },
+    {
+      "id": "18-controlled-execution",
+      "source": "tests/native/sdk_node_execution_probes.c",
+      "seam": "Separately linked engine GC and injected clock failure, public SDK outcome and first cause"
     }
   ],
   "entries": [
@@ -9473,7 +9488,10 @@
       "declaration": "",
       "cases": [
         "18-execution-config",
-        "18-application-deadline"
+        "18-application-deadline",
+        "18-active-execution",
+        "18-long-root-wait",
+        "18-controlled-execution"
       ],
       "difference": "Qaplet bounds active execution to a default 30 seconds and 100,000 dispatches per ledger. The optional SDK application deadline starts when the file application is accepted and includes native waits and Host dwell. Zero leaves it unset. Node has no equivalent Qaplet SDK budget.",
       "evidence": []
