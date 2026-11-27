@@ -3,6 +3,7 @@
 """Compare public natural finish traces and actual OS results with fixed Node."""
 import argparse
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -33,8 +34,9 @@ def main():
     product = [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']
     for name, (expected, signed, warning) in CASES.items():
         original = ROOT / 'tests/fixtures/node-finish' / name
-        case = {'id': name, 'source': identity(original), 'expected_trace': expected,
-                'application_code': signed}
+        os_code = signed & (0xffffffff if os.name == 'nt' else 0xff)
+        case = {'id': '20-' + Path(name).stem, 'source': identity(original), 'expected_trace': expected,
+                'application_code': signed, 'expected_os_code': os_code}
         passed = True
         for provider, command in (('product', product), ('oracle', [args.oracle, *FLAGS])):
             directory = output / name / provider
@@ -51,7 +53,8 @@ def main():
                 passed &= field in stderr
             else:
                 passed &= not stderr
-            passed &= not result['timed_out'] and not result['stdout']['size_bytes'] and recorded == expected
+            passed &= (not result['timed_out'] and result['exit_code'] == os_code
+                       and not result['stdout']['size_bytes'] and recorded == expected)
             case[provider] = {**result, 'fixture': identity(fixture), 'trace': recorded,
                               'trace_file': identity(trace) if trace.exists() else None}
         passed &= case['oracle']['exit_code'] == case['product']['exit_code']

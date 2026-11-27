@@ -363,7 +363,12 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
     if (!code) code = qaplet_execution_begin(runtime, &budget);
     runtime->module_execution = 0;
   }
-  if (!code) code = qaplet_execution_dispatch(runtime);
+  if (!code) {
+    pthread_mutex_lock(&runtime->mutex);
+    code = qaplet_execution_dispatch_locked(runtime);
+    if (!code) runtime->snapshot.phase = QAPLET_PHASE_RUNNING;
+    pthread_mutex_unlock(&runtime->mutex);
+  }
   unsigned delivered = !code;
   int32_t exit_code = 0;
   if (delivered) {
@@ -391,6 +396,7 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
   runtime->node.application = QAPLET_APP_FINISHED;
   runtime->node.application_reason = reason;
   runtime->node.exit_code = exit_code;
+  runtime->native_state = QAPLET_NATIVE_CLEANING;
   runtime->snapshot.phase = unsettled ? QAPLET_PHASE_PENDING : QAPLET_PHASE_DONE;
   runtime->execution_active = 0;
   runtime->has_result = !unsettled;

@@ -49,6 +49,7 @@ CONSUMERS = {
     "cjs-consume": ("sdk_cjs", ("modules",), True),
     "node-format-consume": ("sdk_node_format", ("formats",), True),
     "node-exit-consume": ("sdk_node_exit", (), True),
+    "node-finish-consume": ("sdk_node_finish", (), True),
     "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
     "node-timers-consume": ("sdk_node_timers", ("timers",), True),
     "node-execution-consume": ("sdk_node_execution", (), True),
@@ -64,6 +65,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_execution_active.c", "host-node-execution-active.c", None, None),
     ("tests/native/sdk_node_execution_probes.c", "host-node-execution-probes.c", None, None),
     ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
+    ("tests/native/sdk_node_finish.c", "host-node-finish.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
     ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
@@ -162,7 +164,7 @@ RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "src/node_module_store.c"
 RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py")
 RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
-RECIPE += ("scripts/node_finish_acceptance.py",)
+RECIPE += ("scripts/node_finish_acceptance.py", "scripts/sdk_node_finish.py")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-finish").rglob("*")) if path.is_file())
 RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
