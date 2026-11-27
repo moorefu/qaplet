@@ -560,11 +560,9 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
         runtime->node_natural_reason = completion;
       }
       pthread_mutex_unlock(&runtime->mutex);
-      code = qaplet_application_finish(runtime, &progress, diagnostic, completion);
+      code = qaplet_application_finish(runtime, &progress, diagnostic, completion, &reason);
       progressed |= progress.progressed;
-      if (code && runtime->node.application_reason != QAPLET_APP_REASON_UNSETTLED_ENTRY)
-        reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR;
-      else if (runtime->node_exit_requested && !completion) reason = QAPLET_DRIVE_IDLE;
+      if (!code && runtime->node_exit_requested && !completion) reason = QAPLET_DRIVE_IDLE;
       if (code || completion || runtime->node_exit_requested) break;
       before_exit = 1;
       continue;

@@ -355,7 +355,8 @@ finished:
 }
 
 qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *progress,
-                                      qaplet_diagnostic *diagnostic, qaplet_application_reason reason) {
+                                      qaplet_diagnostic *diagnostic, qaplet_application_reason reason,
+                                      qaplet_drive_reason *drive_reason) {
   qaplet_code code = QAPLET_OK;
   if (!runtime->execution_active) {
     qaplet_execution_budget budget;
@@ -392,6 +393,8 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
       (code && !unsettled_hook_error)) {
     pthread_mutex_unlock(&runtime->mutex);
     code = qaplet_execution_checkpoint(runtime, progress, delivered);
+    /* A stop can arrive after the hook commits the application result. */
+    if (code) *drive_reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR;
     return qaplet_report_result(runtime, diagnostic, code);
   }
 
@@ -411,6 +414,7 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
   progress->phase = runtime->snapshot.phase;
   progress->progressed = delivered;
   progress->code = code;
+  *drive_reason = unsettled ? QAPLET_DRIVE_UNSETTLED_ENTRY : QAPLET_DRIVE_IDLE;
   pthread_mutex_unlock(&runtime->mutex);
   qaplet_application_shutdown(runtime);
   return qaplet_report_result(runtime, diagnostic, code);

@@ -201,7 +201,8 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *,const char *);
  * changing the independent core lifecycle or discarding physical ownership. */
 void qaplet_application_shutdown(qaplet_runtime *);
 qaplet_code qaplet_application_finish(qaplet_runtime *, qaplet_progress *,
-                                      qaplet_diagnostic *, qaplet_application_reason);
+                                      qaplet_diagnostic *, qaplet_application_reason,
+                                      qaplet_drive_reason *);
 qaplet_code qaplet_m2_configure(const qaplet_m2_config *, const qaplet_limits *, qaplet_m2_limits *);
 void qaplet_driver_set(qaplet_runtime *, int);
 qaplet_code qaplet_loop_init(qaplet_runtime *);

@@ -794,9 +794,18 @@ int main(int argc, char **argv) {
     if (drive.reason==QAPLET_DRIVE_UNSETTLED_ENTRY) unsettled=1;
   }
   qaplet_code execution_code=code,cleanup=QAPLET_OK,restoration=QAPLET_OK;
-  if((!code || code==QAPLET_JS_EXCEPTION) && node_mode){qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
-    if(!qaplet_get_m3_snapshot(runtime,&app,NULL))application_exit_code=app.exit_code;
+  int application_result=0;
+  if(node_mode && runtime){
+    qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
+    if(!qaplet_get_m3_snapshot(runtime,&app,NULL) && app.application==QAPLET_APP_FINISHED &&
+       app.lifecycle==QAPLET_OPEN && !app.termination_reason &&
+       (!execution_code || execution_code==QAPLET_JS_EXCEPTION ||
+        (unsettled && app.application_reason==QAPLET_APP_REASON_UNSETTLED_ENTRY))){
+      application_exit_code=app.exit_code;
+      application_result=1;
+    }
   }
+  int failed=execution_code && !application_result;
   stop_relay();
   if (runtime) {
     cleanup=qaplet_close(runtime,NULL);
@@ -812,15 +821,17 @@ int main(int argc, char **argv) {
    * been restored; a large eval result must not silently truncate on EAGAIN. */
   if (!code && !unsettled && !cleanup && !restoration && !is_run){
     code=output_result(&result);
-    if(code){char text[128];snprintf(text,sizeof(text),"qaplet: code=%u %s (entry result output)\n",code,code==QAPLET_EXECUTION_STOPPED ? "EXECUTION_STOPPED" : code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : code==QAPLET_INVALID_UTF8 ? "INVALID_UTF8" : code==QAPLET_UNSUPPORTED ? "UNSUPPORTED" : "IO_ERROR");report_error(text);}
+    if(code){failed=1;char text[128];snprintf(text,sizeof(text),"qaplet: code=%u %s (entry result output)\n",code,code==QAPLET_EXECUTION_STOPPED ? "EXECUTION_STOPPED" : code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : code==QAPLET_INVALID_UTF8 ? "INVALID_UTF8" : code==QAPLET_UNSUPPORTED ? "UNSUPPORTED" : "IO_ERROR");report_error(text);}
   }
   free(result.buffer);
   if (execution_code){char text[1200];snprintf(text,sizeof(text),"qaplet: code=%u %s\n",(unsigned)execution_code,message);report_error(text);if(execution_code==QAPLET_EXECUTION_STOPPED)interrupt_reported=1;}
   if (unsettled) report_error("qaplet: UNSETTLED_ENTRY\n");
   if(cleanup){char text[128];snprintf(text,sizeof(text),"qaplet: native cleanup incomplete code=%u\n",(unsigned)cleanup);report_error(text);}
   if(restoration){char text[128];snprintf(text,sizeof(text),"qaplet: standard stream restoration incomplete code=%u\n",(unsigned)restoration);report_error(text);}
-  if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST) && execution_code!=QAPLET_EXECUTION_STOPPED){report_error("qaplet: EXECUTION_STOPPED (OS interrupt)\n");interrupt_reported=1;code=QAPLET_EXECUTION_STOPPED;}
-  if(__atomic_load_n(&interrupt_error,__ATOMIC_SEQ_CST)){report_error("qaplet: interrupt control failure; native storage retained until process exit\n");code=QAPLET_CONTROL_FAILURE;}
-  if(cleanup || restoration)code=cleanup ? cleanup : restoration;
-  return finish((code && !(node_mode && code==QAPLET_JS_EXCEPTION)) || (unsettled && !node_mode) ? 1 : application_exit_code);
+  if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST)){
+    failed=1;
+    if(execution_code!=QAPLET_EXECUTION_STOPPED){report_error("qaplet: EXECUTION_STOPPED (OS interrupt)\n");interrupt_reported=1;}
+  }
+  if(__atomic_load_n(&interrupt_error,__ATOMIC_SEQ_CST)){report_error("qaplet: interrupt control failure; native storage retained until process exit\n");failed=1;}
+  return finish(failed || cleanup || restoration || (unsettled && !node_mode) ? 1 : application_exit_code);
 }

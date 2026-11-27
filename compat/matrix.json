@@ -1801,6 +1801,11 @@
       "seam": "public CLI and fixed Node; unsettled TLA plus the final exit listener's exception and explicit zero code"
     },
     {
+      "id": "20-unsettled-tagged",
+      "source": "tests/fixtures/node-finish/unsettled-tagged.mjs",
+      "seam": "public CLI and fixed Node; unsettled TLA with a rethrown builtin error and explicit zero exit code"
+    },
+    {
       "id": "20-c-unsettled-throw",
       "source": "tests/native/sdk_node_finish.c",
       "seam": "sealed package public C; pending root, application reason, signed code and exception diagnostic"
@@ -9778,6 +9783,7 @@
         "20-hooks",
         "20-unsettled-zero",
         "20-unsettled-throw",
+        "20-unsettled-tagged",
         "20-c-unsettled-throw",
         "20-c-held"
       ],
