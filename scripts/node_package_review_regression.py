@@ -9,6 +9,32 @@ from node_package_acceptance import run
 from node_buffer_acceptance import identity, FLAGS
 
 ROOT = Path(__file__).resolve().parents[1]
+CASE_DRIVERS = {'esm-selection': 'entry.mjs', 'relative-dot': 'entry.cjs',
+                'bare-fallback': 'sub/entry.cjs', 'encoded-subpath': 'entry.mjs',
+                'colon-imports': 'entry.mjs'}
+
+def inputs_for(case):
+    if case == 'esm-selection':
+        return {'package.json': b'{}', 'node_modules/one/package.json': b'{"type":"module","main":"a"}',
+                'node_modules/one/a.js': b'export const value=42;'}
+    if case == 'relative-dot':
+        return {'package.json': b'{}', 'value.cjs': b'module.exports=42;', 'extension.js': b'module.exports=42;',
+                'directory/index.js': b'module.exports=42;',
+                'node_modules/legacy/package.json': b'{"main":"missing/../a"}',
+                'node_modules/legacy/a.js': b'module.exports=42;',
+                'node_modules/sub/package.json': b'{}', 'node_modules/sub/value.cjs': b'module.exports=42;'}
+    if case == 'bare-fallback':
+        return {'sub/node_modules/single.js': b'module.exports=7;',
+                'sub/node_modules/nomatch': None, 'node_modules/nomatch/index.js': b'module.exports=42;',
+                'sub/node_modules/blocked/package.json': b'{"exports":{"./other":"./a.cjs"}}',
+                'sub/node_modules/blocked.js': b'module.exports=1;', 'node_modules/blocked/index.js': b'module.exports=1;',
+                'sub/node_modules/broken-config/package.json': b'{',
+                'node_modules/broken-config/index.js': b'module.exports=1;'}
+    return {'package.json': b'{"imports":{"#codec:v1":"./node_modules-not-a-package.mjs"}}',
+            'node_modules-not-a-package.mjs': b'export default 42;',
+            'node_modules/encoded/package.json': b'{"exports":{"./a%20b":"./answer.mjs","./a:b":"./answer.mjs","./files/*":"./*.mjs"}}',
+            'node_modules/encoded/answer.mjs': b'export default 42;',
+            'node_modules/encoded/a b.mjs': b'export default 43;'}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -16,38 +42,33 @@ def main():
     parser.add_argument('--oracle', type=Path, required=True)
     parser.add_argument('--loader', type=Path)
     parser.add_argument('--output-dir', type=Path, required=True)
-    parser.add_argument('--case', choices=['esm-selection', 'relative-dot'], action='append')
+    parser.add_argument('--case', choices=CASE_DRIVERS, action='append')
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = dict(scope=__doc__, runner=identity(__file__), host=platform.platform(),
                   artifact=identity(args.artifact), oracle=identity(args.oracle), flags=FLAGS, cases=[])
-    for case in args.case or ['esm-selection', 'relative-dot']:
-        driver = ROOT / 'tests/fixtures/node-package' / (case + ('.cjs' if case == 'relative-dot' else '.mjs'))
+    for case in args.case or CASE_DRIVERS:
+        entry = Path(CASE_DRIVERS[case])
+        driver = ROOT / 'tests/fixtures/node-package' / (case + entry.suffix)
         for kind, command in [('product', [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']),
                               ('oracle', [args.oracle, *FLAGS])]:
             fixture = output / (case + '-' + kind)
-            (fixture / 'node_modules/one').mkdir(parents=True)
-            extension = '.cjs' if case == 'relative-dot' else '.mjs'
-            initial = {'package.json': b'{}', 'node_modules/one/package.json': b'{"type":"module","main":"a"}',
-                       'node_modules/one/a.js': b'export const value=42;', 'entry' + extension: driver.read_bytes()}
-            if case == 'relative-dot':
-                initial = {'package.json': b'{}', 'value.cjs': b'module.exports=42;', 'extension.js': b'module.exports=42;',
-                           'directory/index.js': b'module.exports=42;',
-                           'node_modules/legacy/package.json': b'{"main":"missing/../a"}',
-                           'node_modules/legacy/a.js': b'module.exports=42;',
-                           'node_modules/sub/package.json': b'{}',
-                           'node_modules/sub/value.cjs': b'module.exports=42;',
-                           'entry.cjs': driver.read_bytes()}
-            for name, content in initial.items():
-                (fixture / name).parent.mkdir(parents=True, exist_ok=True)
-                (fixture / name).write_bytes(content)
-            inputs = [identity(fixture / name) for name in initial]
-            row = run([*command, fixture / ('entry' + extension)], output, case + '-' + kind)
+            inputs, empty_directories = [], []
+            for name, content in {**inputs_for(case), entry: driver.read_bytes()}.items():
+                path = fixture / name
+                if content is None:
+                    path.mkdir(parents=True)
+                    empty_directories.append(str(path))
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
+                    inputs.append(identity(path))
+            row = run([*command, fixture / entry], output, case + '-' + kind)
             stderr = Path(row['stderr']['path']).read_bytes()
             passed = row['reaped'] and not row['timed_out'] and row['exit_code'] == 0 and not row['stdout']['size_bytes']
             passed = passed and (stderr.count(b'DEP0151') == 1 if case == 'esm-selection' else not stderr)
-            report['cases'].append(dict(id=case, kind=kind, driver=identity(driver), inputs=inputs,
+            report['cases'].append(dict(id=case, kind=kind, driver=identity(driver), inputs=inputs, empty_directories=empty_directories,
                                        command=row, status='pass' if passed else 'fail'))
     report['status'] = 'pass' if all(row['status'] == 'pass' for row in report['cases']) else 'fail'
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8', newline='\n')
