@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -217,9 +218,10 @@ def retain_prefixes(pending, paths, budget):
     return observed
 
 
-def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc')):
+def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc'), *, cwd=None):
     started = now()
-    record = {"argv": argv, "cwd": str(directory), "started_at": started, "exit_code": None,
+    cwd = directory if cwd is None else cwd
+    record = {"argv": argv, "cwd": str(cwd), "started_at": started, "exit_code": None,
               "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
               "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
     capture = directory.parent / (directory.name + "-capture")
@@ -259,14 +261,19 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
         with ExitStack() as opened:
             input_stream = opened.enter_context(input_path.open('rb'))
             outputs = {name:opened.enter_context(path.open('wb')) for name,path in pending.items()} if regular else {}
+            if regular:
+                record['parent_fstat_regular'] = [stat.S_ISREG(os.fstat(stream.fileno()).st_mode)
+                    for stream in (input_stream, outputs['stdout'], outputs['stderr'])]
+                if not all(record['parent_fstat_regular']):
+                    raise OSError('Regular-file profile requires three actual regular files')
             if os.name == 'nt':
                 from oracle_windows_process import OwnedProcess
-                proc = OwnedProcess(argv, directory, environment, input_stream, outputs)
+                proc = OwnedProcess(argv, cwd, environment, input_stream, outputs)
                 done = proc.done
             else:
                 if not hasattr(os, 'WNOWAIT') or not hasattr(os, 'waitid'):
                     raise OSError('Safe unreaped process-group supervision unavailable')
-                proc = subprocess.Popen(argv,cwd=directory,env=environment,stdin=input_stream,
+                proc = subprocess.Popen(argv,cwd=cwd,env=environment,stdin=input_stream,
                     stdout=outputs.get('stdout',subprocess.PIPE),stderr=outputs.get('stderr',subprocess.PIPE),start_new_session=True)
                 # Keep the leader waitable until its group is retired. Reaping
                 # first permits its numeric group ID to be reused by outsiders.
@@ -514,6 +521,42 @@ def compare(case, left, right):
     return sorted(set(differences))
 
 
+def configured_oracle(cache, target, lock, directory, environment, evidence, *, executable_override=None):
+    """Verify the local archive and actual runtime profile before any fixture executes."""
+    os_name, arch = target.split('-')
+    host = host_facts()
+    if host['os'] != {'linux': 'Linux', 'darwin': 'Darwin', 'win': 'Windows'}[os_name] or \
+            host['execution_arch'] != {'x64': 'x86_64', 'arm64': 'aarch64'}[arch]:
+        raise ValueError('not_run: requested Oracle target does not match execution host')
+    oracle, archive, executable = oracle_binary(cache, target, lock)
+    if executable_override is not None:
+        oracle = executable_override.resolve()
+        executable = checked(oracle, executable['sha256'])
+    evidence.update(archive=archive, executable=executable)
+    package = directory / 'node_modules/qaplet-oracle-profile'
+    package.mkdir(parents=True)
+    (package / 'package.json').write_text(json.dumps({'name': 'qaplet-oracle-profile', 'exports': {
+        'node-addons': './addons.cjs', 'module-sync': './sync.mjs', 'default': './fallback.cjs'}}), encoding='utf-8')
+    (package / 'addons.cjs').write_text("module.exports = 'node-addons';\n", encoding='utf-8')
+    (package / 'sync.mjs').write_text("export default 'module-sync';\n", encoding='utf-8')
+    (package / 'fallback.cjs').write_text("module.exports = 'fallback';\n", encoding='utf-8')
+    evidence['profile_inputs'] = [identity(path) for path in sorted(package.iterdir())]
+    expression = ('JSON.stringify({version:process.version,moduleSync:process.features.require_module,'
+                  "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+    probe = supervised([str(oracle), *lock['flags'], '-p', expression], directory, 30,
+                       environment, 8 * 1024 * 1024, 'regular-files')
+    evidence['probe'] = probe
+    if probe['exit_code'] != 0 or probe['supervisor_reason'] or probe['logs']['stderr']['size_bytes']:
+        raise ValueError('Oracle runtime identity/profile probe failed')
+    actual = load(probe['stdout_log'])
+    expected = {'version': lock['version'], 'moduleSync': True, 'condition': 'module-sync',
+                'platform': 'win32' if os_name == 'win' else os_name, 'arch': arch}
+    if actual != expected:
+        raise ValueError('Oracle runtime identity/profile probe failed')
+    evidence['runtime'] = actual
+    return oracle
+
+
 def differential(args, report):
     if args.controlled_proc_root and (not args.controlled_probe or os.name == 'nt'):
         raise ValueError('--controlled-proc-root requires a POSIX controlled runner probe')
@@ -551,30 +594,13 @@ def differential(args, report):
     raw = args.report.parent / (args.report.stem + "-raw")
     raw.mkdir()
     oracle, oracle_error = None, None
-    expected_os = {"linux": "Linux", "darwin": "Darwin", "win": "Windows"}[args.target.split("-")[0]]
-    arch = {"x64": "x86_64", "arm64": "aarch64"}[args.target.split("-")[1]]
+    report["oracle"] = {}
     try:
-        if platform.system() != expected_os or report["host"]["execution_arch"] != arch:
-            raise ValueError("not_run: requested Oracle target does not match execution host")
-        oracle, archive, executable = oracle_binary(args.cache, args.target, lock)
-        report["oracle"] = {"archive": archive, "executable": executable}
-        package = raw / "node_modules/qaplet-oracle-profile"
-        package.mkdir(parents=True)
-        (package / "package.json").write_text(json.dumps({"name": "qaplet-oracle-profile", "exports": {
-            "node-addons": "./addons.cjs", "module-sync": "./sync.mjs", "default": "./fallback.cjs"}}), encoding="utf-8")
-        (package / "addons.cjs").write_text("module.exports = 'node-addons';\n", encoding="utf-8")
-        (package / "sync.mjs").write_text("export default 'module-sync';\n", encoding="utf-8")
-        (package / "fallback.cjs").write_text("module.exports = 'fallback';\n", encoding="utf-8")
-        report["oracle"]["profile_inputs"] = [identity(path) for path in sorted(package.iterdir())]
-        probe, stdout, _ = command([str(oracle), *lock["flags"], "-p", "JSON.stringify({version:process.version,moduleSync:process.features.require_module,condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})"], raw, "oracle-profile", 30, env=environment, cwd=raw)
-        report["oracle"]["probe"] = probe
-        actual = json.loads(stdout)
-        if probe["exit_code"] != 0 or actual != {"version": lock["version"], "moduleSync": True, "condition": "module-sync", "platform": args.target.split("-")[0] if not args.target.startswith("win-") else "win32", "arch": args.target.split("-")[1]}:
-            raise ValueError("Oracle runtime identity/profile probe failed")
-        report["oracle"]["runtime"] = actual
+        oracle = configured_oracle(args.cache, args.target, lock, raw / 'oracle-profile',
+                                   environment, report['oracle'])
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
         oracle, oracle_error = None, str(error)
-        report["oracle"] = {"status": "not_run", "error": oracle_error}
+        report["oracle"].update(status="not_run", error=oracle_error)
     product_command = args.product_command
     if product_command and not args.product_inputs and not args.controlled_probe:
         raise ValueError("Product execution requires independent --product-inputs provenance")

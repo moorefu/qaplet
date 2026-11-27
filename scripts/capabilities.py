@@ -58,6 +58,13 @@ def controlled_or_probe(record):
                 for key, value in record.items()))
 
 
+CJS_RESOLVE = {
+    'require.resolve': ('method', 'function', '(specifier: string, options?: QapletRequireResolveOptions) => string'),
+    'require.resolve.paths': ('method', 'function', '(specifier: string) => string[] | null'),
+    'require.resolve.options.paths': ('option', 'array', 'string[]'),
+}
+
+
 def validate(matrix, root=ROOT):
     schema_check(matrix, read(root / 'compat/matrix.schema.json'))
     lock = read(root / 'toolchains/node-oracle.lock.json')
@@ -86,7 +93,8 @@ def validate(matrix, root=ROOT):
     validate_codec_profiles(matrix,root)
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
-                   'isBuiltin': ('function', '(specifier: unknown) => boolean')}
+                   'isBuiltin': ('function', '(specifier: unknown) => boolean'),
+                   'createRequire': ('function', '(filename: string | import("node:url").URL) => QapletCommonJSRequire')}
     events_implemented = {
         'EventEmitter': ('function','EventEmitterConstructor'),
         'default': ('function','EventEmitterConstructor'),
@@ -108,6 +116,7 @@ def validate(matrix, root=ROOT):
     }
     has_events=any(b['id']=='node:events' and b['registered'] for b in matrix['builtins'])
     actual = {('node:module',k):v for k,v in implemented.items()}
+    actual.update({('global', path): (shape, declaration) for path, (_, shape, declaration) in CJS_RESOLVE.items()})
     if has_events:actual.update({('node:events',k):v for k,v in events_implemented.items()})
     process_implemented = {name:('number' if name=='pid' else 'object' if name in ('default','versions','release','env') else 'string',
         'Record<string, string | undefined>' if name=='env' else 'Process' if name=='default' else 'number' if name=='pid' else 'Record<string, string>' if name=='versions' else '{name: string}' if name=='release' else 'string')
@@ -166,6 +175,10 @@ def validate(matrix, root=ROOT):
                 raise ValueError('Capability evidence leaves a platform unexecuted')
         if entry['callable'] and (entry['status'] == 'unsupported' or entry['shape'] != 'function'):
             raise ValueError('Unsupported or non-function callable declaration')
+        if entry['module'] == 'global' and entry['path'] in CJS_RESOLVE:
+            dimension, shape, declaration = CJS_RESOLVE[entry['path']]
+            if (entry['dimension'], entry['shape'], entry['declaration'], entry['callable']) != (dimension, shape, declaration, shape == 'function'):
+                raise ValueError('CommonJS resolver method/option declaration drift: ' + entry['path'])
         if entry['declaration']:
             selector=(entry['module'],entry['path'])
             expected = actual.get(selector)
@@ -201,14 +214,16 @@ def outputs(matrix, raw):
     for b in matrix['builtins']:
         lines.append('  {' + json.dumps(b['id']) + ',' + str(int(b['bare'])) + ',' + str(int(b['registered'])) + '},')
     lines += ['};', '#define QAPLET_BUILTIN_COUNT (sizeof(qaplet_builtin_identities)/sizeof(qaplet_builtin_identities[0]))',
-              'enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN };',
-              'typedef struct { const char *name; int kind; } qaplet_builtin_export;',
+              'typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE } qaplet_builtin_export_kind;',
+              'typedef struct { const char *name; qaplet_builtin_export_kind kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
     declarations = ['/// <reference path="./node-timers.d.ts" />','/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
-                    '// This partial module has no default Module constructor.']
+                    '/// <reference path="./cjs-types.d.ts" />', '// This partial module has no default Module constructor.']
+    module_export_kinds = {'builtinModules': 'QAPLET_BUILTIN_MODULES', 'isBuiltin': 'QAPLET_IS_BUILTIN',
+                           'createRequire': 'QAPLET_CREATE_REQUIRE'}
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
-            kind = 'QAPLET_BUILTIN_MODULES' if e['path'] == 'builtinModules' else 'QAPLET_IS_BUILTIN'
+            kind = module_export_kinds[e['path']]
             lines.append('  {' + json.dumps(e['path']) + ',' + kind + '},')
     lines += ['};', '#define QAPLET_MODULE_EXPORT_COUNT (sizeof(qaplet_module_exports)/sizeof(qaplet_module_exports[0]))', '#endif', '']
     for alias in ('module', 'node:module'):
@@ -239,9 +254,9 @@ def outputs(matrix, raw):
         result['types/node-events.d.ts']='\n'.join(events)+'\n'
     from node_abort_types import DECLARATIONS as abort_declarations
     result['types/node-abort.d.ts']=abort_declarations
-    if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
-        result['types/cjs.d.ts'] = '''// Generated from compat/matrix.json; Node-selected CommonJS files.
-// No package resolver, ESM bridge or Module constructor is declared.
+    resolver = {e['path']: e['declaration'] for e in matrix['entries'] if e['module'] == 'global' and e['path'] in CJS_RESOLVE}
+    result['types/cjs-types.d.ts'] = '''// Generated from compat/matrix.json; CommonJS module and require types.
+// Package resolution and fixed conditions; no ESM bridge or Module constructor.
 interface QapletCommonJSModule {
   exports: unknown;
   id?: string;
@@ -252,12 +267,21 @@ interface QapletCommonJSModule {
   children?: QapletCommonJSModule[];
   require?: (specifier: string) => unknown;
 }
+interface QapletRequireResolveOptions {
+  paths?: %(require.resolve.options.paths)s;
+}
 interface QapletCommonJSRequire {
   (specifier: string): unknown;
+  resolve: (%(require.resolve)s) & { paths: %(require.resolve.paths)s };
   cache: Record<string, QapletCommonJSModule | undefined>;
-  main: QapletCommonJSModule;
+  main: QapletCommonJSModule | undefined;
 }
-declare var require: QapletCommonJSRequire;
+''' % resolver
+    result['types/cjs.d.ts'] = '''/// <reference path="./cjs-types.d.ts" />
+// Generated from compat/matrix.json; Node-selected CommonJS files.
+'''
+    if any(e['id'] == 'node-cjs-explicit-files' and e['status'] != 'unsupported' for e in matrix['entries']):
+        result['types/cjs.d.ts'] += '''declare var require: QapletCommonJSRequire;
 declare var module: QapletCommonJSModule;
 declare var exports: unknown;
 declare var __filename: string;
