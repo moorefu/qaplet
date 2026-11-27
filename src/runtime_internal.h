@@ -23,7 +23,7 @@ typedef struct { uint64_t generation; int active; } qaplet_keepalive_slot;
 typedef struct { qaplet_notify_function function; void *userdata; } qaplet_notification;
 extern _Thread_local unsigned qaplet_in_notify;
 typedef struct {
-  uint64_t deadline_ns, dispatch_limit;
+  uint64_t started_ns, deadline_ns, dispatch_limit;
 } qaplet_execution_budget;
 struct qaplet_runtime {
   pthread_t owner;
@@ -279,6 +279,9 @@ qaplet_code qaplet_check_execution_options(const qaplet_runtime *, const qaplet_
 qaplet_code qaplet_execution_prepare(qaplet_runtime *, const qaplet_execution_options *, qaplet_execution_budget *);
 qaplet_code qaplet_execution_begin(qaplet_runtime *, const qaplet_execution_budget *);
 qaplet_code qaplet_execution_check(qaplet_runtime *);
+/* Remaining time before an execution deadline can expire during a native wait.
+ * Requires the Runtime mutex and a validated monotonic sample. */
+uint64_t qaplet_execution_wait_locked(const qaplet_runtime *, uint64_t now);
 /* Owner-only; borrows an obtained exception, checking Core before application/error state. */
 void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);

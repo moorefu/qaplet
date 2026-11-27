@@ -58,6 +58,7 @@ CONSUMERS = {
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
     ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
+    ("tests/native/sdk_node_execution_deadline.c", "host-node-execution-deadline.c", None, None),
     ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
     ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
     ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),

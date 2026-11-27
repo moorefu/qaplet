@@ -417,7 +417,9 @@ qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *,qaplet_node_module_
 qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
 /* Additive creation configuration; existing structures and factories retain
  * their ABI. NULL/zero leaves the optional application total deadline unset.
- * Active timeout and dispatch limits remain solely in base.limits. Inputs are
+ * A finite total deadline counts elapsed time from the accepted file start,
+ * including native waits and time outside a driver. Active timeout and
+ * dispatch limits remain solely in base.limits. Inputs are
  * copied, fixed after creation, and borrowed only until the factory returns. */
 typedef struct {
   uint32_t struct_size, abi_version;

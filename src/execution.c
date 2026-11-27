@@ -69,6 +69,7 @@ qaplet_code qaplet_execution_prepare(qaplet_runtime *runtime, const qaplet_execu
     if (!valid) return QAPLET_CONTROL_FAILURE;
   } else if (!monotonic_ns(&now)) return QAPLET_BAD_STATE;
   if (duration > UINT64_MAX - now) return QAPLET_INVALID_ARGUMENT;
+  budget->started_ns = now;
   budget->deadline_ns = now + duration;
   budget->dispatch_limit = options && options->max_dispatches ? options->max_dispatches :
       runtime->snapshot.limits.execution_dispatches;
@@ -95,14 +96,33 @@ qaplet_code qaplet_execution_begin(qaplet_runtime *runtime, const qaplet_executi
   return QAPLET_OK;
 }
 
+static int application_deadline_running(const qaplet_runtime *runtime) {
+  return runtime->node_enabled && runtime->node.application == QAPLET_APP_RUNNING &&
+         runtime->node_execution.total_timeout_ms;
+}
+
+uint64_t qaplet_execution_wait_locked(const qaplet_runtime *runtime, uint64_t now) {
+  if (runtime->node_enabled) {
+    if (!application_deadline_running(runtime)) return UINT64_MAX;
+    uint64_t elapsed = now - runtime->node_execution.application_started_ns;
+    uint64_t limit = runtime->node_execution.total_timeout_ms * UINT64_C(1000000);
+    return elapsed >= limit ? 0 : limit - elapsed;
+  }
+  if (!runtime->execution_active) return UINT64_MAX;
+  return now >= runtime->execution_deadline_ns ? 0 : runtime->execution_deadline_ns - now;
+}
+
 static qaplet_code execution_check_locked(qaplet_runtime *runtime) {
   uint64_t now;
-  if (!runtime->snapshot.termination_reason && runtime->execution_active && !runtime->node_exit_requested) {
+  if (!runtime->snapshot.termination_reason && !runtime->node_exit_requested &&
+      (runtime->execution_active || application_deadline_running(runtime))) {
     /* Clock failure cannot permit unbounded execution. It is an independent
      * control failure, never inferred from an engine exception. */
     if (runtime->m2_enabled ? !qaplet_clock_locked(runtime, &now) : !monotonic_ns(&now))
       qaplet_record_termination_locked(runtime, runtime->m2_enabled ? QAPLET_CONTROL_FAILURE : QAPLET_BAD_STATE);
-    else if (!(runtime->node_enabled && runtime->node_pause_ns) && now >= runtime->execution_deadline_ns)
+    else if (!qaplet_execution_wait_locked(runtime, now) ||
+             (runtime->node_enabled && runtime->execution_active && !runtime->node_pause_ns &&
+              now >= runtime->execution_deadline_ns))
       qaplet_record_termination_locked(runtime, QAPLET_DEADLINE_EXCEEDED);
   }
   return runtime->snapshot.termination_reason;

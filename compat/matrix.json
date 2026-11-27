@@ -1634,6 +1634,16 @@
       "id": "18-performance-shape.cjs",
       "source": "tests/fixtures/node-execution/performance-shape.cjs",
       "seam": "same public descriptor/symbol/receiver/trap fixture on fixed original Node and Qaplet"
+    },
+    {
+      "id": "18-execution-config",
+      "source": "tests/native/sdk_node_execution_config.c",
+      "seam": "Sealed package public C creation, effective limit query and ABI compatibility"
+    },
+    {
+      "id": "18-application-deadline",
+      "source": "tests/native/sdk_node_execution_deadline.c",
+      "seam": "Sealed package public C with actual finite driver wait, native poll and Host dwell"
     }
   ],
   "entries": [
@@ -9440,6 +9450,32 @@
         "18-performance-shape.cjs"
       ],
       "difference": "Monotonic milliseconds since Runtime creation, including native waits and external Host dwell. Node uses its process clock origin. Only performance.now is provided.",
+      "evidence": []
+    },
+    {
+      "id": "18-node-execution-budget",
+      "module": "global",
+      "dimension": "profile",
+      "path": "Node execution budget",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "18-execution-config",
+        "18-application-deadline"
+      ],
+      "difference": "Qaplet bounds active execution to a default 30 seconds and 100,000 dispatches per ledger. The optional SDK application deadline starts when the file application is accepted and includes native waits and Host dwell. Zero leaves it unset. Node has no equivalent Qaplet SDK budget.",
       "evidence": []
     }
   ],
