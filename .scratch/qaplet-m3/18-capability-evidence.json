@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "scope": "targeted ticket 18 public execution before capability evidence publication",
+  "status": "pass",
+  "source": "1a49257abea3667a22e8327646dd088843b56c35",
+  "verification_receipt": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\verified-evidence.json",
+    "sha256": "7de6b3e7b211efe0729f540c744c7b40972ea00ebae7a87466d0f8bcc8abaec1",
+    "size_bytes": 12337
+  },
+  "producer": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-sdk-1a49257\\sdk-build.json",
+    "size_bytes": 2000814,
+    "sha256": "5d22bba5aa33daa2728dd13e6a672fabc58ae43a2c531bfade9285aeba257b3c"
+  },
+  "recipe_sha256": "a75798042ee50209a3613cd804ef3dce6b6e6aaad0ae2e5b82b68199f2568244",
+  "sdk_sha256": "0ab48f56bd0c1e4012d68cf55c6de748afafcc9cd8ab100ade5055a45596189a",
+  "sdk_zip": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-sdk-1a49257\\artifacts\\qaplet-sdk.zip",
+    "size_bytes": 28225670,
+    "sha256": "4a297f0848261fa9ad88d99b15d3b25f283eb950c39bc06b6bedd5c5f7e497c0"
+  },
+  "cli_ape": {
+    "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-sdk-1a49257\\artifacts\\qaplet.com",
+    "size_bytes": 4690582,
+    "sha256": "601e7c6e352eaf1ce3c71fe89f8e07f07406a5081b71e6b979dae09f7cce29de"
+  },
+  "consumer_apes": {
+    "config": {
+      "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\consumer-apes\\qaplet-node-execution-config.com",
+      "sha256": "a2d2d161e63f8223d112412acf9bd52320995feb86e760a98fa5cdcecc5e3983",
+      "size_bytes": 4689262
+    },
+    "deadline": {
+      "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\consumer-apes\\qaplet-node-execution-deadline.com",
+      "sha256": "8cf6da7a1ce593199f8e673490a0fbb2793f06f1d6311e6b00f04ca1074b9908",
+      "size_bytes": 4690965
+    },
+    "active": {
+      "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\consumer-apes\\qaplet-node-execution-active.com",
+      "sha256": "6d9236faa395b4b54b732c8856bffad1ae42187e72cc1690fcb49eb83034842b",
+      "size_bytes": 4694409
+    },
+    "probes": {
+      "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\consumer-apes\\qaplet-node-execution-probes.com",
+      "sha256": "a49c127cca2fd5220ce7e45ac4102bdb0eaeccd4041c6e8aeeef1823e42d12a8",
+      "size_bytes": 4691285
+    }
+  },
+  "engine_compatibility_id": "cc004c7c338c7e96079f339d016b2f5e2166f00f4da3840feca21f5b4c7108d2",
+  "oracle_profile": {
+    "version": "v24.21.0",
+    "flags": [
+      "--require-module",
+      "--no-addons",
+      "--unhandled-rejections=throw"
+    ],
+    "profile": {
+      "module-sync": true,
+      "node-addons": false,
+      "unhandled-rejections": "throw"
+    }
+  },
+  "npm_inputs": [],
+  "targets": {
+    "linux-x64": {
+      "execution": "pass",
+      "host": {
+        "os": "Linux",
+        "cpu": "x86_64",
+        "execution_arch": "x86_64",
+        "kernel": "6.6.87.2-microsoft-standard-WSL2",
+        "page_size": 4096,
+        "execution_mode": "native",
+        "measurement": "Python platform + OS page-size API; C case records its own execution architecture",
+        "runner_label": "local"
+      },
+      "oracle": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/node-oracle/v24.21.0/executables/linux-x64/node",
+        "sha256": "7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c",
+        "size_bytes": 126595440
+      },
+      "oracle_archive": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/node-oracle/v24.21.0/node-v24.21.0-linux-x64.tar.xz",
+        "sha256": "fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6",
+        "size_bytes": 31890184
+      },
+      "public_cli": {
+        "performance": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\performance\\observed\\report.json",
+          "size_bytes": 14205,
+          "sha256": "e5d3ed04862d18e301b2b71b9e62d523178ee25dc8597f296e4bbad6da9e1c94"
+        },
+        "long_root": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\long-root\\observed\\report.json",
+          "size_bytes": 6230,
+          "sha256": "48f9230c63cdc7a6b193bb757c0d3ad817c00fa3eccccbbcb612efca2bfaeaf6"
+        },
+        "cases": {
+          "18-performance.cjs": "18-performance.cjs",
+          "18-performance.mjs": "18-performance.mjs",
+          "18-performance-shape.cjs": "18-performance-shape.cjs",
+          "18-long-root-wait": "18-long-root-wait.mjs"
+        }
+      },
+      "public_c": {
+        "report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\consumer\\report.json",
+          "size_bytes": 2126942,
+          "sha256": "62252d82b5f0046a1445b3b4eacd04cb14979133fbc6467949d1f42dc0346c6b"
+        },
+        "ordinary_cases": {
+          "18-execution-config": [
+            "18-c-execution-config"
+          ],
+          "18-application-deadline": [
+            "18-c-total-wait",
+            "18-c-total-dwell"
+          ],
+          "18-active-execution": [
+            "18-c-root-ledger",
+            "18-c-callback-ledger",
+            "18-c-separate-ledgers",
+            "18-c-effective-limits",
+            "18-c-long-host-dwell",
+            "18-c-infinite-jobs",
+            "18-c-infinite-ticks",
+            "18-c-shared-dispatch",
+            "18-c-owner-js",
+            "18-c-held-deadline",
+            "18-c-legacy-m1",
+            "18-c-legacy-m2"
+          ],
+          "18-performance-pre-entry": [
+            "18-c-long-host-dwell"
+          ]
+        },
+        "controlled_gc_and_clock_cases": {
+          "18-controlled-execution": [
+            "18-c-probe-reference",
+            "18-c-probe-gc",
+            "18-c-probe-clock",
+            "18-c-probe-creation-clock",
+            "18-c-probe-performance-reference",
+            "18-c-probe-performance-clock"
+          ]
+        }
+      }
+    },
+    "win-x64": {
+      "execution": "pass",
+      "host": {
+        "os": "Windows",
+        "cpu": "x86_64",
+        "execution_arch": "x86_64",
+        "kernel": "10.0.22000",
+        "page_size": 4096,
+        "execution_mode": "native",
+        "measurement": "Python platform + OS page-size API; C case records its own execution architecture"
+      },
+      "oracle": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\node-oracle\\v24.21.0\\executables\\win-x64\\node.exe",
+        "sha256": "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32",
+        "size_bytes": 93580104
+      },
+      "oracle_archive": {
+        "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\node-oracle\\v24.21.0\\node-v24.21.0-win-x64.zip",
+        "sha256": "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+        "size_bytes": 37618919
+      },
+      "public_cli": {
+        "performance": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\windows-performance\\report.json",
+          "size_bytes": 14146,
+          "sha256": "d207960a84b22e6303c97094a622fbbdfa7e0f2e9af89bbaf9dc664079bab8f0"
+        },
+        "long_root": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\windows-long-root\\report.json",
+          "size_bytes": 6244,
+          "sha256": "6f4e91552dae2aec006fa75a0bb5d882829a3a3b1a51aa8bf9d53c72f94e6e88"
+        },
+        "cases": {
+          "18-performance.cjs": "18-performance.cjs",
+          "18-performance.mjs": "18-performance.mjs",
+          "18-performance-shape.cjs": "18-performance-shape.cjs",
+          "18-long-root-wait": "18-long-root-wait.mjs"
+        }
+      },
+      "public_c": {
+        "report": {
+          "path": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\qaplet-m3-18\\out\\qaplet-m3\\18-review-fix-validation-1a49257\\windows-consumer\\report.json",
+          "size_bytes": 86718,
+          "sha256": "66c68e5e743d7d5be93bfac702d789c94157170b873c7344612c5aaf7958897a"
+        },
+        "ordinary_cases": {
+          "18-execution-config": [
+            "18-c-execution-config"
+          ],
+          "18-application-deadline": [
+            "18-c-total-wait",
+            "18-c-total-dwell"
+          ],
+          "18-active-execution": [
+            "18-c-root-ledger",
+            "18-c-callback-ledger",
+            "18-c-separate-ledgers",
+            "18-c-effective-limits",
+            "18-c-long-host-dwell",
+            "18-c-infinite-jobs",
+            "18-c-infinite-ticks",
+            "18-c-shared-dispatch",
+            "18-c-owner-js",
+            "18-c-held-deadline",
+            "18-c-legacy-m1",
+            "18-c-legacy-m2"
+          ],
+          "18-performance-pre-entry": [
+            "18-c-long-host-dwell"
+          ]
+        },
+        "controlled_gc_and_clock_cases": {
+          "18-controlled-execution": [
+            "18-c-probe-reference",
+            "18-c-probe-gc",
+            "18-c-probe-clock",
+            "18-c-probe-creation-clock",
+            "18-c-probe-performance-reference",
+            "18-c-probe-performance-clock"
+          ]
+        }
+      }
+    },
+    "linux-arm64": {
+      "execution": "not_run"
+    },
+    "darwin-x64": {
+      "execution": "not_run"
+    },
+    "darwin-arm64": {
+      "execution": "not_run"
+    },
+    "freebsd-x64": {
+      "execution": "not_run"
+    },
+    "openbsd-x64": {
+      "execution": "not_run"
+    },
+    "netbsd-x64": {
+      "execution": "not_run"
+    }
+  }
+}
