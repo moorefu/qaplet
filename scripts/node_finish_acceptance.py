@@ -4,10 +4,12 @@
 import argparse
 import json
 import os
+import platform
 import shutil
 from pathlib import Path
 
 from node_buffer_acceptance import FLAGS, identity, run
+from node_oracle import oracle_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {
@@ -17,6 +19,10 @@ CASES = {
     'unsettled-custom.mjs': ('before:-1:-1\nexit:-1:-1\n', -1, False),
     'settled-after-before-exit.mjs': ('before:0:undefined\nsettled\nexit:0:undefined\n', 0, False),
     'natural-signed.cjs': ('exit:0:undefined\nsigned:-2147483648\n', -2147483648, False),
+    'exit-throw-unset.cjs': ('exit:0:undefined\n', 1, False),
+    'exit-throw-zero.cjs': ('exit:0:0\n', 0, False),
+    'exit-throw-seven.cjs': ('exit:7:7\n', 7, False),
+    'exit-throw-cleared.cjs': ('exit:7:7\n', 1, False),
 }
 
 def main():
@@ -26,11 +32,18 @@ def main():
     parser.add_argument('--loader', type=Path)
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
+    lock_file = ROOT / 'toolchains/node-oracle.lock.json'
+    lock = json.loads(lock_file.read_text(encoding='utf-8'))
+    target = args.oracle.parent.name
+    _, archive, executable = oracle_binary(args.oracle.absolute().parents[2], target, lock)
+    oracle = identity(args.oracle)
+    if oracle['sha256'] != executable['sha256'] or FLAGS != lock['flags']:
+        raise ValueError('Oracle executable/profile differs from the fixed original archive')
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    report = {'artifact': identity(args.artifact), 'oracle': identity(args.oracle),
-              'oracle_lock': identity(ROOT / 'toolchains/node-oracle.lock.json'),
-              'runner': identity(Path(__file__)), 'oracle_flags': FLAGS, 'cases': []}
+    report = {'artifact': identity(args.artifact), 'oracle': oracle, 'oracle_lock': identity(lock_file),
+              'oracle_archive': archive, 'oracle_flags': FLAGS, 'target': target, 'host': platform.platform(),
+              'runner': identity(Path(__file__)), 'cases': []}
     product = [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']
     for name, (expected, signed, warning) in CASES.items():
         original = ROOT / 'tests/fixtures/node-finish' / name
@@ -51,6 +64,10 @@ def main():
             expected_warning = warning or (provider == 'product' and name == 'unsettled-custom.mjs')
             if expected_warning:
                 passed &= field in stderr
+            elif name.startswith('exit-throw-'):
+                passed &= b'natural-exit-hook-failure' in stderr
+                if provider == 'product':
+                    passed &= b'code=7 ' in stderr
             else:
                 passed &= not stderr
             passed &= (not result['timed_out'] and result['exit_code'] == os_code
