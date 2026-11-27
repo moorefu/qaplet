@@ -147,6 +147,25 @@ class CapabilitySourceContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('runtime label/profile mismatch',result.stderr)
 
+    def test_timer_handle_and_option_declarations_cannot_drift(self):
+        for selector, edit in (
+            ('Timeout.prototype.refresh', {'declaration': '() => void'}),
+            ('Immediate.prototype.hasRef', {'declaration': '() => this'}),
+            ('TimerOptions.signal', {'declaration': 'EventTarget'}),
+            ('TimerOptions.ref', None),
+        ):
+            with self.subTest(selector=selector):
+                root, matrix = self.copied_source()
+                entry = next((e for e in matrix['entries'] if e['path'] == selector), None)
+                self.assertIsNotNone(entry)
+                if edit is None:
+                    matrix['entries'].remove(entry)
+                else:
+                    entry.update(edit)
+                result = self.generate_with_evidence(root, matrix, {})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertRegex(result.stderr, 'Declaration has no actual implemented export|Provider/declaration export mismatch')
+
     def test_current_source_checks_and_invalid_claims_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

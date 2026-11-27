@@ -164,13 +164,19 @@ int main(int argc, char **argv) {
 
   signal_flag(&s, &s.release_callback);
   wait_for(&s, &s.tls_entered);
+  qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
   CHECK(s.returned && s.observed_cancel && still_cleaning(r));
+  CHECK(qaplet_get_work_snapshot(r, &work, NULL) == QAPLET_OK &&
+        work.worker_threads == 1 && work.worker_stack_bytes > 0);
   signal_flag(&s, &s.release_tls);
   CHECK(qaplet_quiesce(r, 2000, &drive, NULL) == QAPLET_OK &&
         drive.reason == QAPLET_DRIVE_QUIESCENT);
-  qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
-  CHECK(qaplet_get_work_snapshot(r, &work, NULL) == QAPLET_OK && !work.operations && !work.data_bytes);
-  CHECK(s.tls_returned && !s.unexpected && qaplet_destroy(r, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_work_snapshot(r, &work, NULL) == QAPLET_OK && !work.operations &&
+        !work.data_bytes && !work.worker_threads && !work.worker_stack_bytes);
+  pthread_mutex_lock(&s.mutex);
+  unsigned tls_returned = s.tls_returned;
+  pthread_mutex_unlock(&s.mutex);
+  CHECK(tls_returned && !s.unexpected && qaplet_destroy(r, NULL) == QAPLET_OK);
   CHECK(!pthread_key_delete(s.key) && !pthread_cond_destroy(&s.changed) && !pthread_mutex_destroy(&s.mutex));
   puts("timer terminal worker: copied bytes retained through close, blocked TLS exit, actual native quiescence: pass");
   return 0;

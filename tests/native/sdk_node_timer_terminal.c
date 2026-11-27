@@ -56,15 +56,26 @@ int main(int argc,char **argv){
   int guard=closing?code==QAPLET_OK&&app.application==QAPLET_APP_RUNNING:stopping?code==QAPLET_EXECUTION_STOPPED&&core.lifecycle==QAPLET_STOPPED&&core.termination_reason==QAPLET_EXECUTION_STOPPED&&app.application_reason==QAPLET_APP_REASON_STOP&&s.stop==1:code==QAPLET_OK&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason&&app.application==QAPLET_APP_FINISHED&&app.application_reason==QAPLET_APP_REASON_EXIT&&app.exit_code==23;
   int64_t delta=(int64_t)core.engine_current_bytes-(int64_t)s.engine;
   uint64_t expected=(owned?2u:0u)*MIB,after=resources.backing_current_bytes;
-  int roots=closing||after==expected,pure=delta<(int64_t)MIB,root_unchanged=app.root_settled==s.root;
+  int drive_retired=!closing&&after==expected;
+  int retained_for_close=closing&&after==3*MIB;
+  int pure=delta<(int64_t)MIB,root_unchanged=app.root_settled==s.root;
+  CHECK(!timers.current&&!timers.referenced);
   CHECK(qaplet_close(r,NULL)==QAPLET_OK&&qaplet_close(r,NULL)==QAPLET_OK);
   qaplet_snapshot closed=QAPLET_SNAPSHOT_INIT;qaplet_node_resource_snapshot released=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  qaplet_timer_snapshot closed_timers=QAPLET_TIMER_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r,&closed,NULL)==QAPLET_OK&&closed.lifecycle==QAPLET_CLOSED&&!closed.engine_current_bytes);
   CHECK(qaplet_get_node_resource_snapshot(r,&released,NULL)==QAPLET_OK&&!released.backing_current_bytes);
+  CHECK(qaplet_get_timer_snapshot(r,&closed_timers,NULL)==QAPLET_OK&&!closed_timers.current&&!closed_timers.referenced&&!closed_timers.reserved_bytes);
   CHECK(qaplet_quiesce(r,1000,&drive,NULL)==QAPLET_OK&&drive.reason==QAPLET_DRIVE_QUIESCENT&&qaplet_destroy(r,NULL)==QAPLET_OK);
   qaplet_runtime *other=NULL;qaplet_config legacy=QAPLET_CONFIG_INIT;qaplet_progress alive=QAPLET_PROGRESS_INIT;qaplet_result value=QAPLET_RESULT_INIT;
   CHECK(qaplet_create(&legacy,&other,NULL)==QAPLET_OK&&qaplet_eval(other,"6*7",3,&alive,NULL)==QAPLET_OK&&qaplet_get_result(other,&value,NULL)==QAPLET_OK&&value.type==QAPLET_VALUE_DOUBLE&&value.number==42&&qaplet_close(other,NULL)==QAPLET_OK&&qaplet_destroy(other,NULL)==QAPLET_OK);
-  int passed=guard&&roots&&pure&&root_unchanged;
-  printf("{\"mode\":\"%s\",\"pass\":%s,\"strong_guard\":%s,\"sdk_payload_retired\":%s,\"before_backing\":%llu,\"backing_after_drive_before_close\":%llu,\"expected_user_owned_backing\":%llu,\"engine_delta\":%lld,\"pure_js_no_continuation\":%s,\"before_timer_current\":%llu,\"before_timer_referenced\":%llu,\"after_timer_current\":%llu,\"core_reason\":%u,\"app_reason\":%u,\"root_unchanged\":%s,\"closed_engine_zero\":true,\"closed_backing_zero\":true,\"quiescent\":true,\"second_runtime_alive\":true}\n",mode,passed?"true":"false",guard?"true":"false",roots?"true":"false",(unsigned long long)s.backing,(unsigned long long)after,(unsigned long long)expected,(long long)delta,closing?"null":pure?"true":"false",(unsigned long long)s.timers,(unsigned long long)s.referenced,(unsigned long long)timers.current,core.termination_reason,app.application_reason,root_unchanged?"true":"false");
+  int passed=guard&&(closing?retained_for_close:drive_retired&&pure)&&root_unchanged;
+  printf("{\"mode\":\"%s\",\"pass\":%s,\"strong_guard\":%s,\"sdk_payload_retired\":%s,\"sdk_payload_retired_after_drive\":%s,\"sdk_payload_retired_at_close\":%s,"
+         "\"before_backing\":%llu,\"backing_after_drive_before_close\":%llu,\"expected_user_owned_backing\":%llu,\"engine_delta\":%lld,\"pure_js_no_continuation\":%s,"
+         "\"before_timer_current\":%llu,\"before_timer_referenced\":%llu,\"after_timer_current\":%llu,\"core_reason\":%u,\"app_reason\":%u,\"root_unchanged\":%s,"
+         "\"closed_engine_zero\":true,\"closed_backing_zero\":true,\"closed_timers_zero\":true,\"quiescent\":true,\"second_runtime_alive\":true}\n",
+         mode,passed?"true":"false",guard?"true":"false",drive_retired||retained_for_close?"true":"false",drive_retired?"true":"false",closing?(retained_for_close?"true":"false"):"null",
+         (unsigned long long)s.backing,(unsigned long long)after,(unsigned long long)expected,(long long)delta,closing?"null":pure?"true":"false",
+         (unsigned long long)s.timers,(unsigned long long)s.referenced,(unsigned long long)timers.current,core.termination_reason,app.application_reason,root_unchanged?"true":"false");
   return passed?0:1;
 }

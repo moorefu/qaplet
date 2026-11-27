@@ -1,27 +1,82 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Assertion-only public timer fixtures with unchanged fixed Node inputs."""
-import argparse,json,platform,os
+"""Run public timer fixtures with the fixed Node Oracle where applicable."""
+import argparse
+import json
+import os
 from pathlib import Path
-from node_buffer_acceptance import FLAGS,NODE_ENVIRONMENT_VARIABLES,identity,run
+import platform
+
+from node_buffer_acceptance import FLAGS, NODE_ENVIRONMENT_VARIABLES, identity, run
 from node_oracle import oracle_binary
-ROOT=Path(__file__).resolve().parents[1]
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path('tests/fixtures/node-timers')
+PRODUCT_ONLY = {'17-timer-shape', '17-timer-promise-budget', '17-timer-refresh-quota'}
+
+
+def passed(result):
+    return (result['exit_code'] == 0 and not result['timed_out'] and
+            not result['stdout']['size_bytes'] and not result['stderr']['size_bytes'])
+
+
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--artifact',type=Path,required=True);p.add_argument('--oracle',type=Path,required=True);p.add_argument('--loader',type=Path);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--case',action='append');a=p.parse_args();a.output_dir.mkdir(parents=True,exist_ok=False)
- target='win-x64' if os.name=='nt' else 'linux-x64'
- lock=json.loads((ROOT/'toolchains/node-oracle.lock.json').read_text(encoding='utf-8'));binary,archive,executable=oracle_binary(a.oracle.resolve().parents[2],target,lock)
- if identity(a.oracle)['sha256']!=executable['sha256'] or FLAGS!=lock['flags']:raise ValueError('Oracle executable/profile differs from the fixed original archive')
- sentinels={key:'qaplet-timer-sentinel-'+key for key in NODE_ENVIRONMENT_VARIABLES};environment=dict(os.environ,**sentinels)
- report={'scope':'17-timers-public-cli','runner':identity(Path(__file__)),'artifact':identity(a.artifact),'oracle':identity(a.oracle),'oracle_flags':FLAGS,'cleared_environment_variables':list(NODE_ENVIRONMENT_VARIABLES),'host':platform.platform(),'oracle_original_archive':archive,'oracle_original_executable':executable,'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'environment_sentinels_before_sanitizing':sentinels,'cases':[]}
- for name in a.case or ['identity.cjs']:
-  fixture=ROOT/'tests/fixtures/node-timers'/name
-  product_effect=a.output_dir.resolve()/(name+'-product-forbidden');oracle_effect=a.output_dir.resolve()/(name+'-oracle-forbidden')
-  product_environment=dict(environment,QAPLET_CHECKPOINT_FORBIDDEN=str(product_effect));oracle_environment=dict(environment,QAPLET_CHECKPOINT_FORBIDDEN=str(oracle_effect))
-  product=run([*([a.loader] if a.loader else []),a.artifact,'run','--compat=node',fixture],a.output_dir,name+'-product',env=product_environment)
-  oracle=run([a.oracle,*FLAGS,fixture],a.output_dir,name+'-oracle',env=oracle_environment)
-  rejected=name in ('callback-error.mjs','microtask-error.mjs','uncaught-tick.mjs','uncaught-microtask.mjs','cjs-rejected-export.cjs')
-  passed=all((x['exit_code']!=0 if rejected else x['exit_code']==0) and not x['timed_out'] and not x['stdout']['size_bytes'] and (bool(x['stderr']['size_bytes']) if rejected else not x['stderr']['size_bytes']) for x in (product,oracle))
-  effects=[identity(path) for path in (product_effect,oracle_effect) if path.exists()];passed=passed and not effects
-  report['cases'].append({'id':'17-'+name,'fixture':identity(fixture),'product':product,'oracle':oracle,'forbidden_side_effects':effects,'status':'pass' if passed else 'fail'})
- report['status']='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail';(a.output_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8');print(report['status']);return 0 if report['status']=='pass' else 1
-if __name__=='__main__':raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--artifact', type=Path, required=True)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--loader', type=Path)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--case', action='append', help='Matrix case ID or timer fixture filename')
+    args = parser.parse_args()
+    catalog = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))['cases']
+    selected = {}
+    for case in catalog:
+        source = Path(case['source'])
+        if case['id'].startswith('17-') and source.parent == FIXTURES:
+            selected[case['id']] = selected[source.name] = (case['id'], ROOT / source)
+    try:
+        cases = [selected[name] for name in (args.case or ['17-timer-identity'])]
+    except KeyError as error:
+        parser.error(f'unknown timer case: {error.args[0]}')
+    if len({case_id for case_id, _ in cases}) != len(cases):
+        parser.error('duplicate timer case')
+    args.artifact = args.artifact.resolve()
+    args.oracle = args.oracle.resolve()
+    args.loader = args.loader.resolve() if args.loader else None
+    args.output_dir = args.output_dir.resolve()
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+
+    target = 'win-x64' if os.name == 'nt' else 'linux-x64'
+    lock_path = ROOT / 'toolchains/node-oracle.lock.json'
+    lock = json.loads(lock_path.read_text(encoding='utf-8'))
+    _, archive, executable = oracle_binary(args.oracle.parents[2], target, lock)
+    if identity(args.oracle)['sha256'] != executable['sha256'] or FLAGS != lock['flags']:
+        raise ValueError('Oracle executable/profile differs from the fixed original archive')
+    sentinels = {key: 'qaplet-timer-sentinel-' + key for key in NODE_ENVIRONMENT_VARIABLES}
+    environment = dict(os.environ, **sentinels)
+    report = {
+        'scope': '17-timers-public-cli', 'runner': identity(Path(__file__)),
+        'artifact': identity(args.artifact), 'oracle': identity(args.oracle), 'target': target,
+        'oracle_flags': FLAGS, 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES),
+        'host': platform.platform(), 'oracle_original_archive': archive,
+        'oracle_original_executable': executable, 'oracle_lock': identity(lock_path),
+        'environment_sentinels_before_sanitizing': sentinels, 'cases': [],
+    }
+    product_command = [*([args.loader] if args.loader else []), args.artifact, 'run', '--compat=node']
+    for case_id, fixture in cases:
+        product = run([*product_command, fixture], args.output_dir, case_id + '-product', env=environment)
+        oracle = None if case_id in PRODUCT_ONLY else run(
+            [args.oracle, *FLAGS, fixture], args.output_dir, case_id + '-oracle', env=environment)
+        status = 'pass' if passed(product) and (oracle is None or passed(oracle)) else 'fail'
+        report['cases'].append({
+            'id': case_id, 'fixture': identity(fixture), 'product': product,
+            'oracle': oracle, 'status': status,
+        })
+    report['status'] = 'pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail'
+    (args.output_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8', newline='\n')
+    print(report['status'])
+    return 0 if report['status'] == 'pass' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

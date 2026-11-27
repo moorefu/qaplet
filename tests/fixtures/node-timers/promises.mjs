@@ -32,6 +32,10 @@ pending.signal.addEventListener('abort',event=>event.stopImmediatePropagation(),
 const cancelled=sleep(50,value,{signal:pending.signal});
 pending.abort(pendingReason);pending.abort({why:'second'});
 try{await cancelled;throw new Error('abort fulfilled');}catch(e){check(e.name==='AbortError' && e.code==='ABORT_ERR' && e.cause===pendingReason,'pending resistant abort');}
+const pendingImmediate=new AbortController();
+const cancelledImmediate=immediate(value,{signal:pendingImmediate.signal});
+pendingImmediate.abort(pendingReason);
+await rejected(()=>cancelledImmediate,'AbortError','ABORT_ERR');
 const after=new AbortController();let fulfilled=0,rejectedCount=0;
 const done=immediate(value,{signal:after.signal}).then(v=>{fulfilled++;return v;},e=>{rejectedCount++;throw e;});
 check(await done===value,'immediate result');after.abort(reason);await Promise.resolve();

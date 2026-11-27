@@ -9,9 +9,9 @@
 typedef struct {unsigned calls;int bad,promise,phase,io;unsigned mask;uint64_t reserved,listeners;} observation;
 static void forbidden(qaplet_runtime *r,const qaplet_timer *t,void *p){(void)r;(void)t;((observation *)p)->bad=1;}
 static qaplet_code observe_promise(qaplet_runtime *r,size_t n,const qaplet_value *a,observation *s){
-  static const char *tags[]={"pending","refused","aborted","recovered","settled"};
-  static const unsigned current[]={1,1,0,1,0},extra[]={1,1,0,1,0};
-  if(s->calls>=5||n!=1||a[0].type!=QAPLET_VALUE_STRING||a[0].length!=strlen(tags[s->calls])||memcmp(a[0].data,tags[s->calls],a[0].length))return QAPLET_HOST_ERROR;
+  static const char *tags[]={"rolled-back","pending","refused","aborted","recovered","settled"};
+  static const unsigned current[]={0,1,1,0,1,0},extra[]={0,1,1,0,1,0};
+  if(s->calls>=6||n!=1||a[0].type!=QAPLET_VALUE_STRING||a[0].length!=strlen(tags[s->calls])||memcmp(a[0].data,tags[s->calls],a[0].length))return QAPLET_HOST_ERROR;
   qaplet_timer_snapshot t=QAPLET_TIMER_SNAPSHOT_INIT;qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
   qaplet_node_resource_snapshot listeners=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   if(qaplet_get_timer_snapshot(r,&t,NULL)||t.current!=current[s->calls]||t.referenced!=current[s->calls]||
@@ -112,11 +112,36 @@ static int promise_listener(const char *fixture){
   unsigned i;for(i=0;i<512&&!code;++i){
     qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run_once(r,10,&drive,NULL);
     CHECK(qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK);
-    if(s.calls==5&&!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
+    if(s.calls==6&&!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
   }
-  CHECK(!code&&i<512&&s.calls==5&&!s.bad&&!timers.current&&timers.peak==2);
+  CHECK(!code&&i<512&&s.calls==6&&!s.bad&&!timers.current&&timers.peak==2);
   CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK&&baseline.listeners_current==s.listeners);
   CHECK(!finish(r));return 0;
+}
+static int warning_instances(const char *fixture){
+  qaplet_runtime *runtimes[2]={NULL,NULL};
+  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
+  config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  for(unsigned i=0;i<2;++i){
+    CHECK(qaplet_create_m3(&config,&runtimes[i],NULL)==QAPLET_OK);
+    qaplet_progress progress=QAPLET_PROGRESS_INIT;
+    CHECK(qaplet_run_entry(runtimes[i],fixture,strlen(fixture),&progress,NULL)==QAPLET_OK);
+  }
+  for(unsigned i=0;i<2;++i){
+    qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
+    qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+    qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;
+    unsigned j;
+    for(j=0;j<512;++j){
+      CHECK(qaplet_run_once(runtimes[i],10,&drive,NULL)==QAPLET_OK);
+      CHECK(qaplet_get_timer_snapshot(runtimes[i],&timers,NULL)==QAPLET_OK);
+      if(!timers.current&&drive.phase==QAPLET_PHASE_DONE)break;
+    }
+    CHECK(j<512&&qaplet_get_m3_snapshot(runtimes[i],&app,NULL)==QAPLET_OK&&
+          app.root_settled&&app.application_reason==QAPLET_APP_REASON_NONE);
+  }
+  for(unsigned i=0;i<2;++i)CHECK(!finish(runtimes[i]));
+  return 0;
 }
 static qaplet_code echo(qaplet_work_context *context,const void *data,size_t n,qaplet_work_output *output,void *opaque){
   (void)context;(void)opaque;
@@ -234,6 +259,6 @@ int main(int argc,char **argv){
     return code;
   }
   if(argc!=3)return 2;
-  int code=!strcmp(argv[1],"unsafe-refresh")?unsafe_refresh(argv[2]):!strcmp(argv[1],"promise-listener")?promise_listener(argv[2]):!strcmp(argv[1],"phase-small")?phases(argv[2],1):!strcmp(argv[1],"phase-roomy")?phases(argv[2],256):!strcmp(argv[1],"io-small")?io_phases(argv[2],1):!strcmp(argv[1],"io-roomy")?io_phases(argv[2],256):2;
+  int code=!strcmp(argv[1],"unsafe-refresh")?unsafe_refresh(argv[2]):!strcmp(argv[1],"promise-listener")?promise_listener(argv[2]):!strcmp(argv[1],"warning-instances")?warning_instances(argv[2]):!strcmp(argv[1],"phase-small")?phases(argv[2],1):!strcmp(argv[1],"phase-roomy")?phases(argv[2],256):!strcmp(argv[1],"io-small")?io_phases(argv[2],1):!strcmp(argv[1],"io-roomy")?io_phases(argv[2],256):2;
   if(!code)printf("timer public C %s: pass\n",argv[1]);return code;
 }

@@ -1,9 +1,21 @@
 /// <reference path="./node-abort.d.ts" />
 // Generated from compat/matrix.json via scripts/node_timers_types.py.
 // Declared subset: no disposal/primitive/close/scheduler or Promise interval.
-interface QapletTimeout { ref(): this; unref(): this; hasRef(): boolean; refresh(): this; }
-interface QapletImmediate { ref(): this; unref(): this; hasRef(): boolean; }
-interface QapletTimerOptions { signal?: AbortSignal; ref?: boolean; }
+interface QapletTimeout {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+  refresh(): this;
+}
+interface QapletImmediate {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+}
+interface QapletTimerOptions {
+  signal?: AbortSignal;
+  ref?: boolean;
+}
 declare var setTimeout: (callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout;
 declare var setInterval: (callback: (this: QapletTimeout, ...args: any[]) => void, delay?: unknown, ...args: any[]) => QapletTimeout;
 declare var setImmediate: (callback: (this: QapletImmediate, ...args: any[]) => void, ...args: any[]) => QapletImmediate;

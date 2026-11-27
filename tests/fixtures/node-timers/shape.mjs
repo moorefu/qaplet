@@ -22,7 +22,7 @@ const timeout = callbacks.setTimeout(() => { throw new Error('timeout should be 
 const immediate = callbacks.setImmediate(() => { throw new Error('immediate should be cleared'); });
 for (const handle of [timeout, immediate]) {
   for (const name of ['ref', 'unref', 'hasRef']) check(typeof handle[name] === 'function', 'handle: ' + name);
-  check(!('close' in handle) && !handle[Symbol.dispose] && !handle[Symbol.toPrimitive], 'unsupported handle methods');
+  check(!('close' in handle) && !(Symbol.dispose in handle) && !(Symbol.toPrimitive in handle), 'unsupported handle methods');
 }
 check(typeof timeout.refresh === 'function' && !('refresh' in immediate), 'refresh only on timeout');
 callbacks.clearTimeout(timeout);
@@ -33,6 +33,8 @@ check(result instanceof Promise && !('ref' in result) && await result === 42, 'p
 let missingMethod;
 try { promises.default.setInterval(1); } catch (error) { missingMethod = error; }
 check(missingMethod instanceof TypeError && missingMethod.code === undefined, 'missing method shape');
+check(!('setInterval' in promises) && !('setInterval' in promises.default), 'Promise interval absence');
+check(!('scheduler' in promises) && !('scheduler' in promises.default), 'scheduler absence');
 
 let missingExport;
 try { await import('./missing-promise-interval.mjs'); } catch (error) { missingExport = error; }

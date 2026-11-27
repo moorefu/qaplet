@@ -1634,6 +1634,51 @@
       "id": "17-promise-contract",
       "source": "tests/fixtures/node-timers/promises.mjs",
       "seam": "Public CLI same original Node Promise rejection channel, value, ref, getter order and resistant Abort fixture"
+    },
+    {
+      "id": "17-timer-clear-families",
+      "source": "tests/fixtures/node-timers/clear-families.mjs",
+      "seam": "Public CLI and fixed Node Oracle clear families and interval recurrence"
+    },
+    {
+      "id": "17-timer-top-level",
+      "source": "tests/fixtures/node-timers/top-level.mjs",
+      "seam": "Public asynchronous I/O, timer and immediate race with fixed Node Oracle and I/O completion checkpoint"
+    },
+    {
+      "id": "17-timer-phases",
+      "source": "tests/fixtures/node-timers/phases.cjs",
+      "seam": "Public CLI and fixed Node Oracle immediate FIFO, nested batch and checkpoints"
+    },
+    {
+      "id": "17-timer-borrowed-handles",
+      "source": "tests/fixtures/node-timers/borrowed-handles.cjs",
+      "seam": "Public CLI and fixed Node Oracle borrowed handle operations"
+    },
+    {
+      "id": "17-timer-retired-payloads",
+      "source": "tests/fixtures/node-timers/retired-payloads.mjs",
+      "seam": "Public CLI and fixed Node Oracle callback payload lifetime"
+    },
+    {
+      "id": "17-timer-immediate-lifetime",
+      "source": "tests/fixtures/node-timers/immediate-lifetime.cjs",
+      "seam": "Public CLI and fixed Node Oracle immediate lifetime"
+    },
+    {
+      "id": "17-timer-shape",
+      "source": "tests/fixtures/node-timers/shape.mjs",
+      "seam": "Product-only public CLI absence, natural TypeError and missing export SyntaxError"
+    },
+    {
+      "id": "17-timer-promise-budget",
+      "source": "tests/fixtures/node-timers/promise-budget.cjs",
+      "seam": "Product-only public CLI Promise listener rollback and aggregate budgets"
+    },
+    {
+      "id": "17-timer-refresh-quota",
+      "source": "tests/fixtures/node-timers/refresh-unsafe-quota.cjs",
+      "seam": "Product-only public CLI timer refresh and capacity"
     }
   ],
   "entries": [
@@ -9433,7 +9478,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9459,7 +9505,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9485,7 +9532,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9589,7 +9637,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9615,7 +9664,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9641,7 +9691,8 @@
       "declaration": "(handle?: unknown) => void",
       "cases": [
         "17-timer-identity",
-        "17-timer-conversion"
+        "17-timer-conversion",
+        "17-timer-clear-families"
       ],
       "difference": "Bounded shared timer slots; unref changes liveness only. Final per-platform evidence is recorded separately; no all-platform verified claim.",
       "evidence": []
@@ -9949,7 +10000,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -9974,7 +10025,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -9999,7 +10050,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -10024,7 +10075,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -10049,7 +10100,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -10074,7 +10125,7 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
       "evidence": []
@@ -10099,9 +10150,59 @@
       "callable": false,
       "declaration": "",
       "cases": [
-        "17-timer-identity"
+        "17-timer-shape"
       ],
       "difference": "Outside the declared initial timer subset; absent method/export, no callable placeholder.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-promises-option-signal",
+      "module": "node:timers/promises",
+      "dimension": "option",
+      "path": "TimerOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "17-promise-contract"
+      ],
+      "difference": "Applies to the declared Promise setTimeout and setImmediate subset.",
+      "evidence": []
+    },
+    {
+      "id": "17-node-timers-promises-option-ref",
+      "module": "node:timers/promises",
+      "dimension": "option",
+      "path": "TimerOptions.ref",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "17-promise-contract"
+      ],
+      "difference": "Applies to the declared Promise setTimeout and setImmediate subset.",
       "evidence": []
     }
   ],

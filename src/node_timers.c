@@ -134,11 +134,27 @@ void qaplet_node_timers_release(qaplet_runtime *r){JS_FreeValue(r->context,r->no
 JSValue qaplet_node_timers_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_timers_value,!strcmp(name,"node:timers/promises")?"promises":"timers");
 }
-static const char *names[]={"setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate"};
-static int initialize(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);JSValue o=qaplet_node_timers_value(r,"node:timers");for(unsigned i=0;i<6;++i)if(JS_SetModuleExport(c,m,names[i],JS_GetPropertyStr(c,o,names[i]))<0){JS_FreeValue(c,o);return -1;}return JS_SetModuleExport(c,m,"default",o);}
-static int initialize_promises(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);JSValue o=qaplet_node_timers_value(r,"node:timers/promises");
-  const char *exports[]={"setTimeout","setImmediate"};for(unsigned i=0;i<2;++i)if(JS_SetModuleExport(c,m,exports[i],JS_GetPropertyStr(c,o,exports[i]))<0){JS_FreeValue(c,o);return -1;}return JS_SetModuleExport(c,m,"default",o);
+static const char *const names[]={"setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate",NULL};
+static const char *const promise_names[]={"setTimeout","setImmediate",NULL};
+static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  JSValue o=qaplet_node_timers_value(r,module);
+  for(;*exports;++exports)if(JS_SetModuleExport(c,m,*exports,JS_GetPropertyStr(c,o,*exports))<0){
+    JS_FreeValue(c,o);return -1;
+  }
+  return JS_SetModuleExport(c,m,"default",o);
+}
+static int initialize(JSContext *c,JSModuleDef *m){
+  return initialize_exports(c,m,"node:timers",names);
+}
+static int initialize_promises(JSContext *c,JSModuleDef *m){
+  return initialize_exports(c,m,"node:timers/promises",promise_names);
 }
 JSModuleDef *qaplet_node_timers_load(qaplet_runtime *r,const char *name){
-  if(!strcmp(name,"node:timers/promises")){JSModuleDef *m=JS_NewCModule(r->context,name,initialize_promises);if(!m||JS_AddModuleExport(r->context,m,"default")<0||JS_AddModuleExport(r->context,m,"setTimeout")<0||JS_AddModuleExport(r->context,m,"setImmediate")<0)return NULL;return m;}
-  JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<6;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}
+  int promises=!strcmp(name,"node:timers/promises");
+  const char *const *exports=promises?promise_names:names;
+  JSModuleDef *m=JS_NewCModule(r->context,name,promises?initialize_promises:initialize);
+  if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;
+  for(;*exports;++exports)if(JS_AddModuleExport(r->context,m,*exports)<0)return NULL;
+  return m;
+}

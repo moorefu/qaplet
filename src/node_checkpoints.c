@@ -158,5 +158,3 @@ int qaplet_node_timer_phase_bound(qaplet_runtime *r,uint64_t *now,uint64_t *sequ
   checkpoint_state *s=state(r);if(!s || s->phase!=DUE_TIMERS)return 0;
   *now=s->timer_phase_now;*sequence=s->timer_cutoff;return 1;
 }
-uint64_t qaplet_node_checkpoint_round(qaplet_runtime *r){return state(r)->immediate_cutoff;}
-void qaplet_node_checkpoint_yield(qaplet_runtime *r){(void)r; /* public return preserves phase and batch */}

@@ -4,6 +4,19 @@ const check=(ok,label)=>{if(!ok)throw new Error(label);};
 module.exports=(async()=>{
   const controller=new AbortController(),reason={},pending=[],fillers=[];let aborted=0;
   try{
+    const signal=controller.signal, prototype=EventTarget.prototype;
+    const add=prototype.addEventListener, remove=prototype.removeEventListener, originalError={};
+    prototype.addEventListener=function(...args){
+      add.apply(this,args);
+      throw originalError;
+    };
+    prototype.removeEventListener=function(){throw new Error('public removal override');};
+    let setupFailure;
+    try{await timers.setImmediate(17,{signal});}
+    catch(error){setupFailure=error;}
+    finally{prototype.addEventListener=add;prototype.removeEventListener=remove;}
+    check(setupFailure===originalError,'original error after partial listener registration');
+
     for(let i=0;i<256;i++)pending.push(timers.setTimeout(60000,17,{signal:controller.signal}).then(()=>{throw new Error('pending timer resolved');},error=>{check(error.name==='AbortError' && error.code==='ABORT_ERR' && error.cause===reason,'abort identity');aborted++;}));
     let refused,sync=false,error;
     try{refused=timers.setTimeout(60000,42,{signal:controller.signal});}catch(e){sync=true;}

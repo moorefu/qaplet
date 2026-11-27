@@ -9,7 +9,7 @@ from sdk_link import link_portable
 from sdk_node_format import regular_case
 import ape_helpers
 
-CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs','phase-small':'host-phases.mjs','phase-roomy':'host-phases.mjs','io-small':'host-io-phases.mjs','io-roomy':'host-io-phases.mjs','limits':None}
+CASES={'unsafe-refresh':'host-unsafe-refresh.mjs','promise-listener':'host-promise-listener.mjs','warning-instances':'conversion.cjs','phase-small':'host-phases.mjs','phase-roomy':'host-phases.mjs','io-small':'host-io-phases.mjs','io-roomy':'host-io-phases.mjs','limits':None}
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     (work/'tmp').mkdir(parents=True)

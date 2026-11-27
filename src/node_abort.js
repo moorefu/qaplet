@@ -311,6 +311,14 @@ for(const constructor of [Event,EventTarget]) {
 // methods still preserve the Oracle's public getter/override behavior.
 return {
   listen(value,callback){const opt={};apply(weakAdd,resistantOptions,[opt]);apply(value.addEventListener,value,['abort',callback,opt]);},
-  remove(value,callback){apply(value.removeEventListener,value,['abort',callback]);}
+  remove(value,callback){apply(value.removeEventListener,value,['abort',callback]);},
+  rollback(value,callback){
+    if(!native(ABORT_IS_TARGET,value))return;
+    const data=target(value),records=native(ABORT_GET_RECORDS,data.token);
+    for(let index=records.length-1;index>=0;index--){
+      const record=records[index];
+      if(record.type==='abort' && record.callback===callback)remove(data,record);
+    }
+  }
 };
 })

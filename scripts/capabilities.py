@@ -295,7 +295,7 @@ interface ImportMeta {
     result['types/node-fs.d.ts']=files_declarations()
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
     from node_timers_types import declarations as timer_declarations
-    result['types/node-timers.d.ts']=timer_declarations()
+    result['types/node-timers.d.ts']=timer_declarations(matrix)
     return result
 
 

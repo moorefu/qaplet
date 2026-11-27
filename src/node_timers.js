@@ -6,13 +6,19 @@ const apply=Reflect.apply, define=Object.defineProperty, Type=TypeError, ErrorTy
 const ownerKey=Symbol('timer owner'),refKey=Symbol('timer reference');
 const state=value=>value==null?undefined:native(6,value[ownerKey]);
 const bad=()=>{const e=new Type('Invalid timer callback');e.code='ERR_INVALID_ARG_TYPE';return e;};
+let warnedNegative=false,warnedNaN=false;
 function warning(name,message){const error=new ErrorType(message);define(error,'name',{value:name,writable:true,configurable:true});native(4,name,message,error);}
 function delay(value){
   let n=value===undefined?1:value*1;
   if(!(n>=1 && n<=2147483647)){
     if(n>2147483647)warning('TimeoutOverflowWarning','Timeout duration does not fit a signed 32-bit integer; it was set to 1.');
-    else if(n<0)warning('TimeoutNegativeWarning','Negative timeout duration; it was set to 1.');
-    else if(n!==n)warning('TimeoutNaNWarning','NaN timeout duration; it was set to 1.');
+    else if(n<0 && !warnedNegative){
+      warnedNegative=true;
+      warning('TimeoutNegativeWarning','Negative timeout duration; it was set to 1.');
+    }else if(n!==n && !warnedNaN){
+      warnedNaN=true;
+      warning('TimeoutNaNWarning','NaN timeout duration; it was set to 1.');
+    }
     n=1;
   }
   return trunc(n);
@@ -60,9 +66,15 @@ function create(callback,ms,args,kind){
 function setTimeout(callback,ms,...args){return create(callback,ms,args,0);}
 function setInterval(callback,ms,...args){return create(callback,ms,args,1);}
 function setImmediate(callback,...args){return create(callback,0,args,2);}
-function clearTimeout(handle){const d=state(handle);if(d){d.cleared=true;if(d.kind===2)handle[refKey]=null;native(1,d.token);d.run=undefined;}}
+function cancel(handle,d){
+  d.cleared=true;
+  if(d.kind===2)handle[refKey]=null;
+  native(1,d.token);
+  d.run=undefined;
+}
+function clearTimeout(handle){const d=state(handle);if(d && d.kind!==2)cancel(handle,d);}
 function clearInterval(handle){return clearTimeout(handle);}
-function clearImmediate(handle){return clearTimeout(handle);}
+function clearImmediate(handle){const d=state(handle);if(d && d.kind===2)cancel(handle,d);}
 const timers={setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,clearImmediate};
 for(const name of Object.keys(timers))define(globalThis,name,{value:timers[name],writable:true,configurable:true,enumerable:true});
 function invalid(message){const error=new Type(message);error.code='ERR_INVALID_ARG_TYPE';return error;}
@@ -80,11 +92,18 @@ async function promiseTimer(ms,value,options,kind){
   let handle,onAbort,subscribed=false;
   const promise=new PromiseType((resolve,reject)=>{
     handle=create(()=>resolve(value),ms,[],kind);
-    if(!ref){const d=state(handle);handle[refKey]=false;native(2,d.token,false);}
+    const d=state(handle);
+    if(!ref){handle[refKey]=false;native(2,d.token,false);}
     if(signal){
-      onAbort=()=>{clearTimeout(handle);reject(abortError(signal.reason));};
+      onAbort=()=>{cancel(handle,d);reject(abortError(signal.reason));};
       try{abort.listen(signal,onAbort);subscribed=true;}
-      catch(error){clearTimeout(handle);throw error;}
+      catch(error){
+        // Registration can publish a managed listener before an override throws.
+        // Preserve the setup exception if a cleanup operation also fails.
+        try{abort.rollback(signal,onAbort);}catch{}
+        try{cancel(handle,d);}catch{}
+        throw error;
+      }
     }
   });
   try{return await promise;}

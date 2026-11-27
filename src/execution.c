@@ -374,7 +374,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
   if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,&io_budget);
   /* Node's persistent phase owns the CHECK cutoff. Legacy retains its existing
    * per-slice immediate cutoff; public driver returns do not advance Node. */
-  uint64_t immediate_cutoff = runtime->node_enabled ? qaplet_node_checkpoint_round(runtime) : runtime->timer_sequence;
+  uint64_t immediate_cutoff = runtime->node_enabled ? 0 : runtime->timer_sequence;
   for (;;) {
     if (runtime->execution_active) {
       pthread_mutex_lock(&runtime->mutex);
@@ -420,23 +420,26 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     int process_ready = timer_eligible && qaplet_process_pending_locked(runtime);
     int io_ready = timer_eligible && qaplet_io_ready_locked(runtime);
     pthread_mutex_unlock(&runtime->mutex);
-    int timer_ready = timer_eligible && qaplet_timers_pending(runtime,0,0);
-    int immediate_ready = timer_eligible && qaplet_timers_pending(runtime,1,immediate_cutoff);
+    int timer_ready = !runtime->node_enabled && timer_eligible && qaplet_timers_pending(runtime,0,0);
+    int immediate_ready = !runtime->node_enabled && timer_eligible && qaplet_timers_pending(runtime,1,immediate_cutoff);
     int event_pending=qaplet_events_pending(runtime);
     int event_ready = events < runtime->snapshot.limits.pump_events && event_pending;
-    if ((runtime->m2_enabled && deliveries == 32) || (!runtime->node_enabled && !timer_ready && !immediate_ready && !event_ready && !work_ready && !process_ready && !io_ready)) {
+    int completion_ready=work_ready || process_ready || io_ready;
+    if ((runtime->m2_enabled && deliveries == 32) || (!runtime->node_enabled && !timer_ready && !immediate_ready && !event_ready && !completion_ready)) {
       progress->phase = runtime->snapshot.phase;
       progress->progressed = progressed;
       progress->code = QAPLET_OK;
       break;
     }
-    int ready[4]={work_ready || process_ready || io_ready,timer_ready,immediate_ready,event_ready};
     unsigned selected=runtime->ready_cursor;
     if(runtime->node_enabled){
-      int category=qaplet_node_phase_select(runtime,ready[0],event_ready,event_pending&&!event_ready,timer_eligible,&immediate_cutoff);
+      int category=qaplet_node_phase_select(runtime,completion_ready,event_ready,event_pending&&!event_ready,timer_eligible,&immediate_cutoff);
       if(category<0){progress->phase=runtime->snapshot.phase;progress->progressed=progressed;progress->code=QAPLET_OK;break;}
       selected=(unsigned)category;
-    }else while (!ready[selected]) selected=(selected+1)%4;
+    }else{
+      int ready[4]={completion_ready,timer_ready,immediate_ready,event_ready};
+      while(!ready[selected])selected=(selected+1)%4;
+    }
     if (selected==0) {
       unsigned provider=runtime->completion_cursor;
       int providers[3]={work_ready,process_ready,io_ready};
@@ -472,6 +475,5 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
    * Confirm it at this owner boundary without scheduling another job/event. */
   if (qaplet_execution_check(runtime))
     code = qaplet_execution_checkpoint(runtime, progress, progressed);
-  if(runtime->node_enabled)qaplet_node_checkpoint_yield(runtime);
   return qaplet_report_result(runtime, diagnostic, code);
 }
