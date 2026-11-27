@@ -53,6 +53,12 @@ conditional exports choosing `module-sync` ahead of default with `node-addons`
 disabled. Ambient `NODE_OPTIONS`, `NODE_PATH`, `NODE_EXTRA_CA_CERTS` and
 `NODE_ICU_DATA` are removed and their names recorded.
 
+Select `tests/fixtures/node-oracle/interop-suite.json` as `--suite` for the
+declared ESM and CommonJS interop cases. It lists each syntax, load order and
+failure branch with its exact companion files. The SDK quota case uses
+`tests/native/sdk_node_interop_quota.c` with the supplied public header and
+archives in a fresh writable directory.
+
 Each case has a unique simple `id`, `api`, `option`, `fixture` and `contract`.
 The contract states expected `exit_code` and a comparison mode for each stream:
 `empty`, byte-exact `raw`, parsed `json`, or explicitly `present` diagnostics.

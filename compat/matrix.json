@@ -486,6 +486,16 @@
       "seam": "unchanged assertion-only CLI and fixed Node with regular-file stdio"
     },
     {
+      "id": "14-interop-manifest",
+      "source": "tests/fixtures/node-oracle/interop-suite.json",
+      "seam": "manifest of public file CLI and fixed Node with isolated regular-file stdio"
+    },
+    {
+      "id": "14-staged-quota",
+      "source": "tests/native/sdk_node_interop_quota.c",
+      "seam": "package-only C header and archives; real file rewrite after recoverable source admission refusal"
+    },
+    {
       "id": "06-event-target",
       "source": "tests/fixtures/node-abort/event-target.mjs",
       "seam": "public file CLI and fixed raw Oracle"
@@ -3298,7 +3308,9 @@
         "11-cycle",
         "11-cache",
         "11-retry",
-        "11-root-metadata"
+        "11-root-metadata",
+        "14-interop-manifest",
+        "14-staged-quota"
       ],
       "difference": "Node-selected CJS uses exact FunctionBody compilation. The interop manifest covers synchronous require(ESM), static CJS namespace names and reexports. Package resolution, require.resolve and createRequire are partial. Module constructor is absent. Execution and immutable metadata owners remain separate.",
       "evidence": []
