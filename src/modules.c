@@ -885,10 +885,10 @@ static JSValue require_esm_error(JSContext *c,const char *code) {
  * the application's root checkpoint or drains the surrounding job queue. */
 static JSValue require_esm_module(qaplet_runtime *runtime,qaplet_module *entry) {
   JSContext *c=runtime->context;
-  if(compile_module(runtime,entry) || qaplet_execution_check(runtime))return JS_EXCEPTION;
-  JSModuleSyncOutcome outcome;
   qaplet_cjs_sync_scope(runtime,1);
-  JSValue value=JS_EvalModuleSync(c,entry->compiled,&outcome);
+  JSModuleSyncOutcome outcome=JS_MODULE_SYNC_EXCEPTION;
+  JSValue value=compile_module(runtime,entry)||qaplet_execution_check(runtime) ? JS_EXCEPTION :
+      JS_EvalModuleSync(c,entry->compiled,&outcome);
   qaplet_cjs_sync_scope(runtime,0);
   if(qaplet_execution_check(runtime)){JS_FreeValue(c,value);return JS_EXCEPTION;}
   if(outcome==JS_MODULE_SYNC_ASYNC || outcome==JS_MODULE_SYNC_CYCLE) {

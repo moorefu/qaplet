@@ -45,7 +45,7 @@ int main(void) {
     "let rejected;\n"
     "try { await import('./rejected.cjs'); } catch (error) { rejected = error; }\n"
     "if (!(rejected instanceof RangeError) || rejected.code !== 'ERR_QAPLET_LIMIT')\n"
-    "  throw Error('expected a recoverable source admission refusal');\n"
+    "  throw Error('source admission refusal: ' + rejected?.name + '/' + rejected?.code);\n"
     "checkpoint();\n"
     "if (require('./temporary.cjs').value !== 9 || require('./preserved.cjs').value !== 1)\n"
     "  throw Error('staged source ownership after rollback');\n";
@@ -55,11 +55,10 @@ int main(void) {
   CHECK(!write_file("entry.mjs", application));
   CHECK(!write_file("accepted.cjs", "if (false) __exportStar(require('./preserved.cjs'), exports);\n"));
   CHECK(!write_file("preserved.cjs", "exports.value = 1;\n"));
-  CHECK(!write_file("rejected.cjs", "if (false) {\n"
-                   "__exportStar(require('./preserved.cjs'), exports);\n"
-                   "__exportStar(require('./temporary.cjs'), exports);\n"
-                   "__exportStar(require('./large.cjs'), exports);\n"
-                   "}\n"));
+  CHECK(!write_file("rejected.cjs",
+                   "if (false) __exportStar(require('./preserved.cjs'), exports);\n"
+                   "if (false) __exportStar(require('./temporary.cjs'), exports);\n"
+                   "if (false) __exportStar(require('./large.cjs'), exports);\n"));
   CHECK(!write_file("temporary.cjs", "exports.value = 2;\n"));
   CHECK(!write_file("large.cjs", large));
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
@@ -82,8 +81,13 @@ int main(void) {
   CHECK(qaplet_register_host_module(runtime, &host, NULL) == QAPLET_OK);
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
-  qaplet_code code = qaplet_run_entry(runtime, "entry.mjs", sizeof("entry.mjs") - 1, &progress, NULL);
-  if (!code) code = qaplet_run(runtime, &drive, NULL);
+  char message[512];
+  qaplet_diagnostic diagnostic = QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message = message;
+  diagnostic.capacity = sizeof(message);
+  qaplet_code code = qaplet_run_entry(runtime, "entry.mjs", sizeof("entry.mjs") - 1, &progress, &diagnostic);
+  if (!code) code = qaplet_run(runtime, &drive, &diagnostic);
+  if (code) fprintf(stderr, "%s\n", message);
   printf("code=%d checks=%u source before=%llu rejected=%llu modules before=%llu rejected=%llu\n",
          code, seen.calls, (unsigned long long)seen.before.source_cache_bytes,
          (unsigned long long)seen.rejected.source_cache_bytes,
