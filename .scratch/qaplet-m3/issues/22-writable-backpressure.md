@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** implemented_pending_review
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q29、Q30
 **User stories:** US-071、US-072、US-074、US-075、US-076、US-078
@@ -44,3 +44,14 @@ Ubuntu WSL Linux x64 和 Windows x64 各执行 16 组 × CJS/ESM 展开的 32 �
 两宿主的导出同一性、缺失方法、完整 CLI 矩阵与供应类型字节核对均通过。默认限额实测覆盖 Stream/Writable 混合构造的第 129 个对象拒绝、每侧 1 MiB／256 项和实例 8 MiB／4096 项，并在真实结算后重试。跨平台字节 HWM 与 object HWM 各由固定原版对应结果验收。前一普通供应件 `2309e59` 通过全部旧结果体，唯独在新增的裸 Stream 对象额度检查失败，保留在 `out/qaplet-m3/22-tracked-replay-2309e59-win/report.json`。已有 nextTick、Abort 和旧模式 eval 两宿主共十项回归通过。注册范围仍标 partial，包含带 `new` 的 Writable 构造和 Stream/EventEmitter 基类身份；旧式 pipe、其他流类和组合器仍没有提供。
 
 包外纯 C 消费者在 Ubuntu 只用封存 ZIP 的公开头文件和静态库编译，通过后在 Windows 执行同一字节 APE。低限额下同步拒绝时 JS 队列和共享 backing 观测保持原值，Runtime 保持 OPEN。已发出 close 的未结算写入、主动丢弃完成函数的 hook 和共享 DataView backing 在实际占用期间继续计费；真实 stop 阻断迟到 timer 回调，close 后队列、backing、监听器和引擎字节回到零，经 quiesce 后 destroy。原件为 `out/qaplet-m3/22-sdk-c-3969160/report.json` 与上列 Windows 收据。单独的 Linux 受控引擎证据 `out/qaplet-m3/22-controlled-heap-3969160/report.json` 观察到可恢复的超额拒绝及随后真实引擎分配拒绝。迟到 stop 无法替换 MEMORY_LIMIT 首因，关闭清理完成；该条记录与普通差分等级分开。其余宿主和 64KiB guest 未执行。
+
+
+2026-11-28，独立审查修复已并入精确接受根 `a554360913b784d06e1c70dcae92535f1d30a945`，复验源码 `b33574e7ef2673004b7c0111c9858f98d9414947`。按生成器重建共享能力表。20 对应的矩阵条目、供应中的进程类型及包外 C 原件逐字节核对通过，旧收据保留。SDK 两条旧目录项以接受根 Git blob 的原字节恢复，`eval-string-nul` 的 stdout 十六进制为 `6100f09f98800a`，`run-argv` 保留实参 `参数 空格`。两条公开 CLI 命令在 Linux 和 Windows 处理同一供应字节均通过。
+
+`Writable` 类型在 `objectMode: true` 时选择对象写入重载。默认字节、显式字节类型和动态布尔选项保留安全的字节输入类型。使用 VS Code 随附 TypeScript 6.0.3、固定 Node v24.21.0 和封存 SDK 类型实际运行严格检查，`@ts-expect-error` 与正向用例全部通过。相同 fixture 对前一供应件的类型触发预期错误，包括对象模式自然调用拒绝和默认泛型漏检。
+
+公开回放现在使用共享有界 regular-file supervisor，并在固定 Node profile 实测核对后执行。结果文件在所属进程组或 Windows Job 退役后才读取。默认额度 fixture 同时核对冻结源码、配方和 ZIP 成员；C 消费报告绑定供应收据、包、SDK、配方、公开头文件、两架构 archive、实际外部源码、helper APE 及两项运行 fixture。独立受控反例拒绝了旧供应报告、错配包、错配 SDK 和替代额度 fixture。Windows 另行观察到父进程退出后仍存活的受控后代被所属 Job 清理，迟到结果未出现。
+
+同一包外 C 还在新的 Runtime 中直接 close 已有两个 held write 的状态，其中一个 hook 丢弃完成函数，另一个有尚未到期的真实 timer。close 前公开快照为 OPEN，归属资源继续计费；未经 request_stop 的 close、quiesce 和 destroy 均通过，计时器、操作、端点、helper 和引擎字节均已退役。Ubuntu 编译运行通过，Windows 消费同一 C APE 通过。普通回放两宿主各有 32 份固定结果匹配和 5 项追加检查，Windows 收据另外包含包外 C。单独的受控 Linux allocator／首因探针亦通过。
+
+新版收口索引为 `out/qaplet-m3/22-review-final-b33574e/evidence-index.json`，SHA256 `90a3830493931bd6cb77259607947f89fad3b74dd501e9266c240dfb1291dbd8`。SDK recipe `2525f4bec3f51fde73d0298ab138a4a24c5dc0d929311df36627589c9cfdf6d7`，SDK `e873b449cf3709bef01f70bbc736cfbe202d8e7c3512610a9e89a0b4997d1949`，ZIP `7f45cd4b7175e481a828eab2343c6c7f5e69d72b4f25d7713a12b9ed4ba887cd`，CLI APE `66503c611bbdadf87b604481dbb5755b64b5625d0118c060754dbd0db532a99f`，包外 C APE `03278377f2fcf6a2d3861155b5833f47975a8de2d3a32393864b3640ddc5c4bc`。原 `3969160` 证据保留在原路径，结论继续绑定其原始源码和适用范围。此分支待根独立复审与集成。
