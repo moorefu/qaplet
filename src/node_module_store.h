@@ -35,6 +35,7 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *,const char *,char **,int *);
 void qaplet_node_realpath_release(qaplet_runtime *,char *);
 void qaplet_node_package_release(qaplet_runtime *);
 JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
+JSValue qaplet_node_json_parse(qaplet_runtime *,const char *,size_t,const char *);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);
 /* Canonical physical target basename; a sole leading dot is not an extension. */
 const char *qaplet_node_file_extension(const char *);

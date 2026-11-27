@@ -261,6 +261,20 @@ JSValue qaplet_node_source_string(qaplet_runtime *r,const char *source,size_t le
   decoded[out]=0;JSValue value=JS_NewStringLen(r->context,(char *)decoded,out);js_free(r->context,decoded);return value;
 }
 
+JSValue qaplet_node_json_parse(qaplet_runtime *r,const char *source,size_t length,const char *path) {
+  size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
+  JSContext *c=r->context;
+  JSValue text=qaplet_node_source_string(r,source+offset,length-offset);
+  if(JS_IsException(text))return JS_EXCEPTION;
+  size_t decoded_length;
+  const char *decoded=JS_ToCStringLen(c,&decoded_length,text);
+  JS_FreeValue(c,text);
+  if(!decoded)return JS_EXCEPTION;
+  JSValue json=JS_ParseJSON(c,decoded,decoded_length,path);
+  JS_FreeCString(c,decoded);
+  return json;
+}
+
 static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path) {
   if(check(r))return NULL;
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;}
