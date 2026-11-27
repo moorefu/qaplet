@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q25、Q38
 **User stories:** US-045、US-099、US-100
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 全局/node:timers提供timeout/interval/immediate及clear，参数转换按Oracle；各句柄适用的ref/unref/hasRef及timer refresh实际可用。
-- [ ] Promise setTimeout/setImmediate与Abort、ref选项的声明子集工作；Promise interval迭代保持未支持。
-- [ ] 同批immediate FIFO、其中新增immediate下一轮及I/O内immediate-before-timeout成立；顶层竞争以允许集合/因果验证。
-- [ ] quota暂停续接原阶段/检查点，不能制造公平轮转或重置累计执行量；与nextTick/Promise和混合外部回调组合验收。
-- [ ] timer+immediate1024限额包含活跃/未安全回收记录，受native总量与句柄/操作总额约束；unref不取消、不提前归还容量。
-- [ ] 取消/到期/stop/close竞争至多一次结算，不为清理执行用户JS；实际分配/控制故障保留核心首因。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 全局/node:timers提供timeout/interval/immediate及clear，参数转换按Oracle；各句柄适用的ref/unref/hasRef及timer refresh实际可用。
+- [x] Promise setTimeout/setImmediate与Abort、ref选项的声明子集工作；Promise interval迭代保持未支持。
+- [x] 同批immediate FIFO、其中新增immediate下一轮及I/O内immediate-before-timeout成立；顶层竞争以允许集合/因果验证。
+- [x] quota暂停续接原阶段/检查点，不能制造公平轮转或重置累计执行量；与nextTick/Promise和混合外部回调组合验收。
+- [x] timer+immediate1024限额包含活跃/未安全回收记录，受native总量与句柄/操作总额约束；unref不取消、不提前归还容量。
+- [x] 取消/到期/stop/close竞争至多一次结算，不为清理执行用户JS；实际分配/控制故障保留核心首因。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -42,3 +42,5 @@
 2026-11-19：第二安全checkpoint按root审查容量要求yield。abb9参数/warning、651 Promise/Abort/ref三个公开fixture均已Ubuntu供应及Linux/Windows同字节Node对照实际通过，各producer/children均wait/reap；536/5d新增持久phase及矩阵/types仅source/preflight，尚未编译/执行，不冒充绿。详见[第二恢复记录](../17-second-checkpoint.md)及out17-second-checkpoint分层索引；C/预算故障/物理退役/最终组合验收未完成，Status ready-for-agent、Execution in_progress不变。
 
 2026-11-19：第三安全checkpoint按root19审查容量yield；c2bc Immediate clear/派发前ref状态修复与既有四fixture，Ubuntu供应及Linux/Windows产品+固定Node共20子进程全0并实际reap。仅此五项成绩；借用/GC根/C预算故障/物理退休及完整types仍未完成，详见[第三恢复记录](../17-third-checkpoint.md)。Execution in_progress不变。
+
+2026-11-27：固定最终候选 `41fea49` 经两次独立复审，以 `d8bfbe3` 无快进合入并完成声明的 Linux／Windows x86_64 本地范围。`5924091` 的广泛组合和 `41fea49` 的最终定向复验均保留各自供应与首次失败。Execution completed，Status ready-for-agent。正式平台、实际 64 KiB 页、耐久、严格证据和发布门禁待验。见[根合入验收](../validation-17-merge.md)。
