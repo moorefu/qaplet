@@ -3,6 +3,7 @@
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
 #include <stdio.h>
+#include <sys/stat.h>
 /* Reserve Node source/canonicalization capacity without counting an OS handle.
  * A successful reservation must be completed exactly once after OS open.
  * Legacy readers retain their existing uncounted source behavior. */
@@ -10,6 +11,15 @@ qaplet_code qaplet_source_reserve(qaplet_runtime *);
 void qaplet_source_open_complete(qaplet_runtime *,int opened);
 /* Caller owns one actual open source; Node callers committed one native handle. */
 int qaplet_source_close(qaplet_runtime *,int,FILE *);
+typedef struct {int error;uint32_t windows_error;} qaplet_node_os_error;
+typedef struct { const char *operation; qaplet_node_os_error cause; } qaplet_source_error;
+/* Capture a failed source open before handle accounting or further I/O. */
+int qaplet_node_source_open(const char *,qaplet_node_os_error *);
+JSValue qaplet_node_module_os_error(qaplet_runtime *,const char *,const char *,qaplet_node_os_error);
+/* A null operation means success. Stat leaves the fd with its caller. Read
+ * consumes it exactly once and writes a terminator on a complete read. */
+qaplet_source_error qaplet_source_stat(int,struct stat *);
+qaplet_source_error qaplet_source_read(qaplet_runtime *,int,char *,size_t);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT, QAPLET_NODE_CJS_MAIN_ESM } qaplet_node_format;
 typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN } qaplet_node_request;
 /* Immutable accepted/absent configuration snapshots outlive CJS entries;
@@ -66,6 +76,7 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *,const char *,char **,int *);
 void qaplet_node_realpath_release(qaplet_runtime *,char *);
 void qaplet_node_package_release(qaplet_runtime *);
 JSValue qaplet_node_source_string(qaplet_runtime *,const char *,size_t);
+JSValue qaplet_node_json_parse(qaplet_runtime *,const char *,size_t,const char *,int esm);
 JSValue qaplet_node_filename(qaplet_runtime *,const char *);
 /* Canonical physical target basename; a sole leading dot is not an extension. */
 const char *qaplet_node_file_extension(const char *);

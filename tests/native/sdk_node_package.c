@@ -82,7 +82,7 @@ static int run_mode(state *s,const char *fixtures){
   else if(retention)CHECK(!copy_driver(s,fixtures,"retention-driver.cjs"));
   else if(pending)CHECK(!copy_driver(s,fixtures,"pending-driver.mjs"));
   else if(!strcmp(s->mode,"legacy-held"))CHECK(!copy_driver(s,fixtures,"legacy-pressure-driver.mjs"));
-  else if(!strcmp(s->mode,"arguments"))CHECK(!write_file(s,"one.json","globalThis.deferredBody=true;")&&!copy_driver(s,fixtures,"arguments-driver.mjs"));
+  else if(!strcmp(s->mode,"arguments"))CHECK(!write_file(s,"one.node","globalThis.deferredBody=true;")&&!copy_driver(s,fixtures,"arguments-driver.mjs"));
   else if(fault)CHECK(!write_file(s,"entry.cjs","import('host:package').then(({act})=>{act('arm');try{require('one')}catch{}act('unsafe')});"));
   else {if(!strcmp(s->mode,"esm-held"))CHECK(!package(s,"esm","{\"exports\":\"./a.mjs\"}",NULL,NULL)&&!write_file(s,"node_modules/esm/a.mjs","export const value=42;export const ordinal=globalThis.esmHeldRuns=(globalThis.esmHeldRuns||0)+1;"));char large[200001];size_t n=!strcmp(s->mode,"native")?200000:128;memset(large,' ',n);memcpy(large,"{\"exports\":\"./a.cjs\"}",21);large[n]=0;CHECK(!package(s,"large",large,"globalThis.largeBody=true;module.exports=42;",NULL)&&!copy_driver(s,fixtures,"budget-driver.mjs"));}
  }

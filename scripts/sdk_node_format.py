@@ -14,10 +14,15 @@ import ape_helpers
 
 MODES=('repair','metadata','package-bom','deferred-formats','package-count','package-json','package-bytes','module-count',
        'source-byte','source-cache','resolver-count','resolver-byte','native-byte','warning-byte','warning-throw','warning-drain','pending','stop','entry-url','native-held','native-held-unhandled','candidate-close')
+JSON_MODES = ('default', 'json', 'source', 'cache', 'count', 'handles', 'heap', 'native', 'legacy')
+JSON_FAULTS = ('allocation', 'stop', 'close', 'cjs-allocation', 'cjs-stop', 'cjs-close',
+               'bridge-allocation', 'bridge-stop', 'bridge-close', 'cjs-read-close',
+               'bridge-read-close', 'bridge-stream', 'bridge-short')
 
 def compile_consumers(args,report,directory,tree,helpers,sdk,work,output):
     for name,source,wrapped in (
         ('qaplet-node-format-host','host-node-format.c',()),
+        ('qaplet-node-json-host','host-node-json.c',('malloc','fclose','fdopen','fread','ferror')),
         ('qaplet-node-format-faults','node-format-faults.c',('calloc','realpath','malloc')),
         ('qaplet-node-format-close','node-format-close-faults.c',('fclose','CloseHandle')),
         ('qaplet-node-format-open','node-format-open-faults.c',('open','realpath','CreateFile'))):
@@ -55,6 +60,9 @@ def regular_case(report,directory,case,argv,expected,timeout,controlled=False,un
         'actual':{'exit_code':process.returncode,'stdout':stdout,'stderr':stderr}})
 
 def run_supplied(args,report,directory,output,loader,fixtures):
+    for mode in (*JSON_MODES, *JSON_FAULTS):
+        regular_case(report,directory,'15-c-json-'+mode,[*loader,output/'qaplet-node-json-host.com',mode],
+                     'JSON public C: pass\n',args.timeout,controlled=mode in JSON_FAULTS,uncertain=mode.endswith('close'))
     for mode in MODES:
         fixture=directory/('fixture-'+mode);fixture.mkdir()
         regular_case(report,directory,'12-c-'+mode,[*loader,output/'qaplet-node-format-host.com',mode,fixture],'format public C: pass\n',args.timeout,warning=mode=='warning-drain')

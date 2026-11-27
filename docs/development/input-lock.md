@@ -55,6 +55,12 @@ patchset `9642bed4d1e04835fcfa59aa620b25915da299f1ab104b63f32628d8d826605a` 使�
 `282cdbfd305c8112` 缓存；v2 缓存、固定 Git 供应和原件保持原值。候选 probe 不自动晋级为
 普通供应，其 first-cause 配额修正与晋级范围另见 [12 v3 输入记录](../../.scratch/qaplet-m3/12-input-promotion-v3.md)。
 
+M3 15 增加第九项 opt-in 模块规范化 overlay。QuickJS 将每次请求的 import attributes 交给
+Node 规范化入口，包括已存在的 module job。已验 selected 使用原 Commit/Tree 和前八项补丁，
+patchset 为 `c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c`。旧 v3 lock、
+source lock 和补丁清单在 history 中保留原字节，受控输入、引擎探针及新普通供应见
+[票 15](../../.scratch/qaplet-m3/issues/15-json-module-cache.md)。
+
 | 字段 | 合同 |
 | --- | --- |
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |
