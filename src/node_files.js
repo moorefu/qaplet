@@ -3,7 +3,8 @@
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
-    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, OPEN_ASYNC=8;
+    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
+    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -69,8 +70,7 @@
     try{
       p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);
       const loc=location(p);
-      native(OPEN_ASYNC,loc[1],flags,m,(error,value)=>{
-        if(error?.syscall==='open')define(error,'path',{__proto__:null,value:loc[windows?1:0],configurable:true,writable:true,enumerable:true});
+      native(OPEN_ASYNC,loc[1],flags,m,loc[0],(error,value)=>{
         if(error)callback(error);else callback(null,value);
       });
     }catch(error){
@@ -79,6 +79,18 @@
     }
   }
   function closeSync(n){native(CLOSE,fd(n));}
+  function asyncIO(callback,operation,n,...args){
+    try{native(operation,n,...args,callback);}
+    catch(error){
+      if(error?.code!=='EBADF'&&error?.code!=='ERR_QAPLET_LIMIT')throw error;
+      nextTick(callback,error);
+    }
+  }
+  function close(n,callback){
+    n=fd(n);
+    if(typeof callback!=='function')type();
+    asyncIO(error=>callback(error),CLOSE_ASYNC,n);
+  }
   function position(v,reading,length=0){
     if(v===undefined||v===null)return -1;
     if(!reading)return typeof v==='number'&&integer(v)&&v>=-9223372036854775808&&v<9223372036854775808?v:-1;
@@ -121,6 +133,47 @@
     if(length===0&&offset>viewSize(b))range();
     const data=length===0?null:bytes(b);return native(WRITE,fd(n),data,offset,length,position(at,false));
   }
+  function read(n,b,offset,length,at,callback){
+    n=fd(n);
+    if(typeof b==='function'){callback=b;b=undefined;}
+    if(!apply(isView,AB,[b])){
+      if(b!=null&&typeof b!=='object')type();
+      if(typeof offset==='function')callback=offset;
+      offset=b;b=b?.buffer??apply(alloc,Buffer,[16384]);
+    }
+    if(typeof offset==='function'){callback=offset;offset=undefined;}
+    if(typeof length==='function'){callback=length;length=undefined;}
+    if(typeof at==='function'){callback=at;at=undefined;}
+    if(typeof callback!=='function')type();
+    if(offset!=null&&typeof offset==='object'){
+      const o=offset;offset=o.offset;length=o.length;at=o.position;
+    }
+    const span=viewSize(b);
+    offset=offset==null?0:count(offset,span);
+    length=length==null?span-offset:count(length,span-offset);
+    at=position(at,true,length);
+    if(!length){nextTick(callback,null,0,b);return;}
+    asyncIO((error,total)=>callback(error,total??0,b),READ_ASYNC,n,bytes(b),offset,length,at);
+  }
+  function write(n,b,offset,length,at,callback){
+    n=fd(n);
+    if(typeof offset==='function'){callback=offset;offset=undefined;}
+    if(typeof length==='function'){callback=length;length=undefined;}
+    if(typeof at==='function'){callback=at;at=undefined;}
+    if(typeof callback!=='function')type();
+    if(typeof b==='string'){
+      const data=apply(from,Buffer,[b,encoding(length)]);
+      asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,data,0,size(data),position(offset,false));
+      return;
+    }
+    if(offset!=null&&typeof offset==='object'){
+      const o=offset;offset=o.offset;length=o.length;at=o.position;
+    }
+    const span=viewSize(b);
+    offset=offset==null?0:count(offset,span);
+    length=length==null?span-offset:count(length,span-offset);
+    asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,length?bytes(b):null,offset,length,position(at,false));
+  }
   function readFileSync(p,o){
     o=options(o,{__proto__:null,flag:'r'});
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
@@ -155,5 +208,5 @@
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  return {open,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
+  return {open,read,write,close,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
 })
