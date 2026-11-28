@@ -23,6 +23,8 @@
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
+  const abortErrors = new WeakSet();
+  const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
   let fileReadableError, fileReadablePush, drainFileWritable;
 
   class Stream extends EventEmitter {
@@ -196,12 +198,7 @@
     }
 
     #attachSignal(signal) {
-      const onAbort = () => {
-        const error = new ErrorType('The operation was aborted', {cause: signal.reason});
-        error.name = 'AbortError';
-        error.code = 'ABORT_ERR';
-        this.destroy(error);
-      };
+      const onAbort = () => this.destroy(abortError(signal.reason));
       if (signal.aborted) onAbort();
       else {
         this.#signal = signal;
@@ -1057,6 +1054,7 @@
       new ErrorType('The operation was aborted', {cause});
     error.name = 'AbortError';
     error.code = 'ABORT_ERR';
+    apply(addAbortError, abortErrors, [error]);
     return error;
   }
 
@@ -1072,6 +1070,7 @@
   defineProperty(Stream, 'Stream', {value: Stream, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Writable', {value: Writable, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Readable', {value: Readable, writable: true, configurable: true, enumerable: true});
-  install({fileReadableError, fileReadablePush, drainFileWritable, defer});
+  install({fileReadableError, fileReadablePush, drainFileWritable, defer,
+    isAbortError: error => apply(hasAbortError, abortErrors, [error])});
   return Stream;
 })

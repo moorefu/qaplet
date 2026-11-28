@@ -5,7 +5,7 @@
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
     OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12,
-    WHOLE_READ=13, WHOLE_WRITE=14, CANCEL=15;
+    WHOLE_READ=13, WHOLE_WRITE=14, CANCEL=15, STREAM_READ=16, STREAM_WRITE=17, STREAM_CLOSE=18;
   const {apply,construct}=Reflect;
   const {getPrototypeOf:getProto,getOwnPropertyDescriptor:desc,defineProperty:define,setPrototypeOf}=Object;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
@@ -23,7 +23,7 @@
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   const {Readable,Writable}=streams;
-  const {fileReadableError,fileReadablePush,drainFileWritable,defer}=streamService;
+  const {fileReadableError,fileReadablePush,drainFileWritable,defer,isAbortError}=streamService;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -229,7 +229,7 @@
         handle.#startCloseIfIdle();
       };
       beginHandleTransfer=(handle,syscall)=>handle.#begin(syscall,true);
-      closeHandleStream=handle=>handle.#close();
+      closeHandleStream=handle=>handle.#close(true);
       handleWhole=(value,data,options,operation,flag)=>{
         if(value.#fd<0)return new Promise(range);
         const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
@@ -287,9 +287,10 @@
     createReadStream(options){return new ReadStream(undefined,{__proto__:null,...options,fd:this});}
     createWriteStream(options){return new WriteStream(undefined,{__proto__:null,...options,fd:this});}
     close(){return this.#close();}
-    #close(){
+    #close(streamOwned=false){
       if(this.#closing)return this.#closing;
       if(this.#fd<0)return new Promise(resolve=>resolve());
+      const operation=streamOwned||apply(setSize,this.#streams,[])?STREAM_CLOSE:CLOSE_ASYNC;
       this.#closing=new Promise((resolve,reject)=>{
         const start=()=>{
           try{
@@ -297,7 +298,7 @@
               this.#closing=undefined;
               if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
               if(error)reject(error);else resolve();
-            },CLOSE_ASYNC,this.#fd);
+            },operation,this.#fd);
             if(accepted)this.#fd=-1;
           }catch(error){this.#closing=undefined;reject(error);}
         };
@@ -330,6 +331,7 @@
     flags;
     mode;
     #pending=false;
+    #request;
     #whenIdle;
     #handle;
     #closeStream;
@@ -359,17 +361,27 @@
       });
     }
     transfer(operation,data,offset,length,at,done){
-      const retire=this.#handle?beginHandleTransfer(this.#handle,operation===READ_ASYNC?'read':'write'):undefined;
+      const retire=this.#handle?beginHandleTransfer(this.#handle,operation===STREAM_READ?'read':'write'):undefined;
       this.#pending=true;
+      const complete=(error,got)=>{
+        this.#pending=false;
+        this.#request=undefined;
+        const close=this.#whenIdle;
+        this.#whenIdle=undefined;
+        retire?.();
+        try{done(error,got??0);}finally{close?.(error);}
+      };
       try{
-        asyncIO((error,got)=>{
-          this.#pending=false;
-          const close=this.#whenIdle;
-          this.#whenIdle=undefined;
-          retire?.();
-          try{done(error,got??0);}finally{close?.(error);}
-        },operation,this.fd,length?bytes(data):null,offset,length,at??-1);
-      }catch(error){this.#pending=false;retire?.();throw error;}
+        this.#request=native(operation,this.fd,length?bytes(data):null,offset,length,at??-1,complete);
+      }catch(error){
+        if(error?.code==='EBADF'||error?.code==='ERR_QAPLET_LIMIT'){
+          defer(()=>complete(error));
+          return;
+        }
+        this.#pending=false;
+        retire?.();
+        throw error;
+      }
     }
     destroy(error,done){
       const finish=ioError=>{
@@ -380,9 +392,12 @@
         if(this.#handle){
           detachHandleStream(this.#handle,this.#closeStream);
           apply(promiseThen,closeHandleStream(this.#handle),[()=>done(reason),closeError=>done(reason||closeError)]);
-        }else close(n,closeError=>done(reason||closeError));
+        }else asyncIO(closeError=>done(reason||closeError),STREAM_CLOSE,n);
       };
-      if(this.#pending)this.#whenIdle=finish;else finish();
+      if(this.#pending){
+        this.#whenIdle=finish;
+        if(this.#request!==undefined&&isAbortError(error))native(CANCEL,this.#request);
+      }else finish();
     }
   }
   class FileReadStream extends Readable {
@@ -391,6 +406,7 @@
     #start;
     #end;
     #autoClose;
+    #readError;
     #bytesRead=0;
     constructor(p,o){
       o=streamOptions(o);
@@ -418,13 +434,18 @@
     get autoClose(){return this.#autoClose;}
     _construct(done){this.#file.construct(this,done);}
     _read(n){
+      if(this.#readError){fileReadableError(this,this.#readError);return;}
       const length=min(n,this.#end-(this.#pos??this.#bytesRead)+1);
       if(length<=0){fileReadablePush(this,null);return;}
       const data=apply(alloc,Buffer,[length]);
-      this.#file.transfer(READ_ASYNC,data,0,length,this.#pos,(error,got)=>{
+      this.#file.transfer(STREAM_READ,data,0,length,this.#pos,(error,got)=>{
         if(this.destroyed)return;
-        if(error){fileReadableError(this,error);return;}
-        if(!got){fileReadablePush(this,null);return;}
+        if(!got){
+          if(error)fileReadableError(this,error);
+          else fileReadablePush(this,null);
+          return;
+        }
+        this.#readError=error;
         if(this.#pos!==undefined)this.#pos+=got;
         this.#bytesRead+=got;
         let chunk=data;
@@ -483,7 +504,7 @@
       const length=size(data);
       let offset=0,attempts=0;
       const submit=()=>{
-        try{this.#file.transfer(WRITE_ASYNC,data,offset,length-offset,this.#pos,complete);}
+        try{this.#file.transfer(STREAM_WRITE,data,offset,length-offset,this.#pos,complete);}
         catch(error){done(error);}
       };
       const complete=(error,got)=>{
@@ -493,10 +514,10 @@
           done(error||cause);
           return;
         }
-        if(error&&error.code!=='EAGAIN'){done(error);return;}
         offset+=got;
         this.#bytesWritten+=got;
         if(this.#pos!==undefined)this.#pos+=got;
+        if(error&&error.code!=='EAGAIN'){done(error);return;}
         if(offset===length){done();return;}
         attempts=got?0:attempts+1;
         if(attempts<=5){submit();return;}

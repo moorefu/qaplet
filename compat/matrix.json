@@ -1571,6 +1571,21 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "29-file-stream-controlled",
+      "source": "tests/native/sdk_node_file_stream_faults.c",
+      "seam": "Separately linked package-only C with controlled OS short-write error and SDK allocator failure, external callbacks and first-cause assertions"
+    },
+    {
+      "id": "29-file-stream-budgets",
+      "source": "tests/fixtures/node-fs-stream/limits.mjs",
+      "seam": "Public package-only C limits test over regular files, with queue refusal before admission, data recovery, and sub-block native I/O"
+    },
+    {
+      "id": "29-file-stream-physical-retirement",
+      "source": "tests/native/sdk_node_file_streams.c",
+      "seam": "Package-only C and real Ubuntu FIFO verify Abort and stop, user close under operation saturation, retained physical capacity and final retirement"
+    },
+    {
       "id": "29-file-stream-unsupported",
       "source": "tests/fixtures/node-oracle/fs-stream-unsupported.mjs",
       "seam": "Product-only option rejection before opening any file"
