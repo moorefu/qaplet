@@ -3,6 +3,7 @@
 #include "node_files.h"
 #include "node_resources.h"
 #include "node_files_source.h"
+#include "node_module_store.h"
 #include "node_os_error.h"
 #include "pipe_write.h"
 #include <stdatomic.h>
@@ -16,7 +17,8 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
 /* Private protocol; mirrored by the provider constants in node_files.js. */
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
-  FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7};
+  FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
+  FILE_STAT=8,FILE_LSTAT=9};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -108,6 +110,7 @@ static int flags(JSContext *c,JSValueConst value,int *out){
   JS_FreeCString(c,text);if(!found){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}return 0;
 }
 #include "node_files_windows.inc"
+#include "node_file_metadata.inc"
 static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
@@ -128,6 +131,7 @@ static int close_record(qaplet_runtime *r,file_record *f,int *native){
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op==FILE_IS_NATIVE_ERROR){
     pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);
     /* A latched allocation/core failure can never become the empty-view
@@ -257,11 +261,12 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
 void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_state;if(!s)return;file_record *f=s->head;while(f){file_record *next=f->next;if(f->token)close_record(r,f,NULL);f=next;}}
 void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s && !s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}
 JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
-static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync"};
+static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
+  "statSync","lstatSync","Stats"};
 static int initialize(JSContext *c,JSModuleDef *m){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)
     if(qaplet_node_builtin_set_export(c,m,r->node_files_value,names[i])<0)return -1;
   return qaplet_node_builtin_set_default(c,m,qaplet_node_files_value(r));
 }
-JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<7;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}
+JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}

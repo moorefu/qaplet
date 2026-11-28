@@ -1491,6 +1491,11 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-metadata-sync",
+      "source": "tests/fixtures/node-fs/metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI assertion fixture for basic Stats and native metadata errors"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9453,6 +9458,81 @@
         "26-public-c"
       ],
       "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-statSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "statSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-lstatSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "lstatSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Stats",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Stats",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Stats",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
       "evidence": []
     },
     {

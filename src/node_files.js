@@ -3,7 +3,7 @@
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
-    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7;
+    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, STAT=8, LSTAT=9;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -137,6 +137,35 @@
     o=options(o,{__proto__:null,encoding:'utf8',mode:438,flag:'a'});
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
+  const DateConstructor = Date;
+  function Stats(dev, mode, nlink, uid, gid, rdev, blksize, ino, size, blocks, atimeMs, mtimeMs, ctimeMs, birthtimeMs) {
+    this.dev = dev; this.mode = mode; this.nlink = nlink; this.uid = uid;
+    this.gid = gid; this.rdev = rdev; this.blksize = blksize; this.ino = ino;
+    this.size = size; this.blocks = blocks;
+    this.atimeMs = atimeMs; this.mtimeMs = mtimeMs; this.ctimeMs = ctimeMs;
+    this.birthtimeMs = birthtimeMs;
+  }
+  for (const [name, kind] of [['isFile', 0o100000], ['isDirectory', 0o040000],
+    ['isBlockDevice', 0o060000], ['isCharacterDevice', 0o020000],
+    ['isSymbolicLink', 0o120000], ['isFIFO', 0o010000], ['isSocket', 0o140000]]) {
+    define(Stats.prototype, name, { __proto__: null, configurable: true, writable: true,
+      value() { return (this.mode & 0o170000) === kind; } });
+  }
+  for (const name of ['atime', 'mtime', 'ctime', 'birthtime']) {
+    define(Stats.prototype, name, { __proto__: null, configurable: true, enumerable: true,
+      get() { return new DateConstructor(this[name + 'Ms']); } });
+  }
+  function statPath(operation, p, o) {
+    p = validated(p);
+    if (o != null && typeof o !== 'object') type();
+    if (o?.bigint) type('ERR_QAPLET_UNSUPPORTED');
+    const loc = location(p);
+    const fields = native(operation, loc[1], loc[0], o?.throwIfNoEntry !== false);
+    if (fields !== undefined) return new Stats(fields[0], fields[1], fields[2], fields[3],
+      fields[4], fields[5], fields[6], fields[7], fields[8], fields[9], fields[10], fields[11], fields[12], fields[13]);
+  }
+  function statSync(p, options) { return statPath(STAT, p, options); }
+  function lstatSync(p, options) { return statPath(LSTAT, p, options); }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
+  return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,statSync,lstatSync,Stats};
 })
