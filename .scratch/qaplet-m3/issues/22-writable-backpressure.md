@@ -55,3 +55,13 @@ Ubuntu WSL Linux x64 和 Windows x64 各执行 16 组 × CJS/ESM 展开的 32 �
 同一包外 C 还在新的 Runtime 中直接 close 已有两个 held write 的状态，其中一个 hook 丢弃完成函数，另一个有尚未到期的真实 timer。close 前公开快照为 OPEN，归属资源继续计费；未经 request_stop 的 close、quiesce 和 destroy 均通过，计时器、操作、端点、helper 和引擎字节均已退役。Ubuntu 编译运行通过，Windows 消费同一 C APE 通过。普通回放两宿主各有 32 份固定结果匹配和 5 项追加检查，Windows 收据另外包含包外 C。单独的受控 Linux allocator／首因探针亦通过。
 
 新版收口索引为 `out/qaplet-m3/22-review-final-b33574e/evidence-index.json`，SHA256 `90a3830493931bd6cb77259607947f89fad3b74dd501e9266c240dfb1291dbd8`。SDK recipe `2525f4bec3f51fde73d0298ab138a4a24c5dc0d929311df36627589c9cfdf6d7`，SDK `e873b449cf3709bef01f70bbc736cfbe202d8e7c3512610a9e89a0b4997d1949`，ZIP `7f45cd4b7175e481a828eab2343c6c7f5e69d72b4f25d7713a12b9ed4ba887cd`，CLI APE `66503c611bbdadf87b604481dbb5755b64b5625d0118c060754dbd0db532a99f`，包外 C APE `03278377f2fcf6a2d3861155b5833f47975a8de2d3a32393864b3640ddc5c4bc`。原 `3969160` 证据保留在原路径，结论继续绑定其原始源码和适用范围。此分支待根独立复审与集成。
+
+2026-11-28，修复候选以 `0604fbaee30ffb89ebea2d533d24bc42a73bcecf` 为起点，合入集成基线 `9f11eeb` 后冻结供应源码 `66195190e0e8257b3a360a6e03de7f039919473d`。Windows 原件 `out/qaplet-m3/22-final-order-verified-red-utf8/` 记录固定 Node v24.21.0 在 `end()` 返回后发出同一个错误，再以该错误调用 end 回调。旧 `b33574e` 在 `end()` 内直接抛出。其包外 C helper 同时记录最后一笔在途写入的回调抛出后，空队列的 Stream 仍被计数。
+
+同步 `_final` 的错误按 Node Oracle 的 nextTick 时机交付。异步完成保留 end 回调、error 和 close 的既有偏序。公开 fixture 覆盖两种完成时机和两种 `autoDestroy` 值，均在 `end()` 返回后安装 error 监听器。另测 `_final` 待结算时 Abort 的原始原因、迟到完成，以及关闭后写回调抛出时剩余 `writableLength` 为 2。
+
+实际退役按 JS 持有核验。关闭后迟到的在途回调抛出时，空写队列归还 Stream 额度。仍持有的排队数据和 Stream 继续计费，包外 C 观测到 5 字节两项减少至 2 字节一项，实际 Runtime close 后归零。stop 和直接 close 的 fixture 记录所有禁止交付的 Host 回调尝试，并在两条路径完成后断言标记未置位。
+
+Ubuntu 供应完成 114 条命令。Linux x64 和 Windows x64 各通过 44 项普通检查，包括 38 项固定 Node 结果匹配和同一包外 C APE 的退役检查。两宿主的监督进程全部回收。本票无 npm 输入。索引 `out/qaplet-m3/22-final-order-support-6619519/evidence-index.json` 封存供应、SDK recipe、CLI APE、纯 C APE、原始执行收据和旧版复现，SHA256 为 `5b257cc76899e9eb1d2f86065638c88e42a633ead4ef1eb49ffafc929369be29`。
+
+同一 SDK 的独立 Linux x64 受控 allocator／首因 probe 和 Windows 严格 TypeScript 6.0.3 类型编译均通过，收据为 `out/qaplet-m3/22-final-order-controlled-6619519/report.json` 与 `out/qaplet-m3/22-final-order-types-6619519/report.json`。原 `b33574e` 证据仍由前述索引绑定原供应。其余宿主及 64 KiB guest 本次未运行。修复候选交回独立复审。
