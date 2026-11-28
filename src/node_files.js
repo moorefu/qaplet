@@ -36,7 +36,11 @@
   function fileDescriptor(n){return typeof n==='number'&&integer(n)&&n>=-2147483648&&n<=2147483647;}
   function fd(n){if(typeof n!=='number')type();if(!integer(n)||n<0||n>2147483647)range();return n;}
   function count(n,max){if(typeof n!=='number')type();if(!integer(n)||n<0||n>max)range();return n;}
-  function encoding(n){if(n===undefined||n===null)return 'utf8';if(typeof n!=='string'||!apply(isEncoding,Buffer,[n]))type('ERR_INVALID_ARG_VALUE');return n;}
+  function stringWriteBytes(value,codec){
+    const enc=typeof codec==='string'&&apply(isEncoding,Buffer,[codec])?codec:'utf8';
+    if(apply(lower,enc,[])==='hex'&&(value.length&1))type('ERR_INVALID_ARG_VALUE');
+    return apply(from,Buffer,[value,enc]);
+  }
   function bytes(v){
     if(!apply(isView,AB,[v]))type();
     let b,o,n;try{b=apply(tb,v,[]);o=apply(to,v,[]);n=apply(tl,v,[]);}catch(e){b=apply(db,v,[]);o=apply(doff,v,[]);n=apply(dl,v,[]);}
@@ -118,11 +122,7 @@
   function writeSync(n,b,offset,length,at){
     if(!apply(isView,AB,[b])){
       if(typeof b!=='string')type();
-      /* Native Node string writes default unknown/non-string codecs to UTF-8;
-       * position objects/BigInts are not coerced. */
-      let enc=typeof length==='string'&&apply(isEncoding,Buffer,[length])?length:'utf8';
-      if(apply(lower,enc,[])==='hex'&&(b.length&1))type('ERR_INVALID_ARG_VALUE');
-      const data=apply(from,Buffer,[b,enc]);return native(WRITE,fd(n),data,0,size(data),position(offset,false));
+      const data=stringWriteBytes(b,length);return native(WRITE,fd(n),data,0,size(data),position(offset,false));
     }
     if(typeof offset==='object'){
       const o=offset??{__proto__:null};offset=o.offset;if(offset===undefined)offset=0;
@@ -165,7 +165,7 @@
     if(typeof at==='function'){callback=at;at=undefined;}
     if(typeof callback!=='function')type();
     if(typeof b==='string'){
-      const data=apply(from,Buffer,[b,encoding(length)]);
+      const data=stringWriteBytes(b,length);
       asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,data,0,size(data),position(offset,false));
       return;
     }

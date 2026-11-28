@@ -26,6 +26,14 @@
       "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
     },
     {
+      "id": "27-async-string-write",
+      "api": "fs.write and FileHandle.write",
+      "option": "string codecs, positioned writes and callback/Promise validation channels",
+      "fixture": "fs-async-string-write.mjs",
+      "files": ["string-write.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
       "id": "27-async-whole",
       "api": "fs.readFile, fs.writeFile and fs.appendFile",
       "option": "callback and Promise encoding, file URL, borrowed fd/handle, and Abort",

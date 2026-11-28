@@ -12,7 +12,13 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"async file C line %d: %s\n",__LINE__,#test); return 1; } } while (0)
 
-typedef struct { pthread_t owner; unsigned calls; int descriptor; } observation;
+typedef struct {
+  pthread_t owner;
+  unsigned calls;
+  int descriptor;
+  int *writers;
+  size_t writer_count;
+} observation;
 
 static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *opaque) {
@@ -21,6 +27,10 @@ static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
   observation *state=opaque;
   if(!pthread_equal(state->owner,pthread_self()))return QAPLET_WRONG_THREAD;
   if(argc!=1 || argv[0].type!=QAPLET_VALUE_DOUBLE || argv[0].number<3) return QAPLET_HOST_ERROR;
+  if(state->calls<state->writer_count){
+    if(close(state->writers[state->calls]))return QAPLET_HOST_ERROR;
+    state->writers[state->calls]=-1;
+  }
   state->descriptor=(int)argv[0].number;
   ++state->calls;
   return QAPLET_OK;
@@ -209,8 +219,74 @@ static int aborted_write(const char *path){
   return 0;
 }
 
+static int whole_fifo(const char *path){
+  const char *names[]={"budget-fit.fifo","budget-overflow.fifo"};
+  const char data[]="abcdefghijklmnopqrstuvwxy";
+  int writers[2];
+  for(size_t i=0;i<2;++i){
+    struct stat fixture;
+    writers[i]=open(names[i],O_RDWR|O_NONBLOCK);
+    CHECK(writers[i]>=0 && fstat(writers[i],&fixture)==0 && S_ISFIFO(fixture.st_mode));
+    CHECK(write(writers[i],data,24+i)==(ssize_t)(24+i));
+  }
+  qaplet_m3_config config=settings();
+  config.native.limits.operation_data_bytes=24;
+  config.native.limits.io_block_bytes=16;
+  qaplet_runtime *runtime=NULL;
+  CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+  observation state={.writers=writers,.writer_count=2};
+  CHECK(register_host(runtime,&state,0)==QAPLET_OK);
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  qaplet_code result=qaplet_run_entry(runtime,path,strlen(path),&progress,NULL);
+  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  if(!result)result=qaplet_run(runtime,&drive,NULL);
+  qaplet_resource_snapshot resources=QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_resource_snapshot(runtime,&resources,NULL)==QAPLET_OK);
+  CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
+  CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
+  for(size_t i=0;i<2;++i){
+    if(writers[i]>=0)CHECK(close(writers[i])==0);
+    CHECK(unlink(names[i])==0);
+  }
+  CHECK(result==QAPLET_OK && state.calls==2);
+  CHECK(resources.operations==0 && resources.operation_data_bytes==0);
+  puts("whole FIFO data fits available quota and overflow recovers: pass");
+  return 0;
+}
+
+static int mixed_io(const char *path){
+  int writer=open("mixed-close.fifo",O_RDWR|O_NONBLOCK);
+  struct stat fixture;
+  CHECK(writer>=0 && fstat(writer,&fixture)==0 && S_ISFIFO(fixture.st_mode));
+  qaplet_m3_config config=settings();
+  qaplet_runtime *runtime=NULL;
+  CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+  observation state={.writers=&writer,.writer_count=1};
+  CHECK(register_host(runtime,&state,0)==QAPLET_OK);
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  qaplet_code result=qaplet_run_entry(runtime,path,strlen(path),&progress,NULL);
+  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  if(!result)result=qaplet_run(runtime,&drive,NULL);
+  /* Before Runtime close, a successful closeSync must have removed the last
+   * reader. A real nonblocking FIFO writer then fails with ENXIO. */
+  int probe=open("mixed-close.fifo",O_WRONLY|O_NONBLOCK);
+  int physically_closed=probe<0 && errno==ENXIO;
+  if(probe>=0)CHECK(close(probe)==0);
+  if(writer>=0)CHECK(close(writer)==0);
+  CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
+  CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
+  CHECK(unlink("mixed.txt")==0 && unlink("mixed-close.fifo")==0);
+  CHECK(result==QAPLET_OK && state.calls==1 && physically_closed);
+  puts("mixed synchronous admission and physical close: pass");
+  return 0;
+}
+
 int main(int argc,char **argv){
   CHECK(argc==3 || argc==4);
+  if(argc==3 && !strcmp(argv[1],"whole-fifo"))return whole_fifo(argv[2]);
+  if(argc==3 && !strcmp(argv[1],"mixed"))return mixed_io(argv[2]);
   int foreign=0;
   CHECK(held_read(argv[1],&foreign)==0);
   CHECK(admission(argv[2],foreign)==0);

@@ -380,20 +380,25 @@ typedef struct {
   unsigned char *output;
 } whole_file_request;
 
-static int grow_whole_output(qaplet_runtime *r,whole_file_request *request,size_t target){
-  size_t additional=target-request->capacity;
+static qaplet_code grow_whole_output(qaplet_runtime *r,whole_file_request *request,size_t minimum,size_t preferred){
   pthread_mutex_lock(&r->mutex);
-  if(additional>r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes ||
+  size_t native_room=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+  size_t data_room=r->m2_limits.operation_data_bytes-r->operation_data_current;
+  size_t additional=preferred;
+  if(additional>native_room)additional=native_room;
+  if(additional>data_room)additional=data_room;
+  if(additional<minimum ||
      qaplet_operation_data_reserve_locked(r,additional)){
     pthread_mutex_unlock(&r->mutex);
-    return -1;
+    return QAPLET_RESOURCE_LIMIT;
   }
+  size_t target=request->capacity+additional;
   unsigned char *output=realloc(request->output,target);
   if(!output){
     qaplet_operation_data_retire_locked(r,additional);
     qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);
     pthread_mutex_unlock(&r->mutex);
-    return -1;
+    return QAPLET_MEMORY_LIMIT;
   }
   r->snapshot.native_current_bytes+=additional;
   if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;
@@ -401,7 +406,7 @@ static int grow_whole_output(qaplet_runtime *r,whole_file_request *request,size_
   if(r->work_snapshot.data_bytes>r->work_snapshot.data_bytes_peak)r->work_snapshot.data_bytes_peak=r->work_snapshot.data_bytes;
   pthread_mutex_unlock(&r->mutex);
   request->output=output;request->capacity=target;
-  return 0;
+  return QAPLET_OK;
 }
 
 static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_request *request){
@@ -418,7 +423,10 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
       off_t cursor=lseek(file->fd,0,SEEK_CUR);
       if(cursor>=0 && status.st_size>cursor){
         uint64_t remaining=status.st_size-cursor;
-        if(remaining>maximum || grow_whole_output(r,request,remaining)){request->error=-1;return;}
+        if(remaining>maximum){request->error=-1;return;}
+        qaplet_code code=grow_whole_output(r,request,remaining,remaining);
+        if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
+        if(code)return;
       }
     }
   }
@@ -429,12 +437,12 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
     if(request->used==request->capacity && remaining){
       size_t growth=request->capacity ? request->capacity : block;
       if(growth>remaining)growth=remaining;
-      if(grow_whole_output(r,request,request->used+growth)){
-        /* Check EOF without another backing allocation after a full read. */
-        chunk=0;
-      }
+      qaplet_code code=grow_whole_output(r,request,1,growth);
+      if(code==QAPLET_MEMORY_LIMIT)return;
     }
     if(request->capacity-request->used<chunk)chunk=request->capacity-request->used;
+    /* A full quota still permits an EOF check. An allocation failure has
+     * already latched the core error and must not start this syscall. */
     file_io_request io={.file=file,.operation=FILE_READ,.position=-1,.length=chunk ? chunk : 1};
     transfer(r,work,&io,chunk ? request->output+request->used : &excess);
     if(io.error){request->error=io.error;request->origin=io.origin;return;}
@@ -635,10 +643,13 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
   int asynchronous=op>=FILE_READ_ASYNC;
   int operation=asynchronous && op!=FILE_STAT_ASYNC ? op-FILE_READ_ASYNC+FILE_READ : op;
-  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : file_syscall(operation),JS_UNDEFINED,0);
+  const char *syscall=op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : file_syscall(operation);
+  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
+  /* Waiting here would block the owner that retires async work. Reject before
+   * touching the shared cursor or revoking authority on a synchronous close. */
+  if(!asynchronous && f->pending)return os_error(c,EBUSY,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
   if(op==FILE_CLOSE){int origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
-  if(!asynchronous && f->windows_flags && f->pending)return qaplet_node_limit_error(c);
   if(op==FILE_REMAINING){
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
     if(code)return qaplet_node_limit_error(c);
@@ -647,7 +658,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!f->windows_flags && !failed)extent=status.st_size;
     off_t cursor=f->windows_flags ? (f->directory ? -1 : f->cursor) : !failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,JS_ToBool(c,argv[2]) ? "read" : "fstat",JS_UNDEFINED,native_error);
+    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,syscall,JS_UNDEFINED,native_error);
     if(cursor<0 || cursor>=extent)return JS_NewInt32(c,0);
     uint64_t remaining=(uint64_t)(extent-cursor);
     if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;
