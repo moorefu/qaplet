@@ -5,7 +5,7 @@
 **Blocked by:** [22 Writable 背压与有限队列](22-writable-backpressure.md)、[23 Readable 消费、解码与迭代](23-readable-decoding-iterator.md)、[27 异步文件与 FileHandle](27-async-files-filehandle.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q30、Q31
 **User stories:** US-089、US-090、US-093、US-094
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-28，第 22、23、27 票已完成声明本地验收。从 `cdc630d` 在 `codex/qaplet-m3-29` 的独立工作树领取。首个纵向切片验证读取真实文件的关闭顺序、64 KiB 高水位和已有描述符的所有权。

@@ -5,7 +5,7 @@
 **Blocked by:** [22 Writable 背压与有限队列](22-writable-backpressure.md)、[23 Readable 消费、解码与迭代](23-readable-decoding-iterator.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q30
 **User stories:** US-071、US-072、US-073、US-075、US-076、US-078
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-28，从 `cdc630d` 在 `codex/qaplet-m3-24` 的独立工作树领取。首份半关闭 fixture 和 Ubuntu／Windows x86_64 原件位于 `out/qaplet-m3/24-duplex-tracer/`。固定 Node v24.21.0 的类身份、`end` 中最后一笔写入、回调、`finish`、`close` 轨迹在两端一致。组合供应 `cc78447` 在构造 Duplex 时失败，作为实施红线。
