@@ -221,6 +221,18 @@
       "stdio": "regular-files"
     },
     {
+      "id": "14-22-builtin-stream-sync",
+      "api": "syncBuiltinESMExports / node:stream",
+      "option": "synchronize Stream and Writable from the canonical Stream provider",
+      "fixture": "../node-interop/builtin-stream-sync.cjs",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
       "id": "14-builtin-cache",
       "api": "syncBuiltinESMExports / require.cache",
       "option": "pre-import mutation, deleted and newly added fields, bare cache replacement and node: bypass",

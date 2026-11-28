@@ -37,11 +37,13 @@ qaplet_code qaplet_get_node_resource_limits(qaplet_runtime *r,qaplet_node_resour
 }
 qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *r,qaplet_node_resource_snapshot *out,qaplet_diagnostic *d){
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
-  code=qaplet_check_structure(out,sizeof(*out));if(!code && !r)code=QAPLET_INVALID_ARGUMENT;
+  const size_t original_size=offsetof(qaplet_node_resource_snapshot,stream_objects_current);
+  const size_t known=out && out->struct_size==original_size ? original_size : sizeof(*out);
+  code=qaplet_check_structure(out,known);if(!code && !r)code=QAPLET_INVALID_ARGUMENT;
   if(code)return qaplet_report(d,code);
   pthread_mutex_lock(&r->mutex);
   if(!r->node_enabled)code=QAPLET_UNSUPPORTED;
-  else memcpy((char *)out+8,(char *)&r->node_resources+8,sizeof(*out)-8);
+  else memcpy((char *)out+8,(char *)&r->node_resources+8,known-8);
   pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
 }
 qaplet_code qaplet_node_listener_reserve(qaplet_runtime *r,uint64_t current){

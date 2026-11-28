@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function(allocate, adopt, maximum, numberBits, bitsNumber) {
+(function(allocate, adopt, maximum, numberBits, bitsNumber, stream) {
   'use strict';
   const U8 = Uint8Array, AB = ArrayBuffer, SAB = SharedArrayBuffer;
   const DV=DataView, toBigInt=BigInt, toNumber=Number;
@@ -438,5 +438,17 @@
   }
   globalThis.Buffer=Buffer;
   globalThis.TextEncoder=TextEncoder;globalThis.TextDecoder=TextDecoder;
+  /* Stream admission needs the exact encoded length, including truncated hex
+   * and ignored base64 characters, without allocating a destination first. */
+  const from = Buffer.from;
+  stream.isEncoding = Buffer.isEncoding;
+  stream.measureText = (value, enc) => encode(value, encoding(enc)).written;
+  stream.fromText = fromText;
+  const viewInfo = value => apply(tag,value,[])===undefined ?
+    [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :
+    [backing(value),offset(value),apply(byteLength,value,[])];
+  stream.viewBytes = value => apply(tag,value,[])===undefined ?
+    apply(viewLength,value,[]) : apply(byteLength,value,[]);
+  stream.asBuffer = value => apply(has,brands,[value]) ? value : apply(from,Buffer,viewInfo(value));
   return {Buffer};
 })
