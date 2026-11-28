@@ -60,7 +60,8 @@ def replay(args, output, report):
         if file != 'default-limits.mjs':
             oracle, expected, trace = run_trace(output, case + '-oracle', [*oracle_command, fixture], 'result')
             row.update(oracle=oracle, oracle_trace=trace)
-        else expected = b'23 default Readable budgets pass\n'
+        else:
+            expected = b'23 default Readable budgets pass\n'
         row['status'] = 'pass' if product is not None and product == expected else 'fail'
         report['cases'].append(row)
     selected_identity(executable, ape)
