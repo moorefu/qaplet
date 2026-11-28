@@ -61,10 +61,11 @@ patchset 为 `c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c`�
 source lock 和补丁清单在 history 中保留原字节，受控输入、引擎探针及新普通供应见
 [票 15](../../.scratch/qaplet-m3/issues/15-json-module-cache.md)。
 
-M3 21 增加第十项 Promise 拒绝事件 overlay，继续使用原 Commit、Tree 和前九项补丁。
-初次通知和迟加处理分别排队，已通知但仍无人处理的 Promise 不由 Runtime 持有额外强引用。
-selected 原件保留于 `toolchains/m3-21-rejection-events-candidate.lock.json`，旧组合原件保留在 history。
-候选独立引擎探针与普通 CLI／SDK 供应分别记录。
+M3 21 复审修复沿用第 14 票的十一项 overlay，再应用原 Promise 拒绝事件 patch 和本次批次修复。
+初次批次固定成员，迟加处理队列保持实时，已通知但仍无人处理的 Promise 只保留自身标记。
+新的 patchset 为 `92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075`，继续使用原
+Bellard Commit、Tree、VERSION 和许可。两条原组合及未修复的组合基线保留各自锁记录。
+受控供应、普通供应和回归范围见 [21 复审修复](../../.scratch/qaplet-m3/21-rejection-repair-validation.md)。
 
 | 字段 | 合同 |
 | --- | --- |
