@@ -1516,6 +1516,11 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "27-async-open",
+      "source": "tests/fixtures/node-oracle/fs-async-open.mjs",
+      "seam": "Identical public CLI and fixed original Node callback open followed by descriptor read and close"
+    },
+    {
       "id": "13-entry.cjs",
       "source": "tests/fixtures/node-package/entry.cjs",
       "seam": "unchanged assertion-only CLI and fixed Oracle"
@@ -9187,6 +9192,23 @@
         "15-c-json-native"
       ],
       "difference": "JSON uses the finite instance json_bytes, source, cache and module limits. ESM exposes default; query and fragment identities have independent jobs.",
+      "evidence": []
+    },
+    {
+      "id": "27-files-open",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "open",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }",
+      "cases": ["27-async-open"],
+      "difference": "Returns a bounded Runtime-owned logical fd through an owner callback.",
       "evidence": []
     },
     {

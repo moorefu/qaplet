@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""Closed declarations for the synchronous logical-file provider."""
+"""Closed declarations for the logical-file provider."""
 METHODS={
+ 'open':'{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }',
  'openSync':'(path: PathLike, flags?: string | number, mode?: string | number) => number',
  'closeSync':'(fd: number) => void',
  'readSync':'(fd: number, buffer: ArrayBufferView, offsetOrOptions?: number | ReadOptions, length?: number, position?: number | bigint | null) => number',
@@ -11,8 +12,9 @@ METHODS={
  'default':'FS'}
 IMPLEMENTED={('node:fs',k):('object' if k=='default' else 'function',v) for k,v in METHODS.items()}
 def declarations():
- lines=['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json; synchronous logical files only.', 'declare module "node:fs" {',
+ lines=['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json; logical files.', 'declare module "node:fs" {',
  '  export type PathLike = string | import("node:url").URL;',
+ '  export type OpenCallback = (error: Error | null, fd: number) => void;',
  '  export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }',
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',
  '  export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }',

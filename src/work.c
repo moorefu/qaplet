@@ -23,6 +23,7 @@ struct work_handler {
 struct work_task {
   uint64_t generation, sequence;
   work_handler *handler;
+  const qaplet_native_work *native;
   unsigned char *data;
   size_t input_length, data_size, length;
   qaplet_work_state state;
@@ -135,7 +136,7 @@ static work_task *next_task(qaplet_runtime *runtime) {
   for (uint64_t i=0;i<runtime->m2_limits.operations;++i) {
     work_task *task=&pool->tasks[i];
     if (!task->active || task->state!=QAPLET_WORK_QUEUED ||
-        task->handler->running>=task->handler->concurrency) continue;
+        (task->handler && task->handler->running>=task->handler->concurrency)) continue;
     if (!selected || task->sequence<selected->sequence) selected=task;
   }
   return selected;
@@ -154,21 +155,25 @@ static void *worker_main(void *opaque) {
       continue;
     }
     work_handler *handler=task->handler;
-    task->physical=1; task->state=QAPLET_WORK_RUNNING; ++handler->running;
+    task->physical=1; task->state=QAPLET_WORK_RUNNING;
+    if (handler) ++handler->running;
     --runtime->work_snapshot.queued; ++runtime->work_snapshot.running;
     qaplet_work_context context={runtime,task};
-    qaplet_work_output output={task->data+task->input_length,handler->output_bytes,0,0,0};
+    qaplet_work_output output={task->data+task->input_length,handler ? handler->output_bytes : 0,0,0,0};
     pthread_mutex_unlock(&runtime->mutex);
-    qaplet_code code=handler->function(&context,task->data,task->input_length,&output,handler->userdata);
+    qaplet_code code=QAPLET_OK;
+    if (handler) code=handler->function(&context,task->data,task->input_length,&output,handler->userdata);
+    else task->native->execute(&context,runtime,task->data);
     pthread_mutex_lock(&runtime->mutex);
-    task->physical=0; --handler->running; --runtime->work_snapshot.running;
+    task->physical=0; --runtime->work_snapshot.running;
+    if (handler) --handler->running;
     if (!task->cancelled && runtime->snapshot.lifecycle!=QAPLET_OPEN) {
       task->cancelled=1;task->state=QAPLET_WORK_CANCELLED;task->length=0;
       task->code=QAPLET_CANCELLED;task->error_domain=0;task->error=0;
       ++runtime->work_snapshot.retained_results;increment(&runtime->work_snapshot.cancelled);
     }
     if (!task->cancelled) {
-      if (output.length>handler->output_bytes) { code=QAPLET_VALUE_TOO_LARGE; output.length=0; }
+      if (handler && output.length>handler->output_bytes) { code=QAPLET_VALUE_TOO_LARGE; output.length=0; }
       task->code=code; task->length=output.length;
       task->error_domain=output.error_domain; task->error=output.error;
       task->state=code ? QAPLET_WORK_FAILED : QAPLET_WORK_SUCCEEDED;
@@ -231,18 +236,20 @@ static qaplet_code start_worker_locked(qaplet_runtime *runtime) {
   return QAPLET_OK;
 }
 static qaplet_code submit(qaplet_runtime *runtime,const char *name,size_t name_length,
-    const void *input,size_t input_length,qaplet_work_task *output,work_js *js,JSValue *capabilities,qaplet_diagnostic *diagnostic) {
+    const void *input,size_t input_length,qaplet_work_task *output,work_js *js,JSValue *capabilities,
+    const qaplet_native_work *native,const void *tail,size_t tail_bytes,qaplet_diagnostic *diagnostic) {
   qaplet_code code=qaplet_check_diagnostic(diagnostic);
   if (code) return code;
-  if (!valid_name(name,name_length) || (!input && input_length) || !output) code=QAPLET_INVALID_ARGUMENT;
+  if ((!native && !valid_name(name,name_length)) || (!input && input_length) || !output) code=QAPLET_INVALID_ARGUMENT;
   if (!code && !js) code=open_owner(runtime);
   if (!code && js && (!runtime->m2_enabled || qaplet_get_lifecycle(runtime)!=QAPLET_OPEN || runtime->loop_closed)) code=QAPLET_BAD_STATE;
   if (code) return qaplet_report(diagnostic,code);
-  work_handler *handler=find_handler(runtime->work_pool,name,name_length);
-  if (!handler) return qaplet_report(diagnostic,QAPLET_NO_HANDLER);
-  if (input_length>handler->input_bytes) return qaplet_report(diagnostic,QAPLET_VALUE_TOO_LARGE);
-  if (input_length>SIZE_MAX-handler->output_bytes) return qaplet_report(diagnostic,QAPLET_RESOURCE_LIMIT);
-  size_t bytes=input_length+handler->output_bytes;
+  work_handler *handler=native ? NULL : find_handler(runtime->work_pool,name,name_length);
+  if (!native && !handler) return qaplet_report(diagnostic,QAPLET_NO_HANDLER);
+  if (handler && input_length>handler->input_bytes) return qaplet_report(diagnostic,QAPLET_VALUE_TOO_LARGE);
+  if (handler) tail_bytes=handler->output_bytes;
+  if (input_length>SIZE_MAX-tail_bytes) return qaplet_report(diagnostic,QAPLET_RESOURCE_LIMIT);
+  size_t bytes=input_length+tail_bytes;
   qaplet_work_pool *pool=runtime->work_pool;
   size_t metadata=0;
   if (!pool->tasks) {
@@ -267,6 +274,7 @@ static qaplet_code submit(qaplet_runtime *runtime,const char *name,size_t name_l
   unsigned char *data=qaplet_native_alloc(runtime,bytes);
   if (bytes && !data) { code=QAPLET_MEMORY_LIMIT; goto rejected; }
   if (input_length) memcpy(data,input,input_length);
+  if (tail && tail_bytes) memcpy(data+input_length,tail,tail_bytes);
   qaplet_notification notification={0};
   pthread_mutex_lock(&runtime->mutex);
   work_task *task=NULL; uint64_t slot=0;
@@ -279,9 +287,9 @@ static qaplet_code submit(qaplet_runtime *runtime,const char *name,size_t name_l
   if (!code) {
     runtime->host_registration_locked=1;
     uint64_t generation=task->generation+1;
-    *task=(work_task){.generation=generation,.sequence=++pool->sequence,.handler=handler,
+    *task=(work_task){.generation=generation,.sequence=++pool->sequence,.handler=handler,.native=native,
       .data=data,.input_length=input_length,.data_size=bytes,.state=QAPLET_WORK_QUEUED,.active=1,.handoff=1,.referenced=1,
-      .js=js,.resolve=js ? capabilities[0] : JS_UNDEFINED,.reject=js ? capabilities[1] : JS_UNDEFINED};
+      .js=js,.resolve=(js || native) ? capabilities[0] : JS_UNDEFINED,.reject=js ? capabilities[1] : JS_UNDEFINED};
     *output=(qaplet_work_task){runtime->runtime_id,slot,generation};
     if (js) {js->token=*output;++js->refs;}
     ++runtime->work_snapshot.operations; ++runtime->work_snapshot.queued; ++runtime->work_snapshot.pending_handoffs;
@@ -302,14 +310,26 @@ rejected:
 }
 qaplet_code qaplet_work_submit(qaplet_runtime *runtime,const char *name,size_t name_length,
     const void *input,size_t input_length,qaplet_work_task *output,qaplet_diagnostic *diagnostic) {
-  return submit(runtime,name,name_length,input,input_length,output,NULL,NULL,diagnostic);
+  return submit(runtime,name,name_length,input,input_length,output,NULL,NULL,NULL,NULL,0,diagnostic);
+}
+qaplet_code qaplet_native_work_submit(qaplet_runtime *runtime,const qaplet_native_work *native,
+                                     const void *input,size_t input_length,const void *tail,
+                                     size_t tail_bytes,JSValueConst callback) {
+  qaplet_code code=open_owner(runtime);
+  if (!code) code=ensure_pool(runtime);
+  if (code) return code;
+  qaplet_work_task token;
+  JSValue owner_callback=JS_DupValue(runtime->context,callback);
+  code=submit(runtime,NULL,0,input,input_length,&token,NULL,&owner_callback,native,tail,tail_bytes,NULL);
+  if (code) JS_FreeValue(runtime->context,owner_callback);
+  return code;
 }
 static work_task *lookup(qaplet_runtime *runtime,const qaplet_work_task *token) {
   qaplet_work_pool *pool=runtime->work_pool;
   if (!pool || !pool->tasks || runtime->snapshot.lifecycle==QAPLET_CLOSED || token->runtime_id!=runtime->runtime_id ||
       token->slot>=runtime->m2_limits.operations || !token->generation) return NULL;
   work_task *task=&pool->tasks[token->slot];
-  return task->active && !task->released && task->generation==token->generation ? task : NULL;
+  return task->active && !task->native && !task->released && task->generation==token->generation ? task : NULL;
 }
 qaplet_code qaplet_work_cancel(qaplet_runtime *runtime,const qaplet_work_task *token,qaplet_diagnostic *diagnostic) {
   qaplet_code code=qaplet_check_diagnostic(diagnostic);
@@ -456,6 +476,14 @@ static void release_js(qaplet_runtime *runtime,work_task *task) {
   if (task->js && !--task->js->refs) js_free(runtime->context,task->js);
   task->js=NULL;
 }
+static void retire_native_locked(qaplet_runtime *runtime,work_task *task) {
+  /* No worker can select a terminal slot. Its ownership stays charged while
+   * the owner releases any native resources attached to the request. */
+  pthread_mutex_unlock(&runtime->mutex);
+  task->native->discard(runtime,task->data);
+  pthread_mutex_lock(&runtime->mutex);
+  retire_task(runtime,task);
+}
 void qaplet_work_checkpoint(qaplet_runtime *runtime) {
   qaplet_work_pool *pool=runtime->work_pool;
   if (!pool || !pool->tasks) return;
@@ -467,8 +495,11 @@ void qaplet_work_checkpoint(qaplet_runtime *runtime) {
     if (!pending) continue;
     release_js(runtime,task);
     pthread_mutex_lock(&runtime->mutex);
-    task->handoff=0;task->released=1;--runtime->work_snapshot.pending_handoffs;
-    if (!task->physical) retire_task(runtime,task);
+    if (task->native) retire_native_locked(runtime,task);
+    else {
+      task->handoff=0;task->released=1;--runtime->work_snapshot.pending_handoffs;
+      if (!task->physical) retire_task(runtime,task);
+    }
     pthread_mutex_unlock(&runtime->mutex);
   }
 }
@@ -479,7 +510,7 @@ unsigned qaplet_work_handoff(qaplet_runtime *runtime,uint64_t maximum) {
   if (pool && pool->tasks) for (uint64_t i=0;i<runtime->m2_limits.operations && count<maximum;++i) {
     work_task *task=&pool->tasks[i];
     if (!task->active || task->handoff!=1 || !terminal(task)) continue;
-    if (task->js && !runtime->execution_active) {
+    if ((task->js || task->native) && !runtime->execution_active) {
       pthread_mutex_unlock(&runtime->mutex);
       qaplet_execution_budget budget;
       qaplet_code code=qaplet_execution_prepare(runtime,NULL,&budget);
@@ -492,7 +523,19 @@ unsigned qaplet_work_handoff(qaplet_runtime *runtime,uint64_t maximum) {
      * owns its cumulative dispatch/deadline ledger across this completion. */
     if (runtime->execution_active && qaplet_execution_dispatch_locked(runtime)) break;
     ++count;
-    if (task->js) {
+    if (task->native) {
+      qaplet_node_checkpoint_delivery(runtime);
+      task->handoff=2;
+      pthread_mutex_unlock(&runtime->mutex);
+      JSValue result=task->native->deliver(runtime,task->data,task->resolve);
+      if (JS_IsException(result)) {
+        JSValue error=JS_GetException(runtime->context);
+        qaplet_execution_capture_callback_exception(runtime,error);
+        JS_FreeValue(runtime->context,error);
+      }
+      JS_FreeValue(runtime->context,result);
+      pthread_mutex_lock(&runtime->mutex);
+    } else if (task->js) {
       qaplet_node_checkpoint_delivery(runtime);
       task->handoff=2;task->js->terminal=1;task->js->code=task->code;
       pthread_mutex_unlock(&runtime->mutex);
@@ -527,11 +570,13 @@ void qaplet_work_shutdown(qaplet_runtime *runtime) {
   if (owner_pool && owner_pool->tasks) for(uint64_t i=0;i<runtime->m2_limits.operations;++i) {
     work_task *task=&owner_pool->tasks[i];
     pthread_mutex_lock(&runtime->mutex);
-    int pending=task->active && task->js;
+    int pending=task->active && (task->js || (task->native && !JS_IsUndefined(task->resolve)));
     pthread_mutex_unlock(&runtime->mutex);
     if (pending) {
       release_js(runtime,task);
-      pthread_mutex_lock(&runtime->mutex);task->released=1;pthread_mutex_unlock(&runtime->mutex);
+      if (!task->native) {
+        pthread_mutex_lock(&runtime->mutex);task->released=1;pthread_mutex_unlock(&runtime->mutex);
+      }
     }
   }
   pthread_mutex_lock(&runtime->mutex);
@@ -564,6 +609,11 @@ void qaplet_work_close(qaplet_runtime *runtime) {
 void qaplet_work_reap_locked(qaplet_runtime *runtime) {
   qaplet_work_pool *pool=runtime->work_pool;
   if (!pool || !pool->stopping) return;
+  if (pool->tasks) for (uint64_t i=0;i<runtime->m2_limits.operations;++i) {
+    work_task *task=&pool->tasks[i];
+    if (task->active && task->native && terminal(task) && !task->physical)
+      retire_native_locked(runtime,task);
+  }
   if (pool->workers) for (uint64_t i=0;i<runtime->m2_limits.worker_threads;++i) {
     work_worker *worker=&pool->workers[i];
     if (!worker->active || !worker->exited || worker->join_attempted) continue;
@@ -667,7 +717,7 @@ static JSValue js_submit(JSContext *context,JSValueConst self,int argc,JSValueCo
     JSValue promise=JS_NewPromiseCapability(context,capabilities);
     if (JS_IsException(promise) || JS_DefinePropertyValueStr(context,handle,"promise",promise,JS_PROP_ENUMERABLE)<0) code=QAPLET_MEMORY_LIMIT;
   }
-  if (!code) code=submit(runtime,name,name_length,bytes,length,&token->token,token,capabilities,NULL);
+  if (!code) code=submit(runtime,name,name_length,bytes,length,&token->token,token,capabilities,NULL,NULL,0,NULL);
   JS_FreeCString(context,name);JS_FreeValue(context,buffer);
   if (code) {
     JS_FreeValue(context,capabilities[0]);JS_FreeValue(context,capabilities[1]);JS_FreeValue(context,handle);

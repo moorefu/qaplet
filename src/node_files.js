@@ -3,7 +3,7 @@
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
-    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7;
+    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, OPEN_ASYNC=8;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -15,6 +15,7 @@
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
   const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
+  const nextTick=process.nextTick;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -61,6 +62,22 @@
   }
   function mode(v){if(v===undefined||v===null)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
   function openSync(p,flags='r',m=438){p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);const loc=location(p);return native(OPEN,loc[1],flags,m,loc[0]);}
+  function open(p,flags,m,callback){
+    if(typeof flags==='function'){callback=flags;flags='r';m=undefined;}
+    else if(typeof m==='function'){callback=m;m=undefined;}
+    if(typeof callback!=='function')type();
+    try{
+      p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);
+      const loc=location(p);
+      native(OPEN_ASYNC,loc[1],flags,m,(error,value)=>{
+        if(error?.syscall==='open')define(error,'path',{__proto__:null,value:loc[windows?1:0],configurable:true,writable:true,enumerable:true});
+        if(error)callback(error);else callback(null,value);
+      });
+    }catch(error){
+      if(error?.code!=='ERR_QAPLET_LIMIT')throw error;
+      nextTick(callback,error);
+    }
+  }
   function closeSync(n){native(CLOSE,fd(n));}
   function position(v,reading,length=0){
     if(v===undefined||v===null)return -1;
@@ -138,5 +155,5 @@
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
+  return {open,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
 })

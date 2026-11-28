@@ -229,6 +229,15 @@ int qaplet_clock_locked(qaplet_runtime *, uint64_t *);
  * logical result is not sufficient. No provider may retain after close. */
 qaplet_code qaplet_native_retain(qaplet_runtime *);
 void qaplet_native_release(qaplet_runtime *);
+typedef struct {
+  void (*execute)(qaplet_work_context *, qaplet_runtime *, void *);
+  JSValue (*deliver)(qaplet_runtime *, void *, JSValueConst);
+  void (*discard)(qaplet_runtime *, void *);
+} qaplet_native_work;
+/* Copies the request and its optional variable data before publication.
+ * Delivery and discard run on the owner, after physical execution ends. */
+qaplet_code qaplet_native_work_submit(qaplet_runtime *, const qaplet_native_work *,
+                                     const void *, size_t, const void *, size_t, JSValueConst);
 void qaplet_work_shutdown(qaplet_runtime *);
 void qaplet_work_close(qaplet_runtime *);
 /* Acceptance mutex held. Reap only exited threads; join proves physical exit. */

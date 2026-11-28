@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)、[26 逻辑 fd 与同步文件读写](26-logical-fd-sync-files.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q24、Q31、Q44
 **User stories:** US-085、US-087、US-089、US-090、US-094、US-096
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-28：从集成提交 `a554360913b784d06e1c70dcae92535f1d30a945` 在 `codex/qaplet-m3-27` 领取。沿用 Q5／Q47／Q53 的公开 CLI、包外纯 C 与固定 Node Oracle 接缝，构建供应在 Ubuntu。
