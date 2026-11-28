@@ -12,7 +12,7 @@ await new Promise((resolve, reject) => {
       if (count !== 3 || data.toString('utf8', 0, count) !== 'abc') {
         throw new Error('open did not return a usable descriptor');
       }
-      console.log('open callback received abc');
+      fs.writeFileSync('result.txt', 'open callback received abc');
       resolve();
     } catch (error) {
       reject(error);

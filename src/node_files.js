@@ -82,10 +82,11 @@
   }
   function closeSync(n){native(CLOSE,fd(n));}
   function asyncIO(callback,operation,n,...args){
-    try{native(operation,n,...args,callback);}
+    try{native(operation,n,...args,callback);return true;}
     catch(error){
       if(error?.code!=='EBADF'&&error?.code!=='ERR_QAPLET_LIMIT')throw error;
       nextTick(callback,error);
+      return false;
     }
   }
   function close(n,callback){
@@ -203,16 +204,19 @@
     return error;
   }
   const fileHandleKey={__proto__:null};
+  let isFileHandle,handleWhole;
   class FileHandle {
     #fd;
     #requests=0;
     #closing;
     #whenIdle;
     constructor(key,n){if(key!==fileHandleKey)type();this.#fd=n;}
-    static has(value){return value!==null&&typeof value==='object'&&#fd in value;}
-    static whole(value,data,options,operation,flag){
-      const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
-      return value.#run(syscall,(n,done)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done));
+    static {
+      isFileHandle=value=>value!==null&&typeof value==='object'&&#fd in value;
+      handleWhole=(value,data,options,operation,flag)=>{
+        const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
+        return value.#run(syscall,(n,done,retire)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done,retire));
+      };
     }
     get fd(){return this.#fd;}
     #retire(){
@@ -223,33 +227,47 @@
       return new Promise((resolve,reject)=>{
         if(this.#fd<0||this.#closing){reject(closedHandle(syscall));return;}
         ++this.#requests;
-        try{fn(this.#fd,(error,result)=>{if(error)reject(error);else resolve(result);this.#retire();});}
-        catch(error){reject(error);this.#retire();}
+        const done=(error,result)=>{if(error)reject(error);else resolve(result);};
+        let physical=false;
+        const retire=()=>{if(!physical){physical=true;this.#retire();}};
+        try{fn(this.#fd,done,retire);}
+        catch(error){reject(error);retire();}
       });
     }
     read(...args){
-      return this.#run('read',(n,done)=>read(n,...args,(error,bytesRead,buffer)=>done(error,{bytesRead,buffer})));
+      return this.#run('read',(n,done,retire)=>read(n,...args,(error,bytesRead,buffer)=>{
+        try{done(error,{bytesRead,buffer});}finally{retire();}
+      }));
     }
     write(...args){
-      return this.#run('write',(n,done)=>write(n,...args,(error,bytesWritten,buffer)=>done(error,{bytesWritten,buffer})));
+      return this.#run('write',(n,done,retire)=>write(n,...args,(error,bytesWritten,buffer)=>{
+        try{done(error,{bytesWritten,buffer});}finally{retire();}
+      }));
     }
     stat(o){
-      return this.#run('fstat',(n,done)=>{
+      return this.#run('fstat',(n,done,retire)=>{
         const bigint=o?.bigint;
         if(bigint!==undefined&&typeof bigint!=='boolean')type();
         if(bigint)type('ERR_QAPLET_UNSUPPORTED');
-        asyncIO((error,values)=>done(error,error?undefined:new Stats(values)),STAT_ASYNC,n);
+        asyncIO((error,values)=>{
+          try{done(error,error?undefined:new Stats(values));}
+          catch(cause){done(cause);}
+          finally{retire();}
+        },STAT_ASYNC,n);
       });
     }
     close(){
       if(this.#closing)return this.#closing;
       if(this.#fd<0)return new Promise(resolve=>resolve());
       this.#closing=new Promise((resolve,reject)=>{
-        const start=()=>close(this.#fd,error=>{
-          if(error?.code==='ERR_QAPLET_LIMIT')this.#closing=undefined;
-          else this.#fd=-1;
-          if(error)reject(error);else resolve();
-        });
+        const start=()=>{
+          const accepted=asyncIO(error=>{
+            this.#closing=undefined;
+            if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
+            if(error)reject(error);else resolve();
+          },CLOSE_ASYNC,this.#fd);
+          if(accepted)this.#fd=-1;
+        };
         if(this.#requests)this.#whenIdle=start;else start();
       });
       return this.#closing;
@@ -289,7 +307,7 @@
     error.name='AbortError';error.code='ABORT_ERR';return error;
   }
   const allocateResult=length=>apply(alloc,Buffer,[length]);
-  function runWhole(request,callback){
+  function runWhole(request,callback,retire){
     const {operation,p,path,flags,mode,data,length,codec,signal}=request;
     let settled=false,subscribed=false,id;
     const remove=()=>{
@@ -310,6 +328,10 @@
       if(settled)return;
       if(id!==undefined)native(CANCEL,id);
       complete(abortError(signal),undefined,true);
+      if(id===undefined)retire?.();
+    };
+    const deliver=(error,value)=>{
+      try{complete(error,value,false);}finally{retire?.();}
     };
     try {
       if(signal){
@@ -319,8 +341,8 @@
         if(settled){remove();return;}
         if(signal.aborted){onAbort();return;}
       }
-      id=native(operation,p,[path,allocateResult],flags,mode,data,length,complete);
-    }catch(error){complete(error,undefined,true);}
+      id=native(operation,p,[path,allocateResult],flags,mode,data,length,deliver);
+    }catch(error){complete(error,undefined,true);retire?.();}
   }
   function wholeCallback(p,data,o,callback,operation,flag){
     if(typeof o==='function'){callback=o;o=undefined;}
@@ -335,7 +357,6 @@
   function readFile(p,o,callback){wholeCallback(p,undefined,o,callback,WHOLE_READ,'r');}
   function writeFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'w');}
   function appendFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'a');}
-  const isFileHandle=FileHandle.has,handleWhole=FileHandle.whole;
   function wholePromise(p,data,o,operation,flag){
     if(isFileHandle(p))return handleWhole(p,data,o,operation,flag);
     return new Promise((resolve,reject)=>{

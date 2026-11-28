@@ -520,6 +520,7 @@ static void release_js(qaplet_runtime *runtime,work_task *task) {
 static void retire_native_locked(qaplet_runtime *runtime,work_task *task) {
   /* No worker can select a terminal slot. Its ownership stays charged while
    * the owner releases any native resources attached to the request. */
+  task->native_key=NULL;
   pthread_mutex_unlock(&runtime->mutex);
   task->native->discard(runtime,task->data);
   pthread_mutex_lock(&runtime->mutex);

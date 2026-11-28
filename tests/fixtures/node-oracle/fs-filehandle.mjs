@@ -28,4 +28,8 @@ try {
 } catch (error) {
   if (error.code !== 'EBADF') throw error;
 }
-console.log('filehandle stat, positioned short read, and in-flight close');
+const idle = await open('handle.txt', 'r');
+const closed = idle.close();
+if (idle.fd !== -1) throw new Error('Idle close did not revoke fd immediately');
+await closed;
+fs.writeFileSync('result.txt', 'filehandle stat, positioned short read, and in-flight close');

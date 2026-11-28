@@ -31,4 +31,4 @@ await new Promise((resolve, reject) => {
     else reject(new Error('Closed descriptor was not rejected'));
   });
 });
-console.log('positioned short read and descriptor close');
+fs.writeFileSync('result.txt', 'positioned short read and descriptor close');

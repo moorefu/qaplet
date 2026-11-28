@@ -30,4 +30,4 @@ try {
   if (error.name !== 'AbortError' || error.code !== 'ABORT_ERR' || error.cause !== 'proof') throw error;
 }
 if (await readFile(path, 'utf8') !== 'abcde') throw new Error('Pre-aborted write changed the file');
-console.log('whole-file encodings, caller ownership, and AbortError');
+fs.writeFileSync('result.txt', 'whole-file encodings, caller ownership, and AbortError');
