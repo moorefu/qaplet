@@ -620,12 +620,13 @@
       const bytes = text.length ? measureText(text, 'utf8') : 0;
       const oldBytes = this.#pending.length;
       const oldItems = oldBytes ? 1 : 0;
-      if (direct && bytes) native(CHECK, this.#token, bytes + pending.length, false, 1 + !!pending.length, oldBytes, oldItems);
-      native(REPLACE, this.#token, (direct ? 0 : bytes) + pending.length, false,
+      if (direct && text.length) native(CHECK, this.#token, bytes + pending.length, this.#objectMode,
+        1 + !!pending.length, oldBytes, oldItems);
+      native(REPLACE, this.#token, (direct ? 0 : bytes) + pending.length, this.#objectMode,
         (text.length && !direct ? 1 : 0) + !!pending.length, oldBytes, oldItems);
       this.#pending = pending;
       if (!text.length) return null;
-      const entry = {chunk: text, length: text.length, bytes};
+      const entry = {chunk: text, length: this.#objectMode ? 1 : text.length, bytes};
       if (!direct) this.#append(entry);
       return entry;
     }
@@ -654,7 +655,7 @@
       this.#pending = pending;
       this.#queue = [];
       this.#bytes = this.#length = 0;
-      if (content.length) this.#append({chunk: content, length: content.length, bytes});
+      if (content.length) this.#append({chunk: content, length: this.#objectMode ? 1 : content.length, bytes});
       this.#retireIfEmpty();
       return this;
     }
@@ -680,12 +681,13 @@
       }
       if (!this.#reading && !this.#constructing && !this.#eof && !this.#destroyed && !this.#errored &&
           (this.#needReadable || !this.#length || this.#length - count < this.#highWaterMark)) {
+        const before = this.#length;
         this.#reading = this.#synchronous = true;
         if (!this.#length) this.#needReadable = true;
         try { this._read(this.#highWaterMark); }
         catch (error) { this.#fail(error); }
         finally { this.#synchronous = false; }
-        if (!this.#reading) count = this.#count(requested);
+        if (!this.#reading || this.#length !== before) count = this.#count(requested);
       }
       const result = count ? this.#take(count) : null;
       if (!this.#eof && (result === null ? this.#length <= this.#highWaterMark : !this.#length))
@@ -964,10 +966,12 @@
 
     async *#iterate(options) {
       let wake = ignore, done = this.#ended, error = this.#errored;
+      const closedAtStart = this.#closed;
       const readable = () => wake();
       const end = () => { done = true; wake(); };
       const failed = cause => { error ??= cause; wake(); };
       const close = () => {
+        if (!this.#emitClose && !closedAtStart && !done && !error) return;
         if (!done && !error) error = failure('ERR_STREAM_PREMATURE_CLOSE', 'Premature close');
         wake();
       };
@@ -984,7 +988,8 @@
           if (chunk !== null) yield chunk;
           else if (error) throw error;
           else if (done) return;
-          else if (this.#closeDelivered) throw failure('ERR_STREAM_PREMATURE_CLOSE', 'Premature close');
+          else if (this.#closeDelivered && (this.#emitClose || closedAtStart))
+            throw failure('ERR_STREAM_PREMATURE_CLOSE', 'Premature close');
           else await new Promise(resolve => { wake = resolve; });
         }
       } finally {

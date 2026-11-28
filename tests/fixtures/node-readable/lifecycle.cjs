@@ -94,6 +94,17 @@ async function lifecycle() {
   try { await iterator.next(); }
   catch (error) { trace.push(['abort', errorShape(error), interrupted.destroyed, interrupted.closed]); }
 
+  for (const emitClose of [true, false]) {
+    const closed = new Readable({emitClose, read() {}});
+    const waiting = closed[Symbol.asyncIterator]();
+    let outcome = 'pending';
+    waiting.next().then(() => { outcome = 'resolved'; }, error => { outcome = error.code; });
+    setImmediate(() => closed.destroy());
+    await turn();
+    await turn();
+    trace.push(['premature close', emitClose, outcome]);
+  }
+
   const bad = new Readable({read() {}, autoDestroy: false});
   bad.on('error', error => trace.push(['invalid', errorShape(error)]));
   trace.push(['bad push', bad.push(83), bad.destroyed]);
