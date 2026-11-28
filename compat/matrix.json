@@ -456,6 +456,26 @@
   ],
   "cases": [
     {
+      "id": "21-root-handled",
+      "source": "tests/fixtures/node-exceptions/root-handled.cjs",
+      "seam": "Public file CLI and fixed Node compare error identity, class, code, origin, listener order, and application exit."
+    },
+    {
+      "id": "21-exception-error-channels",
+      "source": "tests/fixtures/node-exceptions/channels.cjs",
+      "seam": "Compare native file error fields through synchronous and callback throws and an actual timer Promise rejection."
+    },
+    {
+      "id": "21-exception-public-c",
+      "source": "tests/native/sdk_node_exceptions.c",
+      "seam": "Package-external C Host asserts diagnostics, Promise identity, application and core outcomes, and retirement."
+    },
+    {
+      "id": "21-unsupported-exception-modes",
+      "source": "tests/fixtures/node-exceptions/unsupported.cjs",
+      "seam": "Public Node application checks capture methods and explicit domain loading."
+    },
+    {
       "id": "04-sdk-copy",
       "source": "tests/native/sdk_m3_capabilities.c",
       "seam": "package-only C header/archive"
@@ -9915,7 +9935,7 @@
         "16-cjs-handled-export",
         "16-c-cjs-handled-export"
       ],
-      "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
+      "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Rejection events use the same owner checkpoint.",
       "evidence": []
     },
     {
@@ -10009,6 +10029,40 @@
       "evidence": [
         ".scratch/qaplet-m3/20-unsettled-custom-evidence.json"
       ]
+    },
+    {
+      "id": "21-node-process-exception-events",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": ["21-root-handled", "21-exception-error-channels", "21-exception-public-c"],
+      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
+      "evidence": []
+    },
+    {
+      "id": "21-node-process-other-exception-modes",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "non-default unhandled-rejection modes,domain,uncaught exception capture callbacks",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": ["21-unsupported-exception-modes"],
+      "difference": "The runtime supports the default throw mode. Domain and capture callback APIs are unavailable.",
+      "evidence": []
     },
     {
       "id": "18-node-perf_hooks-default",

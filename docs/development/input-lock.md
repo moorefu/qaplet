@@ -61,6 +61,11 @@ patchset 为 `c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c`�
 source lock 和补丁清单在 history 中保留原字节，受控输入、引擎探针及新普通供应见
 [票 15](../../.scratch/qaplet-m3/issues/15-json-module-cache.md)。
 
+M3 21 增加第十项 Promise 拒绝事件 overlay，继续使用原 Commit、Tree 和前九项补丁。
+初次通知和迟加处理分别排队，已通知但仍无人处理的 Promise 不由 Runtime 持有额外强引用。
+selected 原件保留于 `toolchains/m3-21-rejection-events-candidate.lock.json`，旧组合原件保留在 history。
+候选独立引擎探针与普通 CLI／SDK 供应分别记录。
+
 | 字段 | 合同 |
 | --- | --- |
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |

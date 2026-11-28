@@ -3,6 +3,21 @@
   const integer=Number.isSafeInteger, number=Number, isNaN=Number.isNaN;
   const Type=TypeError, Range=RangeError;
   const define=Object.defineProperty;
+  const apply=Reflect.apply, slice=String.prototype.slice;
+  class UnhandledPromiseRejection extends Error {
+    constructor(reason) {
+      super(typeof reason==='string' ? apply(slice,reason,[0,1024]) : 'Unhandled promise rejection');
+      define(this,'name',{value:'UnhandledPromiseRejection',configurable:true,writable:true});
+      define(this,'code',{value:'ERR_UNHANDLED_REJECTION',enumerable:true,configurable:true,writable:true});
+    }
+  }
+  class PromiseRejectionHandledWarning extends Error {
+    constructor(id) {
+      super('Promise rejection was handled asynchronously (rejection id: '+id+')');
+      define(this,'name',{value:'PromiseRejectionHandledWarning',configurable:true,writable:true});
+      define(this,'id',{value:id,enumerable:true,configurable:true,writable:true});
+    }
+  }
   let code, exiting=false;
   function assign(value) {
     if(value===null || value===undefined) value=undefined;
@@ -37,12 +52,31 @@
     emitExit(code===undefined?0:code, false);
     return terminate(code===undefined?0:code);
   };
-  return function(finished, unsettled) {
-    if(!finished) {
+  return function(hook, error, fromPromise) {
+    if(hook===4) return process.emit('unhandledRejection',error,fromPromise);
+    if(hook===5) {
+      if(!process.emit('rejectionHandled',error)) return new PromiseRejectionHandledWarning(fromPromise);
+      return;
+    }
+    if(hook===6) return new UnhandledPromiseRejection(error);
+    if(hook===3) {
+      const origin=fromPromise ? 'unhandledRejection' : 'uncaughtException';
+      process.emit('uncaughtExceptionMonitor',error,origin);
+      if(process.emit('uncaughtException',error,origin)) return;
+      if(!exiting) {
+        exiting=true;
+        try {
+          assign(1);
+          process.emit('exit',1);
+        } catch {}
+      }
+      return code===undefined ? 1 : code;
+    }
+    if(hook===0) {
       process.emit('beforeExit', code===undefined ? 0 : code);
       return;
     }
-    if(unsettled && !code) assign(13);
+    if(hook===2 && !code) assign(13);
     const defaultCode=code===undefined ? 0 : code;
     emitExit(defaultCode, true);
     return code===undefined ? defaultCode : code;

@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "59298474c3179a3a1fa0c494acb5560f1c635c7ba466ab6b72d5ffe1ea2fd034",
+    "sha256": "8a0961241890fa80eadb82ae77bc2590932f203952ab6be327c06841f9335800",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2200071,
-        "sha256": "9f4aca0a4da1a718a351d57233b7dfad5a895bf07adae15a983b04c0884009ca"
+        "size": 2202348,
+        "sha256": "4748c161fc781656a3392e64f9ed9c552ecb20df36fd7d9a45d7d4ec4c27ce09"
       },
       {
         "path": "quickjs.h",
-        "size": 56396,
-        "sha256": "439dc3ea61ce480739250c6f7f6bea0acbe67d3da7e79a5bf2dbb097738d2ac1"
+        "size": 57182,
+        "sha256": "e0541bdbe12694abad6f4a2d86d8ab05aae6285db9a9ab0bfc34d42d9a8c8b76"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "274d827d8faef6aa2181daf063b5f0c7f7fda7cfb948ccb21f1ee0f73c936e8c",
+  "patch_manifest_sha256": "25c7f00a12ac8dabd26cdc6058fe05a4dd34265d2ed7cf5412ee4ddd180ece8a",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1171,6 +1171,12 @@
       "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
       "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
       "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
+    },
+    {
+      "path": "patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
+      "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
     }
   ],
   "license": {

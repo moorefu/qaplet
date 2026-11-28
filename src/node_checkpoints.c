@@ -9,7 +9,7 @@ typedef struct tick_record {
   int argc;
   JSValue values[]; /* callback followed by arguments, rooted until delivery */
 } tick_record;
-typedef enum { TICKS, JOBS, REPORT } checkpoint_stage;
+typedef enum { TICKS, JOBS, HANDLED_REJECTIONS, UNHANDLED_REJECTIONS } checkpoint_stage;
 typedef enum { IO_READY, CHECK_IMMEDIATES, DUE_TIMERS } node_phase;
 typedef struct {
   tick_record *head,*tail;
@@ -19,6 +19,7 @@ typedef struct {
   int open,paused;
   node_phase phase;
   uint64_t immediate_cutoff,timer_cutoff,timer_phase_now;
+  uint64_t rejection_cutoff;
 } checkpoint_state;
 static checkpoint_state *state(qaplet_runtime *r){return r->node_checkpoints;}
 static JSValue invalid_callback(JSContext *c){
@@ -102,15 +103,23 @@ qaplet_node_checkpoint_origin qaplet_node_checkpoint_entry_origin(qaplet_runtime
 void qaplet_node_checkpoint_delivery(qaplet_runtime *r){
   checkpoint_state *s=state(r);if(!s || s->open)return;s->stage=TICKS;s->open=1;s->paused=0;
 }
+static int entry_rejected(qaplet_runtime *r){
+  return !JS_IsUndefined(r->entry_promise) &&
+         JS_PromiseState(r->context,r->entry_promise)==JS_PROMISE_REJECTED;
+}
+static int rejections_ready(qaplet_runtime *r){
+  return entry_rejected(r) || JS_NodeRejectionReady(r->context,1,UINT64_MAX) ||
+         JS_NodeRejectionReady(r->context,0,UINT64_MAX);
+}
 int qaplet_node_checkpoint_runnable(qaplet_runtime *r){
-  checkpoint_state *s=state(r);return s && (s->head || JS_IsJobPending(r->engine));
+  checkpoint_state *s=state(r);return s && (s->head || JS_IsJobPending(r->engine) || rejections_ready(r));
 }
 int qaplet_node_checkpoint_pending(qaplet_runtime *r){
   checkpoint_state *s=state(r);if(!s || !s->open)return 0;
   /* A consumed slice must resume the same stage even if its last callback
    * emptied a queue. Neither a driver return nor this query is REPORT. */
   if(s->paused || qaplet_node_checkpoint_runnable(r))return 1;
-  s->stage=REPORT;s->open=0;return 0;
+  s->open=0;return 0;
 }
 static void capture_job_error(qaplet_runtime *r,JSContext *c){
   JSValue error=JS_GetException(c);
@@ -135,17 +144,32 @@ qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,u
       JSValue result=JS_Call(r->context,t->values[0],JS_UNDEFINED,t->argc,t->values+1);
       if(JS_IsException(result))capture_job_error(r,r->context);JS_FreeValue(r->context,result);release_tick(r,t);
     }else if(s->stage==JOBS){
-      if(!JS_IsJobPending(r->engine)){s->stage=s->head ? TICKS : REPORT;continue;}
+      if(!JS_IsJobPending(r->engine)){s->stage=s->head ? TICKS : HANDLED_REJECTIONS;continue;}
       if(qaplet_execution_dispatch(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
       JSContext *c=NULL;int result=JS_ExecutePendingJob(r->engine,&c);
       if(result<0)capture_job_error(r,c);if(!result)continue;
-    }else{s->open=0;return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);}
+    }else if(s->stage==HANDLED_REJECTIONS){
+      int root=entry_rejected(r);
+      if(!root && !JS_NodeRejectionReady(r->context,1,UINT64_MAX)){
+        s->rejection_cutoff=JS_NodeRejectionSequence(r->context);
+        s->stage=UNHANDLED_REJECTIONS;
+        continue;
+      }
+      if(qaplet_execution_dispatch(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
+      if(root)qaplet_execution_entry_rejection(r);
+      else qaplet_execution_rejection(r,1,UINT64_MAX);
+    }else{
+      if(!JS_NodeRejectionReady(r->context,0,s->rejection_cutoff)){
+        if(qaplet_node_checkpoint_runnable(r)){s->stage=TICKS;continue;}
+        s->open=0;
+        return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_COMPLETE);
+      }
+      if(qaplet_execution_dispatch(r))return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
+      qaplet_execution_rejection(r,0,s->rejection_cutoff);
+    }
     --*allowance;*progressed=1;
-    /* A returned job exception is an uncaught callback throw. Promise reaction
-     * throws settle their Promise instead and still reach the full REPORT.
-     * Future exception listeners can resolve this typed state; the current
-     * declared default stops user work without making an ordinary error core
-     * FAILED or executing cleanup jobs. */
+    /* Promise reaction throws still settle their Promise before reporting.
+     * An unhandled ordinary exception ends application scheduling. */
     if(r->node_exit_requested)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
     if(r->execution_code)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_EXCEPTION);
     if(r->node_format_warning_failed)return checkpoint_result(r,QAPLET_NODE_CHECKPOINT_TERMINATED);
