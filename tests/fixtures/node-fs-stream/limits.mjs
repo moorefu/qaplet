@@ -50,7 +50,7 @@ if (fs.readFileSync('left.txt', 'utf8') !== '123456' || fs.readFileSync('right.t
   throw new Error('Writes did not recover after queue admission rejection');
 }
 
-for (const highWaterMark of [65, 129]) {
+for (const highWaterMark of [65, 4097]) {
   const fd = fs.openSync('data.txt', 'r');
   await readRefusal(fs.createReadStream(undefined, { fd, highWaterMark }));
   try {

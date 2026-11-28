@@ -57,6 +57,18 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "29-file-stream-path-errors",
+      "api": "node:fs file streams",
+      "option": "File URLs, constructors, FileHandle write factory, flags/mode/encoding and actual OS error fields",
+      "fixture": "fs-stream-path-errors.mjs",
+      "files": ["mode.txt", "error.txt"],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }
