@@ -67,6 +67,9 @@ def preflight(repo, receipt=None):
     if (repo / "src/node_files.js").is_file():
         from embed_node_files import generate as files_source
         files_source(check=True,root=repo)
+    if (repo / "src/node_stream.js").is_file():
+        from embed_node_stream import generate as stream_source
+        stream_source(check=True,root=repo)
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

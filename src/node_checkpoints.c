@@ -28,8 +28,28 @@ static JSValue invalid_callback(JSContext *c){
 }
 static void release_tick(qaplet_runtime *r,tick_record *t){
   for(int i=0;i<=t->argc;++i)JS_FreeValue(r->context,t->values[i]);
-  qaplet_native_free(r,t,t->bytes);
+  if(t->bytes)qaplet_native_free(r,t,t->bytes);
+  else js_free(r->context,t);
 }
+static void append_tick(qaplet_runtime *r,tick_record *tick){
+  checkpoint_state *s=state(r);
+  if(s->tail)s->tail->next=tick;else s->head=tick;
+  s->tail=tick;
+}
+/* Internal JS queues retain their own delivery tasks on the engine heap. They
+ * use the same nextTick ordering and execution budget as public callbacks. */
+static JSValue internal_defer(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
+  (void)self;
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(!argc || !JS_IsFunction(c,argv[0]))return invalid_callback(c);
+  if(r->node_exit_requested || qaplet_execution_check(r))return JS_ThrowInternalError(c,"execution terminated");
+  tick_record *tick=js_malloc(c,sizeof(*tick)+sizeof(JSValue));
+  if(!tick)return JS_EXCEPTION;
+  tick->bytes=0;tick->argc=0;tick->next=NULL;tick->values[0]=JS_DupValue(c,argv[0]);
+  append_tick(r,tick);
+  return JS_UNDEFINED;
+}
+JSValue qaplet_node_internal_defer(JSContext *c){return JS_NewCFunction(c,internal_defer,"",1);}
 static JSValue next_tick(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);
   if(!argc || !JS_IsFunction(c,argv[0]))return invalid_callback(c);
@@ -44,7 +64,7 @@ static JSValue next_tick(JSContext *c,JSValueConst self,int argc,JSValueConst *a
   if(!t)return JS_ThrowOutOfMemory(c);
   t->bytes=bytes;t->argc=argc-1;t->next=NULL;
   for(int i=0;i<argc;++i)t->values[i]=JS_DupValue(c,argv[i]);
-  checkpoint_state *s=state(r);if(s->tail)s->tail->next=t;else s->head=t;s->tail=t;
+  append_tick(r,t);
   return JS_UNDEFINED;
 }
 static JSValue microtask_job(JSContext *c,int argc,JSValueConst *argv){
