@@ -711,10 +711,11 @@ static const char *const promise_names[]={"open","readFile","writeFile","appendF
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   JSValue object=qaplet_node_files_value(r,module);
-  for(;*exports;++exports)if(JS_SetModuleExport(c,m,*exports,JS_GetPropertyStr(c,object,*exports))<0){
+  if(JS_IsException(object))return -1;
+  for(;*exports;++exports)if(qaplet_node_builtin_set_export(c,m,object,*exports)<0){
     JS_FreeValue(c,object);return -1;
   }
-  return JS_SetModuleExport(c,m,"default",object);
+  return qaplet_node_builtin_set_default(c,m,object);
 }
 static int initialize(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs",names);}
 static int initialize_promises(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs/promises",promise_names);}

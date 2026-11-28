@@ -94,7 +94,8 @@ def validate(matrix, root=ROOT):
     entries, selectors = set(), set()
     implemented = {'builtinModules': ('array', 'readonly string[]'),
                    'isBuiltin': ('function', '(specifier: unknown) => boolean'),
-                   'createRequire': ('function', '(filename: string | import("node:url").URL) => QapletCommonJSRequire')}
+                   'createRequire': ('function', '(filename: string | import("node:url").URL) => QapletCommonJSRequire'),
+                   'syncBuiltinESMExports': ('function', '() => void')}
     events_implemented = {
         'EventEmitter': ('function','EventEmitterConstructor'),
         'default': ('function','EventEmitterConstructor'),
@@ -219,13 +220,14 @@ def outputs(matrix, raw):
     for b in matrix['builtins']:
         lines.append('  {' + json.dumps(b['id']) + ',' + str(int(b['bare'])) + ',' + str(int(b['registered'])) + '},')
     lines += ['};', '#define QAPLET_BUILTIN_COUNT (sizeof(qaplet_builtin_identities)/sizeof(qaplet_builtin_identities[0]))',
-              'typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE } qaplet_builtin_export_kind;',
+              'typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE, QAPLET_SYNC_BUILTIN_ESM_EXPORTS } qaplet_builtin_export_kind;',
               'typedef struct { const char *name; qaplet_builtin_export_kind kind; } qaplet_builtin_export;',
               'static const qaplet_builtin_export qaplet_module_exports[] = {']
     declarations = ['/// <reference path="./node-timers.d.ts" />','/// <reference path="./node-performance.d.ts" />','/// <reference path="./node-checkpoints.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-path.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-fs.d.ts" />', '// Generated from compat/matrix.json; only implemented Node-mode exports.',
                     '/// <reference path="./cjs-types.d.ts" />', '// This partial module has no default Module constructor.']
     module_export_kinds = {'builtinModules': 'QAPLET_BUILTIN_MODULES', 'isBuiltin': 'QAPLET_IS_BUILTIN',
-                           'createRequire': 'QAPLET_CREATE_REQUIRE'}
+                           'createRequire': 'QAPLET_CREATE_REQUIRE',
+                           'syncBuiltinESMExports': 'QAPLET_SYNC_BUILTIN_ESM_EXPORTS'}
     for e in matrix['entries']:
         if e['declaration'] and e['module']=='node:module':
             kind = module_export_kinds[e['path']]

@@ -32,6 +32,14 @@
       "fixture": "fs-async-whole.mjs",
       "files": ["whole.txt", "result.txt"],
       "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-fs-interop-exports",
+      "api": "node:fs, node:fs/promises and syncBuiltinESMExports",
+      "option": "CommonJS and ESM provider identity, synchronized live bindings",
+      "fixture": "fs-interop-exports.mjs",
+      "files": ["result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
     }
   ]
 }
