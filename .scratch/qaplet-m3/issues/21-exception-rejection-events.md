@@ -38,3 +38,5 @@
 2026-11-28，在依赖 20 已接收的基线实施并验证本票。普通 Ubuntu 供应的 `0d41fb00877d459538702d40ada6078955edbb99` 在 Ubuntu 和 Windows x86_64 通过固定 Node、公开 C、当前 capability 及适用邻票回归。原红线、受控产物、实际 OS 错误和独立故障各自保存，见[本地验收](../21-validation.md)。交独立审查与根接收。
 
 2026-11-28：复审反例、证据绑定及 held-native 负例修复已完成本地核验。普通供应包含已接收的 14/22，Ubuntu 和 Windows 同字节消费均通过。独立复审与集成接收待后续确认。详见 [复审修复验证](../21-rejection-repair-validation.md)。
+
+2026-11-28，具名钩子与能力证据跟进以 `26bdfd8` 冻结。Ubuntu 和 Windows x86_64 通过固定 Node 对照、包外 C 与独立故障回放，见[跟进验证](../21-review-followup-validation.md)。交集成接收。
