@@ -670,6 +670,31 @@
       "path": ".scratch/qaplet-m3/review-14-require-cache.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-ordinary-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-review-repair-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-require-cache-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-14-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

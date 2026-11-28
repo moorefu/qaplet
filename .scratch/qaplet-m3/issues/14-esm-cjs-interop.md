@@ -5,7 +5,7 @@
 **Blocked by:** [12 Node 文件判型与完整 ESM URL 身份](12-node-format-esm-identity.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q11、Q15、Q34
 **User stories:** US-026、US-027、US-028
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] require(ESM)支持同步静态整图，直接/间接TLA图均ERR_REQUIRE_ASYNC_MODULE，不能阻塞等待或偷偷绕过依赖图判定。
-- [ ] ESM导入CJS的default/namespace、静态named与reexports按明确的固定Oracle语法/组合清单验证，包括循环和先后加载。
-- [ ] 特殊ESM字符串导出'module.exports'及对应require结果纳入清单；不从运行后对象枚举伪造live named bindings。
-- [ ] syncBuiltinESMExports按其声明更新已支持导出；普通require.cache替换本身不暗中同步全局/ESM，node:绕过规则仍成立。
-- [ ] 模块/源码额度、失败分类、稳定身份和实际持有计费沿用已有合同；普通interop错误不能恢复已触发的核心终止。
-- [ ] 新增识别/引擎行为若需要补丁，显式版本化输入/recipe并保存差分与旧回归责任，不能静默升级或删除反例。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] require(ESM)支持同步静态整图，直接/间接TLA图均ERR_REQUIRE_ASYNC_MODULE，不能阻塞等待或偷偷绕过依赖图判定。
+- [x] ESM导入CJS的default/namespace、静态named与reexports按明确的固定Oracle语法/组合清单验证，包括循环和先后加载。
+- [x] 特殊ESM字符串导出'module.exports'及对应require结果纳入清单；不从运行后对象枚举伪造live named bindings。
+- [x] syncBuiltinESMExports按其声明更新已支持导出；普通require.cache替换本身不暗中同步全局/ESM，node:绕过规则仍成立。
+- [x] 模块/源码额度、失败分类、稳定身份和实际持有计费沿用已有合同；普通interop错误不能恢复已触发的核心终止。
+- [x] 新增识别/引擎行为若需要补丁，显式版本化输入/recipe并保存差分与旧回归责任，不能静默升级或删除反例。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -40,3 +40,5 @@
 2026-11-27，基于包含已接收 15 号票的固定产品源码完成 [输入晋级](../14-input-promotion.md) 和 [普通双宿主验证](../14-ordinary-validation.md)。Ubuntu 供应固定为 `4ccbb90cec9743d0ac55d33784e987c89ae10b0f`，Ubuntu x64 和 Windows x64 使用同一 CLI 与包外 C APE。普通证据索引封存于本票工作树 `out/qaplet-m3/14-ordinary-handoff-4ccbb90.json`。独立审查、集成接收及更广平台门禁待完成。
 
 2026-11-27，独立审查发现的 require 文件身份、混合循环、reexport 判型和分阶段回滚问题已修复并两宿主复验。新的普通供应固定为 `f40f2e5ec879d1ec17b91c8765a84ba3e9975c81`，包含已接收的第 20 票。固定可执行 manifest、公开 C 额度及源文件改写、M0/M1/M2 定向连续性和各自原件见 [复审修复验证](../14-review-repair-validation.md)。待独立复审及接收。
+
+2026-11-28，经独立 Standards 和 Spec 复审，以 `90fb5968287d6497ea8a56602d42ec9b53b3e88e` 无快进合入。Ubuntu 和 Windows x86_64 在同一 Ubuntu 供应上完成声明范围，`local_complete=true`。内嵌 NUL 导出名差异、执行中 ESM 缓存可见性差异和显式删缓存后 typeless `.js` 改写重判型差异留有原始证据。更广的 Node 兼容及正式门禁待各自验证。见[合入验收](../validation-14-merge.md)。
