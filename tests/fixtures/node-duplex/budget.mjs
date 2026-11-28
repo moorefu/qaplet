@@ -70,3 +70,34 @@ source.destroy();
 await turn();
 observe(7);
 check(backing.toString() === 'abcd', 'caller alias survives queue ownership');
+
+let finishDestroy;
+const decoding = new Duplex({
+  encoding: 'utf8',
+  read() {},
+  write(chunk, encoding, done) { settle = done; },
+  destroy(error, done) { finishDestroy = done; },
+});
+decoding.push(Buffer.from([0x61, 0xe2]));
+decoding.write(backing.subarray(0, 3));
+observe(8);
+decoding.destroy();
+observe(9);
+finishDestroy();
+await turn();
+check(decoding.closed && decoding.push(null) === false && decoding.readableLength === 1,
+  'late EOF does not publish a decoder tail on a destroyed Duplex');
+observe(10);
+check(decoding.read() === 'a' && decoding.read() === null, 'decoded text remains available to read');
+observe(11);
+settle();
+observe(12);
+
+const recoded = new Duplex({read() {}});
+recoded.push(Buffer.from([0xe2]));
+recoded.destroy();
+await turn();
+recoded.setEncoding('utf8');
+check(recoded.closed && recoded.readableLength === 0 && recoded.read() === null,
+  'encoding a closed Duplex does not retain an unreadable tail');
+observe(13);

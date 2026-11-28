@@ -216,6 +216,7 @@
     destroy(error) {
       if (this.#state.destroyed) return this;
       this.#state.destroyed = true;
+      this.#duplex?.discardDecoderTail();
       if (error && !this.#state.errored) this.#state.errored = error;
       if (!this.#state.constructing) this.#startDestroy(error ?? null);
       return this;
@@ -553,6 +554,13 @@
       if (duplex) {
         duplex.token = token;
         duplex.refill = () => this.#scheduleRefill();
+        duplex.discardDecoderTail = () => {
+          const bytes = this.#pending.length;
+          if (!bytes) return;
+          // A destroyed Duplex rejects late EOF, so its decoder tail cannot be read.
+          native(RELEASE, this.#token, READ_SIDE, bytes);
+          this.#pending.length = 0;
+        };
         duplex.canRetire = () => !this.#head && !this.#pending.length;
         duplex.atEof = () => this.#eof;
         this.#synchronous = !duplex.transform;
@@ -704,7 +712,7 @@
       if (this.#eof && pending.length) {
         content += decodeChunk(name, pending, null, true).text;
         pending = [];
-      }
+      } else if (this.#duplex && this.#state.destroyed) pending.length = 0;
       const bytes = measureText(content, 'utf8');
       const oldPending = this.#pending.length;
       const length = this.#objectMode ? +!!content : content.length;

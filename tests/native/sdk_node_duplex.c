@@ -13,6 +13,8 @@ typedef struct {
   uint64_t listeners;
 } observation;
 
+enum { HELD_SAMPLE = 14 };
+
 static int counts(const qaplet_node_resource_snapshot *state, uint64_t streams, uint64_t bytes,
                   uint64_t items, uint64_t listeners) {
   return state->stream_objects_current == streams && state->stream_queued_current_bytes == bytes &&
@@ -22,7 +24,8 @@ static int counts(const qaplet_node_resource_snapshot *state, uint64_t streams, 
 static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc, const qaplet_value *argv, void *userdata) {
   (void)call;
   static const uint64_t expected[][4] = {
-    {1,7,2,0}, {1,7,2,0}, {1,4,1,0}, {0,0,0,0}, {1,0,3,0}, {0,0,0,0}, {2,0,0,5}, {0,0,0,0}, {1,4,2,0}
+    {1,7,2,0}, {1,7,2,0}, {1,4,1,0}, {0,0,0,0}, {1,0,3,0}, {0,0,0,0}, {2,0,0,5}, {0,0,0,0},
+    {1,5,3,0}, {1,4,2,0}, {1,4,2,0}, {1,3,1,0}, {0,0,0,0}, {0,0,0,0}, {1,4,2,0}
   };
   observation *trace = userdata;
   unsigned index = trace->next;
@@ -76,7 +79,7 @@ static int run(const char *fixture, int held, int stop) {
   qaplet_runtime *r = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &r, NULL, NULL) == QAPLET_OK);
 
-  observation trace = {.next = held ? 8 : 0};
+  observation trace = {.next = held ? HELD_SAMPLE : 0};
   qaplet_host_export item = QAPLET_HOST_EXPORT_INIT;
   item.name = "observe";
   item.name_length = sizeof("observe") - 1;
@@ -98,7 +101,7 @@ static int run(const char *fixture, int held, int stop) {
   qaplet_code entry = qaplet_run_entry(r, fixture, strlen(fixture), &progress, &diagnostic);
   if (entry) fprintf(stderr, "Duplex entry error %d at sample %u: %s\n", entry, trace.next, message);
   CHECK(entry == QAPLET_OK);
-  unsigned samples = held ? 9 : 8;
+  unsigned samples = held ? HELD_SAMPLE + 1 : HELD_SAMPLE;
   for (unsigned pass = 0; trace.next < samples && pass < 32; ++pass)
     CHECK(qaplet_pump(r, &progress, NULL) == QAPLET_OK);
   CHECK(trace.next == samples && !trace.forbidden);

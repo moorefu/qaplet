@@ -59,6 +59,21 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "24-unused-decoder-pending",
+      "api": "Duplex.destroy / Transform.destroy",
+      "option": "retained closed streams with undecodable tails",
+      "fixture": "destroyed-decoder.cjs",
+      "stdio": "regular-files",
+      "files": [
+        "result.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

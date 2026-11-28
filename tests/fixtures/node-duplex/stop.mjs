@@ -14,7 +14,7 @@ stream.push(backing);
 stream.write(backing);
 globalThis.heldDuplex = stream;
 await new Promise(resolve => setImmediate(resolve));
-observe(8);
+observe(14);
 setTimeout(() => {
   stream.push(backing);
   settle();
