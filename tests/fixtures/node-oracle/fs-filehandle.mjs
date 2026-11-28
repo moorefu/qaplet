@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import promises, { open } from 'node:fs/promises';
+import promises, { appendFile, open, readFile, writeFile } from 'node:fs/promises';
 
 if (fs.promises !== promises) throw new Error('Promise provider identity changed');
 const handle = await open('handle.txt', 'w+');
@@ -32,4 +32,13 @@ const idle = await open('handle.txt', 'r');
 const closed = idle.close();
 if (idle.fd !== -1) throw new Error('Idle close did not revoke fd immediately');
 await closed;
+for (const useClosed of [() => readFile(idle), () => writeFile(idle, 'x'), () => appendFile(idle, 'x')]) {
+  try {
+    await useClosed();
+    throw new Error('Whole-file call accepted a closed FileHandle');
+  } catch (error) {
+    if (!(error instanceof RangeError) || error.code !== 'ERR_OUT_OF_RANGE' ||
+        ['errno', 'syscall', 'path', 'dest'].some(field => Object.hasOwn(error, field))) throw error;
+  }
+}
 fs.writeFileSync('result.txt', 'filehandle stat, positioned short read, and in-flight close');

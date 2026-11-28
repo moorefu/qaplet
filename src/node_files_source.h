@@ -216,6 +216,7 @@ static const char node_files_source[] =
   "    static {\n"
   "      isFileHandle=value=>value!==null&&typeof value==='object'&&#fd in value;\n"
   "      handleWhole=(value,data,options,operation,flag)=>{\n"
+  "        if(value.#fd<0)return new Promise(range);\n"
   "        const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';\n"
   "        return value.#run(syscall,(n,done,retire)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done,retire));\n"
   "      };\n"

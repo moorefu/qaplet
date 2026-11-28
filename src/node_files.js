@@ -214,6 +214,7 @@
     static {
       isFileHandle=value=>value!==null&&typeof value==='object'&&#fd in value;
       handleWhole=(value,data,options,operation,flag)=>{
+        if(value.#fd<0)return new Promise(range);
         const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
         return value.#run(syscall,(n,done,retire)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done,retire));
       };
