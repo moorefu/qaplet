@@ -2039,6 +2039,21 @@
       "id": "23-readable-oracle",
       "source": "tests/fixtures/node-readable/readable.cjs",
       "seam": "Public Node CLI and fixed Node Oracle for decoding, EOF and object iteration"
+    },
+    {
+      "id": "23-readable-lifecycle",
+      "source": "tests/fixtures/node-readable/lifecycle.cjs",
+      "seam": "Public CLI and fixed Node for Readable flow, async construction, terminal outcomes and decoder boundaries"
+    },
+    {
+      "id": "23-readable-budget",
+      "source": "tests/native/sdk_node_readable.c",
+      "seam": "Package-external C with configured public budgets and held decoder/iterator Context retirement"
+    },
+    {
+      "id": "23-readable-default-limits",
+      "source": "tests/fixtures/node-readable/default-limits.mjs",
+      "seam": "Product-only public CLI for default Stream count and aggregate and per-side queue caps"
     }
   ],
   "entries": [
@@ -11985,7 +12000,9 @@
       "callable": true,
       "declaration": "ReadableConstructor",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-oracle",
+        "23-readable-lifecycle",
+        "23-readable-default-limits"
       ],
       "difference": "Qaplet applies finite Stream count and queue budgets; pipe/composition are outside this subset.",
       "evidence": []
@@ -12010,7 +12027,8 @@
       "callable": true,
       "declaration": "(chunk: Input | null, encoding?: string) => boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle",
+        "23-readable-budget"
       ],
       "difference": "Qaplet rejects hard-limit admission synchronously; push(false) can still indicate normal backpressure.",
       "evidence": []
@@ -12035,7 +12053,8 @@
       "callable": true,
       "declaration": "(size?: number) => Output | null",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle",
+        "23-readable-budget"
       ],
       "difference": "",
       "evidence": []
@@ -12060,7 +12079,7 @@
       "callable": true,
       "declaration": "() => this",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12085,7 +12104,7 @@
       "callable": true,
       "declaration": "() => this",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12110,7 +12129,7 @@
       "callable": true,
       "declaration": "() => boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12135,7 +12154,8 @@
       "callable": true,
       "declaration": "(encoding?: string | null) => Readable<Input, string>",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle",
+        "23-readable-budget"
       ],
       "difference": "",
       "evidence": []
@@ -12160,7 +12180,8 @@
       "callable": true,
       "declaration": "(error?: Error | null) => this",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle",
+        "23-readable-budget"
       ],
       "difference": "",
       "evidence": []
@@ -12185,7 +12206,7 @@
       "callable": true,
       "declaration": "(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12210,7 +12231,7 @@
       "callable": true,
       "declaration": "() => ReadableIterator<Input, Output>",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12235,7 +12256,7 @@
       "callable": true,
       "declaration": "(size: number) => void",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12260,7 +12281,7 @@
       "callable": true,
       "declaration": "(error: Error | null, callback: StreamCallback) => void",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12285,7 +12306,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12310,7 +12331,7 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12335,7 +12356,7 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12360,7 +12381,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12385,7 +12406,7 @@
       "callable": false,
       "declaration": "string | null",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12410,7 +12431,7 @@
       "callable": false,
       "declaration": "boolean | null",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12435,7 +12456,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12460,7 +12481,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12485,7 +12506,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12510,7 +12531,7 @@
       "callable": false,
       "declaration": "Error | null",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12535,7 +12556,7 @@
       "callable": false,
       "declaration": "Mode",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12560,7 +12581,7 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12585,7 +12606,7 @@
       "callable": false,
       "declaration": "Encoding | null",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12610,7 +12631,7 @@
       "callable": false,
       "declaration": "string",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12635,7 +12656,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12660,7 +12681,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12685,7 +12706,7 @@
       "callable": false,
       "declaration": "AbortSignal",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12710,7 +12731,7 @@
       "callable": false,
       "declaration": "(this: Readable<Input, Output>, callback: StreamCallback) => void",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12735,7 +12756,7 @@
       "callable": false,
       "declaration": "(this: Readable<Input, Output>, size: number) => void",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12760,7 +12781,7 @@
       "callable": false,
       "declaration": "(this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []
@@ -12785,7 +12806,7 @@
       "callable": false,
       "declaration": "boolean",
       "cases": [
-        "23-readable-oracle"
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []

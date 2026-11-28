@@ -464,6 +464,7 @@
     #bytes = 0;
     #pending = [];
     #encoding = null;
+    #decoderName = null;
     #highWaterMark;
     #objectMode;
     #defaultEncoding;
@@ -497,7 +498,8 @@
       const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);
       if (!isInteger(highWaterMark) || highWaterMark < 0)
         throw invalid('ERR_INVALID_ARG_VALUE', 'Invalid highWaterMark');
-      const encoding = options?.encoding ? canonicalEncoding(options.encoding) : null;
+      const encoding = options?.encoding || null;
+      const decoderName = encoding === null ? null : canonicalEncoding(encoding);
       const signal = options?.signal;
       if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal)))
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
@@ -508,6 +510,7 @@
         this.#objectMode = objectMode;
         this.#highWaterMark = highWaterMark;
         this.#encoding = encoding;
+        this.#decoderName = decoderName;
         this.#defaultEncoding = options?.defaultEncoding || 'utf8';
         this.#autoDestroy = options?.autoDestroy !== false;
         this.#emitClose = options?.emitClose !== false;
@@ -543,9 +546,10 @@
     push(chunk, encoding) {
       if (chunk === null) {
         if (!this.#eof) {
-          if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#encoding, this.#pending, null, true), false);
+          if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
           this.#reading = false;
           this.#eof = true;
+          this.#retireIfEmpty();
           if (this.#synchronous) this.#scheduleReadable();
           else {
             this.#needReadable = false;
@@ -584,7 +588,7 @@
       if (!this.#objectMode && !text) {
         native(CHECK, this.#token, bytes, false, 1, 0, this.#pending.length ? 1 : 0);
         const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
-        if (this.#encoding) entry = this.#storeDecoded(decodeChunk(this.#encoding, this.#pending, data, false), direct);
+        if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
         else entry = this.#store(data, bytes, bytes, direct);
       } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
       this.#reading = false;
@@ -646,7 +650,7 @@
       const oldPending = this.#pending.length;
       if (!this.#retired) native(REPLACE, this.#token, bytes + pending.length, this.#objectMode,
         !!content + !!pending.length, this.#bytes + oldPending, this.#queue.length + !!oldPending);
-      this.#encoding = name;
+      this.#encoding = this.#decoderName = name;
       this.#pending = pending;
       this.#queue = [];
       this.#bytes = this.#length = 0;
@@ -820,6 +824,12 @@
       return this;
     }
 
+    once(event, listener) {
+      super.once(event, listener);
+      this.#listen(event);
+      return this;
+    }
+
     #listen(event) {
       if (this.#destroyed) return;
       if (event === 'data') {
@@ -980,7 +990,7 @@
       } finally {
         if (!done && !this.#destroyed && attached === listeners.length && options?.destroyOnReturn !== false &&
             (!error || this.#autoDestroy))
-          this.destroy(error || abortError(undefined));
+          this.destroy(error || abortError());
         const cleanup = () => {
           this.#closeObservers.delete(close);
           for (let i = 0; i < attached; i++) this.removeListener(...listeners[i]);
@@ -995,7 +1005,7 @@
   }
 
   function abortError(cause) {
-    const error = cause === undefined ? new ErrorType('The operation was aborted') :
+    const error = !arguments.length ? new ErrorType('The operation was aborted') :
       new ErrorType('The operation was aborted', {cause});
     error.name = 'AbortError';
     error.code = 'ABORT_ERR';
