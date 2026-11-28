@@ -5,7 +5,7 @@
 **Blocked by:** [20 自然完成、退出钩子与应用结果](20-natural-finish-app-result.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q19、Q44
 **User stories:** US-054、US-069、US-070
@@ -40,3 +40,5 @@
 2026-11-28：复审反例、证据绑定及 held-native 负例修复已完成本地核验。普通供应包含已接收的 14/22，Ubuntu 和 Windows 同字节消费均通过。独立复审与集成接收待后续确认。详见 [复审修复验证](../21-rejection-repair-validation.md)。
 
 2026-11-28，具名钩子与能力证据跟进以 `26bdfd8` 冻结。Ubuntu 和 Windows x86_64 通过固定 Node 对照、包外 C 与独立故障回放，见[跟进验证](../21-review-followup-validation.md)。交集成接收。
+
+2026-11-28，具名钩子、拒绝事件与退休屏障完成两端声明本地范围验收。组合 `cc78447` 重放包括固定 Node、包外 C 和真实 worker 持有负例。接收范围及原件身份见[合入验收](../validation-21-23-27-merge.md)。

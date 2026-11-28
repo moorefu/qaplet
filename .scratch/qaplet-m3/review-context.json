@@ -705,6 +705,46 @@
       "path": ".scratch/qaplet-m3/review-21-23-27-continuation.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-rejection-repair-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-review-followup-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/27-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-23-readable.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-27-implementation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-21-23-27-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
