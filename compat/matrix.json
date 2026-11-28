@@ -466,6 +466,26 @@
       "seam": "Compare native file error fields through synchronous and callback throws and an actual timer Promise rejection."
     },
     {
+      "id": "21-initial-rejection-batch",
+      "source": "tests/fixtures/node-exceptions/initial-batch.cjs",
+      "seam": "The earlier listener adds a handler for a later member of the current rejection batch."
+    },
+    {
+      "id": "21-listener-throw-batch",
+      "source": "tests/fixtures/node-exceptions/listener-throw-batch.cjs",
+      "seam": "A throwing unhandledRejection listener ends its batch before uncaughtException delivery."
+    },
+    {
+      "id": "21-deleted-error-stack",
+      "source": "tests/fixtures/node-exceptions/deleted-error-stack.cjs",
+      "seam": "Deleting an Error's own stack changes its promotion into an uncaught exception."
+    },
+    {
+      "id": "21-late-warning-cutoff",
+      "source": "tests/fixtures/node-exceptions/late-warning-cutoff.cjs",
+      "seam": "Reentrant late handlers and new rejections retain their checkpoint order."
+    },
+    {
       "id": "21-exception-public-c",
       "source": "tests/native/sdk_node_exceptions.c",
       "seam": "Package-external C Host asserts diagnostics, Promise identity, application and core outcomes, and retirement."
@@ -10037,14 +10057,47 @@
       "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
       "modes": ["node"],
       "profiles": ["qaplet-node-initial"],
-      "platforms": ["all"],
+      "platforms": ["linux-x64", "win-x64"],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "21-root-handled",
+        "21-exception-error-channels",
+        "21-initial-rejection-batch",
+        "21-listener-throw-batch",
+        "21-deleted-error-stack",
+        "21-late-warning-cutoff",
+        "21-exception-public-c"
+      ],
+      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
+      "evidence": [".scratch/qaplet-m3/21-capability-evidence.json"]
+    },
+    {
+      "id": "21-node-process-exception-events-unrun",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["linux-arm64", "darwin-x64", "darwin-arm64", "freebsd-x64", "openbsd-x64", "netbsd-x64"],
       "status": "partial",
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["21-root-handled", "21-exception-error-channels", "21-exception-public-c"],
-      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
+      "cases": [
+        "21-root-handled",
+        "21-exception-error-channels",
+        "21-initial-rejection-batch",
+        "21-listener-throw-batch",
+        "21-deleted-error-stack",
+        "21-late-warning-cutoff",
+        "21-exception-public-c"
+      ],
+      "difference": "Default throw policy and bounded exception handling are implemented. These targets have no applicable execution evidence.",
       "evidence": []
     },
     {

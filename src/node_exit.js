@@ -52,14 +52,18 @@
     emitExit(code===undefined?0:code, false);
     return terminate(code===undefined?0:code);
   };
-  return function(hook, error, fromPromise) {
-    if(hook===4) return process.emit('unhandledRejection',error,fromPromise);
-    if(hook===5) {
-      if(!process.emit('rejectionHandled',error)) return new PromiseRejectionHandledWarning(fromPromise);
-      return;
-    }
-    if(hook===6) return new UnhandledPromiseRejection(error);
-    if(hook===3) {
+  return {
+    __proto__: null,
+    unhandledRejection(reason, promise) {
+      return process.emit('unhandledRejection',reason,promise);
+    },
+    rejectionHandled(promise, id) {
+      if(!process.emit('rejectionHandled',promise)) return new PromiseRejectionHandledWarning(id);
+    },
+    wrapRejection(reason) {
+      return new UnhandledPromiseRejection(reason);
+    },
+    uncaughtException(error, fromPromise) {
       const origin=fromPromise ? 'unhandledRejection' : 'uncaughtException';
       process.emit('uncaughtExceptionMonitor',error,origin);
       if(process.emit('uncaughtException',error,origin)) return;
@@ -71,14 +75,15 @@
         } catch {}
       }
       return code===undefined ? 1 : code;
-    }
-    if(hook===0) {
+    },
+    beforeExit() {
       process.emit('beforeExit', code===undefined ? 0 : code);
-      return;
-    }
-    if(hook===2 && !code) assign(13);
-    const defaultCode=code===undefined ? 0 : code;
-    emitExit(defaultCode, true);
-    return code===undefined ? defaultCode : code;
+    },
+    finalExit(unsettled) {
+      if(unsettled && !code) assign(13);
+      const defaultCode=code===undefined ? 0 : code;
+      emitExit(defaultCode, true);
+      return code===undefined ? defaultCode : code;
+    },
   };
 })
