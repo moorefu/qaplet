@@ -151,7 +151,7 @@ qaplet_node_checkpoint_result qaplet_node_checkpoint_advance(qaplet_runtime *r,u
     }else if(s->stage==HANDLED_REJECTIONS){
       int root=entry_rejected(r);
       if(!root && !JS_NodeRejectionReady(r->context,1,UINT64_MAX)){
-        s->rejection_cutoff=JS_NodeRejectionSequence(r->context);
+        s->rejection_cutoff=JS_BeginNodeRejectionBatch(r->context);
         s->stage=UNHANDLED_REJECTIONS;
         continue;
       }

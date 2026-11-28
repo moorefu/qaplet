@@ -27,7 +27,7 @@ static int report_and_late(void) {
  JSValue original=JS_Eval(context,source,sizeof(source)-1,
                           "rejections.js",JS_EVAL_TYPE_GLOBAL);
  CHECK(!JS_IsException(original));
- uint64_t cutoff=JS_NodeRejectionSequence(context), sequence=0;
+ uint64_t cutoff=JS_BeginNodeRejectionBatch(context), sequence=0;
  CHECK(!evaluate(context,"Promise.reject(22)"));
  CHECK(JS_NodeRejectionReady(context,0,cutoff) && !JS_NodeRejectionReady(context,1,UINT64_MAX));
  JSValue promise,reason;

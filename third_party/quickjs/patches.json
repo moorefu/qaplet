@@ -72,6 +72,12 @@
       "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
       "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
       "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
+    },
+    {
+      "path": "patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "origin": "Qaplet M3 ticket 21 rejection batch review repair",
+      "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
     }
   ]
 }

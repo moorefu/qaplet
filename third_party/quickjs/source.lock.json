@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "8a0961241890fa80eadb82ae77bc2590932f203952ab6be327c06841f9335800",
+    "sha256": "5f1561ebedd31b1ba83865e34c8fa75092266f0e246eea8760487432014ae11d",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2202348,
-        "sha256": "4748c161fc781656a3392e64f9ed9c552ecb20df36fd7d9a45d7d4ec4c27ce09"
+        "size": 2203399,
+        "sha256": "5e4fc840dbe19525d8ca3fd3457218414b6f575aa8b111503d337016c0d8f4e0"
       },
       {
         "path": "quickjs.h",
-        "size": 57182,
-        "sha256": "e0541bdbe12694abad6f4a2d86d8ab05aae6285db9a9ab0bfc34d42d9a8c8b76"
+        "size": 57373,
+        "sha256": "5d5bba31d206690191dd04319aec45205d692fc8c35af120887f82a0da55d2cc"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "25c7f00a12ac8dabd26cdc6058fe05a4dd34265d2ed7cf5412ee4ddd180ece8a",
+  "patch_manifest_sha256": "92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1177,6 +1177,12 @@
       "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
       "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
       "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
+    },
+    {
+      "path": "patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "origin": "Qaplet M3 ticket 21 rejection batch review repair",
+      "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
     }
   ],
   "license": {
