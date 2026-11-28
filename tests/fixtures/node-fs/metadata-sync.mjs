@@ -18,6 +18,15 @@ equal(file.isSymbolicLink(), false);
 equal(file.size, 5);
 equal(file.mtime instanceof Date, true);
 equal(Number.isFinite(file.mtimeMs), true);
+const time = lstatSync('metadata.txt');
+time.mtimeMs = -1000.6;
+const firstDate = time.mtime;
+equal(firstDate.valueOf(), -1001);
+time.mtimeMs = 1234.9;
+equal(time.mtime, firstDate);
+const replacement = new Date(1);
+time.mtime = replacement;
+equal(time.mtime, replacement);
 equal(lstatSync('.').isDirectory(), true);
 
 for (const [operation, syscall] of [[statSync, 'stat'], [lstatSync, 'lstat']]) {

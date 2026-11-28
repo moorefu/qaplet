@@ -16,7 +16,7 @@
   const Buffer=buffers.Buffer, from=Buffer.from, alloc=Buffer.alloc, concat=Buffer.concat, stringify=Buffer.prototype.toString, byteLength=Buffer.byteLength, isEncoding=Buffer.isEncoding;
   const resolve=path.resolve, joinPath=path.join, namespaced=path.toNamespacedPath, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
-  const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
+  const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, round=Math.round, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
   const {TypeError,RangeError,Error,Date,Promise}=globalThis;
@@ -193,10 +193,20 @@
     isSymbolicLink(){return (this.mode&0xf000)===0xa000;}
     isFIFO(){return (this.mode&0xf000)===0x1000;}
     isSocket(){return (this.mode&0xf000)===0xc000;}
-    get atime(){return new Date(this.atimeMs);}
-    get mtime(){return new Date(this.mtimeMs);}
-    get ctime(){return new Date(this.ctimeMs);}
-    get birthtime(){return new Date(this.birthtimeMs);}
+  }
+  for (const name of ['atime', 'mtime', 'ctime', 'birthtime']) {
+    const cache = (target, value) => define(target, name, {
+      __proto__: null, value, configurable: true, enumerable: true, writable: true
+    });
+    define(Stats.prototype, name, {
+      __proto__: null, configurable: true, enumerable: true,
+      get() {
+        const date = new Date(round(this[name + 'Ms']));
+        cache(this, date);
+        return date;
+      },
+      set(value) { cache(this, value); }
+    });
   }
   function statsFromFields(fields) {
     return new Stats(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6],
