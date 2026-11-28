@@ -16,7 +16,9 @@
   const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
-  const {TypeError,RangeError,Error,Date,Promise}=globalThis;
+  const {TypeError,RangeError,Error,Date,Promise,Set}=globalThis;
+  const promiseThen=Promise.prototype.then, setAdd=Set.prototype.add, setDelete=Set.prototype.delete,
+    setEach=Set.prototype.forEach, setSize=desc(Set.prototype,'size').get;
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   const {Readable,Writable}=streams;
@@ -205,15 +207,27 @@
     return error;
   }
   const fileHandleKey={__proto__:null};
-  let isFileHandle,handleWhole;
+  let isFileHandle,handleWhole,handleStreamFd,attachHandleStream,detachHandleStream,beginHandleTransfer,closeHandleStream;
   class FileHandle {
     #fd;
     #requests=0;
     #closing;
     #whenIdle;
+    #streams=new Set();
     constructor(key,n){if(key!==fileHandleKey)type();this.#fd=n;}
     static {
       isFileHandle=value=>value!==null&&typeof value==='object'&&#fd in value;
+      handleStreamFd=handle=>{
+        if(handle.#closing||handle.#fd<0)range();
+        return handle.#fd;
+      };
+      attachHandleStream=(handle,closeStream)=>apply(setAdd,handle.#streams,[closeStream]);
+      detachHandleStream=(handle,closeStream)=>{
+        apply(setDelete,handle.#streams,[closeStream]);
+        handle.#startCloseIfIdle();
+      };
+      beginHandleTransfer=(handle,syscall)=>handle.#begin(syscall,true);
+      closeHandleStream=handle=>handle.#close();
       handleWhole=(value,data,options,operation,flag)=>{
         if(value.#fd<0)return new Promise(range);
         const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
@@ -221,19 +235,29 @@
       };
     }
     get fd(){return this.#fd;}
-    #retire(){
-      --this.#requests;
-      if(!this.#requests&&this.#whenIdle){const start=this.#whenIdle;this.#whenIdle=undefined;start();}
+    #startCloseIfIdle(){
+      if(this.#requests||apply(setSize,this.#streams,[])||!this.#whenIdle)return;
+      const start=this.#whenIdle;
+      this.#whenIdle=undefined;
+      start();
+    }
+    #begin(syscall,stream=false){
+      if(this.#fd<0||(!stream&&this.#closing))throw closedHandle(syscall);
+      ++this.#requests;
+      let physical=false;
+      return ()=>{
+        if(physical)return;
+        physical=true;
+        --this.#requests;
+        this.#startCloseIfIdle();
+      };
     }
     #run(syscall,fn){
       return new Promise((resolve,reject)=>{
-        if(this.#fd<0||this.#closing){reject(closedHandle(syscall));return;}
-        ++this.#requests;
         const done=(error,result)=>{if(error)reject(error);else resolve(result);};
-        let physical=false;
-        const retire=()=>{if(!physical){physical=true;this.#retire();}};
-        try{fn(this.#fd,done,retire);}
-        catch(error){reject(error);retire();}
+        let retire;
+        try{retire=this.#begin(syscall);fn(this.#fd,done,retire);}
+        catch(error){reject(error);retire?.();}
       });
     }
     read(...args){
@@ -258,7 +282,10 @@
         },STAT_ASYNC,n);
       });
     }
-    close(){
+    createReadStream(options){return new ReadStream(undefined,options,this);}
+    createWriteStream(options){return new WriteStream(undefined,options,this);}
+    close(){return this.#close();}
+    #close(){
       if(this.#closing)return this.#closing;
       if(this.#fd<0)return new Promise(resolve=>resolve());
       this.#closing=new Promise((resolve,reject)=>{
@@ -270,8 +297,10 @@
           },CLOSE_ASYNC,this.#fd);
           if(accepted)this.#fd=-1;
         };
-        if(this.#requests)this.#whenIdle=start;else start();
+        this.#whenIdle=start;
       });
+      this.#startCloseIfIdle();
+      apply(setEach,this.#streams,[closeStream=>closeStream()]);
       return this.#closing;
     }
   }
@@ -292,13 +321,22 @@
     mode;
     #pending=false;
     #whenIdle;
-    constructor(path,o,defaultFlags){
-      this.fd=o.fd==null?null:fd(o.fd);
+    #handle;
+    #closeStream;
+    constructor(path,o,defaultFlags,handle){
+      const descriptor=handle??o.fd;
+      this.#handle=isFileHandle(descriptor)?descriptor:undefined;
+      this.fd=descriptor==null?null:fd(this.#handle?handleStreamFd(this.#handle):descriptor);
       if(this.fd===null){
         this.path=validated(path);
         this.flags=o.flags===undefined?defaultFlags:o.flags;
         this.mode=o.mode===undefined?438:o.mode;
       }
+    }
+    attach(closeStream){
+      if(!this.#handle)return;
+      attachHandleStream(this.#handle,closeStream);
+      this.#closeStream=closeStream;
     }
     construct(stream,done){
       if(this.fd!==null){done();return;}
@@ -311,15 +349,17 @@
       });
     }
     transfer(operation,data,offset,length,at,done){
+      const retire=this.#handle?beginHandleTransfer(this.#handle,operation===READ_ASYNC?'read':'write'):undefined;
       this.#pending=true;
       try{
         asyncIO((error,got)=>{
           this.#pending=false;
           const close=this.#whenIdle;
           this.#whenIdle=undefined;
+          retire?.();
           try{done(error,got??0);}finally{close?.(error);}
         },operation,this.fd,length?bytes(data):null,offset,length,at??-1);
-      }catch(error){this.#pending=false;throw error;}
+      }catch(error){this.#pending=false;retire?.();throw error;}
     }
     destroy(error,done){
       const finish=ioError=>{
@@ -327,7 +367,10 @@
         const n=this.fd;
         if(n===null){done(reason);return;}
         this.fd=null;
-        close(n,closeError=>done(reason||closeError));
+        if(this.#handle){
+          detachHandleStream(this.#handle,this.#closeStream);
+          apply(promiseThen,closeHandleStream(this.#handle),[()=>done(reason),closeError=>done(reason||closeError)]);
+        }else close(n,closeError=>done(reason||closeError));
       };
       if(this.#pending)this.#whenIdle=finish;else finish();
     }
@@ -338,9 +381,9 @@
     #start;
     #end;
     #bytesRead=0;
-    constructor(p,o){
+    constructor(p,o,handle){
       o=streamOptions(o);
-      const file=new StreamFile(p,o,'r');
+      const file=new StreamFile(p,o,'r',handle);
       const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
       const end=o.end===undefined||o.end===Infinity?Infinity:count(o.end,Number.MAX_SAFE_INTEGER);
       if(start>end)range();
@@ -350,6 +393,7 @@
       this.#file=file;
       this.#pos=this.#start=start;
       this.#end=end;
+      file.attach(()=>this.destroy());
     }
     get fd(){return this.#file.fd;}
     get pending(){return this.fd===null;}
@@ -380,15 +424,16 @@
     #pos;
     #start;
     #bytesWritten=0;
-    constructor(p,o){
+    constructor(p,o,handle){
       o=streamOptions(o);
-      const file=new StreamFile(p,o,'w');
+      const file=new StreamFile(p,o,'w',handle);
       const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
       const autoClose=o.autoClose===undefined||!!o.autoClose;
       super({__proto__:null,highWaterMark:o.highWaterMark,defaultEncoding:o.encoding,
         autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
       this.#file=file;
       this.#pos=this.#start=start;
+      file.attach(()=>this.destroy());
     }
     get fd(){return this.#file.fd;}
     get pending(){return this.fd===null;}
