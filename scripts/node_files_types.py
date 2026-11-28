@@ -27,6 +27,7 @@ METHODS={
  'unlinkSync':'(path: PathLike) => void',
  'unlink':'(path: PathLike, callback: FileCallback) => void',
  'rmSync':'(path: PathLike, options?: RemoveOptions) => void',
+ 'rm':'RemoveAsync',
  'accessSync':'(path: PathLike, mode?: number | null) => void',
  'access':'{ (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; }',
  'existsSync':'(path: PathLike) => boolean',
@@ -46,6 +47,7 @@ PROMISES={'stat':'(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>
           'access':'(path: PathLike, mode?: number | null) => Promise<void>',
           'readdir':'(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>',
           'realpath':'(path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>',
+          'rm':'(path: PathLike, options?: AsyncRemoveOptions) => Promise<void>',
           'open':'(path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>',
           'readFile':'{ (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; }',
           'writeFile':'(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>',
@@ -89,6 +91,11 @@ def declarations():
  '    (path: PathLike, options: MakeDirectoryOptions): string | undefined;',
  '  }',
  '  export interface RemoveOptions { force?: boolean; recursive?: boolean; }',
+ '  export interface AsyncRemoveOptions extends RemoveOptions { signal?: AbortSignal; }',
+ '  export interface RemoveAsync {',
+ '    (path: PathLike, callback: FileCallback): void;',
+ '    (path: PathLike, options: AsyncRemoveOptions, callback: FileCallback): void;',
+ '  }',
  '  export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }',
  '  export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }',
  '  export type DirectoryCallback = (error: Error | null, entries?: (string | QapletBuffer | Dirent)[]) => void;',
@@ -136,7 +143,7 @@ def declarations():
  for k,v in METHODS.items():
   if k not in ('default','Stats','Dirent'):lines.append('  export const '+k+': '+v+';')
  lines+=['  const _default: FS;', '  export default _default;', '}', 'declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }',
- 'declare module "node:fs/promises" {', '  import type { AsyncFileOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions, ReadOptions, RealpathOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";',
+ 'declare module "node:fs/promises" {', '  import type { AsyncFileOptions, AsyncRemoveOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions, ReadOptions, RealpathOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";',
  '  export interface ReadResult<T> { bytesRead: number; buffer: T; }',
  '  export interface WriteResult<T> { bytesWritten: number; buffer: T; }',
  '  export interface FileHandle {']

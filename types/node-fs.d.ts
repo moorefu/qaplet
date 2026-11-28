@@ -31,6 +31,11 @@ declare module "node:fs" {
     (path: PathLike, options: MakeDirectoryOptions): string | undefined;
   }
   export interface RemoveOptions { force?: boolean; recursive?: boolean; }
+  export interface AsyncRemoveOptions extends RemoveOptions { signal?: AbortSignal; }
+  export interface RemoveAsync {
+    (path: PathLike, callback: FileCallback): void;
+    (path: PathLike, options: AsyncRemoveOptions, callback: FileCallback): void;
+  }
   export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }
   export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }
   export type DirectoryCallback = (error: Error | null, entries?: (string | QapletBuffer | Dirent)[]) => void;
@@ -98,6 +103,7 @@ declare module "node:fs" {
     unlinkSync: (path: PathLike) => void;
     unlink: (path: PathLike, callback: FileCallback) => void;
     rmSync: (path: PathLike, options?: RemoveOptions) => void;
+    rm: RemoveAsync;
     accessSync: (path: PathLike, mode?: number | null) => void;
     access: { (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; };
     existsSync: (path: PathLike) => boolean;
@@ -134,6 +140,7 @@ declare module "node:fs" {
   export const unlinkSync: (path: PathLike) => void;
   export const unlink: (path: PathLike, callback: FileCallback) => void;
   export const rmSync: (path: PathLike, options?: RemoveOptions) => void;
+  export const rm: RemoveAsync;
   export const accessSync: (path: PathLike, mode?: number | null) => void;
   export const access: { (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; };
   export const existsSync: (path: PathLike) => boolean;
@@ -148,7 +155,7 @@ declare module "node:fs" {
 }
 declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }
 declare module "node:fs/promises" {
-  import type { AsyncFileOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions, ReadOptions, RealpathOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";
+  import type { AsyncFileOptions, AsyncRemoveOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions, ReadOptions, RealpathOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";
   export interface ReadResult<T> { bytesRead: number; buffer: T; }
   export interface WriteResult<T> { bytesWritten: number; buffer: T; }
   export interface FileHandle {
@@ -167,6 +174,7 @@ declare module "node:fs/promises" {
     access: (path: PathLike, mode?: number | null) => Promise<void>;
     readdir: (path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>;
     realpath: (path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>;
+    rm: (path: PathLike, options?: AsyncRemoveOptions) => Promise<void>;
     open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
     readFile: { (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; };
     writeFile: (path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>;
@@ -180,6 +188,7 @@ declare module "node:fs/promises" {
   export const access: (path: PathLike, mode?: number | null) => Promise<void>;
   export const readdir: (path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>;
   export const realpath: (path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>;
+  export const rm: (path: PathLike, options?: AsyncRemoveOptions) => Promise<void>;
   export const open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
   export const readFile: { (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; };
   export const writeFile: (path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>;

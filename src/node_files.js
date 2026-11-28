@@ -428,13 +428,14 @@
   }
   function statSync(p, options = { __proto__: null }) { return statPath(STAT, p, options); }
   function lstatSync(p, options = { __proto__: null }) { return statPath(LSTAT, p, options); }
-  function queueMetadata(operation, p, dest, mode, complete) {
+  function queueMetadata(operation, p, dest, mode, complete, work) {
     try {
       p = validated(p);
       const source = operation === REALPATH ? [p, apply(resolve, undefined, [p])] : location(p);
       const target = operation === RENAME ? location(validated(dest)) : [];
       const display = windows ? 1 : 0;
-      native(METADATA_ASYNC, operation, source[1], source[display], complete, target[1], target[display], mode);
+      const id = native(METADATA_ASYNC, operation, source[1], source[display], complete, target[1], target[display], mode, work !== undefined);
+      if (work !== undefined) work.id = id;
       return p;
     } catch (error) {
       if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
@@ -508,16 +509,66 @@
       this.info = { code: 'EISDIR', message: 'is a directory', path: p, syscall: 'rm', errno: 21 };
     }
   }
-  function rmSync(p, o) {
-    p = validated(p);
+  function removeOptions(o) {
     if (o !== undefined && (o === null || typeof o !== 'object')) type();
     const recursive = o?.recursive;
     const force = o?.force;
     if (recursive !== undefined && typeof recursive !== 'boolean') type();
     if (force !== undefined && typeof force !== 'boolean') type();
     if (o?.maxRetries > 0 || o?.retryDelay !== undefined) type('ERR_QAPLET_UNSUPPORTED');
+    return [!!force, !!recursive];
+  }
+  function rmSync(p, o) {
+    p = validated(p);
+    const [force, recursive] = removeOptions(o);
     const loc = location(p);
-    if (native(RM, loc[1], loc[windows ? 1 : 0], !!force, !!recursive)) throw new SystemError(p);
+    if (native(RM, loc[1], loc[windows ? 1 : 0], force, recursive)) throw new SystemError(p);
+  }
+  function rm(p, o, callback) {
+    if (typeof o === 'function' && callback === undefined) { callback = o; o = undefined; }
+    if (typeof callback !== 'function') type();
+    const [force, recursive] = removeOptions(o);
+    const mode = (force ? 1 : 0) | (recursive ? 2 : 0); // Native remove_option protocol.
+    const signal = o?.signal;
+    if (signal == null) {
+      let display;
+      display = queueMetadata(RM, p, undefined, mode, (error, nonrecursiveDirectory) => {
+        callback(error || (nonrecursiveDirectory ? new SystemError(display) : null));
+      });
+      return;
+    }
+    if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean') type();
+    try { p = validated(p); }
+    catch (error) {
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      nextTick(callback, error);
+      return;
+    }
+    const work = { __proto__: null };
+    let settled = false, listening = false;
+    const remove = () => {
+      if (!listening) return;
+      listening = false;
+      try { removeAbort(signal, onAbort); } catch { rollbackAbort(signal, onAbort); }
+    };
+    const finish = (error, directory, defer = false) => {
+      if (settled) return;
+      settled = true;
+      remove();
+      const failure = error || (directory ? new SystemError(p) : null);
+      if (defer) nextTick(callback, failure); else callback(failure);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      if (work.id !== undefined) native(CANCEL, work.id);
+      finish(abortError(signal), false, true);
+    };
+    if (signal.aborted) { onAbort(); return; }
+    try { listenAbort(signal, onAbort); listening = true; }
+    catch (error) { rollbackAbort(signal, onAbort); finish(error, false, true); return; }
+    if (signal.aborted) { onAbort(); return; }
+    try { queueMetadata(RM, p, undefined, mode, finish, work); }
+    catch (error) { remove(); throw error; }
   }
   function accessSync(p, m) {
     p = validated(p);
@@ -608,9 +659,10 @@
     unlink(p){return promiseCall(unlink,[p]);},
     access(p,m){return promiseCall(access,[p,m]);},
     readdir(p,o){return promiseCall(readdir,[p,o]);},
-    realpath(p,o){return promiseCall(realpath,[p,o]);}};
+    realpath(p,o){return promiseCall(realpath,[p,o]);},
+    rm(p,o){return promiseCall(rm,[p,o]);}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
-    stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rmSync,access,accessSync,existsSync,constants,readdir,readdirSync,Dirent,realpath,realpathSync,
+    stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rm,rmSync,access,accessSync,existsSync,constants,readdir,readdirSync,Dirent,realpath,realpathSync,
     get promises(){return promises;}};
   return {fs,promises};
 })

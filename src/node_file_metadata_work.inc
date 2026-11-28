@@ -5,7 +5,7 @@ typedef struct {
   size_t auxiliary_bytes, created;
   uint32_t mode;
   int error, origin;
-  union { directory_listing listing; file_realpath_result realpath; } output;
+  union { directory_listing listing; file_realpath_result realpath; file_remove_result removal; } output;
 } file_metadata_request;
 
 _Static_assert(sizeof(file_metadata_request) % _Alignof(struct stat) == 0, "metadata result alignment");
@@ -22,6 +22,8 @@ static void file_metadata_worker(qaplet_work_context *work, qaplet_runtime *runt
     read_directory(runtime, work, path, request->mode, &request->output.listing);
   else if (request->operation == FILE_REALPATH)
     read_realpath(runtime, work, path, &request->output.realpath);
+  else if (request->operation == FILE_RM)
+    read_file_remove(runtime, work, path, request->mode, &request->output.removal);
   else if (request->operation == FILE_MKDIR_RECURSIVE)
     request->code = mkdir_parents(runtime, work, path, request->mode, &request->created, &request->error, &request->origin);
   else {
@@ -38,10 +40,11 @@ static int file_metadata_result(qaplet_runtime *runtime, void *payload, JSValueC
   file_metadata_request *request = payload;
   JSContext *context = runtime->context;
   int stat = request->operation == FILE_STAT || request->operation == FILE_LSTAT;
-  if (request->operation == FILE_READDIR || request->operation == FILE_REALPATH) {
-    JSValue value = request->operation == FILE_READDIR ?
-      directory_listing_value(context, &request->output.listing, display) :
-      realpath_value(context, runtime, (char *)(request + 1) + request->auxiliary_bytes, &request->output.realpath);
+  if (request->operation == FILE_READDIR || request->operation == FILE_REALPATH || request->operation == FILE_RM) {
+    JSValue value;
+    if (request->operation == FILE_READDIR) value = directory_listing_value(context, &request->output.listing, display);
+    else if (request->operation == FILE_RM) value = file_remove_value(context, &request->output.removal, display);
+    else value = realpath_value(context, runtime, (char *)(request + 1) + request->auxiliary_bytes, &request->output.realpath);
     if (JS_IsException(value)) args[0] = JS_GetException(context); else args[1] = value;
     return 0;
   }
@@ -75,6 +78,7 @@ static void file_metadata_discard(qaplet_runtime *runtime, void *payload) {
   if (request->operation == FILE_READDIR) release_directory_listing(runtime, request->output.listing);
   else if (request->operation == FILE_REALPATH)
     file_data_free(runtime, request->output.realpath.memory, request->output.realpath.bytes);
+  else if (request->operation == FILE_RM) release_file_remove(runtime, &request->output.removal);
 }
 
 static const qaplet_native_work metadata_work = {
@@ -116,12 +120,15 @@ static JSValue submit_file_metadata(JSContext *context, qaplet_runtime *runtime,
     .auxiliary_bytes = auxiliary};
   qaplet_native_work_input input = {.provider = &metadata_work, .bytes = dest, .length = auxiliary,
     .path = path, .path_length = length + 1};
+  uint64_t id;
+  int want_id = JS_ToBool(context, arguments[8]);
   qaplet_code code = qaplet_native_work_submit(runtime, &input, &request, sizeof(request),
-                                              arguments[4], display, NULL);
+                                              arguments[4], display, want_id ? &id : NULL);
   JS_FreeValue(context, display);
   if (dest) JS_FreeCString(context, dest);
   JS_FreeCString(context, path);
-  return code ? work_error(runtime, code) : JS_UNDEFINED;
+  if (code) return work_error(runtime, code);
+  return want_id ? JS_NewBigUint64(context, id) : JS_UNDEFINED;
 failed:
   JS_FreeValue(context, display);
   if (dest) JS_FreeCString(context, dest);

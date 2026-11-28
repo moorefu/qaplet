@@ -1531,6 +1531,16 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-remove-async",
+      "source": "tests/fixtures/node-fs/remove-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for callback and Promise rm, force and actual file effects"
+    },
+    {
+      "id": "28-remove-abort",
+      "source": "tests/fixtures/node-fs/remove-abort.mjs",
+      "seam": "Public Qaplet CLI for cooperative rm cancellation, stable AbortError and a single settlement"
+    },
+    {
       "id": "28-directory-async",
       "source": "tests/fixtures/node-fs/directory-async.mjs",
       "seam": "Identical fixed Node and public CLI fixture for asynchronous directory and canonical path reads"
@@ -10479,6 +10489,58 @@
         "28-directory-async"
       ],
       "difference": "Worker reads the canonical path; owner constructs the encoded result.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rm",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RemoveAsync",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort"
+      ],
+      "difference": "Runs through shared native work. Force and bounded POSIX directory traversal are available. Windows directory recursion is unsupported. The Qaplet signal option cancels cooperatively.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rm",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: AsyncRemoveOptions) => Promise<void>",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort"
+      ],
+      "difference": "Runs through shared native work. Force and bounded POSIX directory traversal are available. Windows directory recursion is unsupported. The Qaplet signal option cancels cooperatively.",
       "evidence": []
     },
     {
