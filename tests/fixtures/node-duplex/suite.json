@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "id": "24-duplex-half-open",
+      "api": "Duplex",
+      "option": "class identity, independent hooks and allowHalfOpen=false",
+      "fixture": "half-open.cjs",
+      "stdio": "regular-files",
+      "files": [
+        "result.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "24-transform-flow",
+      "api": "Transform / PassThrough",
+      "option": "independent queues, transform callback and flush",
+      "fixture": "transform.cjs",
+      "stdio": "regular-files",
+      "files": [
+        "result.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "24-pipe-flow",
+      "api": "Readable.pipe / unpipe",
+      "option": "fanout, backpressure, detach, end=false and destination error",
+      "fixture": "pipe.cjs",
+      "stdio": "regular-files",
+      "files": [
+        "result.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "24-duplex-lifecycle",
+      "api": "Duplex / Transform",
+      "option": "encoding, default half-open, transform error, autoDestroy, emitClose and signal",
+      "fixture": "lifecycle.cjs",
+      "stdio": "regular-files",
+      "files": [
+        "result.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

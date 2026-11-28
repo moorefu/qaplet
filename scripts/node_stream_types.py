@@ -40,6 +40,8 @@ READABLE_METHODS = {
     'pause': '() => this',
     'resume': '() => this',
     'isPaused': '() => boolean',
+    'pipe': '<Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination',
+    'unpipe': '(destination?: Stream) => this',
     'setEncoding': '(encoding?: string | null) => Readable<Input, string>',
     'destroy': '(error?: Error | null) => this',
     'iterator': '(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>',
@@ -72,8 +74,28 @@ READABLE_OPTIONS = {
     'destroy': '(this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void',
 }
 ITERATOR_OPTIONS = {'destroyOnReturn': 'boolean'}
+PIPE_OPTIONS = {'end': 'boolean'}
+DUPLEX_OPTIONS = {
+    'readableObjectMode': 'boolean',
+    'writableObjectMode': 'boolean',
+    'readableHighWaterMark': 'number',
+    'writableHighWaterMark': 'number',
+    'allowHalfOpen': 'boolean',
+    'read': '(this: Duplex<Input, Output, Chunk>, size: number) => void',
+    'construct': '(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void',
+    'write': '(this: Duplex<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void',
+    'writev': '(this: Duplex<Input, Output, Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void',
+    'final': '(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void',
+    'destroy': '(this: Duplex<Input, Output, Chunk>, error: Error | null, callback: StreamCallback) => void',
+}
+TRANSFORM_OPTIONS = {
+    'transform': '(this: Transform<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void',
+    'flush': '(this: Transform<Input, Output, Chunk>, callback: TransformCallback<Input>) => void',
+}
+TRANSFORM_METHOD = '(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void'
 EXPORTS = {'default': 'StreamConstructor', 'Stream': 'StreamConstructor', 'Writable': 'WritableConstructor',
-           'Readable': 'ReadableConstructor'}
+           'Readable': 'ReadableConstructor', 'Duplex': 'DuplexConstructor',
+           'Transform': 'TransformConstructor', 'PassThrough': 'PassThroughConstructor'}
 MODULE = 'node:stream'
 IMPLEMENTED = {(MODULE, name): ('function', declaration) for name, declaration in EXPORTS.items()}
 IMPLEMENTED.update({(MODULE, 'Writable.prototype.' + name): ('function', declaration)
@@ -92,6 +114,40 @@ IMPLEMENTED.update({(MODULE, 'ReadableOptions.' + name): ('profile', declaration
                     for name, declaration in READABLE_OPTIONS.items()})
 IMPLEMENTED.update({(MODULE, 'ReadableIteratorOptions.' + name): ('profile', declaration)
                     for name, declaration in ITERATOR_OPTIONS.items()})
+for path, options in (
+    ('PipeOptions', PIPE_OPTIONS), ('DuplexOptions', DUPLEX_OPTIONS),
+    ('TransformOptions', TRANSFORM_OPTIONS),
+):
+    IMPLEMENTED.update({(MODULE, path + '.' + name): ('profile', declaration)
+                        for name, declaration in options.items()})
+IMPLEMENTED.update({
+    (MODULE, 'Duplex.prototype.allowHalfOpen'): ('boolean', 'boolean'),
+    (MODULE, 'Transform.prototype._transform'): ('function', TRANSFORM_METHOD),
+})
+
+
+def constructor_declarations(name, options):
+    lines = [f'  export interface {name}Constructor {{']
+    # Both construction forms share the same side-specific modes.
+    for call in ('new ', ''):
+        lines += [
+            f'    {call}<Item extends ReadableObjectChunk = ReadableObjectChunk>(',
+            f'      options: {options}<Item, Item, Item> & ({{objectMode: true}} |',
+            '        {readableObjectMode: true; writableObjectMode: true})',
+            f'    ): {name}<Item, Item, Item>;',
+            f'    {call}<Item extends ReadableObjectChunk = ReadableObjectChunk>(',
+            f'      options: {options}<Item, Item, WritableByteChunk> & {{readableObjectMode: true}}',
+            f'    ): {name}<Item, Item, WritableByteChunk>;',
+            f'    {call}<Item extends WritableObjectChunk = WritableObjectChunk>(',
+            f'      options: {options}<ReadableByteChunk, ReadableByteOutput, Item> & {{writableObjectMode: true}}',
+            f'    ): {name}<ReadableByteChunk, ReadableByteOutput, Item>;',
+            f'    {call}(options: {options}<ReadableByteChunk, string, WritableByteChunk> & {{encoding: string}}):',
+            f'      {name}<ReadableByteChunk, string, WritableByteChunk>;',
+            f'    {call}<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(',
+            f'      options?: {options}<Input, Output, Chunk> | null',
+            f'    ): {name}<Input, Output, Chunk>;',
+        ]
+    return [*lines, f'    readonly prototype: {name};', '  }']
 
 
 def declarations(matrix):
@@ -167,15 +223,56 @@ def declarations(matrix):
         '    (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;',
         '    readonly prototype: Readable;',
         '  }',
+        '  export interface PipeOptions {',
+        f"    end?: {entries['PipeOptions.end']};",
+        '  }',
+        '  export interface Duplex<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>',
+        '    extends Readable<Input, Output>,',
+        "    Omit<Writable<Chunk>, keyof Stream | 'destroy' | '_destroy' | 'destroyed' | 'closed' | 'errored'> {",
+        f"    allowHalfOpen: {entries['Duplex.prototype.allowHalfOpen']};",
+        '  }',
+        '  export interface DuplexOptions<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>',
+        "    extends Omit<ReadableOptions<Input, Output>, 'read' | 'construct' | 'destroy'>,",
+        "    Omit<WritableOptions<Chunk>, 'construct' | 'write' | 'writev' | 'final' | 'destroy'> {",
+    ]
+    for name in DUPLEX_OPTIONS:
+        lines.append(f"    {name}?: {entries['DuplexOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export type TransformCallback<Input> = (error?: Error | null, output?: Input | null) => void;',
+        '  export interface Transform<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>',
+        '    extends Duplex<Input, Output, Chunk> {',
+        f"    _transform: {entries['Transform.prototype._transform']};",
+        '  }',
+        '  export interface TransformOptions<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>',
+        '    extends DuplexOptions<Input, Output, Chunk> {',
+    ]
+    for name in TRANSFORM_OPTIONS:
+        lines.append(f"    {name}?: {entries['TransformOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export interface PassThrough<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>',
+        '    extends Transform<Input, Output, Chunk> {}',
+    ]
+    lines += constructor_declarations('Duplex', 'DuplexOptions')
+    lines += constructor_declarations('Transform', 'TransformOptions')
+    lines += constructor_declarations('PassThrough', 'TransformOptions')
+    lines += [
         '  export interface StreamConstructor {',
         '    new (): Stream;',
         '    Stream: StreamConstructor;',
         '    Writable: WritableConstructor;',
         '    Readable: ReadableConstructor;',
+        '    Duplex: DuplexConstructor;',
+        '    Transform: TransformConstructor;',
+        '    PassThrough: PassThroughConstructor;',
         '  }',
         f"  export const Stream: {entries['Stream']};",
         f"  export const Writable: {entries['Writable']};",
         f"  export const Readable: {entries['Readable']};",
+        f"  export const Duplex: {entries['Duplex']};",
+        f"  export const Transform: {entries['Transform']};",
+        f"  export const PassThrough: {entries['PassThrough']};",
         f"  const stream: {entries['default']};",
         '  export default stream;',
         '}',
