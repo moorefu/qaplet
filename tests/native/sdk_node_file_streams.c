@@ -3,12 +3,32 @@
 #include "qaplet.h"
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "file stream C line %d: %s\n", __LINE__, #test); return 1; } } while (0)
+
+static pthread_t owner;
+static struct stat guard_file;
+static _Atomic int watch_guard, guard_closing, release_guard;
+extern int __real_close(int);
+
+int __wrap_close(int fd) {
+  struct stat file;
+  if (watch_guard && fstat(fd, &file) == 0 &&
+      file.st_dev == guard_file.st_dev && file.st_ino == guard_file.st_ino) {
+    if (pthread_equal(pthread_self(), owner)) guard_closing = -1;
+    else {
+      guard_closing = 1;
+      while (!release_guard) usleep(1000);
+    }
+  }
+  return __real_close(fd);
+}
 
 static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *opaque) {
@@ -71,6 +91,9 @@ static int held_read(const char *entry, int stopping) {
   int peer = open("held.fifo", O_RDWR | O_NONBLOCK);
   struct stat fixture;
   CHECK(peer >= 0 && fstat(peer, &fixture) == 0 && S_ISFIFO(fixture.st_mode));
+  int guard = open("guard.txt", O_WRONLY | O_CREAT | O_EXCL, 0600);
+  CHECK(guard >= 0 && fstat(guard, &guard_file) == 0 && close(guard) == 0);
+  owner = pthread_self();
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (size_t i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
   config.native.limits.operations = 1;
@@ -103,32 +126,45 @@ static int held_read(const char *entry, int stopping) {
     CHECK(qaplet_destroy(runtime, NULL) == QAPLET_BUSY);
     CHECK(phase == 1);
   } else {
+    watch_guard = 1;
     CHECK(qaplet_post_event(runtime, 1, 0, NULL, 0, NULL) == QAPLET_OK);
     for (unsigned i = 0; i < 100 && phase < 2; ++i)
       CHECK(qaplet_pump(runtime, &progress, NULL) == QAPLET_OK);
     CHECK(phase == 2);
     qaplet_m2_snapshot after = QAPLET_M2_SNAPSHOT_INIT;
     CHECK(qaplet_get_m2_snapshot(runtime, &after, NULL) == QAPLET_OK);
-    CHECK(after.native_handles == held.native_handles - 1);
+    CHECK(guard_closing == 0 && after.native_handles == held.native_handles);
   }
   CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK);
   CHECK(resources.operations == 1 && resources.operation_data_bytes >= 8);
   CHECK(write(peer, "x", 1) == 1);
   if (!stopping) {
-    CHECK(qaplet_run(runtime, &drive, NULL) == QAPLET_OK && phase == 4);
+    for (unsigned i = 0; i < 1000 && !guard_closing; ++i) {
+      CHECK(qaplet_pump(runtime, &progress, NULL) == QAPLET_OK);
+      usleep(1000);
+    }
+    CHECK(guard_closing == 1);
+    CHECK(qaplet_pump(runtime, &progress, NULL) == QAPLET_OK);
+    CHECK(phase == 2 && progress.phase == QAPLET_PHASE_PENDING);
+    CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK);
+    CHECK(resources.operations == 1);
+    qaplet_m2_snapshot closing = QAPLET_M2_SNAPSHOT_INIT;
+    CHECK(qaplet_get_m2_snapshot(runtime, &closing, NULL) == QAPLET_OK && closing.native_handles > 0);
+    release_guard = 1;
+    CHECK(qaplet_run(runtime, &drive, NULL) == QAPLET_OK && phase == 3);
     CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
   }
   CHECK(qaplet_quiesce(runtime, 1000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK);
   CHECK(resources.operations == 0 && resources.operation_data_bytes == 0);
   CHECK(qaplet_get_m2_snapshot(runtime, &held, NULL) == QAPLET_OK && held.native_handles == 0);
-  CHECK(phase == (stopping ? 1 : 4));
+  CHECK(phase == (stopping ? 1 : 3));
   CHECK(qaplet_destroy(runtime, NULL) == QAPLET_OK);
-  CHECK(close(peer) == 0 && unlink("held.fifo") == 0);
+  CHECK(close(peer) == 0 && unlink("held.fifo") == 0 && unlink("guard.txt") == 0);
   return 0;
 }
 
-static int limits(const char *entry) {
+static int limits(const char *entry, const char *mode) {
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (size_t i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
   config.native.limits.operation_data_bytes = 64;
@@ -140,6 +176,8 @@ static int limits(const char *entry) {
   limits.stream_objects = 2;
   limits.stream_side_bytes = 8;
   limits.stream_queued_bytes = 10;
+  if (!strcmp(mode, "read-close-limit")) limits.listeners_per_object = 2;
+  if (!strcmp(mode, "handle-close-throws")) limits.file_descriptors = 1;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &runtime, NULL, NULL) == QAPLET_OK);
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
@@ -170,9 +208,10 @@ static int limits(const char *entry) {
 
 int main(int argc, char **argv) {
   CHECK(argc == 3);
-  if (!strcmp(argv[1], "limits")) {
-    CHECK(limits(argv[2]) == 0);
-    puts("file stream limits and native block boundaries: pass");
+  if (!strcmp(argv[1], "limits") || !strcmp(argv[1], "read-close-limit") ||
+      !strcmp(argv[1], "handle-close-throws")) {
+    CHECK(limits(argv[2], argv[1]) == 0);
+    printf("file stream %s: pass\n", argv[1]);
     return 0;
   }
   int stopping = !strcmp(argv[1], "stop");

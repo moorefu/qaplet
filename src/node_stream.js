@@ -49,6 +49,7 @@
     #defaultEncoding;
     #autoDestroy;
     #closeOnFinish = false;
+    #fileCloseFailure;
     #emitClose;
     #signal;
     #onAbort;
@@ -69,10 +70,12 @@
     #endCallbacks = [];
 
     static {
-      drainFileWritable = stream => {
+      drainFileWritable = (stream, reportError) => {
+        if (stream.#destroyed) return;
         stream.#closeOnFinish = true;
-        if (stream.#finished || stream.#errored) stream.destroy(stream.#errored);
-        else stream.end();
+        if (reportError) stream.#fileCloseFailure = reportError;
+        if (stream.#finished || stream.#errored) apply(writableDestroy, stream, [stream.#errored]);
+        else apply(writableEnd, stream, []);
       };
     }
 
@@ -192,6 +195,7 @@
     destroy(error) {
       if (this.#destroyed) return this;
       this.#destroyed = true;
+      this.#fileCloseFailure = undefined;
       if (error && !this.#errored) this.#errored = error;
       if (!this.#constructing) this.#startDestroy(error ?? null);
       return this;
@@ -375,7 +379,13 @@
 
     #prefinish() {
       this.#prefinished = true;
-      this.emit('prefinish');
+      try { this.emit('prefinish'); }
+      catch (error) {
+        const reportError = this.#fileCloseFailure;
+        if (reportError) reportError(error);
+        if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        if (!reportError) throw error;
+      }
       this.#scheduleFinish();
     }
 
@@ -386,9 +396,16 @@
         if (this.#destroyed || this.#errored) return;
         this.#finished = true;
         this.#detachSignal();
-        this.#finishCallbacks(null);
-        this.emit('finish');
-        if (this.#autoDestroy || this.#closeOnFinish) this.destroy();
+        try {
+          this.#finishCallbacks(null);
+          this.emit('finish');
+          if (this.#autoDestroy && !this.#closeOnFinish) this.destroy();
+        } catch (error) {
+          if (!this.#fileCloseFailure) throw error;
+          this.#fileCloseFailure(error);
+        } finally {
+          if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        }
       });
     }
 
@@ -401,7 +418,8 @@
     #fail(error, deferEvent = false) {
       if (this.#destroyed) return;
       if (!this.#errored) this.#errored = error;
-      if (this.#autoDestroy || this.#closeOnFinish || this.#constructing) this.destroy(this.#errored);
+      if (this.#closeOnFinish) apply(writableDestroy, this, [this.#errored]);
+      else if (this.#autoDestroy || this.#constructing) this.destroy(this.#errored);
       else {
         const deliver = () => {
           this.#abandonQueued();
@@ -463,6 +481,8 @@
         native(RETIRE, this.#token);
     }
   }
+
+  const writableDestroy = Writable.prototype.destroy, writableEnd = Writable.prototype.end;
 
   class ReadableStream extends Stream {
     #token;

@@ -35,8 +35,9 @@ typedef struct file_record {
   int64_t handle,section,cursor,size;
   void *view;size_t view_bytes;
   JSValue stream_close_callback;
+  int close_error,close_origin;
 } file_record;
-typedef struct {file_record *head;uint64_t count;int released;} node_files;
+typedef struct {file_record *head;uint64_t count,waiting_closes;int released;} node_files;
 /* Tokens are issued once in the process lifetime, never host descriptor values.
  * Exhaustion refuses admission before the open (and possible truncation). */
 static _Atomic uint64_t next_token=3;
@@ -142,34 +143,9 @@ static int close_record(qaplet_runtime *r,file_record *f,int *native){
   return error;
 }
 
-static JSValue stream_close_job(JSContext *c,int argc,JSValueConst *argv){
-  (void)argc;
-  qaplet_runtime *r=JS_GetContextOpaque(c);
-  if(r->node_exit_requested || qaplet_execution_check(r))return JS_UNDEFINED;
-  return JS_Call(c,argv[0],JS_UNDEFINED,1,argv+1);
-}
-
-static int finish_file_close(qaplet_runtime *r,file_record *file){
-  JSValue callback=file->stream_close_callback;
-  file->stream_close_callback=JS_UNDEFINED;
-  int origin=FILE_ERROR_NATIVE;
-  int error=close_record(r,file,&origin);
-  if(JS_IsUndefined(callback))return 0;
-  JSContext *c=r->context;
-  int result=0;
-  if(!r->node_exit_requested && !qaplet_execution_check(r)){
-    JSValue argument=JS_NULL;
-    if(error){os_error(c,error,"close",JS_UNDEFINED,origin);argument=JS_GetException(c);}
-    JSValue args[]={callback,argument};
-    result=JS_EnqueueJob(c,stream_close_job,2,args);
-    JS_FreeValue(c,argument);
-  }
-  JS_FreeValue(c,callback);
-  return result;
-}
-
 static void retire_file_request(qaplet_runtime *r,file_record *file){
-  if(!--file->pending && file->closing)finish_file_close(r,file);
+  if(!--file->pending && file->closing && JS_IsUndefined(file->stream_close_callback))
+    close_record(r,file,NULL);
 }
 typedef struct {
   file_record *file;
@@ -406,6 +382,61 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
 }
 
 static const qaplet_native_work io_work={file_io_worker,file_io_result,file_io_discard};
+
+static void stream_close_worker(qaplet_work_context *work,qaplet_runtime *r,void *payload){
+  file_record *file=payload;
+  if(qaplet_work_cancelled(work))return;
+  file->close_origin=FILE_ERROR_NATIVE;
+  file->close_error=close_physical(r,file,&file->close_origin);
+}
+
+static int stream_close_result(qaplet_runtime *r,void *payload,JSValueConst destination,JSValue *args){
+  (void)destination;
+  file_record *file=payload;
+  if(file->close_error){
+    os_error(r->context,file->close_error,"close",JS_UNDEFINED,file->close_origin);
+    args[0]=JS_GetException(r->context);
+  }
+  return 0;
+}
+
+static void stream_close_discard(qaplet_runtime *r,void *payload){
+  retire_file_request(r,payload);
+}
+
+static const qaplet_native_work stream_close_work={stream_close_worker,stream_close_result,stream_close_discard};
+
+static qaplet_code start_stream_close(qaplet_runtime *r,file_record *file,JSValueConst callback){
+  qaplet_native_work_input input={.provider=&stream_close_work,.key=file,.retained_data=file};
+  qaplet_code code=qaplet_native_work_submit(r,&input,NULL,0,callback,JS_UNDEFINED,NULL);
+  if(!code){++file->pending;file->closing=1;}
+  return code;
+}
+
+int qaplet_node_files_waiting_closes(qaplet_runtime *r){
+  node_files *s=r->node_files_state;
+  return s && s->waiting_closes;
+}
+
+void qaplet_node_files_issue_closes(qaplet_runtime *r){
+  node_files *s=r->node_files_state;
+  if(!s || !s->waiting_closes)return;
+  for(file_record *file=s->head;file;file=file->next){
+    JSValue callback=file->stream_close_callback;
+    if(file->pending || JS_IsUndefined(callback))continue;
+    qaplet_code code=start_stream_close(r,file,callback);
+    if(code==QAPLET_RESOURCE_LIMIT || code==QAPLET_BAD_STATE)break;
+    if(code){
+      work_error(r,code);
+      JS_FreeValue(r->context,JS_GetException(r->context));
+      break;
+    }
+    --s->waiting_closes;
+    file->stream_close_callback=JS_UNDEFINED;
+    JS_FreeValue(r->context,callback);
+    if(!s->waiting_closes)break;
+  }
+}
 
 typedef struct {
   file_open_request open;
@@ -689,6 +720,20 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(!asynchronous && f->pending)return os_error(c,EBUSY,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
   if(op==FILE_CLOSE){int origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
+  if(op==FILE_STREAM_CLOSE){
+    /* A closing descriptor already owns the request storage. Prepare the
+     * shared pool before accepting; capacity waits use no additional slot. */
+    qaplet_code code=qaplet_native_work_prepare(r);
+    if(code)return work_error(r,code);
+    code=start_stream_close(r,f,argv[2]);
+    if(code==QAPLET_RESOURCE_LIMIT){
+      f->closing=1;
+      f->stream_close_callback=JS_DupValue(c,argv[2]);
+      ++s->waiting_closes;
+      return JS_UNDEFINED;
+    }
+    return code ? work_error(r,code) : JS_UNDEFINED;
+  }
   if(op==FILE_REMAINING){
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
     if(code)return qaplet_node_limit_error(c);
@@ -723,15 +768,6 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     uint64_t id;
     qaplet_code code=qaplet_native_work_submit(r,&input,&request,sizeof(request),callback,owner_data,stream ? &id : NULL);
     JS_FreeValue(c,ab);
-    if(code==QAPLET_RESOURCE_LIMIT && op==FILE_STREAM_CLOSE){
-      /* The descriptor already owns its cleanup record. A full work pool
-       * cannot strand it. Revoke admission and retire only when the final
-       * request using the same file has physically left its worker. */
-      f->closing=1;
-      f->stream_close_callback=JS_DupValue(c,callback);
-      if(!f->pending && finish_file_close(r,f)<0)return JS_EXCEPTION;
-      return JS_UNDEFINED;
-    }
     if(code)return work_error(r,code);
     ++f->pending;
     if(operation==FILE_CLOSE)f->closing=1;
@@ -763,6 +799,7 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
 void qaplet_node_files_shutdown(qaplet_runtime *r){
   node_files *s=r->node_files_state;
   if(!s)return;
+  s->waiting_closes=0;
   for(file_record *f=s->head,*next;f;f=next){
     next=f->next;
     if(r->context)JS_FreeValue(r->context,f->stream_close_callback);

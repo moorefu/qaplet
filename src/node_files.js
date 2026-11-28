@@ -23,6 +23,7 @@
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   const {Readable,Writable}=streams;
+  const readDestroy=Readable.prototype.destroy, once=Readable.prototype.once, removeListener=Readable.prototype.removeListener;
   const {fileReadableError,fileReadablePush,drainFileWritable,defer,isAbortError}=streamService;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
@@ -291,22 +292,32 @@
       if(this.#closing)return this.#closing;
       if(this.#fd<0)return new Promise(resolve=>resolve());
       const operation=streamOwned||apply(setSize,this.#streams,[])?STREAM_CLOSE:CLOSE_ASYNC;
+      let failed=false,failure;
+      const recordFailure=error=>{if(!failed){failed=true;failure=error;}};
       this.#closing=new Promise((resolve,reject)=>{
+        const settle=()=>{
+          this.#closing=undefined;
+          if(failed)reject(failure);else resolve();
+        };
         const start=()=>{
           try{
+            const descriptor=this.#fd;
             const accepted=asyncIO(error=>{
-              this.#closing=undefined;
-              if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
-              if(error)reject(error);else resolve();
-            },operation,this.#fd);
+              this.#fd=error?.code==='ERR_QAPLET_LIMIT'?descriptor:-1;
+              if(error)recordFailure(error);
+              settle();
+            },operation,descriptor);
             if(accepted)this.#fd=-1;
-          }catch(error){this.#closing=undefined;reject(error);}
+          }catch(error){recordFailure(error);settle();}
         };
         this.#whenIdle=start;
       });
       const closing=this.#closing;
+      apply(setEach,this.#streams,[closeStream=>{
+        try{closeStream(recordFailure);}
+        catch(error){recordFailure(error);}
+      }]);
       this.#startCloseIfIdle();
-      apply(setEach,this.#streams,[closeStream=>closeStream()]);
       return closing;
     }
   }
@@ -388,11 +399,11 @@
         const reason=error||ioError;
         const n=this.fd;
         if(n===null){done(reason);return;}
-        this.fd=null;
         if(this.#handle){
+          this.fd=null;
           detachHandleStream(this.#handle,this.#closeStream);
           apply(promiseThen,closeHandleStream(this.#handle),[()=>done(reason),closeError=>done(reason||closeError)]);
-        }else asyncIO(closeError=>done(reason||closeError),STREAM_CLOSE,n);
+        }else if(asyncIO(closeError=>done(reason||closeError),STREAM_CLOSE,n))this.fd=null;
       };
       if(this.#pending){
         this.#whenIdle=finish;
@@ -421,7 +432,7 @@
       this.#autoClose=autoClose;
       this.#pos=this.#start=start;
       this.#end=end;
-      file.attach(()=>this.destroy());
+      file.attach(()=>apply(readDestroy,this,[]));
     }
     get fd(){return this.#file.fd;}
     get pending(){return this.fd===null;}
@@ -462,10 +473,14 @@
         const result=()=>this.errored??(this.readableEnded?undefined:prematureClose());
         if(this.closed)defer(()=>callback(result()));
         else{
-          const fail=error=>{this.removeListener('close',complete);callback(error);};
-          const complete=()=>{this.removeListener('error',fail);callback(result());};
-          this.once('error',fail);
-          this.once('close',complete);
+          const fail=error=>{apply(removeListener,this,['close',complete]);callback(error);};
+          const complete=()=>{apply(removeListener,this,['error',fail]);callback(result());};
+          apply(once,this,['error',fail]);
+          try{apply(once,this,['close',complete]);}
+          catch(error){
+            try{apply(removeListener,this,['error',fail]);}
+            finally{throw error;}
+          }
         }
       }
       this.destroy();
@@ -489,7 +504,7 @@
       this.#file=file;
       this.#autoClose=autoClose;
       this.#pos=this.#start=start;
-      file.attach(()=>drainFileWritable(this));
+      file.attach(reportError=>drainFileWritable(this,reportError));
     }
     get fd(){return this.#file.fd;}
     get pending(){return this.fd===null;}
@@ -508,15 +523,15 @@
         catch(error){done(error);}
       };
       const complete=(error,got)=>{
+        offset+=got;
+        this.#bytesWritten+=got;
+        if(this.#pos!==undefined)this.#pos+=got;
         if(this.destroyed){
           const cause=new Error('Write stream destroyed');
           cause.code='ERR_STREAM_DESTROYED';
           done(error||cause);
           return;
         }
-        offset+=got;
-        this.#bytesWritten+=got;
-        if(this.#pos!==undefined)this.#pos+=got;
         if(error&&error.code!=='EAGAIN'){done(error);return;}
         if(offset===length){done();return;}
         attempts=got?0:attempts+1;
