@@ -13546,7 +13546,7 @@
         "24-transform-flow",
         "24-duplex-lifecycle"
       ],
-      "difference": "",
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
       "evidence": []
     },
     {
@@ -13571,7 +13571,7 @@
       "cases": [
         "24-transform-flow"
       ],
-      "difference": "",
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
       "evidence": []
     },
     {

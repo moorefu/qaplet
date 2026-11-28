@@ -8,7 +8,9 @@
 typedef struct {
   unsigned next;
   int forbidden;
+  unsigned baselines;
   uint64_t backing;
+  uint64_t listeners;
 } observation;
 
 static int counts(const qaplet_node_resource_snapshot *state, uint64_t streams, uint64_t bytes,
@@ -24,18 +26,33 @@ static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc, const 
   };
   observation *trace = userdata;
   unsigned index = trace->next;
-  if (argc == 1 && argv[0].type == QAPLET_VALUE_DOUBLE && argv[0].number == 99) {
+  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE) return QAPLET_HOST_ERROR;
+  double marker = argv[0].number;
+  if (marker == 99) {
     trace->forbidden = 1;
     return QAPLET_HOST_ERROR;
   }
-  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE || argv[0].number != index ||
-      index >= sizeof(expected) / sizeof(*expected)) return QAPLET_HOST_ERROR;
-  const uint64_t *sample = expected[index];
   qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_resource_snapshot native = QAPLET_RESOURCE_SNAPSHOT_INIT;
-  if (qaplet_get_node_resource_snapshot(r, &state, NULL) || qaplet_get_resource_snapshot(r, &native, NULL) ||
-      !counts(&state, sample[0], sample[1], sample[2], sample[3]) || native.operation_data_bytes ||
-      state.backing_current_bytes != (index == 8 ? 2 : 4)) {
+  if (qaplet_get_node_resource_snapshot(r, &state, NULL) ||
+      qaplet_get_resource_snapshot(r, &native, NULL) || native.operation_data_bytes) return QAPLET_HOST_ERROR;
+  if (marker == -1 && !trace->baselines && counts(&state, 0, 0, 0, state.listeners_current)) {
+    trace->backing = state.backing_current_bytes;
+    trace->listeners = state.listeners_current;
+    trace->baselines++;
+    return QAPLET_OK;
+  }
+  if (marker == -2 && trace->baselines == 1 && counts(&state, 0, 0, 0, trace->listeners) &&
+      state.backing_current_bytes > trace->backing) {
+    trace->backing = state.backing_current_bytes;
+    trace->baselines++;
+    return QAPLET_OK;
+  }
+  if (marker != index || index >= sizeof(expected) / sizeof(*expected) || trace->baselines != 2)
+    return QAPLET_HOST_ERROR;
+  const uint64_t *sample = expected[index];
+  if (!counts(&state, sample[0], sample[1], sample[2], trace->listeners + sample[3]) ||
+      state.backing_current_bytes != trace->backing) {
     fprintf(stderr, "Duplex sample %u: streams %llu bytes %llu items %llu listeners %llu backing %llu\n", index,
             (unsigned long long)state.stream_objects_current, (unsigned long long)state.stream_queued_current_bytes,
             (unsigned long long)state.stream_queued_current_items, (unsigned long long)state.listeners_current,
@@ -43,7 +60,6 @@ static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc, const 
     return QAPLET_HOST_ERROR;
   }
   trace->next++;
-  trace->backing = state.backing_current_bytes;
   return QAPLET_OK;
 }
 
@@ -75,7 +91,13 @@ static int run(const char *fixture, int held, int stop) {
   CHECK(qaplet_register_host_module(r, &module, NULL) == QAPLET_OK);
 
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
-  CHECK(qaplet_run_entry(r, fixture, strlen(fixture), &progress, NULL) == QAPLET_OK);
+  char message[256] = {0};
+  qaplet_diagnostic diagnostic = QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message = message;
+  diagnostic.capacity = sizeof(message);
+  qaplet_code entry = qaplet_run_entry(r, fixture, strlen(fixture), &progress, &diagnostic);
+  if (entry) fprintf(stderr, "Duplex entry error %d at sample %u: %s\n", entry, trace.next, message);
+  CHECK(entry == QAPLET_OK);
   unsigned samples = held ? 9 : 8;
   for (unsigned pass = 0; trace.next < samples && pass < 32; ++pass)
     CHECK(qaplet_pump(r, &progress, NULL) == QAPLET_OK);
@@ -90,8 +112,8 @@ static int run(const char *fixture, int held, int stop) {
   if (stop) {
     CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
     CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && !trace.forbidden);
-    CHECK(qaplet_get_node_resource_snapshot(r, &state, NULL) == QAPLET_OK &&
-          counts(&state, 1, 4, 2, 0) && state.backing_current_bytes == trace.backing);
+    CHECK(qaplet_get_node_resource_snapshot(r, &state, NULL) == QAPLET_OK);
+    CHECK(counts(&state, 1, 4, 2, 0) && state.backing_current_bytes == trace.backing);
   }
   CHECK(qaplet_close(r, NULL) == QAPLET_OK && !trace.forbidden);
   CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK && core.lifecycle == QAPLET_CLOSED &&

@@ -10,12 +10,14 @@ const limited = operation => {
 };
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
+observe(-1);
+const backing = Buffer.from('abcd');
+observe(-2);
 let settle;
 const duplex = new Duplex({
   read() {},
   write(chunk, encoding, done) { settle = done; },
 });
-const backing = Buffer.from('abcd');
 duplex.push(backing);
 duplex.write(backing.subarray(0, 3));
 limited(() => duplex.push('x'));
