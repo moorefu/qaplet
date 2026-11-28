@@ -94,7 +94,7 @@ static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path,
 }
 #endif
 
-static JSValue realpath_failure_path(qaplet_runtime *runtime, char *path, int *error, int *origin) {
+static void realpath_failure_path(char *path, int *error, int *origin) {
   if (*error == ENOENT || *error == ENOTDIR || *error == EACCES) {
     size_t root = mkdir_path_root(path);
     for (char *separator = path + root; *separator; ++separator) {
@@ -104,52 +104,76 @@ static JSValue realpath_failure_path(qaplet_runtime *runtime, char *path, int *e
       if (lstat(path, &status)) {
         *error = errno;
         *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
-        return qaplet_node_filename(runtime, path);
+        return;
       }
       *separator = '/';
     }
   }
-  return qaplet_node_filename(runtime, path);
+}
+
+typedef struct {
+  void *memory;
+  const char *text;
+  size_t bytes, length;
+  qaplet_code code;
+  int error, origin;
+} file_realpath_result;
+
+static void read_realpath(qaplet_runtime *runtime, qaplet_work_context *work, char *path, file_realpath_result *out) {
+  uint32_t units = 32768;
+  size_t bytes = IsWindows() ? units * (2 * sizeof(char16_t) + 3) + 1 : PATH_MAX;
+  void *memory;
+  qaplet_code code = file_data_allocate(runtime, bytes, &memory);
+  int error = 0, origin = FILE_ERROR_NATIVE;
+  char *text = memory;
+  if (!code && file_work_running(runtime, work)) {
+#if defined(__COSMOPOLITAN__) && defined(__x86_64__)
+    if (IsWindows()) {
+      char16_t *input = memory, *output = input + units;
+      text = (char *)(output + units);
+      if (!*path) error = ENOENT;
+      else code = windows_realpath(runtime, path, input, output, units, text, &error, &origin);
+    } else
+#endif
+      if (!realpath(path, text)) error = errno;
+  } else if (!code) code = QAPLET_CANCELLED;
+  size_t length = 0;
+  if (!code) {
+    if (error) realpath_failure_path(path, &error, &origin);
+    else {
+      length = strlen(text);
+      if (length > runtime->node.limits.path_bytes) code = QAPLET_RESOURCE_LIMIT;
+      else if (!qaplet_utf8_valid(text, length)) code = QAPLET_INVALID_UTF8;
+    }
+  }
+  *out = (file_realpath_result){.memory = memory, .text = text, .bytes = bytes, .length = length,
+    .code = code, .error = error, .origin = origin};
+}
+
+static JSValue realpath_value(JSContext *context, qaplet_runtime *runtime, const char *path,
+                              const file_realpath_result *out) {
+  if (out->code == QAPLET_RESOURCE_LIMIT) return qaplet_node_limit_error(context);
+  if (out->code == QAPLET_MEMORY_LIMIT) return JS_ThrowOutOfMemory(context);
+  if (out->code == QAPLET_INVALID_UTF8) return bad(context, "ERR_INVALID_ARG_VALUE", 0);
+  if (out->code) return JS_ThrowInternalError(context, "Realpath work was cancelled");
+  if (out->error) {
+    JSValue display = qaplet_node_filename(runtime, path);
+    if (JS_IsException(display)) return display;
+    JSValue result = os_error(context, out->error, "lstat", display, out->origin);
+    JS_FreeValue(context, display);
+    return result;
+  }
+  return JS_NewStringLen(context, out->text, out->length);
 }
 
 static JSValue file_realpath(JSContext *context, qaplet_runtime *runtime, JSValueConst physical) {
   if (!active(runtime)) return JS_EXCEPTION;
   file_paths paths;
   if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
-  uint32_t units = 32768;
-  size_t bytes = IsWindows() ? units * (2 * sizeof(char16_t) + 3) + 1 : PATH_MAX;
-  void *memory;
-  qaplet_code code = file_data_allocate(runtime, bytes, &memory);
-  JSValue result = JS_EXCEPTION;
-  int error = 0, origin = FILE_ERROR_NATIVE;
-  char *text = memory;
-  if (!code && active(runtime)) {
-#if defined(__COSMOPOLITAN__) && defined(__x86_64__)
-    if (IsWindows()) {
-      char16_t *input = memory, *output = input + units;
-      text = (char *)(output + units);
-      if (!*paths.path) error = ENOENT;
-      else code = windows_realpath(runtime, paths.path, input, output, units, text, &error, &origin);
-    } else
-#endif
-      if (!realpath(paths.path, text)) error = errno;
-  }
-  if (active(runtime)) {
-    if (code == QAPLET_RESOURCE_LIMIT) result = qaplet_node_limit_error(context);
-    else if (code == QAPLET_MEMORY_LIMIT) result = JS_ThrowOutOfMemory(context);
-    else if (code == QAPLET_INVALID_UTF8) result = bad(context, "ERR_INVALID_ARG_VALUE", 0);
-    else if (error) {
-      JSValue display = realpath_failure_path(runtime, paths.path, &error, &origin);
-      if (!JS_IsException(display)) result = os_error(context, error, "lstat", display, origin);
-      JS_FreeValue(context, display);
-    } else {
-      size_t length = strlen(text);
-      if (length > runtime->node.limits.path_bytes) result = qaplet_node_limit_error(context);
-      else if (!qaplet_utf8_valid(text, length)) result = bad(context, "ERR_INVALID_ARG_VALUE", 0);
-      else result = JS_NewStringLen(context, text, length);
-    }
-  }
-  file_data_free(runtime, memory, bytes);
+  file_realpath_result output = {0};
+  if (active(runtime)) read_realpath(runtime, NULL, paths.path, &output);
+  JSValue result = active(runtime) ? realpath_value(context, runtime, paths.path, &output) : JS_EXCEPTION;
+  file_data_free(runtime, output.memory, output.bytes);
   release_file_paths(runtime, paths);
   return result;
 }

@@ -729,8 +729,8 @@ JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
 static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
   "open","read","write","close","readFile","writeFile","appendFile","promises",
   "stat","lstat","statSync","lstatSync","Stats","mkdir","mkdirSync","rename","renameSync","unlink","unlinkSync","access",
-  "accessSync","existsSync","constants","readdirSync","Dirent","rmSync","realpathSync",NULL};
-static const char *const promise_names[]={"open","readFile","writeFile","appendFile","stat","lstat","mkdir","rename","unlink","access",NULL};
+  "accessSync","existsSync","constants","readdir","readdirSync","Dirent","rmSync","realpath","realpathSync",NULL};
+static const char *const promise_names[]={"open","readFile","writeFile","appendFile","stat","lstat","mkdir","rename","unlink","access","readdir","realpath",NULL};
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   JSValue object=qaplet_node_files_value(r,module);

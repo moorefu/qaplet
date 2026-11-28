@@ -25,6 +25,10 @@ static JSValue file_stat_fields(JSContext *context, const struct stat *status) {
 
 typedef struct { char *path, *dest; size_t bytes; } file_paths;
 
+static int file_work_running(qaplet_runtime *runtime, qaplet_work_context *work) {
+  return work ? !qaplet_work_cancelled(work) : !qaplet_execution_check(runtime);
+}
+
 static void file_native_path(char *path) {
   if (IsWindows()) {
     for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';

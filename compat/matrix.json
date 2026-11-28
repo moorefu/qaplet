@@ -1531,9 +1531,19 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-directory-async",
+      "source": "tests/fixtures/node-fs/directory-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous directory and canonical path reads"
+    },
+    {
       "id": "28-mutation-async",
       "source": "tests/fixtures/node-fs/mutation-async.mjs",
       "seam": "Identical fixed Node and public CLI fixture for asynchronous mode, rename error fields and actual effects"
+    },
+    {
+      "id": "28-metadata-work-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C owner observations of shared work capacity, submitted cwd, deferred refusal, and retirement"
     },
     {
       "id": "28-metadata-async",
@@ -1574,6 +1584,11 @@
       "id": "28-rm-tree-sync",
       "source": "tests/fixtures/node-fs/rm-tree-sync.mjs",
       "seam": "Identical fixed Node and public CLI fixture for recursive POSIX removal and actual surviving file effects"
+    },
+    {
+      "id": "28-unc-metadata-sync",
+      "source": "tests/fixtures/node-fs/unc-metadata-sync.mjs",
+      "seam": "Actual Windows D: file accessed through an existing localhost D$ UNC path without changing the share"
     },
     {
       "id": "28-link-metadata-sync",
@@ -10085,7 +10100,8 @@
       "callable": true,
       "declaration": "StatAsync",
       "cases": [
-        "28-metadata-async"
+        "28-metadata-async",
+        "28-metadata-work-c"
       ],
       "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
       "evidence": []
@@ -10363,6 +10379,106 @@
         "28-mutation-async"
       ],
       "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectoryAsync",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive directory listing is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpath",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathAsync",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result. The native convenience property is absent.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-readdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive directory listing is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-realpath",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result.",
       "evidence": []
     },
     {
@@ -10689,7 +10805,8 @@
       "declaration": "RealpathSync",
       "cases": [
         "28-realpath-sync",
-        "28-link-metadata-sync"
+        "28-link-metadata-sync",
+        "28-unc-metadata-sync"
       ],
       "difference": "Uses native canonical paths and strict UTF-8. The native convenience property is absent.",
       "evidence": []

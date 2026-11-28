@@ -5,6 +5,7 @@ typedef struct {
   size_t auxiliary_bytes, created;
   uint32_t mode;
   int error, origin;
+  union { directory_listing listing; file_realpath_result realpath; } output;
 } file_metadata_request;
 
 _Static_assert(sizeof(file_metadata_request) % _Alignof(struct stat) == 0, "metadata result alignment");
@@ -17,6 +18,10 @@ static void file_metadata_worker(qaplet_work_context *work, qaplet_runtime *runt
   file_native_path(path);
   if (request->operation == FILE_STAT || request->operation == FILE_LSTAT)
     request->code = read_file_stat(runtime, request->operation, path, auxiliary, &request->error, &request->origin);
+  else if (request->operation == FILE_READDIR)
+    read_directory(runtime, work, path, request->mode, &request->output.listing);
+  else if (request->operation == FILE_REALPATH)
+    read_realpath(runtime, work, path, &request->output.realpath);
   else if (request->operation == FILE_MKDIR_RECURSIVE)
     request->code = mkdir_parents(runtime, work, path, request->mode, &request->created, &request->error, &request->origin);
   else {
@@ -33,6 +38,13 @@ static int file_metadata_result(qaplet_runtime *runtime, void *payload, JSValueC
   file_metadata_request *request = payload;
   JSContext *context = runtime->context;
   int stat = request->operation == FILE_STAT || request->operation == FILE_LSTAT;
+  if (request->operation == FILE_READDIR || request->operation == FILE_REALPATH) {
+    JSValue value = request->operation == FILE_READDIR ?
+      directory_listing_value(context, &request->output.listing, display) :
+      realpath_value(context, runtime, (char *)(request + 1) + request->auxiliary_bytes, &request->output.realpath);
+    if (JS_IsException(value)) args[0] = JS_GetException(context); else args[1] = value;
+    return 0;
+  }
   if (request->code) work_error(runtime, request->code);
   else if (request->error) {
     const char *syscall = stat ? (request->operation == FILE_STAT ? "stat" : "lstat") :
@@ -59,9 +71,10 @@ static int file_metadata_result(qaplet_runtime *runtime, void *payload, JSValueC
 }
 
 static void file_metadata_discard(qaplet_runtime *runtime, void *payload) {
-  /* The shared slot owns the complete POD request and output. */
-  (void)runtime;
-  (void)payload;
+  file_metadata_request *request = payload;
+  if (request->operation == FILE_READDIR) release_directory_listing(runtime, request->output.listing);
+  else if (request->operation == FILE_REALPATH)
+    file_data_free(runtime, request->output.realpath.memory, request->output.realpath.bytes);
 }
 
 static const qaplet_native_work metadata_work = {

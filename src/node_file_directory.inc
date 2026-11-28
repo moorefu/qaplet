@@ -112,19 +112,23 @@ static JSValue directory_fields(JSContext *context, const directory_entry *entry
   return value;
 }
 
-static JSValue file_readdir(JSContext *context, qaplet_runtime *runtime, JSValueConst physical,
-                            JSValueConst display, int with_types) {
-  if (!active(runtime)) return JS_EXCEPTION;
-  file_paths paths;
-  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+typedef struct {
+  directory_entry *entries, **index;
+  size_t items;
+  qaplet_code code;
+  int error, origin;
+  const char *syscall;
+} directory_listing;
 
+static void read_directory(qaplet_runtime *runtime, qaplet_work_context *work, const char *path,
+                           int with_types, directory_listing *listing) {
   DIR *directory = NULL;
   int error = 0, origin = FILE_ERROR_NATIVE;
   const char *syscall = "scandir";
-  qaplet_code code = directory_open(runtime, paths.path, &directory, &error, &origin);
+  qaplet_code code = directory_open(runtime, path, &directory, &error, &origin);
   directory_entry *entries = NULL;
   size_t items = 0, name_bytes = 0;
-  while (directory && !code && !error && active(runtime)) {
+  while (directory && !code && !error && file_work_running(runtime, work)) {
     errno = 0;
     struct dirent *raw = readdir(directory);
     if (!raw) {
@@ -169,34 +173,55 @@ static JSValue file_readdir(JSContext *context, qaplet_runtime *runtime, JSValue
     }
   }
 
-  JSValue result = JS_EXCEPTION;
   size_t index_bytes = items * sizeof(directory_entry *);
   void *memory = NULL;
-  if (!code && !error && active(runtime) && items) code = file_data_allocate(runtime, index_bytes, &memory);
-  if (!active(runtime)) goto done;
-  if (code) result = code == QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(context) : JS_ThrowOutOfMemory(context);
-  else if (error) result = os_error(context, error, syscall, display, origin);
-  else {
+  if (!code && !error && file_work_running(runtime, work) && items) {
+    code = file_data_allocate(runtime, index_bytes, &memory);
+  }
+  if (memory) {
     directory_entry **index = memory;
     size_t i = 0;
     for (directory_entry *entry = entries; entry; entry = entry->next) index[i++] = entry;
     if (items > 1) qsort(index, items, sizeof(*index), compare_directory_entries);
-    result = JS_NewArray(context);
-    for (i = 0; !JS_IsException(result) && i < items; ++i) {
-      JSValue fields = directory_fields(context, index[i]);
-      if (JS_IsException(fields) || JS_DefinePropertyValueUint32(context, result, i, fields, JS_PROP_C_W_E) < 0) {
-        JS_FreeValue(context, result);
-        result = JS_EXCEPTION;
-      }
-    }
   }
-done:
-  file_data_free(runtime, memory, index_bytes);
+  *listing = (directory_listing){.entries = entries, .index = memory, .items = items, .code = code,
+    .error = error, .origin = origin, .syscall = syscall};
+}
+
+static void release_directory_listing(qaplet_runtime *runtime, directory_listing listing) {
+  file_data_free(runtime, listing.index, listing.items * sizeof(directory_entry *));
+  directory_entry *entries = listing.entries;
   while (entries) {
     directory_entry *next = entries->next;
     file_data_free(runtime, entries, sizeof(*entries) + entries->length + 1);
     entries = next;
   }
+}
+
+static JSValue directory_listing_value(JSContext *context, const directory_listing *listing, JSValueConst display) {
+  if (listing->code) return listing->code == QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(context) : JS_ThrowOutOfMemory(context);
+  if (listing->error) return os_error(context, listing->error, listing->syscall, display, listing->origin);
+  if (listing->items && !listing->index) return JS_ThrowInternalError(context, "Directory work was cancelled");
+  JSValue result = JS_NewArray(context);
+  for (size_t i = 0; !JS_IsException(result) && i < listing->items; ++i) {
+    JSValue fields = directory_fields(context, listing->index[i]);
+    if (JS_IsException(fields) || JS_DefinePropertyValueUint32(context, result, i, fields, JS_PROP_C_W_E) < 0) {
+      JS_FreeValue(context, result);
+      return JS_EXCEPTION;
+    }
+  }
+  return result;
+}
+
+static JSValue file_readdir(JSContext *context, qaplet_runtime *runtime, JSValueConst physical,
+                            JSValueConst display, int with_types) {
+  if (!active(runtime)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  directory_listing listing = {0};
+  if (active(runtime)) read_directory(runtime, NULL, paths.path, with_types, &listing);
+  JSValue result = active(runtime) ? directory_listing_value(context, &listing, display) : JS_EXCEPTION;
+  release_directory_listing(runtime, listing);
   release_file_paths(runtime, paths);
   return result;
 }

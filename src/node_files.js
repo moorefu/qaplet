@@ -430,10 +430,12 @@
   function lstatSync(p, options = { __proto__: null }) { return statPath(LSTAT, p, options); }
   function queueMetadata(operation, p, dest, mode, complete) {
     try {
-      const source = location(validated(p));
+      p = validated(p);
+      const source = operation === REALPATH ? [p, apply(resolve, undefined, [p])] : location(p);
       const target = operation === RENAME ? location(validated(dest)) : [];
       const display = windows ? 1 : 0;
       native(METADATA_ASYNC, operation, source[1], source[display], complete, target[1], target[display], mode);
+      return p;
     } catch (error) {
       if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
       nextTick(complete, error);
@@ -536,16 +538,14 @@
     }
     return mutate(EXISTS, p, undefined, 0);
   }
-  function readdirSync(p, o) {
+  function readDirectoryOptions(o) {
     o = options(o, { __proto__: null });
-    p = validated(p);
     const recursive = o.recursive;
     if (recursive != null && typeof recursive !== 'boolean') type();
     if (recursive) type('ERR_QAPLET_UNSUPPORTED');
-    const types = !!o.withFileTypes;
-    const enc = o.encoding || 'utf8';
-    const loc = location(p);
-    const entries = native(READDIR, loc[1], loc[windows ? 1 : 0], types);
+    return [!!o.withFileTypes, o.encoding || 'utf8'];
+  }
+  function decodeDirectory(entries, types, enc, p) {
     for (let i = 0; i < entries.length; ++i) {
       const entry = entries[i];
       const buffer = apply(from, Buffer, [new U8(entry[0])]);
@@ -554,14 +554,48 @@
     }
     return entries;
   }
+  function readdirSync(p, o) {
+    const [types, enc] = readDirectoryOptions(o);
+    p = validated(p);
+    const loc = location(p);
+    return decodeDirectory(native(READDIR, loc[1], loc[windows ? 1 : 0], types), types, enc, p);
+  }
+  function readdir(p, o, callback) {
+    if (typeof o === 'function' && callback === undefined) { callback = o; o = undefined; }
+    if (typeof callback !== 'function') type();
+    const [types, enc] = readDirectoryOptions(o);
+    let display;
+    display = queueMetadata(READDIR, p, undefined, types, (error, entries) => {
+      if (error) return callback(error);
+      let decoded;
+      try { decoded = decodeDirectory(entries, types, enc, display); }
+      catch (failure) { return callback(failure); }
+      callback(null, decoded);
+    });
+  }
+  function encodeRealpath(resolved, enc) {
+    if (enc === 'utf8' || enc === 'utf-8') return resolved;
+    const buffer = apply(from, Buffer, [resolved, 'utf8']);
+    return enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);
+  }
   function realpathSync(p, o) {
     o = options(o, { __proto__: null });
     p = validated(p);
     const enc = o.encoding || 'utf8';
     const resolved = native(REALPATH, apply(resolve, undefined, [p]));
-    if (enc === 'utf8' || enc === 'utf-8') return resolved;
-    const buffer = apply(from, Buffer, [resolved, 'utf8']);
-    return enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);
+    return encodeRealpath(resolved, enc);
+  }
+  function realpath(p, o, callback) {
+    if (typeof o === 'function' && callback === undefined) { callback = o; o = undefined; }
+    if (typeof callback !== 'function') type();
+    const enc = options(o, { __proto__: null }).encoding || 'utf8';
+    queueMetadata(REALPATH, p, undefined, 0, (error, resolved) => {
+      if (error) return callback(error);
+      let encoded;
+      try { encoded = encodeRealpath(resolved, enc); }
+      catch (failure) { return callback(failure); }
+      callback(null, encoded);
+    });
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   const promises={open:openPromise,readFile:function readFile(p,o){return wholePromise(p,undefined,o,WHOLE_READ,'r');},
@@ -572,9 +606,11 @@
     mkdir(p,o){return promiseCall(mkdir,[p,o]);},
     rename(p,dest){return promiseCall(rename,[p,dest]);},
     unlink(p){return promiseCall(unlink,[p]);},
-    access(p,m){return promiseCall(access,[p,m]);}};
+    access(p,m){return promiseCall(access,[p,m]);},
+    readdir(p,o){return promiseCall(readdir,[p,o]);},
+    realpath(p,o){return promiseCall(realpath,[p,o]);}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
-    stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rmSync,access,accessSync,existsSync,constants,readdirSync,Dirent,realpathSync,
+    stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rmSync,access,accessSync,existsSync,constants,readdir,readdirSync,Dirent,realpath,realpathSync,
     get promises(){return promises;}};
   return {fs,promises};
 })
