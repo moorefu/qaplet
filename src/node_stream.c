@@ -5,6 +5,7 @@
 #include "node_events.h"
 #include "node_resources.h"
 #include "node_stream_source.h"
+#include "js_io.h"
 #include "libc/dce.h"
 
 enum stream_operation { STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE, STREAM_REPLACE };
@@ -136,9 +137,12 @@ qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
   JSValue args[] = {
     qaplet_node_events_value(r), JS_DupValue(context, r->node_buffer_stream),
     JS_DupValue(context, r->node_abort_service), qaplet_node_internal_defer(context),
-    JS_NewCFunction(context, stream_operation, "", 4), JS_NewInt32(context, IsWindows() ? 16384 : 65536)
+    JS_NewCFunction(context, stream_operation, "", 4), JS_NewInt32(context, IsWindows() ? 16384 : 65536),
+    JS_NewCFunction(context, qaplet_node_stdio_install, "", 1), JS_NewUint32(context, r->m2_limits.io_block_bytes)
   };
-  r->node_stream_value = JS_Call(context, factory, JS_UNDEFINED, 6, args);
+  int failed = 0;
+  for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) failed |= JS_IsException(args[i]);
+  r->node_stream_value = failed ? JS_EXCEPTION : JS_Call(context, factory, JS_UNDEFINED, sizeof(args)/sizeof(*args), args);
   for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) JS_FreeValue(context, args[i]);
   JS_FreeValue(context, factory);
   return JS_IsException(r->node_stream_value) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;

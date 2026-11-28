@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark) {
+(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, installStdio, ioBlock) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -1043,5 +1043,57 @@
   defineProperty(Stream, 'Stream', {value: Stream, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Writable', {value: Writable, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Readable', {value: Readable, writable: true, configurable: true, enumerable: true});
+
+  const then = Promise.prototype.then;
+  const minimum = Math.min;
+  function nodeStdio(stream, open, terminal) {
+    let endpoint;
+    const settle = (task, done, failed) => apply(then, task.promise, [
+      result => defer(() => done(result)), error => defer(() => failed(error))
+    ]);
+    const destroy = (error, done) => {
+      if (!endpoint) { done(error); return; }
+      endpoint.close();
+      apply(then, endpoint.closed, [() => defer(() => done(error))]);
+    };
+    const input = {
+      __proto__: null,
+      read(size) {
+        if (!endpoint) { this.push(null); return; }
+        try {
+          settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
+            if (this.destroyed) return;
+            if (viewBytes(bytes)) this.push(bytes);
+            if (eof) this.push(null);
+          }, error => this.destroy(error));
+        } catch (error) { this.destroy(error); }
+      },
+      destroy
+    };
+    const output = {
+      __proto__: null,
+      write(chunk, encoding, done) {
+        let offset = 0;
+        const size = viewBytes(chunk);
+        function next() {
+          if (!endpoint || offset === size) { done(); return; }
+          const end = minimum(offset + ioBlock, size);
+          try {
+            settle(endpoint.write(sliceBuffer(chunk, offset, end)), () => {
+              offset = end;
+              next();
+            }, done);
+          } catch (error) { done(error); }
+        }
+        next();
+      },
+      destroy
+    };
+    const value = stream === 0 ? new Readable(input) : new Writable(output);
+    endpoint = open && open();
+    if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
+    return value;
+  }
+  installStdio(nodeStdio);
   return Stream;
 })
