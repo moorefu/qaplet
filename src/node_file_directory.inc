@@ -26,7 +26,7 @@ static void file_data_free(qaplet_runtime *runtime, void *data, size_t bytes) {
   pthread_mutex_unlock(&runtime->mutex);
 }
 
-static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR **out, int *error, int *origin) {
+static int temporary_file_reserve(qaplet_runtime *runtime) {
   pthread_mutex_lock(&runtime->mutex);
   int room = runtime->node_files_current < runtime->node_resource_limits.file_descriptors &&
              qaplet_native_handles_room_locked(runtime, 1);
@@ -35,27 +35,21 @@ static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR
     ++runtime->node_files_current;
   }
   pthread_mutex_unlock(&runtime->mutex);
-  if (!room) return QAPLET_RESOURCE_LIMIT;
+  return room;
+}
 
-  *out = opendir(path);
-  if (!*out) {
-    *error = errno;
-    *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
-  }
+static void temporary_file_open_complete(qaplet_runtime *runtime, int opened) {
   pthread_mutex_lock(&runtime->mutex);
   --runtime->native_reserved_handles;
-  if (*out) {
+  if (opened) {
     ++runtime->native_handles;
     if (runtime->native_handles > runtime->native_handles_peak) runtime->native_handles_peak = runtime->native_handles;
     if (runtime->node_files_current > runtime->node_files_peak) runtime->node_files_peak = runtime->node_files_current;
   } else --runtime->node_files_current;
   pthread_mutex_unlock(&runtime->mutex);
-  return QAPLET_OK;
 }
 
-static int directory_close(qaplet_runtime *runtime, DIR *directory, int *origin) {
-  int error = closedir(directory) ? errno : 0;
-  if (error) *origin = windows_error_source(error, FILE_ERROR_NATIVE);
+static void temporary_file_close_complete(qaplet_runtime *runtime, int error, uint32_t domain) {
   pthread_mutex_lock(&runtime->mutex);
   --runtime->native_handles;
   if (error) {
@@ -63,10 +57,27 @@ static int directory_close(qaplet_runtime *runtime, DIR *directory, int *origin)
     if (!runtime->cleanup_reason) {
       runtime->cleanup_reason = QAPLET_IO_ERROR;
       runtime->cleanup_error = error;
-      runtime->process_cleanup_error_domain = QAPLET_ERROR_DOMAIN_ERRNO;
+      runtime->process_cleanup_error_domain = domain;
     }
   } else --runtime->node_files_current;
   pthread_mutex_unlock(&runtime->mutex);
+}
+
+static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR **out, int *error, int *origin) {
+  if (!temporary_file_reserve(runtime)) return QAPLET_RESOURCE_LIMIT;
+  *out = opendir(path);
+  if (!*out) {
+    *error = errno;
+    *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
+  }
+  temporary_file_open_complete(runtime, *out != NULL);
+  return QAPLET_OK;
+}
+
+static int directory_close(qaplet_runtime *runtime, DIR *directory, int *origin) {
+  int error = closedir(directory) ? (errno ? errno : EIO) : 0;
+  if (error) *origin = windows_error_source(error, FILE_ERROR_NATIVE);
+  temporary_file_close_complete(runtime, error, QAPLET_ERROR_DOMAIN_ERRNO);
   return error;
 }
 

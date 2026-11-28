@@ -5,7 +5,7 @@
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, STAT=16, LSTAT=17,
     MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23,
-    MKDIR_RECURSIVE=24, RM=25;
+    MKDIR_RECURSIVE=24, RM=25, REALPATH=26;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -257,7 +257,16 @@
     }
     return entries;
   }
+  function realpathSync(p, o) {
+    o = options(o, { __proto__: null });
+    p = validated(p);
+    const enc = o.encoding || 'utf8';
+    const resolved = native(REALPATH, p === '' ? '' : apply(resolve, undefined, [p]));
+    if (enc === 'utf8' || enc === 'utf-8') return resolved;
+    const buffer = apply(from, Buffer, [resolved, 'utf8']);
+    return enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);
+  }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,statSync,lstatSync,Stats,
-    mkdirSync,renameSync,unlinkSync,rmSync,accessSync,existsSync,constants,readdirSync,Dirent};
+    mkdirSync,renameSync,unlinkSync,rmSync,accessSync,existsSync,constants,readdirSync,Dirent,realpathSync};
 })

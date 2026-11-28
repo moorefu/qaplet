@@ -25,6 +25,15 @@ static JSValue file_stat_fields(JSContext *context, const struct stat *status) {
 
 typedef struct { char *path, *dest; size_t bytes; } file_paths;
 
+static void file_native_path(char *path) {
+  if (IsWindows()) {
+    for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';
+    if (!strncmp(path, "//?/UNC/", 8)) memmove(path + 2, path + 8, strlen(path + 8) + 1);
+    else if (!strncmp(path, "//?/", 4) && path[4] && path[5] == ':') memmove(path, path + 4, strlen(path + 4) + 1);
+  }
+  qaplet_node_native_path(path);
+}
+
 static int copy_file_paths(JSContext *context, qaplet_runtime *runtime, JSValueConst path,
                            JSValueConst dest, file_paths *paths) {
   size_t length = 0, dest_length = 0;
@@ -54,10 +63,10 @@ static int copy_file_paths(JSContext *context, qaplet_runtime *runtime, JSValueC
   }
   paths->path = copy; paths->dest = second ? copy + length + 1 : NULL; paths->bytes = bytes;
   memcpy(copy, first, length + 1);
-  qaplet_node_native_path(copy);
+  file_native_path(copy);
   if (second) {
     memcpy(paths->dest, second, dest_length + 1);
-    qaplet_node_native_path(paths->dest);
+    file_native_path(paths->dest);
     JS_FreeCString(context, second);
   }
   JS_FreeCString(context, first);

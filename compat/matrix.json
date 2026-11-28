@@ -1516,6 +1516,11 @@
       "seam": "Package-only C consumer for public directory item, byte and descriptor budgets and retirement"
     },
     {
+      "id": "28-realpath-sync",
+      "source": "tests/fixtures/node-fs/realpath-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for realpath, URL and encoding behavior"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9780,6 +9785,31 @@
         "28-recursive-mutation-sync"
       ],
       "difference": "Nonrecursive file and link removal, including force for missing paths. Directory recursion and retries are unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpathSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpathSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathSync",
+      "cases": [
+        "28-realpath-sync"
+      ],
+      "difference": "Uses native canonical paths and strict UTF-8. The native convenience property is absent.",
       "evidence": []
     },
     {

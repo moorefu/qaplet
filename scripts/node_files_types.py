@@ -20,6 +20,7 @@ METHODS={
  'constants':'AccessConstants',
  'readdirSync':'ReadDirectorySync',
  'Dirent':'typeof Dirent',
+ 'realpathSync':'RealpathSync',
  'default':'FS'}
 IMPLEMENTED={('node:fs',k):('object' if k in ('default','constants') else 'function',v) for k,v in METHODS.items()}
 def declarations():
@@ -41,6 +42,11 @@ def declarations():
  '    (path: PathLike, options?: string | (ReadDirectoryOptions & { withFileTypes?: false }) | null): (string | QapletBuffer)[];',
  '    (path: PathLike, options: ReadDirectoryOptions & { withFileTypes: true }): Dirent[];',
  '    (path: PathLike, options: ReadDirectoryOptions): (string | QapletBuffer | Dirent)[];',
+ '  }',
+ '  export interface RealpathSync {',
+ '    (path: PathLike): string;',
+ '    (path: PathLike, options: "buffer" | { encoding: "buffer" }): QapletBuffer;',
+ '    (path: PathLike, options: string | { encoding?: string | null } | null): string | QapletBuffer;',
  '  }',
  '  export interface StatSync {',
  '    (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;',

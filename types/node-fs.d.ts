@@ -20,6 +20,11 @@ declare module "node:fs" {
     (path: PathLike, options: ReadDirectoryOptions & { withFileTypes: true }): Dirent[];
     (path: PathLike, options: ReadDirectoryOptions): (string | QapletBuffer | Dirent)[];
   }
+  export interface RealpathSync {
+    (path: PathLike): string;
+    (path: PathLike, options: "buffer" | { encoding: "buffer" }): QapletBuffer;
+    (path: PathLike, options: string | { encoding?: string | null } | null): string | QapletBuffer;
+  }
   export interface StatSync {
     (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;
     (path: PathLike, options: StatOptions): Stats | undefined;
@@ -57,6 +62,7 @@ declare module "node:fs" {
     constants: AccessConstants;
     readdirSync: ReadDirectorySync;
     Dirent: typeof Dirent;
+    realpathSync: RealpathSync;
   }
   export const openSync: (path: PathLike, flags?: string | number, mode?: string | number) => number;
   export const closeSync: (fd: number) => void;
@@ -75,6 +81,7 @@ declare module "node:fs" {
   export const existsSync: (path: PathLike) => boolean;
   export const constants: AccessConstants;
   export const readdirSync: ReadDirectorySync;
+  export const realpathSync: RealpathSync;
   const _default: FS;
   export default _default;
 }
