@@ -54,6 +54,18 @@
       "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
       "origin": "Qaplet M3 ticket 15 fixed Node import-attribute observations and QuickJS cached-module request boundary",
       "reason": "Expose an opt-in attribute-aware normalizer before any engine module-cache lookup. Validated requests still use their canonical URL; legacy loaders retain the original normalizer."
+    },
+    {
+      "path": "patches/0010-guarded-sync-module.patch",
+      "sha256": "ee46a4230d3465bae0e2068763a56511f546b43da23fdda35b659b633b82bb46",
+      "origin": "Qaplet M3 synchronous require(ESM) pre-body static graph boundary; project-owned engine overlay",
+      "reason": "Resolve and inspect the entire static closure before evaluating any body; reject syntactic TLA and reentry through evaluating ESM ancestors, without draining jobs. Meter the temporary graph in engine heap, poll host termination during graph and recursive preparation, and preserve consumed ordinary evaluator rejection identity separately from the irreversible Runtime latch."
+    },
+    {
+      "path": "patches/0011-node-require-namespace.patch",
+      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
+      "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
+      "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
     }
   ]
 }

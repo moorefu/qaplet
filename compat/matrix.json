@@ -481,6 +481,21 @@
       "seam": "package-only C header/archive"
     },
     {
+      "id": "14-builtin-sync",
+      "source": "tests/fixtures/node-interop/builtin-sync.cjs",
+      "seam": "unchanged assertion-only CLI and fixed Node with regular-file stdio"
+    },
+    {
+      "id": "14-interop-manifest",
+      "source": "tests/fixtures/node-oracle/interop-suite.json",
+      "seam": "manifest of public file CLI and fixed Node with isolated regular-file stdio"
+    },
+    {
+      "id": "14-staged-quota",
+      "source": "tests/native/sdk_node_interop_quota.c",
+      "seam": "package-only C header and archives; real file rewrite after recoverable source admission refusal"
+    },
+    {
       "id": "06-event-target",
       "source": "tests/fixtures/node-abort/event-target.mjs",
       "seam": "public file CLI and fixed raw Oracle"
@@ -2059,7 +2074,7 @@
       "cases": [
         "04-discovery"
       ],
-      "difference": "builtinModules/isBuiltin/createRequire named exports; no Module constructor/default or syncBuiltinESMExports. Registration does not promise initialization success.",
+      "difference": "Named exports builtinModules, isBuiltin, createRequire and syncBuiltinESMExports; default Module constructor omitted. Registration reflects the supplied provider set.",
       "evidence": []
     },
     {
@@ -2177,15 +2192,15 @@
       "platforms": [
         "all"
       ],
-      "status": "unsupported",
+      "status": "partial",
       "execution": "not_run",
-      "shape": "absent",
-      "callable": false,
-      "declaration": "",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
       "cases": [
-        "04-missing"
+        "14-builtin-sync"
       ],
-      "difference": "No default facade or placeholder method.",
+      "difference": "Copies canonical builtins' current own properties into their initialized, declared ESM named slots. The provider subset follows the Qaplet capability matrix.",
       "evidence": []
     },
     {
@@ -3308,9 +3323,11 @@
         "11-cycle",
         "11-cache",
         "11-retry",
-        "11-root-metadata"
+        "11-root-metadata",
+        "14-interop-manifest",
+        "14-staged-quota"
       ],
-      "difference": "Node-selected CJS uses exact FunctionBody compilation; package resolution and require.resolve/createRequire are supplied by ticket 13. No CJS/ESM bridge or Module constructor. Execution and immutable metadata owners remain separate.",
+      "difference": "Node-selected CJS uses exact FunctionBody compilation. The interop manifest covers synchronous require(ESM), static CJS namespace names and reexports. Package resolution, require.resolve and createRequire are partial. Module constructor is absent. Execution and immutable metadata owners remain separate.",
       "evidence": []
     },
     {

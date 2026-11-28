@@ -145,8 +145,8 @@ void qaplet_node_events_release(qaplet_runtime *r){
 }
 static int initialize_events(JSContext *c,JSModuleDef *module){
   qaplet_runtime *r=JS_GetContextOpaque(c);JSValue constructor=qaplet_node_events_value(r);
-  if(JS_SetModuleExport(c,module,"EventEmitter",JS_DupValue(c,constructor))<0){JS_FreeValue(c,constructor);return -1;}
-  return JS_SetModuleExport(c,module,"default",constructor);
+  if(qaplet_node_builtin_set_export(c,module,constructor,"EventEmitter")<0){JS_FreeValue(c,constructor);return -1;}
+  return qaplet_node_builtin_set_default(c,module,constructor);
 }
 JSModuleDef *qaplet_node_events_load(qaplet_runtime *r){
   JSModuleDef *module=JS_NewCModule(r->context,"node:events",initialize_events);

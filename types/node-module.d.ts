@@ -12,9 +12,11 @@ declare module "module" {
   export const builtinModules: readonly string[];
   export const isBuiltin: (specifier: unknown) => boolean;
   export const createRequire: (filename: string | import("node:url").URL) => QapletCommonJSRequire;
+  export const syncBuiltinESMExports: () => void;
 }
 declare module "node:module" {
   export const builtinModules: readonly string[];
   export const isBuiltin: (specifier: unknown) => boolean;
   export const createRequire: (filename: string | import("node:url").URL) => QapletCommonJSRequire;
+  export const syncBuiltinESMExports: () => void;
 }
