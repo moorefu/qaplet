@@ -44,3 +44,11 @@ Ubuntu 以根工作区缓存完成 114 条供应命令。Linux x64 和 Windows x
 固定 Node 在显式销毁一条仅因可读背压而停住的 Transform 写入时，可以在 close 后保留该写入。Qaplet 以 ERR_STREAM_DESTROYED 结算并归还写队列额度。实测两端都保留此前已接收的可读数据，均未发出 drain 或 finish。该差异保存在能力矩阵和独立原始回放中。
 
 证据索引为 `out/qaplet-m3/24-validation-6320f7f/evidence-index.json`，SHA256 `29ca51fb4e62f6b4c8dd7c5dbb26370cfdacc918a39bea31e3701f9ffc152419`。SDK recipe、SDK 聚合、CLI APE 和包外 C APE 身份分别为 `a2f52f7f953de27ae93509b5878253696be496557a7681d242270e09f127379a`、`b1936a5765cb157b856c161044d9e0133e0480ed271f5f1dcfe1f3be2eebde08`、`366f3bf0fae1c5eb88fa41694d9494e96187ca5860f5f2bc5b1c6c98b526c9f4` 和 `bddff4a0f731417c7093ead4577f3a775a5220da2bfc092e4331de1788885349`。本票没有 npm 输入。其他宿主、64 KiB guest 和新受控引擎注入保持未运行。候选交回独立审查与集成。
+
+2026-11-28，独立审查发现保留 128 个带有 UTF-8 不完整字节的已关闭 Duplex/Transform 对象后，原候选拒绝下一次构造。冻结修复源码为 `08e601d93962204f6114dfd3ecf3cedf431f1a15`。Duplex 在销毁开始时归还未形成可读文本的尾部字节和条目。已入队的可读数据与尚未结算的写入继续按各自的持有时间计费。关闭后调用 `setEncoding()` 仍可处理已入队数据，转换产生的不完整尾部不再占用队列额度。
+
+Linux x64 和 Windows x64 使用 Ubuntu 生成的同一份 CLI APE，各匹配五项固定 Node v24.21.0 公开差分，并通过 43 项 Writable 回归和三项 Readable 回归。包外纯 C 消费者使用同一份 SDK 在 Ubuntu 编译，两个 x64 宿主消费同一 C APE。低限额采样验证了尾部额度释放、可读文本保留、未完成写入继续计费、写入结算后释放 Stream 对象，以及对已关闭 Duplex 进行编码转换后的对象释放。
+
+独立回放也覆盖销毁后显式调用 `push(null)`。固定 Node 的 Duplex 和独立 Readable 均能把 UTF-8 尾部以替换字符读出。Qaplet 的 Duplex 延续销毁后拒绝迟到 EOF 的规则，只读到销毁前形成的文本。Qaplet 的独立 Readable 和固定 Node 的 Readable 结果一致。
+
+证据索引为 `out/qaplet-m3/24-review-repair-v2/evidence-index.json`，SHA256 `b979ebfa1493fd7dcb262a943e343dc2a8ca8defbfb0878bb65c4e3cdfa8bee6`。SDK recipe、SDK 聚合、CLI APE 和包外 C APE 身份分别为 `735422ffde031a8e2c5d3a7c533899ad62aed13af07287c9d9705fcf330dce80`、`997a96bebc9fc9252383c3667557e56c24fee4c09254364ab060ecd9b26511b1`、`c8647d0211f53f923929a3220e81b9a69545a40b8a77df08ada8a2c37bbb580e` 和 `9a160b1ba8cee5ae641f310310ef2095c2b232542a0a755e1be3c99adc1edd50`。本次修复没有 npm 输入。其他宿主、64 KiB guest 和新受控引擎注入保持未运行。修复交回独立审查与集成。
