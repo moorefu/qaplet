@@ -1531,6 +1531,11 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-readdir-linked-tree",
+      "source": "tests/fixtures/node-fs/readdir-linked-tree.mjs",
+      "seam": "Identical fixed Node and public CLI recursive listing through an actual directory symlink or Windows junction"
+    },
+    {
       "id": "28-readdir-tree",
       "source": "tests/fixtures/node-fs/readdir-tree.mjs",
       "seam": "Identical fixed Node and public CLI fixture for bounded recursive listing and Dirent parent paths"
@@ -10432,6 +10437,7 @@
       "declaration": "ReadDirectoryAsync",
       "cases": [
         "28-directory-async",
+        "28-readdir-linked-tree",
         "28-readdir-tree"
       ],
       "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
@@ -10483,6 +10489,7 @@
       "declaration": "(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>",
       "cases": [
         "28-directory-async",
+        "28-readdir-linked-tree",
         "28-readdir-tree"
       ],
       "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
@@ -10815,6 +10822,7 @@
       "cases": [
         "28-directory-sync",
         "28-directory-c-limits",
+        "28-readdir-linked-tree",
         "28-readdir-tree",
         "28-traversal-limits-c"
       ],

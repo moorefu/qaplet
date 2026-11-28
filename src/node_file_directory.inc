@@ -4,6 +4,7 @@ typedef struct directory_entry {
   const struct directory_entry *parent;
   size_t relative_length, depth;
   uint32_t mode, length;
+  int descend;
   char name[];
 } directory_entry;
 
@@ -191,7 +192,8 @@ static void read_directory_chunk(qaplet_runtime *runtime, qaplet_work_context *w
       }
       mode = status.st_mode;
     }
-    if (IsWindows() && flags && S_ISDIR(mode)) {
+    int descend = S_ISDIR(mode);
+    if (IsWindows() && flags && (descend || ((flags & DIRECTORY_RECURSIVE) && S_ISLNK(mode)))) {
       size_t path_bytes = path_length + length + 2;
       void *memory;
       code = file_data_allocate(runtime, path_bytes, &memory);
@@ -201,17 +203,23 @@ static void read_directory_chunk(qaplet_runtime *runtime, qaplet_work_context *w
       child[path_length] = '/';
       memcpy(child + path_length + 1, raw->d_name, length + 1);
       struct stat status = {.st_mode = mode};
-      code = windows_lstat_link(runtime, child, &status, &error, &origin);
+      if (descend) code = windows_lstat_link(runtime, child, &status, &error, &origin);
+      mode = status.st_mode;
+      descend = S_ISDIR(mode);
+      if (!code && !error && (flags & DIRECTORY_RECURSIVE) && S_ISLNK(mode))
+        descend = !stat(child, &status) && S_ISDIR(status.st_mode);
       file_data_free(runtime, child, path_bytes);
       if (code || error) { syscall = "lstat"; break; }
-      mode = status.st_mode;
+    } else if (!IsWindows() && (flags & DIRECTORY_RECURSIVE) && S_ISLNK(mode)) {
+      struct stat status;
+      descend = !fstatat(dirfd(directory), raw->d_name, &status, 0) && S_ISDIR(status.st_mode);
     }
     void *memory;
     code = file_data_allocate(runtime, sizeof(directory_entry) + length + 1, &memory);
     if (code) break;
     directory_entry *entry = memory;
     *entry = (directory_entry){ .next = entries, .parent = parent, .depth = parent ? parent->depth + 1 : 1,
-      .relative_length = relative_length, .mode = mode, .length = length };
+      .relative_length = relative_length, .mode = mode, .length = length, .descend = descend };
     memcpy(entry->name, raw->d_name, length + 1);
     entries = entry;
     ++items;
@@ -292,7 +300,7 @@ static void read_directory_tree(qaplet_runtime *runtime, qaplet_work_context *wo
       entry->next = NULL;
       *tail = entry;
       tail = &entry->next;
-      if (S_ISDIR(entry->mode)) {
+      if (entry->descend) {
         entry->pending = pending;
         pending = entry;
       }
