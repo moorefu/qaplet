@@ -100,7 +100,6 @@ def declarations(matrix):
     lines = [
         '/// <reference path="./node-events.d.ts" />',
         '/// <reference path="./node-abort.d.ts" />',
-        '/// <reference path="./node-buffer.d.ts" />',
         '// Generated from compat/matrix.json; Stream subset.',
         'declare module "node:stream" {',
         '  import type {EventEmitter} from "node:events";',
@@ -129,11 +128,12 @@ def declarations(matrix):
         '    readonly prototype: Writable;',
         '  }',
         '  export type ReadableByteChunk = string | ArrayBufferView | undefined;',
+        '  export type ReadableByteOutput = Uint8Array & {toString(encoding?: string, start?: number, end?: number): string};',
         '  export type ReadableObjectChunk = {} | undefined;',
         '  export interface ReadableIterator<Input, Output> extends AsyncIterableIterator<Output> {',
         '    stream: Readable<Input, Output>;',
         '  }',
-        '  export interface Readable<Input = ReadableByteChunk, Output = QapletBuffer> extends Stream {',
+        '  export interface Readable<Input = ReadableByteChunk, Output = ReadableByteOutput> extends Stream {',
     ]
     for name in READABLE_METHODS:
         member = '[Symbol.asyncIterator]' if name == 'Symbol.asyncIterator' else name
@@ -145,7 +145,7 @@ def declarations(matrix):
         lines.append(f"    {name}?: {entries['ReadableIteratorOptions.' + name]};")
     lines += [
         '  }',
-        '  export interface ReadableOptions<Input = ReadableByteChunk, Output = QapletBuffer,',
+        '  export interface ReadableOptions<Input = ReadableByteChunk, Output = ReadableByteOutput,',
         '    Mode extends boolean = boolean, Encoding extends string = string> {',
     ]
     for name in READABLE_OPTIONS:
@@ -158,7 +158,7 @@ def declarations(matrix):
         '    ): Readable<Chunk, Chunk>;',
         '    new (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):',
         '      Readable<ReadableByteChunk, string>;',
-        '    new (options?: ReadableOptions<ReadableByteChunk, QapletBuffer, false, never> | null): Readable;',
+        '    new (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;',
         '    readonly prototype: Readable;',
         '  }',
         '  export interface StreamConstructor {',

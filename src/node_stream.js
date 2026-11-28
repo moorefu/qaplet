@@ -872,7 +872,7 @@
         settled = true;
         this.#constructing = false;
         if (this.#destroyed) this.#startDestroy(this.#errored ?? error ?? null);
-        else if (error) this.#fail(error);
+        else if (error) this.#fail(error, true);
         else this.#scheduleRefill();
       });
       try { this._construct(complete); }
@@ -898,11 +898,11 @@
       finally { rollback(signal, onAbort); }
     }
 
-    #fail(error) {
+    #fail(error, deferEvent = false) {
       if (this.#destroyed || this.#errored) return;
       this.#errored = error;
       if (this.#autoDestroy || this.#constructing) this.destroy(error);
-      else if (this.#synchronous) defer(() => this.#emitError(error));
+      else if (deferEvent) defer(() => this.#emitError(error));
       else this.#emitError(error);
     }
 

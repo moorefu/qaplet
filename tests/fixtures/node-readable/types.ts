@@ -6,6 +6,7 @@ const raw = new stream.Readable({read(size) {
   this.push(null);
 }});
 const bytes: Uint8Array | null = raw.read();
+const hex: string | undefined = raw.read()?.toString('hex');
 const text: string | null = raw.setEncoding('utf8').read();
 // @ts-expect-error Byte streams only accept strings, ArrayBuffer views and the EOF sentinel.
 raw.push({value: 0});
@@ -25,4 +26,4 @@ async function consume() {
   }
 }
 
-void [bytes, text, identity, consume];
+void [bytes, hex, text, identity, consume];
