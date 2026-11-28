@@ -9,6 +9,7 @@ typedef struct {
   int root_pending, ledger_retained, completed_handoffs_eligible;
 } qaplet_node_checkpoint_result;
 qaplet_code qaplet_node_checkpoints_init(qaplet_runtime *);
+JSValue qaplet_node_internal_defer(JSContext *);
 void qaplet_node_checkpoints_discard(qaplet_runtime *);
 void qaplet_node_checkpoints_dispose(qaplet_runtime *);
 /* Root origin comes from the accepted format selector, never its extension. */

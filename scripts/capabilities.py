@@ -86,7 +86,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('stream','node:stream'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -136,6 +136,8 @@ def validate(matrix, root=ROOT):
     actual.update(path_url_implemented)
     from node_files_types import IMPLEMENTED as files_implemented
     actual.update(files_implemented)
+    from node_stream_types import IMPLEMENTED as stream_implemented
+    actual.update(stream_implemented)
     from node_timers_types import IMPLEMENTED as timers_implemented
     actual.update(timers_implemented)
     found = {}
@@ -326,6 +328,8 @@ interface ImportMeta {
     result['types/node-url.d.ts']=url_declarations()
     from node_files_types import declarations as files_declarations
     result['types/node-fs.d.ts']=files_declarations()
+    from node_stream_types import declarations as stream_declarations
+    result['types/node-stream.d.ts']=stream_declarations(matrix)
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
     from node_timers_types import declarations as timer_declarations
     result['types/node-timers.d.ts']=timer_declarations(matrix)

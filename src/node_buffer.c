@@ -142,6 +142,7 @@ static JSValue bits_number(JSContext *c,JSValueConst self,int argc,JSValueConst 
 qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   JSContext *c=r->context;JSValue global=JS_GetGlobalObject(c);
   r->node_buffer_exports=JS_UNDEFINED;r->node_buffer_arraybuffer=JS_GetPropertyStr(c,global,"ArrayBuffer");
+  r->node_buffer_stream=JS_UNDEFINED;
   r->node_buffer_initialized=1;
   JSValue proto=JS_GetPropertyStr(c,r->node_buffer_arraybuffer,"prototype");
   const char *names[]={"resize","transfer","transferToFixedLength"};
@@ -161,13 +162,17 @@ qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   JSValue args[]={JS_NewCFunction(c,allocate,"allocate",1),JS_NewCFunction(c,adopt,"adopt",1),JS_NewInt64(c,r->node_resource_limits.buffer_bytes),
     JS_NewCFunction(c,number_bits,"numberBits",3),JS_NewCFunction(c,bits_number,"bitsNumber",3)};
-  r->node_buffer_exports=JS_Call(c,factory,JS_UNDEFINED,5,args);
+  r->node_buffer_stream=JS_NewObjectProto(c,JS_NULL);
+  JSValue arguments[]={args[0],args[1],args[2],args[3],args[4],r->node_buffer_stream};
+  r->node_buffer_exports=JS_IsException(r->node_buffer_stream) ? JS_EXCEPTION :
+    JS_Call(c,factory,JS_UNDEFINED,6,arguments);
   for(int i=0;i<5;++i)JS_FreeValue(c,args[i]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_buffer_exports) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_buffer_dispose(qaplet_runtime *r){
   if(!r->node_buffer_initialized)return;
   JS_FreeValue(r->context,r->node_buffer_exports);JS_FreeValue(r->context,r->node_buffer_arraybuffer);
+  JS_FreeValue(r->context,r->node_buffer_stream);
   r->node_buffer_initialized=0;
 }
 JSValue qaplet_node_buffer_exports(qaplet_runtime *r){return JS_DupValue(r->context,r->node_buffer_exports);}
