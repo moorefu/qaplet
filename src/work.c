@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "node_checkpoints.h"
+#include "node_files.h"
 #include "runtime_internal.h"
 #include <errno.h>
 #include <limits.h>
@@ -579,7 +580,11 @@ unsigned qaplet_work_handoff(qaplet_runtime *runtime,uint64_t maximum) {
       pthread_mutex_lock(&runtime->mutex);
       retire_native_locked(runtime,task);
       pthread_mutex_unlock(&runtime->mutex);
-      JSValue result=prepared ? JS_EXCEPTION : JS_Call(context,callback,JS_UNDEFINED,2,args);
+      /* Give a waiting descriptor its turn before the completion callback
+       * can fill the sole available slot with another operation. */
+      if(runtime->node_enabled)qaplet_node_files_issue_closes(runtime);
+      JSValue result=prepared ? JS_EXCEPTION : qaplet_execution_check(runtime) ? JS_UNDEFINED :
+          JS_Call(context,callback,JS_UNDEFINED,2,args);
       JS_FreeValue(context,callback);
       JS_FreeValue(context,args[0]);JS_FreeValue(context,args[1]);
       if (JS_IsException(result)) {
