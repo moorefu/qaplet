@@ -4,7 +4,7 @@
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, STAT=16, LSTAT=17,
-    MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22;
+    MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -146,11 +146,21 @@
     this.atimeMs = atimeMs; this.mtimeMs = mtimeMs; this.ctimeMs = ctimeMs;
     this.birthtimeMs = birthtimeMs;
   }
-  for (const [name, kind] of [['isFile', 0o100000], ['isDirectory', 0o040000],
+  const fileTypes = [['isFile', 0o100000], ['isDirectory', 0o040000],
     ['isBlockDevice', 0o060000], ['isCharacterDevice', 0o020000],
-    ['isSymbolicLink', 0o120000], ['isFIFO', 0o010000], ['isSocket', 0o140000]]) {
+    ['isSymbolicLink', 0o120000], ['isFIFO', 0o010000], ['isSocket', 0o140000]];
+  const direntMode = new WeakMap();
+  const setDirentMode = direntMode.set, getDirentMode = direntMode.get;
+  function Dirent(name, mode, parentPath) {
+    this.name = name;
+    this.parentPath = parentPath;
+    apply(setDirentMode, direntMode, [this, mode]);
+  }
+  for (const [name, kind] of fileTypes) {
     define(Stats.prototype, name, { __proto__: null, configurable: true, writable: true,
       value() { return (this.mode & 0o170000) === kind; } });
+    define(Dirent.prototype, name, { __proto__: null, configurable: true, writable: true,
+      value() { return (apply(getDirentMode, direntMode, [this]) & 0o170000) === kind; } });
   }
   for (const name of ['atime', 'mtime', 'ctime', 'birthtime']) {
     define(Stats.prototype, name, { __proto__: null, configurable: true, enumerable: true,
@@ -197,7 +207,25 @@
     }
     return mutate(EXISTS, p, undefined, 0);
   }
+  function readdirSync(p, o) {
+    p = validated(p);
+    o = options(o, { __proto__: null });
+    const recursive = o.recursive;
+    if (recursive !== undefined && typeof recursive !== 'boolean') type();
+    if (recursive) type('ERR_QAPLET_UNSUPPORTED');
+    const types = !!o.withFileTypes;
+    const enc = o.encoding || 'utf8';
+    const loc = location(p);
+    const entries = native(READDIR, loc[1], loc[0], types);
+    for (let i = 0; i < entries.length; ++i) {
+      const entry = entries[i];
+      const buffer = apply(from, Buffer, [new U8(entry[0])]);
+      const name = enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);
+      entries[i] = types ? new Dirent(name, entry[1], p) : name;
+    }
+    return entries;
+  }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,statSync,lstatSync,Stats,
-    mkdirSync,renameSync,unlinkSync,accessSync,existsSync,constants};
+    mkdirSync,renameSync,unlinkSync,accessSync,existsSync,constants,readdirSync,Dirent};
 })

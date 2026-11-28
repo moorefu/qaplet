@@ -7,8 +7,10 @@
 #include "node_os_error.h"
 #include "pipe_write.h"
 #include <stdatomic.h>
+#include <dirent.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
@@ -19,7 +21,8 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 /* Private protocol; mirrored by the provider constants in node_files.js. */
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
-  FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22};
+  FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
+  FILE_READDIR=23};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -116,6 +119,7 @@ static int flags(JSContext *c,JSValueConst value,int *out){
 }
 #include "node_files_windows.inc"
 #include "node_file_metadata.inc"
+#include "node_file_directory.inc"
 static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
@@ -138,6 +142,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
+  if(op==FILE_READDIR)return file_readdir(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]));
   if(op==FILE_IS_NATIVE_ERROR){
     pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);
     /* A latched allocation/core failure can never become the empty-view
@@ -169,7 +174,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     /* CString storage is engine-accounted. Physical spelling is a bounded
      * native copy, admitted along with the record before any filesystem effect. */
     pthread_mutex_lock(&r->mutex);
-    int room=s->count<r->node_resource_limits.file_descriptors && qaplet_native_handles_room_locked(r,handles) && sizeof(file_record)+n+2<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+    int room=r->node_files_current<r->node_resource_limits.file_descriptors && qaplet_native_handles_room_locked(r,handles) && sizeof(file_record)+n+2<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
     file_record *f=room ? qaplet_native_alloc_locked(r,sizeof(*f)) : NULL;
     char *physical=f ? qaplet_native_alloc_locked(r,n+2) : NULL;
     pthread_mutex_unlock(&r->mutex);
@@ -182,7 +187,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     int token=issue();if(token<0){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
     if(!active(r)){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return JS_EXCEPTION;}
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);
-    if(!code && !qaplet_native_handles_room_locked(r,handles)){qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
+    if(!code && (r->node_files_current>=r->node_resource_limits.file_descriptors || !qaplet_native_handles_room_locked(r,handles))){qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
     if(!code){r->native_reserved_handles+=handles;
       ++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;++s->count;}
     pthread_mutex_unlock(&r->mutex);
@@ -268,7 +273,7 @@ void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_s
 void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s && !s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}
 JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
 static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
-  "statSync","lstatSync","Stats","mkdirSync","renameSync","unlinkSync","accessSync","existsSync","constants"};
+  "statSync","lstatSync","Stats","mkdirSync","renameSync","unlinkSync","accessSync","existsSync","constants","readdirSync","Dirent"};
 static int initialize(JSContext *c,JSModuleDef *m){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)

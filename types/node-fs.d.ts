@@ -9,6 +9,12 @@ declare module "node:fs" {
   export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }
   export interface MakeDirectoryOptions { mode?: number | string; recursive?: false; }
   export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }
+  export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }
+  export interface ReadDirectorySync {
+    (path: PathLike, options?: string | (ReadDirectoryOptions & { withFileTypes?: false }) | null): (string | QapletBuffer)[];
+    (path: PathLike, options: ReadDirectoryOptions & { withFileTypes: true }): Dirent[];
+    (path: PathLike, options: ReadDirectoryOptions): (string | QapletBuffer | Dirent)[];
+  }
   export interface StatSync {
     (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;
     (path: PathLike, options: StatOptions): Stats | undefined;
@@ -18,6 +24,11 @@ declare module "node:fs" {
     blksize: number; ino: number; size: number; blocks: number;
     atimeMs: number; mtimeMs: number; ctimeMs: number; birthtimeMs: number;
     atime: Date; mtime: Date; ctime: Date; birthtime: Date;
+    isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean;
+    isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;
+  }
+  export class Dirent {
+    name: string | QapletBuffer; parentPath: string;
     isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean;
     isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;
   }
@@ -38,6 +49,8 @@ declare module "node:fs" {
     accessSync: (path: PathLike, mode?: number) => void;
     existsSync: (path: PathLike) => boolean;
     constants: AccessConstants;
+    readdirSync: ReadDirectorySync;
+    Dirent: typeof Dirent;
   }
   export const openSync: (path: PathLike, flags?: string | number, mode?: string | number) => number;
   export const closeSync: (fd: number) => void;
@@ -54,6 +67,7 @@ declare module "node:fs" {
   export const accessSync: (path: PathLike, mode?: number) => void;
   export const existsSync: (path: PathLike) => boolean;
   export const constants: AccessConstants;
+  export const readdirSync: ReadDirectorySync;
   const _default: FS;
   export default _default;
 }

@@ -17,6 +17,8 @@ METHODS={
  'accessSync':'(path: PathLike, mode?: number) => void',
  'existsSync':'(path: PathLike) => boolean',
  'constants':'AccessConstants',
+ 'readdirSync':'ReadDirectorySync',
+ 'Dirent':'typeof Dirent',
  'default':'FS'}
 IMPLEMENTED={('node:fs',k):('object' if k in ('default','constants') else 'function',v) for k,v in METHODS.items()}
 def declarations():
@@ -28,6 +30,12 @@ def declarations():
  '  export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }',
  '  export interface MakeDirectoryOptions { mode?: number | string; recursive?: false; }',
  '  export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }',
+ '  export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }',
+ '  export interface ReadDirectorySync {',
+ '    (path: PathLike, options?: string | (ReadDirectoryOptions & { withFileTypes?: false }) | null): (string | QapletBuffer)[];',
+ '    (path: PathLike, options: ReadDirectoryOptions & { withFileTypes: true }): Dirent[];',
+ '    (path: PathLike, options: ReadDirectoryOptions): (string | QapletBuffer | Dirent)[];',
+ '  }',
  '  export interface StatSync {',
  '    (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;',
  '    (path: PathLike, options: StatOptions): Stats | undefined;',
@@ -40,11 +48,16 @@ def declarations():
  '    isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean;',
  '    isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;',
  '  }',
+ '  export class Dirent {',
+ '    name: string | QapletBuffer; parentPath: string;',
+ '    isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean;',
+ '    isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;',
+ '  }',
  '  export interface FS {']
  for k,v in METHODS.items():
   if k!='default':lines.append('    '+k+': '+v+';')
  lines+=['  }']
  for k,v in METHODS.items():
-  if k not in ('default','Stats'):lines.append('  export const '+k+': '+v+';')
+  if k not in ('default','Stats','Dirent'):lines.append('  export const '+k+': '+v+';')
  lines+=['  const _default: FS;', '  export default _default;', '}', 'declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }']
  return '\n'.join(lines)+'\n'

@@ -1501,6 +1501,11 @@
       "seam": "Identical fixed Node and public CLI fixture for synchronous mutations, access and path fields"
     },
     {
+      "id": "28-directory-sync",
+      "source": "tests/fixtures/node-fs/directory-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for directory encodings, Dirent identity and scandir errors"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9688,6 +9693,56 @@
         "28-mutation-sync"
       ],
       "difference": "Four access mode constants.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectorySync",
+      "cases": [
+        "28-directory-sync"
+      ],
+      "difference": "Basic directory entries and encodings; nonrecursive listing only.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Dirent",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Dirent",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Dirent",
+      "cases": [
+        "28-directory-sync"
+      ],
+      "difference": "Basic directory entries and encodings; nonrecursive listing only.",
       "evidence": []
     },
     {
