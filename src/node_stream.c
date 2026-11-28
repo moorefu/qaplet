@@ -134,11 +134,16 @@ qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
   JSValue factory = JS_Eval(context, node_stream_source, sizeof(node_stream_source)-1,
                             "<qaplet:node-stream>", JS_EVAL_TYPE_GLOBAL);
   if (JS_IsException(factory)) return QAPLET_MEMORY_LIMIT;
+  uint64_t input_max=r->m2_limits.io_block_bytes;
+  if(input_max>r->m2_limits.operation_data_bytes)input_max=r->m2_limits.operation_data_bytes;
+  if(input_max>r->node_resource_limits.stream_side_bytes)input_max=r->node_resource_limits.stream_side_bytes;
+  if(input_max>r->node_resource_limits.stream_queued_bytes)input_max=r->node_resource_limits.stream_queued_bytes;
+  if(input_max>r->node_resource_limits.buffer_bytes)input_max=r->node_resource_limits.buffer_bytes;
   JSValue args[] = {
     qaplet_node_events_value(r), JS_DupValue(context, r->node_buffer_stream),
     JS_DupValue(context, r->node_abort_service), qaplet_node_internal_defer(context),
     JS_NewCFunction(context, stream_operation, "", 4), JS_NewInt32(context, IsWindows() ? 16384 : 65536),
-    JS_NewCFunction(context, qaplet_node_stdio_install, "", 1), JS_NewUint32(context, r->m2_limits.io_block_bytes)
+    JS_NewCFunction(context, qaplet_node_stdio_install, "", 1), JS_NewUint32(context, input_max)
   };
   int failed = 0;
   for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) failed |= JS_IsException(args[i]);

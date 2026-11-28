@@ -1062,14 +1062,17 @@
     ]);
     const destroy = (error, done) => {
       if (!endpoint) { done(error); return; }
+      endpoint.ref();
       endpoint.close();
       apply(then, endpoint.closed, [() => defer(() => done(error))]);
     };
     const input = {
       __proto__: null,
+      highWaterMark: minimum(byteHighWaterMark, ioBlock),
       read(size) {
         if (!endpoint) { this.push(null); return; }
         try {
+          endpoint.ref();
           settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
             if (this.destroyed) return;
             if (viewBytes(bytes)) this.push(bytes);
@@ -1079,6 +1082,10 @@
       },
       destroy
     };
+    class StandardInput extends Readable {
+      pause() { endpoint?.unref(); return super.pause(); }
+      resume() { endpoint?.ref(); return super.resume(); }
+    }
     const prepareWrite = (chunk, bytes) => {
       if (!endpoint || !bytes) return null;
       const operation = endpoint.prepare(chunk);
@@ -1087,7 +1094,7 @@
       apply(then, operation.promise, [undefined, ignore]);
       return operation;
     };
-    const value = stream === 0 ? new Readable(input) : new Writable({__proto__: null, destroy}, standardOutput, prepareWrite);
+    const value = stream === 0 ? new StandardInput(input) : new Writable({__proto__: null, destroy}, standardOutput, prepareWrite);
     endpoint = open && open();
     if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
     return value;

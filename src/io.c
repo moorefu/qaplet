@@ -86,7 +86,7 @@ struct io_operation {
   uint32_t partial_scalar,console_write;
   int active, writing, released, handoff, physical, helper, exited, join_attempted;
   int prepared, enabled;
-  int sync_cancel_sent;
+  int sync_cancel_sent,sync_counted;
   int64_t sync_thread;
   pthread_t thread;
   struct NtOverlapped overlapped;
@@ -325,7 +325,7 @@ static void *wait_operation(void *opaque) {
 static void *file_operation(void *opaque) {
   io_operation *o=opaque;qaplet_runtime *r=o->runtime;pthread_mutex_lock(&r->mutex);
   if(o->native_endpoint->sync_pipe && !DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&o->sync_thread,0,false,2)){
-    --r->native_handles;
+    --r->native_handles;o->sync_counted=0;
     if(o->state==QAPLET_IO_PENDING || o->physical)complete_locked(r,o,0,GetLastError(),QAPLET_ERROR_DOMAIN_WIN32,0);
   }
   for(;;){
@@ -350,6 +350,7 @@ static void *file_operation(void *opaque) {
     if(o->state!=QAPLET_IO_PENDING)break;
   }
   handle_closed_locked(r,&o->sync_thread);
+  o->sync_counted=0;
   o->exited=1;qaplet_wake_locked(r);pthread_cond_broadcast(&r->native_condition);
   qaplet_notification notification=qaplet_notify_prepare_locked(r);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);return NULL;
@@ -528,7 +529,7 @@ int qaplet_io_standard_locked(qaplet_runtime *r,uint32_t stream,qaplet_io_endpoi
   }return 0;
 }
 static const char *endpoint_backend(io_endpoint *e) {
-  return e->terminal ? "terminal-lease" : e->fd>=0 ? "posix-fd" : "win-handle";
+  return e->terminal ? "terminal-lease" : e->fd>=0 ? "posix-fd" : e->sync_pipe ? "win-synchronous-pipe" : "win-handle";
 }
 const char *qaplet_io_standard_backend_locked(qaplet_runtime *r,uint32_t stream,qaplet_stdio_info *info,int *physical,int *helper,const char **retained_backend) {
   const char *backend=NULL;
@@ -788,6 +789,20 @@ static int operation_helper_room(qaplet_runtime *r,io_endpoint *e) {
   return r->helper_threads<r->m2_limits.helper_threads &&
     (!IsWindows() || qaplet_native_handles_room_locked(r,1+operation_needs_event(e)+e->sync_pipe));
 }
+static int operation_helper_can_wait(qaplet_runtime *r,io_endpoint *e) {
+  qaplet_io_pool *p=r->io_pool;
+  uint64_t helpers=0,handles=0;
+  if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
+    io_operation *o=&p->operations[i];
+    if(!o->active || !o->helper)continue;
+    ++helpers;handles+=1+(o->overlapped.hEvent!=0)+o->sync_counted;
+  }
+  if(!helpers || r->helper_threads-helpers>=r->m2_limits.helper_threads)return 0;
+  if(!IsWindows())return 1;
+  uint64_t used=r->native_handles-handles+r->native_reserved_handles+r->native_uncertain_handles;
+  uint64_t needed=1+operation_needs_event(e)+e->sync_pipe;
+  return used<=r->m2_limits.native_handles && needed<=r->m2_limits.native_handles-used;
+}
 static qaplet_code start_operation_helper_locked(qaplet_runtime *r,io_operation *o) {
   io_endpoint *e=o->endpoint;
   if(!operation_needs_helper(e))return QAPLET_OK;
@@ -812,6 +827,7 @@ static qaplet_code start_operation_helper_locked(qaplet_runtime *r,io_operation 
   ++r->helper_threads;r->helper_stack_bytes+=r->m2_limits.helper_stack_bytes;
   peak(r->helper_threads,&r->helper_threads_peak);peak(r->helper_stack_bytes,&r->helper_stack_bytes_peak);
   if(IsWindows())r->native_handles+=1+e->sync_pipe;
+  o->sync_counted=e->sync_pipe;
   ++r->native_retained;++snapshot->helper_threads;snapshot->helper_stack_bytes+=r->m2_limits.helper_stack_bytes;
   peak(r->native_handles,&r->native_handles_peak);
   return QAPLET_OK;
@@ -836,7 +852,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
   size_t additional=owned ? 0 : n;
   if(!code && (metadata>SIZE_MAX-additional || !fits(r,metadata+additional)))code=QAPLET_RESOURCE_LIMIT;
-  if(!code && operation_needs_helper(e) && !operation_helper_room(r,e) && (!prepared || !r->helper_threads))code=QAPLET_RESOURCE_LIMIT;
+  if(!code && operation_needs_helper(e) && !operation_helper_room(r,e) && (!prepared || !operation_helper_can_wait(r,e)))code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
   code=storage(r,1);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   unsigned char *data=owned ? (unsigned char *)input : qaplet_native_alloc(r,n);if(!data){qaplet_process_shutdown(r);return qaplet_report(d,QAPLET_MEMORY_LIMIT);}
@@ -871,7 +887,7 @@ qaplet_code qaplet_io_start_standard_write(qaplet_runtime *r,const qaplet_io_ope
 static int prepared_ready(qaplet_runtime *r,io_operation *o) {
   io_endpoint *e=o->endpoint;
   return o->enabled && (!e->pending || e->pending==o) &&
-    (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e));
+    (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e) || !operation_helper_can_wait(r,e));
 }
 static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operation *only) {
   unsigned progressed=0;pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
@@ -884,6 +900,11 @@ static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operatio
       if(!prepared_ready(r,o))continue;
       if(e->ended){cancel_locked(r,o);progressed=1;continue;}
       if(!e->pending){
+        if(operation_needs_helper(e) && !operation_helper_room(r,e)){
+          o->state=QAPLET_IO_FAILED;o->code=QAPLET_RESOURCE_LIMIT;
+          ++p->snapshot.retained_results;increment(&p->snapshot.completed);
+          progressed=1;continue;
+        }
         e->pending=o;
         if(start_operation_helper_locked(r,o)){complete_locked(r,o,0,p->snapshot.start_error,p->snapshot.start_error_domain,0);progressed=1;continue;}
       }
@@ -968,7 +989,9 @@ int qaplet_io_cancel_retry_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
     io_operation *o=&p->operations[i];
-    if(o->active && o->state==QAPLET_IO_CANCELLED && o->physical && o->native_endpoint->sync_pipe && !o->sync_cancel_sent)return 1;
+    if(!o->active)continue;
+    if(o->state==QAPLET_IO_CANCELLED && o->physical && o->native_endpoint->sync_pipe && !o->sync_cancel_sent)return 1;
+    if(r->node_enabled && o->standard && o->helper && o->exited && !o->join_attempted)return 1;
   }
   return 0;
 }

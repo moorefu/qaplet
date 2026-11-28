@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "node_checkpoints.h"
 #include "js_io.h"
 #include "io_internal.h"
@@ -20,7 +21,11 @@ struct js_io_task {
   qaplet_io_operation token;
   js_endpoint *endpoint;
   unsigned refs;
-  int terminal, checkpoint;
+  int terminal, checkpoint, waiting_read;
+  size_t read_size;
+  qaplet_io_operation previous_read;
+  uint32_t error_domain;
+  int error;
   qaplet_code code;
   JSValue resolve, reject;
 };
@@ -38,6 +43,7 @@ static JSValue error_value(JSContext *c,qaplet_code code,uint32_t domain,int err
 }
 static JSValue fail(JSContext *c,qaplet_code code){if(JS_HasException(c))return JS_EXCEPTION;JSValue v=error_value(c,code,0,0,0);return JS_IsException(v) ? v : JS_Throw(c,v);}
 static JSValue node_error_value(JSContext *c,qaplet_code code,uint32_t domain,int error,int writing) {
+  if(code==QAPLET_RESOURCE_LIMIT){qaplet_node_limit_error(c);return JS_GetException(c);}
   const char *name="ERR_STREAM_DESTROYED";
   int number=0;
   if(code==QAPLET_IO_ERROR){
@@ -95,6 +101,11 @@ static void control_counts(qaplet_runtime *r) {
     if(e->control && e->referenced)++refs;
     if(e->control)++handoffs;
   }
+  for(js_io_task *t=r->js_io_tasks;t;t=t->next)if(t->waiting_read){
+    if(t->waiting_read==2)++ready;
+    if(t->endpoint->referenced)++refs;
+    ++handoffs;
+  }
   pthread_mutex_lock(&r->mutex);r->io_js_control_ready=ready;r->io_js_control_refs=refs;r->io_js_control_handoffs=handoffs;pthread_mutex_unlock(&r->mutex);
 }
 void qaplet_js_io_poll(qaplet_runtime *r) {
@@ -105,16 +116,38 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     e->referenced=status.referenced;
     e->control=status.ended ? (!status.physical_pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
+  /* A Readable can ask for its next block while consuming this block. The
+   * previous record remains charged through checkpoint and physical join. */
+  for(js_io_task *t=r->js_io_tasks;t;t=t->next)if(t->waiting_read==1){
+    qaplet_io_status previous=QAPLET_IO_STATUS_INIT;
+    if(!qaplet_get_io_status(r,&t->previous_read,&previous,NULL))continue;
+    if(t->endpoint->closed)t->code=QAPLET_CANCELLED;
+    else {
+      r->bridge_active=1;
+      t->code=qaplet_io_read(r,&t->endpoint->token,t->read_size,&t->token,NULL);
+      r->bridge_active=0;
+    }
+    if(t->code==QAPLET_IO_ERROR){
+      qaplet_io_snapshot status=QAPLET_IO_SNAPSHOT_INIT;
+      if(!qaplet_get_io_snapshot(r,&status,NULL)){t->error_domain=status.start_error_domain;t->error=status.start_error;}
+    }
+    t->waiting_read=t->code ? 2 : 0;
+  }
   control_counts(r);
 }
 static int deliver_control(qaplet_runtime *r) {
   js_endpoint *e=r->js_io_endpoints;for(;e;e=e->next)if(e->control==1 && !e->closed)break;
-  if(!e)return 0;
+  js_io_task *read=r->js_io_tasks;for(;read;read=read->next)if(read->waiting_read==2)break;
+  if(!e && !read)return 0;
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(r,NULL,&budget);if(!code)code=qaplet_execution_begin(r,&budget);if(!code)r->module_execution=0;}
   if(code || qaplet_execution_dispatch(r))return -1;
   qaplet_node_checkpoint_delivery(r);
-  e->control=2;refresh_closed(r,e);control_counts(r);return 1;
+  if(read){
+    read->waiting_read=3;read->terminal=read->checkpoint=1;
+    settle(r,read->reject,node_error_value(r->context,read->code,read->error_domain,read->error,0));
+  }else {e->control=2;refresh_closed(r,e);}
+  control_counts(r);return 1;
 }
 static JSValue tty_value(JSContext *c,const qaplet_tty_status *s) {
   JSValue value=JS_NewObject(c);if(JS_IsException(value))return value;
@@ -195,7 +228,14 @@ static JSValue endpoint_operation(JSContext *c,JSValueConst self,int argc,JSValu
   if(!code){object=JS_NewObjectClass(c,task_class);if(JS_IsException(object))code=QAPLET_MEMORY_LIMIT;}
   if(!code){t=js_mallocz(c,sizeof(*t));if(!t)code=QAPLET_MEMORY_LIMIT;else {t->refs=1;t->resolve=t->reject=JS_UNDEFINED;t->token=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;JS_SetOpaque(object,t);if(promise_property(c,object,"promise",&t->resolve,&t->reject)<0)code=QAPLET_MEMORY_LIMIT;}}
   if(!code && prepared && JS_DefinePropertyValueStr(c,object,"start",JS_NewCFunction(c,task_start,"",0),0)<0)code=QAPLET_MEMORY_LIMIT;
-  if(!code){
+  if(!code && e->node_standard && !writing){
+    for(js_io_task *previous=r->js_io_tasks;previous;previous=previous->next){
+      if(previous->endpoint==e && previous->checkpoint && previous->token.generation){
+        t->waiting_read=1;t->previous_read=previous->token;t->read_size=length;break;
+      }
+    }
+  }
+  if(!code && !t->waiting_read){
     r->bridge_active=1;
     code=prepared ? qaplet_io_prepare_standard_write(r,&e->token,bytes,length,&t->token) : writing ? qaplet_io_write(r,&e->token,bytes,length,&t->token,NULL) : qaplet_io_read(r,&e->token,length,&t->token,NULL);
     r->bridge_active=0;
@@ -258,7 +298,7 @@ void qaplet_js_io_checkpoint(qaplet_runtime *r) {
   qaplet_io_js_checkpoint(r);
   js_io_task **at=(js_io_task **)&r->js_io_tasks;
   while(*at){js_io_task *t=*at;if(!t->checkpoint){at=&t->next;continue;}*at=t->next;
-    r->bridge_active=1;qaplet_io_release(r,&t->token,NULL);r->bridge_active=0;
+    if(t->token.generation){r->bridge_active=1;qaplet_io_release(r,&t->token,NULL);r->bridge_active=0;}
     JS_FreeValue(r->context,t->resolve);JS_FreeValue(r->context,t->reject);release_endpoint(r->context,t->endpoint);if(!--t->refs)js_free(r->context,t);
   }
   js_endpoint **ep=(js_endpoint **)&r->js_io_endpoints;
