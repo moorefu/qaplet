@@ -3,6 +3,23 @@ const {Buffer} = require('node:buffer');
 const {writeFileSync} = require('node:fs');
 
 const state = [];
+const independent = new Readable({read() {}});
+independent.push(Buffer.from('ab'));
+independent.push(Buffer.from('cde'));
+const originalSpecies = Object.getOwnPropertyDescriptor(Array, Symbol.species);
+Object.defineProperty(Array, Symbol.species, {
+  configurable: true,
+  get() { throw Error('unexpected species lookup'); },
+});
+try {
+  state.push(['partial read', independent.read(1).toString(), independent.readableLength]);
+  state.push(['spanning read', independent.read(2).toString(), independent.readableLength]);
+} finally {
+  Object.defineProperty(Array, Symbol.species, originalSpecies);
+}
+state.push(['remaining bytes', independent.read().toString(), independent.readableLength]);
+independent.destroy();
+
 const stream = new Readable({highWaterMark: 3, read() {}});
 stream.setEncoding('utf8');
 state.push(['hwm', stream.readableHighWaterMark]);

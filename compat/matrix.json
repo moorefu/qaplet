@@ -2053,12 +2053,12 @@
     {
       "id": "23-readable-oracle",
       "source": "tests/fixtures/node-readable/readable.cjs",
-      "seam": "Public Node CLI and fixed Node Oracle for decoding, EOF and object iteration"
+      "seam": "Public Node CLI and fixed Node Oracle for partial reads, decoding, EOF and object iteration"
     },
     {
       "id": "23-readable-lifecycle",
       "source": "tests/fixtures/node-readable/lifecycle.cjs",
-      "seam": "Public CLI and fixed Node for Readable flow, async construction, terminal outcomes and decoder boundaries"
+      "seam": "Public CLI and fixed Node for Readable construction, flow, terminal outcomes and decoder boundaries"
     },
     {
       "id": "23-readable-budget",
@@ -12021,7 +12021,7 @@
         "23-readable-lifecycle",
         "23-readable-default-limits"
       ],
-      "difference": "Qaplet applies finite Stream count and queue budgets; pipe/composition are outside this subset.",
+      "difference": "Qaplet applies finite Stream count and queue budgets. Calling Readable with an explicit receiver returns a fresh instance. Pipe and composition are outside this subset.",
       "evidence": []
     },
     {

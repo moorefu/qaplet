@@ -17,13 +17,15 @@ objects.push({value: 1});
 objects.push({value: 'one'});
 const items = objects.iterator({destroyOnReturn: false});
 const identity: typeof objects = items.stream;
+const called = Readable<{value: number}>({objectMode: true});
+const calledItem: {value: number} | null = called.read();
 
 async function consume() {
-  const stream = new Readable({encoding: 'utf8', signal: new AbortController().signal});
+  const stream = Readable({encoding: 'utf8', signal: new AbortController().signal});
   for await (const value of stream) {
     const text: string = value;
     void text;
   }
 }
 
-void [bytes, hex, text, identity, consume];
+void [bytes, hex, text, identity, calledItem, consume];

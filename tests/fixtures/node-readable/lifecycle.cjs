@@ -9,6 +9,16 @@ const errorShape = error => [error.name, error.code, error.cause];
 
 async function lifecycle() {
   trace.push(['identity', new Readable() instanceof Stream, require('stream').Readable === Readable]);
+  const called = Readable({objectMode: true, read() {}});
+  class Derived extends Readable {
+    _read() { this.push('derived'); this.push(null); }
+  }
+  const derived = new Derived();
+  trace.push(['construction', called instanceof Readable, called instanceof Stream, called.constructor === Readable,
+    called.push('called'), called.read(), Object.getPrototypeOf(Readable) === Stream,
+    derived instanceof Derived, derived instanceof Readable, derived.constructor === Derived, derived.read().toString()]);
+  called.destroy();
+  derived.destroy();
   const canonical = require('node:stream');
   const namespace = await import('node:stream');
   const {syncBuiltinESMExports} = require('node:module');

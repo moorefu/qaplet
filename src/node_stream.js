@@ -2,13 +2,13 @@
 (function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark) {
   'use strict';
 
-  const {apply} = Reflect;
-  const {assign, defineProperty} = Object;
+  const {apply, construct} = Reflect;
+  const {assign, defineProperty, setPrototypeOf} = Object;
   const {push, shift, splice, join} = Array.prototype;
   const isView = ArrayBuffer.isView;
   const isInteger = Number.isInteger;
   const lower = String.prototype.toLowerCase;
-  const {isEncoding, measureText, fromText, viewBytes, asBuffer, decodeChunk,
+  const {isEncoding, measureText, fromText, checkInputSize, viewBytes, asBuffer, decodeChunk,
     encoding: canonicalEncoding, slice: sliceBuffer, concat: concatBuffers} = buffer;
   const {listen, remove, rollback} = abort;
   const ErrorType = Error, TypeErrorType = TypeError;
@@ -457,9 +457,10 @@
     }
   }
 
-  class Readable extends Stream {
+  class ReadableStream extends Stream {
     #token;
-    #queue = [];
+    #head = null;
+    #tail = null;
     #length = 0;
     #bytes = 0;
     #pending = [];
@@ -586,7 +587,10 @@
       const direct = this.#flowing === true && !this.#synchronous && !this.#length && this.listenerCount('data') > 0;
       let entry;
       if (!this.#objectMode && !text) {
-        native(CHECK, this.#token, bytes, false, 1, 0, this.#pending.length ? 1 : 0);
+        // Decode work has the per-Buffer input bound. Only its output and
+        // pending bytes compete with retained queue data.
+        if (this.#decoderName) checkInputSize(bytes);
+        else native(CHECK, this.#token, bytes, false);
         const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
         if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
         else entry = this.#store(data, bytes, bytes, direct);
@@ -603,14 +607,16 @@
     #canPush() { return !this.#eof && (this.#length < this.#highWaterMark || !this.#length); }
 
     #store(chunk, length, bytes, direct) {
-      const entry = {chunk, length, bytes};
+      const entry = {chunk, length, bytes, next: null};
       native(direct ? CHECK : ACCEPT, this.#token, bytes, this.#objectMode);
       if (!direct) this.#append(entry);
       return entry;
     }
 
     #append(entry) {
-      apply(push, this.#queue, [entry]);
+      if (this.#tail) this.#tail.next = entry;
+      else this.#head = entry;
+      this.#tail = entry;
       this.#bytes += entry.bytes;
       this.#length += entry.length;
     }
@@ -620,21 +626,22 @@
       const bytes = text.length ? measureText(text, 'utf8') : 0;
       const oldBytes = this.#pending.length;
       const oldItems = oldBytes ? 1 : 0;
-      if (direct && text.length) native(CHECK, this.#token, bytes + pending.length, this.#objectMode,
+      const entry = text.length ? {chunk: text, length: this.#objectMode ? 1 : text.length, bytes, next: null} : null;
+      if (direct && entry) native(CHECK, this.#token, bytes + pending.length, this.#objectMode,
         1 + !!pending.length, oldBytes, oldItems);
       native(REPLACE, this.#token, (direct ? 0 : bytes) + pending.length, this.#objectMode,
-        (text.length && !direct ? 1 : 0) + !!pending.length, oldBytes, oldItems);
+        (entry && !direct ? 1 : 0) + !!pending.length, oldBytes, oldItems);
       this.#pending = pending;
-      if (!text.length) return null;
-      const entry = {chunk: text, length: this.#objectMode ? 1 : text.length, bytes};
-      if (!direct) this.#append(entry);
+      if (entry && !direct) this.#append(entry);
       return entry;
     }
 
     setEncoding(encoding) {
       const name = canonicalEncoding(encoding ?? undefined);
-      let pending = [], content = '';
-      for (const {chunk} of this.#queue) {
+      let pending = [], content = '', items = 0;
+      for (let entry = this.#head; entry; entry = entry.next) {
+        const {chunk} = entry;
+        items++;
         if (typeof chunk === 'string') content += chunk;
         else {
           if (!isView(chunk)) throw invalid('ERR_INVALID_ARG_TYPE', 'Chunk must be a string, Buffer or ArrayBuffer view');
@@ -649,13 +656,15 @@
       }
       const bytes = measureText(content, 'utf8');
       const oldPending = this.#pending.length;
+      const length = this.#objectMode ? +!!content : content.length;
+      const entry = length ? {chunk: content, length, bytes, next: null} : null;
       if (!this.#retired) native(REPLACE, this.#token, bytes + pending.length, this.#objectMode,
-        !!content + !!pending.length, this.#bytes + oldPending, this.#queue.length + !!oldPending);
+        !!entry + !!pending.length, this.#bytes + oldPending, items + !!oldPending);
       this.#encoding = this.#decoderName = name;
       this.#pending = pending;
-      this.#queue = [];
-      this.#bytes = this.#length = 0;
-      if (content.length) this.#append({chunk: content, length: this.#objectMode ? 1 : content.length, bytes});
+      this.#head = this.#tail = entry;
+      this.#bytes = bytes;
+      this.#length = length;
       this.#retireIfEmpty();
       return this;
     }
@@ -700,22 +709,25 @@
     #count(requested) {
       if (requested <= 0 || !this.#length) return 0;
       if (this.#objectMode) return 1;
-      if (requested !== requested) return this.#flowing ? this.#queue[0].length : this.#length;
+      if (requested !== requested) return this.#flowing ? this.#head.length : this.#length;
       return requested <= this.#length ? requested : this.#eof ? this.#length : 0;
     }
 
     #take(count) {
       if (this.#objectMode) {
-        const {chunk, bytes} = apply(shift, this.#queue, []);
+        const {chunk, bytes, next} = this.#head;
         native(RELEASE, this.#token, bytes);
+        this.#head = next;
+        if (!next) this.#tail = null;
         this.#bytes -= bytes;
         this.#length--;
         this.#retireIfEmpty();
         return chunk;
       }
       const parts = [];
-      let remaining = count, dropBytes = 0, consumed = 0, rest;
-      for (const entry of this.#queue) {
+      let remaining = count, dropBytes = 0, consumed = 0, rest = null, next = null;
+      for (let entry = this.#head; entry; entry = next) {
+        next = entry.next;
         dropBytes += entry.bytes;
         consumed++;
         if (remaining < entry.length) {
@@ -724,7 +736,7 @@
           const part = apply(slice, entry.chunk, [0, remaining]);
           const chunk = apply(slice, entry.chunk, [remaining]);
           const length = entry.length - remaining;
-          rest = {chunk, length, bytes: string ? measureText(chunk, 'utf8') : length};
+          rest = {chunk, length, bytes: string ? measureText(chunk, 'utf8') : length, next};
           apply(push, parts, [part]);
           break;
         }
@@ -735,8 +747,10 @@
       const result = parts.length === 1 ? parts[0] :
         this.#encoding ? apply(join, parts, ['']) : apply(concatBuffers, undefined, [parts, count]);
       const restBytes = rest?.bytes ?? 0;
+      // All slices and the result are ready. Publishing the new head needs no allocation.
       native(REPLACE, this.#token, restBytes, false, rest ? 1 : 0, dropBytes, consumed);
-      apply(splice, this.#queue, rest ? [0, consumed, rest] : [0, consumed]);
+      this.#head = rest ?? next;
+      if (!next) this.#tail = rest;
       this.#length -= count;
       this.#bytes -= dropBytes - restBytes;
       this.#retireIfEmpty();
@@ -948,7 +962,7 @@
     #retireIfEmpty() {
       // Explicit reads of buffered data remain possible after close. Those
       // entries keep the stream owner live until consumed or collected.
-      if (this.#closeDelivered && !this.#retired && !this.#queue.length && !this.#pending.length) {
+      if (this.#closeDelivered && !this.#retired && !this.#head && !this.#pending.length) {
         native(RETIRE, this.#token);
         this.#retired = true;
       }
@@ -1017,6 +1031,13 @@
     return error;
   }
 
+  function Readable(options) {
+    return construct(ReadableStream, [options], new.target ?? Readable);
+  }
+
+  setPrototypeOf(Readable, Stream);
+  Readable.prototype = ReadableStream.prototype;
+  Readable.prototype.constructor = Readable;
   defineProperty(Readable.prototype, 'addListener', {value: Readable.prototype.on, writable: true, configurable: true});
   defineProperty(Readable.prototype, 'off', {value: Readable.prototype.removeListener, writable: true, configurable: true});
   defineProperty(Stream, 'Stream', {value: Stream, writable: true, configurable: true, enumerable: true});

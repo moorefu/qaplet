@@ -100,6 +100,12 @@ declare module "node:stream" {
     new (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):
       Readable<ReadableByteChunk, string>;
     new (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;
+    <Chunk extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: ReadableOptions<Chunk, Chunk, true, never> & {objectMode: true}
+    ): Readable<Chunk, Chunk>;
+    (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):
+      Readable<ReadableByteChunk, string>;
+    (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;
     readonly prototype: Readable;
   }
   export interface StreamConstructor {

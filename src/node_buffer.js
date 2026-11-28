@@ -444,6 +444,7 @@
   stream.isEncoding = Buffer.isEncoding;
   stream.measureText = (value, enc) => encode(value, encoding(enc)).written;
   stream.fromText = fromText;
+  stream.checkInputSize = limit;
   const viewInfo = value => apply(tag,value,[])===undefined ?
     [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :
     [backing(value),offset(value),apply(byteLength,value,[])];

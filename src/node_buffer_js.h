@@ -446,6 +446,7 @@ static const char qaplet_node_buffer_js[] =
   "  stream.isEncoding = Buffer.isEncoding;\n"
   "  stream.measureText = (value, enc) => encode(value, encoding(enc)).written;\n"
   "  stream.fromText = fromText;\n"
+  "  stream.checkInputSize = limit;\n"
   "  const viewInfo = value => apply(tag,value,[])===undefined ?\n"
   "    [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :\n"
   "    [backing(value),offset(value),apply(byteLength,value,[])];\n"

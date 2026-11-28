@@ -20,7 +20,7 @@ static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *userdata) {
   (void)call;
   observation *trace = userdata;
-  static const uint64_t expected[][3] = {{2,6,2}, {2,8,2}, {2,8,2}, {1,1,1}, {2,1,3}, {0,0,0}, {1,2,1}};
+  static const uint64_t expected[][3] = {{2,6,2}, {2,8,2}, {2,8,2}, {1,1,1}, {2,1,3}, {1,4,2}, {0,0,0}, {1,2,1}};
   if (argc == 1 && argv[0].type == QAPLET_VALUE_DOUBLE && argv[0].number == 99) {
     trace->forbidden_delivery = 1;
     return QAPLET_HOST_ERROR;
@@ -47,6 +47,7 @@ static int run(const char *fixture, int pending, int request_stop) {
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (unsigned fd = 0; fd < 3; fd++) config.stdio[fd] = QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  limits.buffer_bytes = 8;
   limits.stream_objects = 2;
   limits.stream_side_bytes = 5;
   limits.stream_side_items = 2;
@@ -55,7 +56,7 @@ static int run(const char *fixture, int pending, int request_stop) {
   qaplet_runtime *r = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &r, NULL, NULL) == QAPLET_OK);
 
-  observation trace = {.next = pending ? 6 : 0};
+  observation trace = {.next = pending ? 7 : 0};
   qaplet_host_export item = QAPLET_HOST_EXPORT_INIT;
   item.name = "observe";
   item.name_length = sizeof("observe") - 1;
@@ -71,7 +72,7 @@ static int run(const char *fixture, int pending, int request_stop) {
 
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(r, fixture, strlen(fixture), &progress, NULL) == QAPLET_OK);
-  unsigned samples = pending ? 7 : 6;
+  unsigned samples = pending ? 8 : 7;
   for (unsigned pass = 0; trace.next < samples && pass < 32; pass++)
     CHECK(qaplet_pump(r, &progress, NULL) == QAPLET_OK);
   CHECK(trace.next == samples && !trace.forbidden_delivery);

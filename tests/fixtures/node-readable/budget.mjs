@@ -60,5 +60,18 @@ check(converted.readableEncoding === null && converted.readableLength === 5, 'co
 check(converted.read().toString() === 'abcde', 'original bytes survive rejection');
 converted.destroy();
 await turn();
+
+const decoded = new Readable({encoding: 'utf16le', highWaterMark: 0, read() {}});
+limited(() => decoded.push(new Uint8Array(10)));
+check(decoded.readableLength === 0, 'the per-Buffer input limit applies to decoding');
+const pair = Buffer.from([65, 0, 66, 0]);
+check(decoded.push(pair) === false && decoded.push(pair) === false && decoded.readableLength === 4,
+  'only the decoded bytes occupy the queue');
+limited(() => decoded.push(pair));
 observe(5);
+decoded.push(Buffer.from([67, 0]));
+check(decoded.read() === 'ABABC', 'output refusal keeps the original queue');
+decoded.destroy();
+await turn();
+observe(6);
 check(prefix.toString() === 'a', 'retained caller alias is live after queue retirement');

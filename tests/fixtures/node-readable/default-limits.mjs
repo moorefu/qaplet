@@ -32,6 +32,16 @@ for (const stream of slabs) stream.read();
 for (const stream of slabs) stream.destroy();
 await turn();
 
+const decoded = new Readable({encoding: 'utf16le', highWaterMark: 0, read() {}});
+check(decoded.push(slab) === false && decoded.readableLength === 524288, 'first decoded slab is accepted');
+check(decoded.push(slab) === false && decoded.readableLength === 1048576, 'decoded slabs fill the side exactly');
+limited(() => decoded.push(Buffer.from([0, 0])));
+check(decoded.readableLength === 1048576 && decoded.read(1) === '\0', 'decoded refusal preserves the queue');
+check(decoded.push(Buffer.from([0, 0])) === false, 'a partial read restores decoded capacity');
+check(decoded.read() === '\0'.repeat(1048576), 'both pushes retain all decoded text');
+decoded.destroy();
+await turn();
+
 const queues = Array.from({length: 17}, objects);
 for (const stream of queues.slice(0, 16)) {
   for (let index = 0; index < 256; index++) stream.push(index);
