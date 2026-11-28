@@ -655,6 +655,11 @@
       "path": ".scratch/qaplet-m3/issues/17-node-timers-phases.md",
       "audience": "spec",
       "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-22-final-order.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }
