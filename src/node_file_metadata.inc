@@ -84,6 +84,8 @@ static void release_file_paths(qaplet_runtime *runtime, file_paths paths) {
   qaplet_native_free(runtime, paths.path, paths.bytes);
 }
 
+static qaplet_code windows_lstat_link(qaplet_runtime *, const char *, struct stat *, int *, int *);
+
 static JSValue file_stat(JSContext *context, qaplet_runtime *runtime, enum file_operation operation,
                          JSValueConst physical, JSValueConst display, JSValueConst throw_if_missing) {
   if (!active(runtime)) return JS_EXCEPTION;
@@ -93,12 +95,15 @@ static JSValue file_stat(JSContext *context, qaplet_runtime *runtime, enum file_
   struct stat status;
   int running = active(runtime);
   int error = 0, origin = FILE_ERROR_NATIVE;
+  qaplet_code code = QAPLET_OK;
   if (running && (operation == FILE_STAT ? stat(paths.path, &status) : lstat(paths.path, &status))) {
     error = errno;
     origin = windows_error_source(error, origin);
-  }
+  } else if (running && operation == FILE_LSTAT && IsWindows() && !S_ISLNK(status.st_mode))
+    code = windows_lstat_link(runtime, paths.path, &status, &error, &origin);
   release_file_paths(runtime, paths);
   if (!running || !active(runtime)) return JS_EXCEPTION;
+  if (code == QAPLET_RESOURCE_LIMIT) return qaplet_node_limit_error(context);
   if (!error) return file_stat_fields(context, &status);
   if (error == ENOENT && !JS_ToBool(context, throw_if_missing)) return JS_UNDEFINED;
   return os_error(context, error, operation == FILE_STAT ? "stat" : "lstat", display, origin);
@@ -226,27 +231,4 @@ static JSValue file_mkdir_recursive(JSContext *context, qaplet_runtime *runtime,
   else if (created) result = mkdir_created_path(context, runtime, paths.path, created, original);
   release_file_paths(runtime, paths);
   return result;
-}
-
-static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst physical, JSValueConst display, int force) {
-  if (!active(runtime)) return JS_EXCEPTION;
-  file_paths paths;
-  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
-  const char *syscall = "lstat";
-  int error = 0, origin = FILE_ERROR_NATIVE, directory = 0;
-  struct stat status;
-  if (lstat(paths.path, &status)) {
-    error = errno;
-    origin = windows_error_source(error, FILE_ERROR_NATIVE);
-  } else if (S_ISDIR(status.st_mode)) directory = 1;
-  else if (active(runtime) && unlink(paths.path)) {
-    error = errno;
-    origin = windows_error_source(error, FILE_ERROR_NATIVE);
-    syscall = "unlink";
-  }
-  release_file_paths(runtime, paths);
-  if (!active(runtime)) return JS_EXCEPTION;
-  if (directory) return JS_TRUE;
-  if (error && !(force && error == ENOENT)) return os_error(context, error, syscall, display, origin);
-  return JS_UNDEFINED;
 }

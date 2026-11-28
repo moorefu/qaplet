@@ -121,6 +121,7 @@ static int flags(JSContext *c,JSValueConst value,int *out){
 #include "node_file_metadata.inc"
 #include "node_file_directory.inc"
 #include "node_file_realpath.inc"
+#include "node_file_remove.inc"
 static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
@@ -145,7 +146,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
   if(op==FILE_READDIR)return file_readdir(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]));
   if(op==FILE_MKDIR_RECURSIVE)return file_mkdir_recursive(c,r,argv[1],argv[2],argv[3],argv[4]);
-  if(op==FILE_RM)return file_rm(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]));
+  if(op==FILE_RM)return file_rm(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]),JS_ToBool(c,argv[4]));
   if(op==FILE_REALPATH)return file_realpath(c,r,argv[1]);
   if(op==FILE_IS_NATIVE_ERROR){
     pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);

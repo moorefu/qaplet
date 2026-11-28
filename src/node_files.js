@@ -221,9 +221,9 @@
     const force = o?.force;
     if (recursive !== undefined && typeof recursive !== 'boolean') type();
     if (force !== undefined && typeof force !== 'boolean') type();
-    if (recursive || o?.maxRetries > 0 || o?.retryDelay !== undefined) type('ERR_QAPLET_UNSUPPORTED');
+    if (o?.maxRetries > 0 || o?.retryDelay !== undefined) type('ERR_QAPLET_UNSUPPORTED');
     const loc = location(p);
-    if (native(RM, loc[1], loc[windows ? 1 : 0], !!force)) throw new SystemError(p);
+    if (native(RM, loc[1], loc[windows ? 1 : 0], !!force, !!recursive)) throw new SystemError(p);
   }
   function accessSync(p, m) {
     p = validated(p);
@@ -261,7 +261,7 @@
     o = options(o, { __proto__: null });
     p = validated(p);
     const enc = o.encoding || 'utf8';
-    const resolved = native(REALPATH, p === '' ? '' : apply(resolve, undefined, [p]));
+    const resolved = native(REALPATH, apply(resolve, undefined, [p]));
     if (enc === 'utf8' || enc === 'utf-8') return resolved;
     const buffer = apply(from, Buffer, [resolved, 'utf8']);
     return enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);

@@ -35,7 +35,7 @@ def declarations():
  '    (path: PathLike, options?: number | string | (MakeDirectoryOptions & { recursive?: false })): void;',
  '    (path: PathLike, options: MakeDirectoryOptions): string | undefined;',
  '  }',
- '  export interface RemoveOptions { force?: boolean; recursive?: false; }',
+ '  export interface RemoveOptions { force?: boolean; recursive?: boolean; }',
  '  export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }',
  '  export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }',
  '  export interface ReadDirectorySync {',

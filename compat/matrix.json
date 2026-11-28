@@ -1521,6 +1521,16 @@
       "seam": "Identical fixed Node and public CLI fixture for realpath, URL and encoding behavior"
     },
     {
+      "id": "28-rm-tree-sync",
+      "source": "tests/fixtures/node-fs/rm-tree-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive POSIX removal and actual surviving file effects"
+    },
+    {
+      "id": "28-link-metadata-sync",
+      "source": "tests/fixtures/node-fs/link-metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture with an externally created real symlink or Windows junction"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9782,9 +9792,10 @@
       "callable": true,
       "declaration": "(path: PathLike, options?: RemoveOptions) => void",
       "cases": [
-        "28-recursive-mutation-sync"
+        "28-recursive-mutation-sync",
+        "28-rm-tree-sync"
       ],
-      "difference": "Nonrecursive file and link removal, including force for missing paths. Directory recursion and retries are unsupported.",
+      "difference": "File and link removal with force. POSIX directory recursion is bounded. Windows directory recursion and nondefault retry options are unsupported.",
       "evidence": []
     },
     {
@@ -9807,7 +9818,8 @@
       "callable": true,
       "declaration": "RealpathSync",
       "cases": [
-        "28-realpath-sync"
+        "28-realpath-sync",
+        "28-link-metadata-sync"
       ],
       "difference": "Uses native canonical paths and strict UTF-8. The native convenience property is absent.",
       "evidence": []

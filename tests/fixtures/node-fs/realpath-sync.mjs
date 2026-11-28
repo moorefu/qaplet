@@ -8,6 +8,7 @@ const expected = resolve('paths/é.txt');
 const link = pathToFileURL(expected);
 if (realpathSync(link) !== expected) throw new Error('file URL was not resolved');
 if (realpathSync('paths/../paths/é.txt') !== expected) throw new Error('relative path was not resolved');
+if (realpathSync('') !== resolve()) throw new Error('empty path should resolve to the current directory');
 const bytes = realpathSync(link, { encoding: 'buffer' });
 if (!Buffer.isBuffer(bytes) || bytes.toString('utf8') !== expected) throw new Error('buffer encoding');
 if (realpathSync(link, 'hex') !== Buffer.from(expected).toString('hex')) throw new Error('hex encoding');

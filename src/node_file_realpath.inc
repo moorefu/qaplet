@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #if defined(__COSMOPOLITAN__) && defined(__x86_64__)
 #include "libc/nt/dll.h"
+#include "libc/nt/enum/io.h"
+#include "libc/nt/struct/win32finddata.h"
 #include "libc/str/str.h"
+extern uint32_t GetFileAttributes(const char16_t *);
+extern int64_t FindFirstFile(const char16_t *, struct NtWin32FindData *);
+extern bool32 FindClose(int64_t);
 
 static pthread_once_t realpath_name_once = PTHREAD_ONCE_INIT;
 static uint32_t (__msabi *realpath_name)(int64_t, char16_t *, uint32_t, uint32_t);
@@ -9,6 +14,31 @@ static uint32_t (__msabi *realpath_name)(int64_t, char16_t *, uint32_t, uint32_t
 static void realpath_name_init(void) {
   intptr_t module = GetModuleHandleW(u"kernel32.dll");
   if (module) realpath_name = (void *)GetProcAddress(module, "GetFinalPathNameByHandleW");
+}
+
+static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path, struct stat *status,
+                                    int *error, int *origin) {
+  char16_t wide[PATH_MAX];
+  if (__mkntpathat(AT_FDCWD, path, wide) < 0) {
+    *error = errno;
+    *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
+    return QAPLET_OK;
+  }
+  uint32_t attributes = GetFileAttributes(wide);
+  if (attributes == UINT32_MAX || !(attributes & kNtFileAttributeReparsePoint)) return QAPLET_OK;
+  if (!temporary_file_reserve(runtime)) return QAPLET_RESOURCE_LIMIT;
+  struct NtWin32FindData found;
+  int64_t query = FindFirstFile(wide, &found);
+  if (query == -1) *error = windows_error(origin);
+  temporary_file_open_complete(runtime, query != -1);
+  if (query == -1) return QAPLET_OK;
+  int closed = FindClose(query);
+  uint32_t close_error = closed ? 0 : GetLastError();
+  if (close_error) *error = windows_error(origin);
+  temporary_file_close_complete(runtime, close_error, QAPLET_ERROR_DOMAIN_WIN32);
+  if (found.dwReserved0 == kNtIoReparseTagSymlink || found.dwReserved0 == kNtIoReparseTagMountPoint)
+    status->st_mode = (status->st_mode & ~S_IFMT) | S_IFLNK;
+  return QAPLET_OK;
 }
 
 static qaplet_code windows_realpath(qaplet_runtime *runtime, const char *path, char16_t *input,
@@ -56,17 +86,26 @@ static qaplet_code windows_realpath(qaplet_runtime *runtime, const char *path, c
   } else if (!strncmp(text, "\\\\?\\", 4)) memmove(text, text + 4, strlen(text + 4) + 1);
   return QAPLET_OK;
 }
+#else
+static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path, struct stat *status,
+                                    int *error, int *origin) {
+  (void)runtime; (void)path; (void)status; (void)error; (void)origin;
+  return QAPLET_OK;
+}
 #endif
 
-static JSValue realpath_failure_path(qaplet_runtime *runtime, char *path, int failure) {
-  if (failure == ENOENT || failure == ENOTDIR || failure == EACCES) {
+static JSValue realpath_failure_path(qaplet_runtime *runtime, char *path, int *error, int *origin) {
+  if (*error == ENOENT || *error == ENOTDIR || *error == EACCES) {
     size_t root = mkdir_path_root(path);
     for (char *separator = path + root; *separator; ++separator) {
       if (*separator != '/' || separator == path + root) continue;
       *separator = 0;
       struct stat status;
-      int failed = lstat(path, &status);
-      if (failed && errno == failure) return qaplet_node_filename(runtime, path);
+      if (lstat(path, &status)) {
+        *error = errno;
+        *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
+        return qaplet_node_filename(runtime, path);
+      }
       *separator = '/';
     }
   }
@@ -100,7 +139,7 @@ static JSValue file_realpath(JSContext *context, qaplet_runtime *runtime, JSValu
     else if (code == QAPLET_MEMORY_LIMIT) result = JS_ThrowOutOfMemory(context);
     else if (code == QAPLET_INVALID_UTF8) result = bad(context, "ERR_INVALID_ARG_VALUE", 0);
     else if (error) {
-      JSValue display = realpath_failure_path(runtime, paths.path, error);
+      JSValue display = realpath_failure_path(runtime, paths.path, &error, &origin);
       if (!JS_IsException(display)) result = os_error(context, error, "lstat", display, origin);
       JS_FreeValue(context, display);
     } else {
