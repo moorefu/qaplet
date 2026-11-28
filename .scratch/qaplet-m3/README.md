@@ -62,6 +62,8 @@
 
 ## 当前 frontier
 
+2026-11-28，已复核第 21、23、27 票的固定供应和独立两轴材料。第 23 票的 Readable 队列账本及解码额度、第 27 票的异步文件编码已用固定 Node 和 Ubuntu 供应复现，待修复后接收。第 28 票从 `041eb7c` 在 `codex/qaplet-m3-28` 领取，首个公开 `statSync`／`lstatSync` 对照在固定 Node 通过，在第 26 票供应复现缺失。已接收范围为 22/48 票。见[本轮复审](review-21-23-27-continuation.md)。
+
 2026-11-28：第 21 票有三处已复现的拒绝事件偏差，修复工作树为 `codex/qaplet-m3-21-rejection-repair`。[复审与反例](review-21-rejection-batches.md)
 
 第 27 票 `455395d` 已组合第 14 票的内建同步，在 Ubuntu 和 Windows 各通过 5 项对照，Linux 包外 C 完成 FIFO 持有与 Abort 部分写入验证。本票仍在独立分支 `codex/qaplet-m3-27`。第 23 票 `9d3a54d` 的首个 Readable 对照在两端匹配，扩展候选 `e037eee` 在 Windows 通过生命周期、跨块解码和默认额度检查，继续在 `codex/qaplet-m3-23` 验证。
