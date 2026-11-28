@@ -13,11 +13,9 @@ function limit(operation) {
 fs.mkdirSync('wide');
 for (let i = 0; i < 6; ++i) fs.writeFileSync(`wide/item${i}`, '');
 limit(() => fs.readdirSync('wide', { recursive: true }));
-if (process.platform !== 'win32') {
-  limit(() => fs.rmSync('wide', { recursive: true }));
-  const surviving = fs.readdirSync('wide').length;
-  if (surviving <= 0 || surviving >= 6) throw new Error('removal did not retain its actual partial effects');
-}
+limit(() => fs.rmSync('wide', { recursive: true }));
+const surviving = fs.readdirSync('wide').length;
+if (surviving <= 0 || surviving >= 6) throw new Error('removal did not retain its actual partial effects');
 fs.mkdirSync('deep');
 fs.mkdirSync('deep/one');
 fs.mkdirSync('deep/one/two');

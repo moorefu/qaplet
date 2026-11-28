@@ -1538,12 +1538,17 @@
     {
       "id": "28-traversal-limits-c",
       "source": "tests/native/sdk_node_files.c",
-      "seam": "Package-only C public limits, actual partial POSIX removal effects and native retirement"
+      "seam": "Package-only C public limits, actual partial removal effects and native retirement"
     },
     {
       "id": "28-metadata-permissions",
       "source": "tests/fixtures/node-fs/metadata-permissions.mjs",
       "seam": "Identical real Ubuntu permission denials and untouched file effects through fixed Node and Qaplet"
+    },
+    {
+      "id": "28-remove-linked-tree",
+      "source": "tests/fixtures/node-fs/remove-linked-tree.mjs",
+      "seam": "Actual removal of an owned tree containing a Linux symlink or Windows junction with a surviving outside target"
     },
     {
       "id": "28-remove-async",
@@ -1608,7 +1613,7 @@
     {
       "id": "28-rm-tree-sync",
       "source": "tests/fixtures/node-fs/rm-tree-sync.mjs",
-      "seam": "Identical fixed Node and public CLI fixture for recursive POSIX removal and actual surviving file effects"
+      "seam": "Identical fixed Node and public CLI fixture for recursive removal and actual surviving file effects"
     },
     {
       "id": "28-unc-metadata-sync",
@@ -10531,7 +10536,7 @@
         "28-remove-async",
         "28-remove-abort"
       ],
-      "difference": "Runs through shared native work. Force and bounded POSIX directory traversal are available. Windows directory recursion is unsupported. The Qaplet signal option cancels cooperatively.",
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
       "evidence": []
     },
     {
@@ -10555,9 +10560,10 @@
       "declaration": "(path: PathLike, options?: AsyncRemoveOptions) => Promise<void>",
       "cases": [
         "28-remove-async",
-        "28-remove-abort"
+        "28-remove-abort",
+        "28-remove-linked-tree"
       ],
-      "difference": "Runs through shared native work. Force and bounded POSIX directory traversal are available. Windows directory recursion is unsupported. The Qaplet signal option cancels cooperatively.",
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
       "evidence": []
     },
     {
@@ -10863,7 +10869,7 @@
         "28-recursive-mutation-sync",
         "28-rm-tree-sync"
       ],
-      "difference": "File and link removal with force. POSIX directory recursion is bounded. Windows directory recursion and nondefault retry options are unsupported.",
+      "difference": "File and link removal with force, and bounded directory traversal. Nondefault retry options are unsupported.",
       "evidence": []
     },
     {

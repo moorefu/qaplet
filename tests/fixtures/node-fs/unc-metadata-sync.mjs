@@ -6,6 +6,7 @@ const drivePath = resolve('unc.txt');
 const unc = `\\\\localhost\\${drivePath[0]}$${drivePath.slice(2)}`;
 try {
   if (statSync(unc).size !== 4 || !lstatSync(unc).isFile()) throw new Error('UNC metadata');
+  if (statSync(`${drivePath[0]}:unc.txt`).size !== 4) throw new Error('drive-relative metadata');
   accessSync(unc);
   if (realpathSync(unc).toLowerCase() !== unc.toLowerCase()) throw new Error('UNC canonical path');
 } catch (error) {

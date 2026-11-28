@@ -11,7 +11,5 @@ await promises.rm('remove/a/item', { force: true });
 let error;
 try { await promises.rm('remove/a/item'); } catch (failure) { error = failure; }
 if (error?.code !== 'ENOENT' || error.syscall !== 'lstat') throw error ?? new Error('missing file succeeded');
-if (process.platform !== 'win32') {
-  await promises.rm('remove', { recursive: true });
-  if (fs.existsSync('remove')) throw new Error('recursive removal left the directory');
-}
+await promises.rm('remove', { recursive: true });
+if (fs.existsSync('remove')) throw new Error('recursive removal left the directory');

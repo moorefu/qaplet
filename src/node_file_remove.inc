@@ -2,6 +2,8 @@
 typedef struct remove_directory {
   struct remove_directory *parent;
   DIR *handle;
+  int64_t windows_handle;
+  uint32_t windows_attributes;
   size_t bytes, length, depth, basename;
   char path[];
 } remove_directory;
@@ -14,7 +16,7 @@ typedef struct {
   qaplet_code code;
   int error, origin, nonrecursive_directory;
   const char *syscall;
-  char failed_name[sizeof(((struct dirent *)0)->d_name)];
+  char failed_name[768];
 } file_remove_result;
 
 /* Each descent is relative to a retained directory fd. O_NOFOLLOW prevents a
@@ -147,6 +149,8 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
   }
 }
 
+#include "node_file_remove_windows.inc"
+
 static void read_file_remove(qaplet_runtime *runtime, qaplet_work_context *work, char *path, unsigned options,
                              file_remove_result *result) {
   result->origin = FILE_ERROR_NATIVE;
@@ -167,7 +171,7 @@ static void read_file_remove(qaplet_runtime *runtime, qaplet_work_context *work,
     if (!result->error && !result->code && file_work_running(runtime, work)) {
       if (S_ISDIR(status.st_mode)) {
         if (!(options & REMOVE_RECURSIVE)) result->nonrecursive_directory = 1;
-        else if (IsWindows()) result->code = QAPLET_UNSUPPORTED;
+        else if (IsWindows()) windows_remove_tree(runtime, work, path, result);
         else remove_tree(runtime, work, path, result);
       } else if ((IsWindows() && original_directory ? rmdir(path) : unlink(path))) {
         result->error = errno;
@@ -186,15 +190,17 @@ static void release_file_remove(qaplet_runtime *runtime, const file_remove_resul
 static JSValue file_remove_value(JSContext *context, const file_remove_result *output, JSValueConst display) {
   if (output->code == QAPLET_RESOURCE_LIMIT) return qaplet_node_limit_error(context);
   if (output->code == QAPLET_MEMORY_LIMIT) return JS_ThrowOutOfMemory(context);
+  if (output->code == QAPLET_INVALID_UTF8) return bad(context, "ERR_INVALID_ARG_VALUE", 0);
   if (output->code == QAPLET_UNSUPPORTED) return bad(context, "ERR_QAPLET_UNSUPPORTED", 0);
   if (output->error) {
     if (!output->failed_directory) return os_error(context, output->error, output->syscall, display, output->origin);
+    const char *name = *output->failed_name ? output->failed_name : NULL;
+    if (IsWindows()) return windows_remove_error(context, output, name);
     size_t length;
     const char *text = JS_ToCStringLen(context, &length, display);
     if (!text) return JS_EXCEPTION;
     JS_FreeCString(context, text);
     size_t prefix = output->original_length >= length ? output->original_length - length : 0;
-    const char *name = *output->failed_name ? output->failed_name : NULL;
     return remove_error(context, display, prefix, output->failed_directory->path, name, output->error, output->syscall);
   }
   return output->nonrecursive_directory ? JS_TRUE : JS_UNDEFINED;
