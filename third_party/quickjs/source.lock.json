@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "59298474c3179a3a1fa0c494acb5560f1c635c7ba466ab6b72d5ffe1ea2fd034",
+    "sha256": "5f1561ebedd31b1ba83865e34c8fa75092266f0e246eea8760487432014ae11d",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2200071,
-        "sha256": "9f4aca0a4da1a718a351d57233b7dfad5a895bf07adae15a983b04c0884009ca"
+        "size": 2203399,
+        "sha256": "5e4fc840dbe19525d8ca3fd3457218414b6f575aa8b111503d337016c0d8f4e0"
       },
       {
         "path": "quickjs.h",
-        "size": 56396,
-        "sha256": "439dc3ea61ce480739250c6f7f6bea0acbe67d3da7e79a5bf2dbb097738d2ac1"
+        "size": 57373,
+        "sha256": "5d5bba31d206690191dd04319aec45205d692fc8c35af120887f82a0da55d2cc"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "274d827d8faef6aa2181daf063b5f0c7f7fda7cfb948ccb21f1ee0f73c936e8c",
+  "patch_manifest_sha256": "92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1171,6 +1171,18 @@
       "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
       "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
       "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
+    },
+    {
+      "path": "patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
+      "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
+    },
+    {
+      "path": "patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "origin": "Qaplet M3 ticket 21 rejection batch review repair",
+      "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
     }
   ],
   "license": {

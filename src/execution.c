@@ -7,6 +7,8 @@
 #include "node_warnings.h"
 #include "node_checkpoints.h"
 #include "io_internal.h"
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -137,11 +139,86 @@ qaplet_code qaplet_execution_check(qaplet_runtime *runtime) {
   return code;
 }
 
-void qaplet_execution_capture_callback_exception(qaplet_runtime *runtime, JSValueConst exception) {
+static void record_exception(qaplet_runtime *runtime, JSValueConst exception) {
   if (!qaplet_execution_check(runtime) && !runtime->node_exit_requested && !runtime->execution_code) {
     qaplet_capture_exception(runtime, exception);
     runtime->execution_code = qaplet_module_exception_code(runtime, exception);
   }
+}
+
+void qaplet_execution_uncaught(qaplet_runtime *runtime, JSValueConst exception, int from_promise) {
+  if (!runtime->node_enabled) {
+    record_exception(runtime, exception);
+    return;
+  }
+  if (qaplet_execution_check(runtime) || runtime->node_exit_requested || runtime->execution_code) return;
+  JSContext *context = runtime->context;
+  JSValue result = qaplet_node_process_uncaught(runtime, exception, from_promise);
+  int listener_threw = JS_IsException(result);
+  JSValue failure = listener_threw ? JS_GetException(context) : JS_DupValue(context, exception);
+  if (!JS_IsUndefined(result) && !qaplet_execution_check(runtime) && !runtime->node_exit_requested) {
+    int32_t exit_code = 7; /* The fatal exception hook itself threw. */
+    if (!listener_threw) JS_ToInt32(context, &exit_code, result);
+    record_exception(runtime, failure);
+    pthread_mutex_lock(&runtime->mutex);
+    if (!runtime->snapshot.termination_reason) {
+      runtime->node.exit_code = exit_code;
+      runtime->node_failure_exit_code_set = 1;
+    }
+    pthread_mutex_unlock(&runtime->mutex);
+  }
+  JS_FreeValue(context, failure);
+  JS_FreeValue(context, result);
+}
+
+void qaplet_execution_capture_callback_exception(qaplet_runtime *runtime, JSValueConst exception) {
+  qaplet_execution_uncaught(runtime, exception, 0);
+}
+
+void qaplet_execution_entry_rejection(qaplet_runtime *r) {
+  JSContext *context = r->context;
+  JSValue reason = JS_PromiseResult(context, r->entry_promise);
+  JS_IgnoreNodeRejection(context, r->entry_promise);
+  qaplet_modules_complete(r);
+  JS_FreeValue(context, r->entry_promise);
+  r->entry_promise = JS_UNDEFINED;
+  qaplet_execution_uncaught(r, reason, 1);
+  JS_FreeValue(context, reason);
+}
+
+void qaplet_execution_rejection(qaplet_runtime *r, int late, uint64_t cutoff) {
+  JSContext *context = r->context;
+  JSValue promise, reason;
+  uint64_t sequence;
+  JS_TakeNodeRejection(context, late, cutoff, &promise, &reason, &sequence);
+  JSValue result = qaplet_node_process_rejection(r, promise, reason, sequence, late);
+  if (JS_IsException(result)) {
+    JSValue exception = JS_GetException(context);
+    if (!late) JS_DiscardNodeRejectionBatch(context);
+    qaplet_execution_capture_callback_exception(r, exception);
+    JS_FreeValue(context, exception);
+  } else if (!qaplet_execution_check(r) && !r->node_exit_requested) {
+    if (late && !JS_IsUndefined(result)) {
+      char message[96];
+      snprintf(message, sizeof(message), "Promise rejection was handled asynchronously (rejection id: %" PRIu64 ")",
+               sequence);
+      /* Warning transport is subject to the existing bounded warning/IO
+       * admission. Refusing an advisory warning is recoverable. */
+      qaplet_node_warning(r, result, "PromiseRejectionHandledWarning", message);
+    } else if (!late && !JS_ToBool(context, result)) {
+      int error_like = JS_NodeRejectionErrorLike(reason);
+      JSValue exception = error_like ? JS_DupValue(context, reason) :
+                          qaplet_node_process_wrap_rejection(r, reason);
+      if (JS_IsException(exception)) {
+        exception = JS_GetException(context);
+        qaplet_execution_capture_callback_exception(r, exception);
+      } else qaplet_execution_uncaught(r, exception, 1);
+      JS_FreeValue(context, exception);
+    }
+  }
+  JS_FreeValue(context, result);
+  JS_FreeValue(context, promise);
+  JS_FreeValue(context, reason);
 }
 
 static int interrupt_handler(JSRuntime *engine, void *opaque) {
@@ -185,7 +262,6 @@ static void release_rejection(qaplet_runtime *runtime, qaplet_rejection *entry) 
 }
 
 static void clear_rejections(qaplet_runtime *runtime) {
-  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
   while (runtime->rejections) {
     qaplet_rejection *entry = runtime->rejections;
     runtime->rejections = entry->next;
@@ -231,6 +307,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
   qaplet_node_checkpoints_dispose(runtime);
   JS_SetHostPromiseRejectionTracker(runtime->engine, NULL, NULL);
   JS_SetHostTerminationHandler(runtime->engine,NULL,NULL);
+  if(runtime->node_enabled && runtime->context)JS_SetNodeModulePolicy(runtime->context,0);
   clear_rejections(runtime);
   JS_FreeValue(runtime->context, runtime->entry_promise);
   runtime->entry_promise = JS_UNDEFINED;
@@ -239,7 +316,7 @@ void qaplet_execution_dispose(qaplet_runtime *runtime) {
 
 void qaplet_application_shutdown(qaplet_runtime *runtime) {
   qaplet_node_checkpoints_discard(runtime);
-  if(runtime->node_enabled && runtime->context)JS_ClearNodeUnhandledRejections(runtime->context);
+  if(runtime->node_enabled && runtime->context)JS_SetNodeModulePolicy(runtime->context,0);
   qaplet_node_files_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
   qaplet_node_events_shutdown(runtime);
@@ -262,8 +339,7 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
   }
   if(runtime->node_format_warning_failed)goto finished;
   /* Node default uncaught callback failure ends the application now. Legacy
-   * retains its ordinary-error job settlement; Promise rejections are only
-   * classified below after the complete tick/job checkpoint. */
+   * retains its ordinary-error job settlement. */
   if(runtime->node_enabled && runtime->execution_code)goto finished;
   pending = runtime->node_enabled ? qaplet_node_checkpoint_pending(runtime) : JS_IsJobPending(runtime->engine);
   if ((runtime->node_enabled ? qaplet_node_checkpoint_runnable(runtime) : pending) && runtime->snapshot.execution_dispatches >= runtime->execution_dispatch_limit) {
@@ -295,19 +371,11 @@ qaplet_code qaplet_execution_checkpoint(qaplet_runtime *runtime,
     if(runtime->node_enabled && JS_IsJobPending(runtime->engine)){
       qaplet_node_checkpoint_delivery(runtime);pending=1;goto finished;
     }
-    JSValue node_reason=JS_UNDEFINED;
-    if(runtime->node_enabled && JS_GetNodeUnhandledRejection(runtime->context,&node_reason) && !runtime->execution_code){
-      qaplet_capture_exception(runtime,node_reason);
-      runtime->execution_code=qaplet_module_exception_code(runtime,node_reason);
-    }
-    JS_FreeValue(runtime->context,node_reason);
     if (!runtime->node_enabled && runtime->rejections && !runtime->execution_code) {
       qaplet_capture_exception(runtime, runtime->rejections->reason);
       runtime->execution_code = qaplet_module_exception_code(runtime, runtime->rejections->reason);
     }
-    /* Includes the entry Promise's tracker record. It has already been
-     * classified above, and must not resurface in a later execution. */
-    clear_rejections(runtime);
+    if (!runtime->node_enabled) clear_rejections(runtime);
     if (runtime->execution_code) pending = 0;
     if (!pending) {
       qaplet_modules_complete(runtime);
@@ -335,7 +403,7 @@ finished:
       runtime->node.application=QAPLET_APP_FINISHED;
       runtime->node.application_reason=runtime->execution_code==QAPLET_EXECUTION_STOPPED ? QAPLET_APP_REASON_STOP :
         runtime->snapshot.termination_reason ? QAPLET_APP_REASON_CORE_FAILURE : QAPLET_APP_REASON_EXCEPTION;
-      if(!runtime->snapshot.termination_reason&&!runtime->node_exit_listener_failed)runtime->node.exit_code=1;
+      if(!runtime->snapshot.termination_reason&&!runtime->node_failure_exit_code_set)runtime->node.exit_code=1;
       runtime->event_accepting=0;
     }
   }
@@ -378,6 +446,7 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
     if (JS_IsException(result)) {
       JSValue exception = JS_GetException(runtime->context);
       qaplet_execution_capture_callback_exception(runtime, exception);
+      if (reason) exit_code = runtime->node.exit_code;
       JS_FreeValue(runtime->context, exception);
     } else if (reason) JS_ToInt32(runtime->context, &exit_code, result);
     JS_FreeValue(runtime->context, result);
@@ -402,7 +471,7 @@ qaplet_code qaplet_application_finish(qaplet_runtime *runtime, qaplet_progress *
    * without running a checkpoint. A throwing hook keeps its diagnostic and
    * the previously determined unsettled root. */
   if (unsettled_hook_error)
-    exit_code = runtime->node_exit_listener_failed ? runtime->node.exit_code : 1;
+    exit_code = runtime->node_failure_exit_code_set ? runtime->node.exit_code : 1;
   runtime->node.application = QAPLET_APP_FINISHED;
   runtime->node.application_reason = reason;
   runtime->node.exit_code = exit_code;

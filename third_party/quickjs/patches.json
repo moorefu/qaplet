@@ -66,6 +66,18 @@
       "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
       "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
       "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
+    },
+    {
+      "path": "patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
+      "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
+    },
+    {
+      "path": "patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "origin": "Qaplet M3 ticket 21 rejection batch review repair",
+      "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
     }
   ]
 }
