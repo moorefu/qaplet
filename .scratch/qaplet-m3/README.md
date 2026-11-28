@@ -62,6 +62,8 @@
 
 ## 当前 frontier
 
+2026-11-28：第 14、21、22 票的固定候选已建立独立审查材料。第 22 票的双轴复审确认 `_final` 错误偏序和 stop 负测观测缺口，修复在 `codex/qaplet-m3-22-final-order` 推进，见[复审与公开复现](review-22-final-order.md)。第 27 票已从 `a554360` 在独立工作树领取，固定 Node 与旧 Ubuntu 制品已取得 `fs/promises.open` 的公开对照红线。
+
 2026-11-27：已接收 20/48 票的声明本地范围，即 01–13、15–20、26。20 以 `ffbe06d5` 无快进合入并解锁 21。14 和 22 在独立工作树实施或复审。正式 M3、其余原生目标、实际 64 KiB 页、耐久、严格证据、旧 M2 欠项和发布门禁待验。见[20 合入验收](validation-20-merge.md)、[15 合入验收](validation-15-merge.md)。
 
 2026-11-19：19完整候选4f68b5a（产品4ca040a）经fresh完整Standards／Spec零发现，以0080c2d955ed32efdd51f561ddc924ab7d4f1c19无快进合入并完成声明local范围验收，见[19合入验收](validation-19-merge.md)。01–12、16、19及26已接收各自范围；13／17／18仍in_progress，14／15仍not_started。20的直接前置19已满足，但仍blocked by 17；原DAG、Status ready-for-agent及其他已解锁未领取票状态保持。父M3及正式五原生／实际64KiB／耐久／严格证据／旧M2／发布门禁不由此完成。
