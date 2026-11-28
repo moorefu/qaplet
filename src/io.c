@@ -33,7 +33,7 @@ typedef struct io_operation io_operation;
 typedef struct io_endpoint {
   uint64_t generation, handoffs;
   uint32_t write_chunk;
-  int active, writing, finishing, ended, detached, fd, referenced, standard, regular;
+  int active, writing, finishing, ended, detached, fd, referenced, standard, regular, sync_pipe;
   int64_t handle;
   io_operation *pending;
   qaplet_stdio_info standard_info;
@@ -85,6 +85,9 @@ struct io_operation {
   uint64_t native_utf16_units;
   uint32_t partial_scalar,console_write;
   int active, writing, released, handoff, physical, helper, exited, join_attempted;
+  int prepared, enabled;
+  int sync_cancel_sent;
+  int64_t sync_thread;
   pthread_t thread;
   struct NtOverlapped overlapped;
   qaplet_io_state state;
@@ -225,6 +228,13 @@ static void close_endpoint_locked(qaplet_runtime *r,io_endpoint *e) {
   if(IsWindows())handle_closed_locked(r,&e->handle);else fd_closed_locked(r,&e->fd);
 }
 static void cancel_native_locked(qaplet_runtime *r,io_operation *o) {
+  if(o->endpoint->sync_pipe && o->physical){
+    if(o->sync_thread && !o->sync_cancel_sent){
+      if(CancelSynchronousIo(o->sync_thread))o->sync_cancel_sent=1;
+      else {int error=GetLastError();if(error!=1168){o->sync_cancel_sent=1;cleanup_locked(r,error,QAPLET_ERROR_DOMAIN_WIN32);}}
+    }
+    return;
+  }
   if(IsWindows() && o->endpoint->terminal && o->overlapped.hEvent){
     if(!SetEvent(o->overlapped.hEvent))cleanup_locked(r,GetLastError(),QAPLET_ERROR_DOMAIN_WIN32);return;
   }
@@ -314,6 +324,10 @@ static void *wait_operation(void *opaque) {
  * duplicate until this helper publishes actual bytes and is joined. */
 static void *file_operation(void *opaque) {
   io_operation *o=opaque;qaplet_runtime *r=o->runtime;pthread_mutex_lock(&r->mutex);
+  if(o->native_endpoint->sync_pipe && !DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&o->sync_thread,0,false,2)){
+    --r->native_handles;
+    if(o->state==QAPLET_IO_PENDING || o->physical)complete_locked(r,o,0,GetLastError(),QAPLET_ERROR_DOMAIN_WIN32,0);
+  }
   for(;;){
     while(!o->physical && o->state==QAPLET_IO_PENDING)pthread_cond_wait(&r->native_condition,&r->mutex);
     if(!o->physical)break;
@@ -328,11 +342,14 @@ static void *file_operation(void *opaque) {
       length=n>0 ? n : 0;error=n<0 ? errno : 0;
     }
     pthread_mutex_lock(&r->mutex);
-    complete_locked(r,o,length,error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO,!writing && !error && !length);
+    int eof=!writing && ((!error && !length) || (IsWindows() && (error==38 || (e->sync_pipe && (error==109 || error==232 || error==233)))));
+    if(writing && !length && !error)error=IsWindows() ? 29 : EIO;
+    complete_locked(r,o,length,eof ? 0 : error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO,eof);
     qaplet_notification notification=qaplet_notify_prepare_locked(r);
     pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);pthread_mutex_lock(&r->mutex);
     if(o->state!=QAPLET_IO_PENDING)break;
   }
+  handle_closed_locked(r,&o->sync_thread);
   o->exited=1;qaplet_wake_locked(r);pthread_cond_broadcast(&r->native_condition);
   qaplet_notification notification=qaplet_notify_prepare_locked(r);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);return NULL;
@@ -560,8 +577,9 @@ static qaplet_code acquire_terminal(qaplet_runtime *r,const qaplet_io_endpoint *
   if(!code)code=qaplet_check_structure(status,sizeof(*status));
   if(!code && (!out || options->reserved || (options->flags&~(QAPLET_TTY_RAW|QAPLET_TTY_VT))))code=QAPLET_INVALID_ARGUMENT;
   if(code)return qaplet_report(d,code);
-  qaplet_stdio_info info;int source;int64_t source_handle;uint32_t quota;
-  qaplet_stdio_classify(stream,&info,&source,&source_handle,&quota);
+  qaplet_stdio_info info;int source,sync_pipe;int64_t source_handle;uint32_t quota;
+  qaplet_stdio_classify(stream,&info,&source,&source_handle,&quota,0,&sync_pipe);
+  if(info.error){status->error_domain=info.error_domain;status->error=info.error;return qaplet_report(d,QAPLET_UNSUPPORTED);}
   if(info.kind!=QAPLET_STDIO_TTY && info.kind!=QAPLET_STDIO_CONSOLE)return qaplet_report(d,QAPLET_UNSUPPORTED);
   struct stat identity={0};
   if(!IsWindows() && fstat(source,&identity))return qaplet_report(d,QAPLET_IO_ERROR);
@@ -698,7 +716,7 @@ qaplet_code qaplet_tty_notify_resize(qaplet_runtime *r,const qaplet_io_endpoint 
 }
 qaplet_code qaplet_tty_inspect(qaplet_runtime *r,uint32_t stream,qaplet_tty_support *out,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;code=standard_preflight(r,stream,NULL,NULL,d);if(!code)code=qaplet_check_structure(out,sizeof(*out));if(code)return qaplet_report(d,code);
-  qaplet_stdio_info info;int fd;int64_t handle;uint32_t quota;qaplet_stdio_classify(stream,&info,&fd,&handle,&quota);
+  qaplet_stdio_info info;int fd,sync_pipe;int64_t handle;uint32_t quota;qaplet_stdio_classify(stream,&info,&fd,&handle,&quota,0,&sync_pipe);
   qaplet_tty_support value=QAPLET_TTY_SUPPORT_INIT;value.kind=info.kind;value.lease=info.kind==QAPLET_STDIO_TTY || info.kind==QAPLET_STDIO_CONSOLE;
   if(value.lease && IsWindows()){uint32_t available=0;struct NtConsoleScreenBufferInfo screen;value.lease=stream ? GetConsoleScreenBufferInfo(handle,&screen) : GetNumberOfConsoleInputEvents(handle,&available);}
   if(value.lease){value.raw=!IsWindows() || stream==0;value.vt=stream!=0;value.resize=!IsWindows() || stream!=0;value.utf8_text=IsWindows();value.binary=!IsWindows();value.supplementary_input=!IsWindows();value.raw_invalid_utf8_input=!IsWindows();}
@@ -709,8 +727,8 @@ qaplet_code qaplet_stdio_attach(qaplet_runtime *r,uint32_t stream,qaplet_io_endp
   if(code)return qaplet_report(d,code);
   pthread_mutex_lock(&r->mutex);int attached=qaplet_io_standard_locked(r,stream,NULL,NULL);pthread_mutex_unlock(&r->mutex);
   if(attached)return qaplet_report(d,QAPLET_BUSY);
-  qaplet_stdio_info value;int source;int64_t source_handle;uint32_t quota;
-  qaplet_stdio_classify(stream,&value,&source,&source_handle,&quota);
+  qaplet_stdio_info value;int source,sync_pipe;int64_t source_handle;uint32_t quota;
+  qaplet_stdio_classify(stream,&value,&source,&source_handle,&quota,r->node_cli_stdio,&sync_pipe);
   memcpy((char *)info+8,(char *)&value+8,sizeof(value)-8);
   if(!value.supported)return qaplet_report(d,QAPLET_UNSUPPORTED);
   pthread_mutex_lock(&r->mutex);
@@ -735,7 +753,7 @@ qaplet_code qaplet_stdio_attach(qaplet_runtime *r,uint32_t stream,qaplet_io_endp
     if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed){if(IsWindows())handle_closed_locked(r,&handle);else fd_closed_locked(r,&fd);code=QAPLET_BAD_STATE;}
     else{
       value.attached=1;uint64_t generation=e->generation+1;
-      *e=(io_endpoint){.generation=generation,.active=1,.writing=stream!=0,.fd=fd,.handle=handle,.write_chunk=quota,.referenced=1,.standard=stream+1,.regular=value.kind==QAPLET_STDIO_FILE,.standard_info=value};
+      *e=(io_endpoint){.generation=generation,.active=1,.writing=stream!=0,.fd=fd,.handle=handle,.write_chunk=quota,.referenced=1,.standard=stream+1,.regular=value.kind==QAPLET_STDIO_FILE || sync_pipe,.sync_pipe=sync_pipe,.standard_info=value};
       *out=(qaplet_io_endpoint){sizeof(*out),QAPLET_ABI_VERSION,r->runtime_id,index,generation};
       ++p->snapshot.endpoints;peak(p->snapshot.endpoints,&r->io_endpoints_peak);++r->reactor_registrations;peak(r->reactor_registrations,&r->reactor_registrations_peak);
     }
@@ -764,26 +782,61 @@ qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *r,size_t additional) {
   pthread_mutex_unlock(&r->mutex);
   return code ? code : storage(r,1);
 }
-static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,int writing,int owned,qaplet_io_operation *output,qaplet_diagnostic *d) {
+static int operation_needs_helper(io_endpoint *e) { return IsWindows() || e->regular; }
+static int operation_needs_event(io_endpoint *e) { return IsWindows() && (!e->regular || (e->terminal && !e->writing)); }
+static int operation_helper_room(qaplet_runtime *r,io_endpoint *e) {
+  return r->helper_threads<r->m2_limits.helper_threads &&
+    (!IsWindows() || qaplet_native_handles_room_locked(r,1+operation_needs_event(e)+e->sync_pipe));
+}
+static qaplet_code start_operation_helper_locked(qaplet_runtime *r,io_operation *o) {
+  io_endpoint *e=o->endpoint;
+  if(!operation_needs_helper(e))return QAPLET_OK;
+  qaplet_io_snapshot *snapshot=&r->io_pool->snapshot;
+  if(operation_needs_event(e)){
+    o->overlapped.hEvent=CreateEvent(NULL,true,false,NULL);
+    if(!o->overlapped.hEvent){snapshot->start_error_domain=QAPLET_ERROR_DOMAIN_WIN32;snapshot->start_error=GetLastError();return QAPLET_IO_ERROR;}
+    ++r->native_handles;
+  }
+  pthread_attr_t attr;int error=pthread_attr_init(&attr);
+  if(!error){
+    error=pthread_attr_setstacksize(&attr,r->m2_limits.helper_stack_bytes);
+    if(!error)error=pthread_create(&o->thread,&attr,IsWindows() && e->terminal ? console_operation : e->regular ? file_operation : wait_operation,o);
+    pthread_attr_destroy(&attr);
+  }
+  if(error){
+    snapshot->start_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;snapshot->start_error=error;
+    handle_closed_locked(r,&o->overlapped.hEvent);return QAPLET_IO_ERROR;
+  }
+  o->helper=1;
+  if(e->terminal)++e->terminal_helpers;
+  ++r->helper_threads;r->helper_stack_bytes+=r->m2_limits.helper_stack_bytes;
+  peak(r->helper_threads,&r->helper_threads_peak);peak(r->helper_stack_bytes,&r->helper_stack_bytes_peak);
+  if(IsWindows())r->native_handles+=1+e->sync_pipe;
+  ++r->native_retained;++snapshot->helper_threads;snapshot->helper_stack_bytes+=r->m2_limits.helper_stack_bytes;
+  peak(r->native_handles,&r->native_handles_peak);
+  return QAPLET_OK;
+}
+static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,int writing,int owned,int prepared,qaplet_io_operation *output,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!code)code=qaplet_check_structure(token,sizeof(*token));
   if(!code)code=qaplet_check_structure(output,sizeof(*output));
   if(!code && ((!input && n && writing) || !n))code=QAPLET_INVALID_ARGUMENT;
   if(!code)code=qaplet_resource_owner(r);if(code)return qaplet_report(d,code);
   if(!r->m2_enabled)return qaplet_report(d,QAPLET_UNSUPPORTED);
-  if(n>r->m2_limits.io_block_bytes)return qaplet_report(d,QAPLET_VALUE_TOO_LARGE);
+  if(!prepared && n>r->m2_limits.io_block_bytes)return qaplet_report(d,QAPLET_VALUE_TOO_LARGE);
   qaplet_io_collect(r);
   pthread_mutex_lock(&r->mutex);io_endpoint *e=endpoint_locked(r,token);
   if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed)code=QAPLET_BAD_STATE;
   else if(!e)code=QAPLET_INVALID_HANDLE;
   else if(e->writing!=writing || e->ended || e->finishing)code=QAPLET_BAD_STATE;
-  else if(e->pending)code=QAPLET_BUSY;
+  else if(prepared && !e->standard)code=QAPLET_INVALID_HANDLE;
+  else if(e->pending && !prepared)code=QAPLET_BUSY;
   else if(IsWindows() && e->terminal && writing && !qaplet_utf8_valid(input,n))code=QAPLET_INVALID_UTF8;
   else if(r->operations_current>=r->m2_limits.operations || (!owned && n>r->m2_limits.operation_data_bytes-r->operation_data_current))code=QAPLET_RESOURCE_LIMIT;
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
   size_t additional=owned ? 0 : n;
   if(!code && (metadata>SIZE_MAX-additional || !fits(r,metadata+additional)))code=QAPLET_RESOURCE_LIMIT;
-  if(!code && (IsWindows() || e->regular) && (r->helper_threads>=r->m2_limits.helper_threads || (IsWindows() && !qaplet_native_handles_room_locked(r,e->regular && !(e->terminal && !writing) ? 1 : 2))))code=QAPLET_RESOURCE_LIMIT;
+  if(!code && operation_needs_helper(e) && !operation_helper_room(r,e) && (!prepared || !r->helper_threads))code=QAPLET_RESOURCE_LIMIT;
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
   code=storage(r,1);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   unsigned char *data=owned ? (unsigned char *)input : qaplet_native_alloc(r,n);if(!data){qaplet_process_shutdown(r);return qaplet_report(d,QAPLET_MEMORY_LIMIT);}
@@ -795,35 +848,49 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   int reserved=0;
   if(!code){code=qaplet_operation_reserve_locked(r,owned ? 0 : n);reserved=!code;}
   if(!code){
-    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
-    if(IsWindows() || e->regular){
-      if(IsWindows() && (!e->regular || (e->terminal && !writing))){
-        o->overlapped.hEvent=CreateEvent(NULL,true,false,NULL);
-        if(!o->overlapped.hEvent){code=QAPLET_IO_ERROR;p->snapshot.start_error_domain=QAPLET_ERROR_DOMAIN_WIN32;p->snapshot.start_error=GetLastError();}
-        else ++r->native_handles;
-      }
-      if(!code){
-        pthread_attr_t attr;int error=pthread_attr_init(&attr);
-        if(!error){error=pthread_attr_setstacksize(&attr,r->m2_limits.helper_stack_bytes);if(!error)error=pthread_create(&o->thread,&attr,IsWindows() && e->terminal ? console_operation : e->regular ? file_operation : wait_operation,o);pthread_attr_destroy(&attr);}
-        if(error){code=QAPLET_IO_ERROR;p->snapshot.start_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;p->snapshot.start_error=error;handle_closed_locked(r,&o->overlapped.hEvent);}
-        else {o->helper=1;if(e->terminal)++e->terminal_helpers;++r->helper_threads;r->helper_stack_bytes+=r->m2_limits.helper_stack_bytes;peak(r->helper_threads,&r->helper_threads_peak);peak(r->helper_stack_bytes,&r->helper_stack_bytes_peak);if(IsWindows())r->native_handles++;++r->native_retained;++p->snapshot.helper_threads;p->snapshot.helper_stack_bytes+=r->m2_limits.helper_stack_bytes;peak(r->native_handles,&r->native_handles_peak);}
-      }
-    }
-    if(!code){o->active=1;o->handoff=1;e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
+    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
+    if(!prepared)code=start_operation_helper_locked(r,o);
+    if(!code){o->active=1;o->handoff=1;if(!prepared)e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
   }
   if(code && reserved)qaplet_operation_retire_locked(r,owned ? 0 : n);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);if(code && !owned)qaplet_native_free(r,data,n);return qaplet_report(d,code);
 }
-qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,0,0,o,d);}
-qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,1,0,o,d);}
-qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,1,o,NULL);}
+qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,0,0,0,o,d);}
+qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,1,0,0,o,d);}
+qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,1,0,o,NULL);}
+qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,0,1,o,NULL);}
+qaplet_code qaplet_io_start_standard_write(qaplet_runtime *r,const qaplet_io_operation *token) {
+  pthread_mutex_lock(&r->mutex);
+  io_operation *o=operation_locked(r,token);
+  qaplet_code code=QAPLET_OK;
+  if(!o || !o->prepared)code=QAPLET_INVALID_HANDLE;
+  else if(o->state==QAPLET_IO_PENDING){o->enabled=1;qaplet_wake_locked(r);}
+  pthread_mutex_unlock(&r->mutex);
+  return code;
+}
+static int prepared_ready(qaplet_runtime *r,io_operation *o) {
+  io_endpoint *e=o->endpoint;
+  return o->enabled && (!e->pending || e->pending==o) &&
+    (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e));
+}
 static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operation *only) {
   unsigned progressed=0;pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
   if(p && p->operations && r->snapshot.lifecycle==QAPLET_OPEN)for(uint64_t i=0;i<r->m2_limits.operations && *budget;++i){
     io_operation *o=&p->operations[(p->cursor+i)%r->m2_limits.operations];
     if(only && o!=operation_locked(r,only))continue;
     if(!o->active || o->state!=QAPLET_IO_PENDING || o->physical)continue;
-    io_endpoint *e=o->endpoint;size_t n=o->size-(IsWindows() && e->terminal && o->writing ? o->input_consumed : o->length);if(n>*budget)n=*budget;
+    io_endpoint *e=o->endpoint;
+    if(o->prepared){
+      if(!prepared_ready(r,o))continue;
+      if(e->ended){cancel_locked(r,o);progressed=1;continue;}
+      if(!e->pending){
+        e->pending=o;
+        if(start_operation_helper_locked(r,o)){complete_locked(r,o,0,p->snapshot.start_error,p->snapshot.start_error_domain,0);progressed=1;continue;}
+      }
+    }
+    size_t n=o->size-(IsWindows() && e->terminal && o->writing ? o->input_consumed : o->length);
+    if(n>r->m2_limits.io_block_bytes)n=r->m2_limits.io_block_bytes;
+    if(n>*budget)n=*budget;
     if(e->regular){o->issued_size=n;o->physical=1;*budget-=n;progressed=1;pthread_cond_broadcast(&r->native_condition);continue;}
     if(IsWindows() && o->writing && n>e->write_chunk)n=e->write_chunk;
     if(IsWindows()){
@@ -893,8 +960,17 @@ int qaplet_io_ready_locked(qaplet_runtime *r) {
 int qaplet_io_issuable_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];
-    if(o->active && o->helper && o->state==QAPLET_IO_PENDING && !o->physical)return 1;
+    if(o->active && o->state==QAPLET_IO_PENDING && !o->physical &&
+       (o->helper || (o->prepared && !o->endpoint->pending && prepared_ready(r,o))))return 1;
   }return 0;
+}
+int qaplet_io_cancel_retry_locked(qaplet_runtime *r) {
+  qaplet_io_pool *p=r->io_pool;
+  if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
+    io_operation *o=&p->operations[i];
+    if(o->active && o->state==QAPLET_IO_CANCELLED && o->physical && o->native_endpoint->sync_pipe && !o->sync_cancel_sent)return 1;
+  }
+  return 0;
 }
 int qaplet_io_referenced_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;
@@ -947,7 +1023,8 @@ void qaplet_io_js_checkpoint(qaplet_runtime *r) {
 void qaplet_io_collect(qaplet_runtime *r) {
   pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];if(!o->active)continue;
-    if(IsWindows() && !o->native_endpoint->terminal && o->physical && o->exited){
+    if(o->state==QAPLET_IO_CANCELLED && o->physical && o->native_endpoint->sync_pipe)cancel_native_locked(r,o);
+    if(IsWindows() && !o->native_endpoint->terminal && !o->native_endpoint->regular && o->physical && o->exited){
       cancel_native_locked(r,o);
       /* Only a signalled native completion proves the kernel stopped using
        * OVERLAPPED/data. A failed or incomplete check retains ownership. */
@@ -999,7 +1076,18 @@ static qaplet_code endpoint_control(qaplet_runtime *r,const qaplet_io_endpoint *
   pthread_mutex_lock(&r->mutex);io_endpoint *e=endpoint_locked(r,t);
   if(r->snapshot.lifecycle==QAPLET_CLOSED)code=QAPLET_INVALID_HANDLE;else if(!r->m2_enabled)code=QAPLET_UNSUPPORTED;else if(!e)code=QAPLET_INVALID_HANDLE;
   else if(finish && !e->writing)code=QAPLET_BAD_STATE;
-  else {e->finishing=1;if(!finish && e->pending)cancel_locked(r,e->pending);if(!e->pending || !finish)close_endpoint_locked(r,e);qaplet_wake_locked(r);}
+  else {
+    e->finishing=1;
+    if(!finish){
+      if(e->pending)cancel_locked(r,e->pending);
+      if(e->standard && r->io_pool->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
+        io_operation *o=&r->io_pool->operations[i];
+        if(o->active && o->prepared && o->endpoint==e)cancel_locked(r,o);
+      }
+    }
+    if(!e->pending || !finish)close_endpoint_locked(r,e);
+    qaplet_wake_locked(r);
+  }
   pthread_mutex_unlock(&r->mutex);qaplet_io_collect(r);return qaplet_report(d,code);
 }
 qaplet_code qaplet_io_finish(qaplet_runtime *r,const qaplet_io_endpoint *e,qaplet_diagnostic *d){return endpoint_control(r,e,1,d);}

@@ -2,6 +2,8 @@
 #include "node_checkpoints.h"
 #include "js_io.h"
 #include "io_internal.h"
+#include "node_os_error.h"
+#include "node_resources.h"
 #include <math.h>
 
 typedef struct js_endpoint js_endpoint;
@@ -10,7 +12,7 @@ struct js_endpoint {
   js_endpoint *next;
   qaplet_io_endpoint token;
   unsigned refs;
-  int writing, closed, checkpoint, control, referenced,terminal;
+  int writing, closed, checkpoint, control, referenced,terminal,node_standard;
   JSValue resolve, reject, resize_callback;
 };
 struct js_io_task {
@@ -35,6 +37,31 @@ static JSValue error_value(JSContext *c,qaplet_code code,uint32_t domain,int err
   return v;
 }
 static JSValue fail(JSContext *c,qaplet_code code){if(JS_HasException(c))return JS_EXCEPTION;JSValue v=error_value(c,code,0,0,0);return JS_IsException(v) ? v : JS_Throw(c,v);}
+static JSValue node_error_value(JSContext *c,qaplet_code code,uint32_t domain,int error,int writing) {
+  const char *name="ERR_STREAM_DESTROYED";
+  int number=0;
+  if(code==QAPLET_IO_ERROR){
+    int normalized=error;
+    if(domain==QAPLET_ERROR_DOMAIN_WIN32)switch(error){
+      case 6: normalized=EBADF;break;
+      case 109: case 232: case 233: normalized=EPIPE;break;
+      case 87: normalized=EINVAL;break;
+      case 112: normalized=ENOSPC;break;
+      default: normalized=EIO;break;
+    }
+    qaplet_node_os_identity(normalized,domain==QAPLET_ERROR_DOMAIN_WIN32 && error==5,&name,&number);
+  }else if(code==QAPLET_INVALID_UTF8)name="ERR_INVALID_ARG_VALUE";
+  else if(code==QAPLET_CANCELLED)name="ABORT_ERR";
+  JSValue value=JS_NewError(c);
+  if(JS_IsException(value))return value;
+  if(JS_DefinePropertyValueStr(c,value,"code",JS_NewString(c,name),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,value,"message",JS_NewString(c,"Standard stream operation failed"),JS_PROP_C_W_E)<0 ||
+     (code==QAPLET_IO_ERROR && (JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0 ||
+      JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,writing ? "write" : "read"),JS_PROP_C_W_E)<0))){
+    JS_FreeValue(c,value);return JS_EXCEPTION;
+  }
+  return value;
+}
 static JSValue copied_bytes(JSContext *c,const unsigned char *data,size_t length) {
   JSValue backing=JS_NewArrayBufferCopy(c,data,length),args[]={backing,JS_UNDEFINED,JS_UNDEFINED};
   JSValue bytes=JS_IsException(backing) ? JS_EXCEPTION : JS_NewTypedArray(c,3,args,JS_TYPED_ARRAY_UINT8);JS_FreeValue(c,backing);return bytes;
@@ -76,7 +103,7 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
     if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL)){e->control=0;continue;}
     e->referenced=status.referenced;
-    e->control=status.ended ? (!status.physical_pending && !status.pending_handoffs ? 1 : e->terminal ? 3 : 0) : 0;
+    e->control=status.ended ? (!status.physical_pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
   control_counts(r);
 }
@@ -134,31 +161,54 @@ static JSValue task_cancel(JSContext *c,JSValueConst self,int argc,JSValueConst 
   qaplet_runtime *r=JS_GetContextOpaque(c);qaplet_code code=t->terminal ? (t->code==QAPLET_CANCELLED ? QAPLET_OK : QAPLET_ALREADY_COMPLETED) : qaplet_io_cancel(r,&t->token,NULL);
   return code ? fail(c,code) : JS_UNDEFINED;
 }
-static qaplet_code input_bytes(qaplet_runtime *r,JSValueConst value,JSValue *buffer,unsigned char **bytes,size_t *length) {
+static qaplet_code input_bytes(qaplet_runtime *r,JSValueConst value,JSValue *buffer,unsigned char **bytes,size_t *length,size_t maximum) {
   JSContext *c=r->context;if(!JS_IsObject(value) || JS_GetClassID(value)!=r->uint8_array_class)return QAPLET_VALUE_TYPE_UNSUPPORTED;
   size_t offset,ignored,element,backing;*buffer=JS_GetTypedArrayBuffer(c,value,&offset,&ignored,&element);
   if(JS_IsException(*buffer)){JS_FreeValue(c,JS_GetException(c));*buffer=JS_UNDEFINED;return QAPLET_VALUE_TYPE_UNSUPPORTED;}
   if(JS_GetClassID(*buffer)!=r->array_buffer_class)return QAPLET_VALUE_TYPE_UNSUPPORTED;
   JSValue size=JS_Call(c,r->typed_array_byte_length,value,0,NULL);double count=0;
   if(JS_IsException(size) || JS_ToFloat64(c,&count,size)){JS_FreeValue(c,size);return QAPLET_MEMORY_LIMIT;}JS_FreeValue(c,size);
-  if(count>r->m2_limits.io_block_bytes)return QAPLET_VALUE_TOO_LARGE;
+  if(count>maximum)return QAPLET_VALUE_TOO_LARGE;
   *bytes=JS_GetArrayBuffer(c,&backing,*buffer);*length=(size_t)count;
   if(offset>backing || *length>backing-offset || (!*bytes && *length))return QAPLET_VALUE_TYPE_UNSUPPORTED;
   if(*length)*bytes+=offset;return QAPLET_OK;
 }
-static JSValue endpoint_operation(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int writing) {
+static JSValue task_start(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)argc;(void)argv;
+  js_io_task *t=JS_GetOpaque(self,task_class);
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(!t)return fail(c,QAPLET_INVALID_HANDLE);
+  if(t->terminal)return JS_UNDEFINED;
+  qaplet_code code=qaplet_io_start_standard_write(r,&t->token);
+  return code ? fail(c,code) : JS_UNDEFINED;
+}
+static JSValue endpoint_operation(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int mode) {
+  int writing=mode!=0,prepared=mode==2;
   qaplet_runtime *r=JS_GetContextOpaque(c);js_endpoint *e=JS_GetOpaque(self,endpoint_class);
-  if(!e)return fail(c,QAPLET_INVALID_HANDLE);if(e->closed || e->writing!=writing)return fail(c,QAPLET_BAD_STATE);
+  if(!e || (prepared && !e->node_standard))return fail(c,QAPLET_INVALID_HANDLE);
   if(argc!=1)return fail(c,QAPLET_INVALID_ARGUMENT);
-  qaplet_code code=QAPLET_OK;size_t length=0;unsigned char *bytes=NULL;JSValue buffer=JS_UNDEFINED;
-  if(writing)code=input_bytes(r,argv[0],&buffer,&bytes,&length);
-  else {double n=0;if(!JS_IsNumber(argv[0]) || JS_ToFloat64(c,&n,argv[0]) || !isfinite(n) || n<1 || floor(n)!=n)code=QAPLET_INVALID_ARGUMENT;else if(n>r->m2_limits.io_block_bytes)code=QAPLET_VALUE_TOO_LARGE;else length=(size_t)n;}
+  qaplet_code code=e->closed || e->writing!=writing ? QAPLET_BAD_STATE : QAPLET_OK;
+  size_t length=0;unsigned char *bytes=NULL;JSValue buffer=JS_UNDEFINED;
+  if(!code && writing)code=input_bytes(r,argv[0],&buffer,&bytes,&length,prepared ? r->node_resource_limits.stream_side_bytes : r->m2_limits.io_block_bytes);
+  else if(!code){double n=0;if(!JS_IsNumber(argv[0]) || JS_ToFloat64(c,&n,argv[0]) || !isfinite(n) || n<1 || floor(n)!=n)code=QAPLET_INVALID_ARGUMENT;else if(n>r->m2_limits.io_block_bytes)code=QAPLET_VALUE_TOO_LARGE;else length=(size_t)n;}
   JSValue object=JS_UNDEFINED;js_io_task *t=NULL;
   if(!code){object=JS_NewObjectClass(c,task_class);if(JS_IsException(object))code=QAPLET_MEMORY_LIMIT;}
   if(!code){t=js_mallocz(c,sizeof(*t));if(!t)code=QAPLET_MEMORY_LIMIT;else {t->refs=1;t->resolve=t->reject=JS_UNDEFINED;t->token=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;JS_SetOpaque(object,t);if(promise_property(c,object,"promise",&t->resolve,&t->reject)<0)code=QAPLET_MEMORY_LIMIT;}}
-  if(!code){r->bridge_active=1;code=writing ? qaplet_io_write(r,&e->token,bytes,length,&t->token,NULL) : qaplet_io_read(r,&e->token,length,&t->token,NULL);r->bridge_active=0;}
+  if(!code && prepared && JS_DefinePropertyValueStr(c,object,"start",JS_NewCFunction(c,task_start,"",0),0)<0)code=QAPLET_MEMORY_LIMIT;
+  if(!code){
+    r->bridge_active=1;
+    code=prepared ? qaplet_io_prepare_standard_write(r,&e->token,bytes,length,&t->token) : writing ? qaplet_io_write(r,&e->token,bytes,length,&t->token,NULL) : qaplet_io_read(r,&e->token,length,&t->token,NULL);
+    r->bridge_active=0;
+  }
   JS_FreeValue(c,buffer);
   if(code){if(t){JS_FreeValue(c,t->resolve);JS_FreeValue(c,t->reject);}JS_FreeValue(c,object);
+    if(e->node_standard && !JS_HasException(c)){
+      if(code==QAPLET_RESOURCE_LIMIT || code==QAPLET_VALUE_TOO_LARGE)return qaplet_node_limit_error(c);
+      qaplet_io_snapshot status=QAPLET_IO_SNAPSHOT_INIT;
+      if(code==QAPLET_IO_ERROR)qaplet_get_io_snapshot(r,&status,NULL);
+      JSValue error=node_error_value(c,code,status.start_error_domain,status.start_error,writing);
+      return JS_IsException(error) ? error : JS_Throw(c,error);
+    }
     if(code==QAPLET_IO_ERROR){qaplet_io_snapshot status=QAPLET_IO_SNAPSHOT_INIT;
       if(!qaplet_get_io_snapshot(r,&status,NULL)){JSValue error=error_value(c,code,status.start_error_domain,status.start_error,0);return JS_IsException(error) ? error : JS_Throw(c,error);}}
     return fail(c,code);}
@@ -183,8 +233,9 @@ static int deliver_io(qaplet_runtime *r,const qaplet_io_operation *token) {
   qaplet_io_result result=QAPLET_IO_RESULT_INIT;result.buffer=data;result.capacity=t->endpoint->writing ? 0 : status.length;
   r->bridge_active=1;code=qaplet_io_copy_result(r,token,&result,NULL);r->bridge_active=0;
   JSValue value;
-  if(code || result.code){value=error_value(c,code ? code : result.code,result.error_domain,result.error,result.length);
-    if(!t->endpoint->writing && !JS_IsException(value)){JSValue bytes=copied_bytes(c,data,code ? 0 : result.length);
+  if(code || result.code){
+    value=t->endpoint->node_standard ? node_error_value(c,code ? code : result.code,result.error_domain,result.error,t->endpoint->writing) : error_value(c,code ? code : result.code,result.error_domain,result.error,result.length);
+    if(!t->endpoint->node_standard && !t->endpoint->writing && !JS_IsException(value)){JSValue bytes=copied_bytes(c,data,code ? 0 : result.length);
       if(JS_IsException(bytes) || JS_DefinePropertyValueStr(c,value,"bytes",bytes,JS_PROP_C_W_E)<0){JS_FreeValue(c,value);value=JS_EXCEPTION;}}
   }
   else {
@@ -222,7 +273,7 @@ void qaplet_js_io_shutdown(qaplet_runtime *r) {
   pthread_mutex_lock(&r->mutex);r->io_js_control_ready=r->io_js_control_refs=r->io_js_control_handoffs=0;pthread_mutex_unlock(&r->mutex);
 }
 static const JSCFunctionListEntry endpoint_methods[]={JS_CFUNC_MAGIC_DEF("read",1,endpoint_operation,0),JS_CFUNC_MAGIC_DEF("write",1,endpoint_operation,1),JS_CFUNC_MAGIC_DEF("close",0,endpoint_control,0),JS_CFUNC_MAGIC_DEF("finish",0,endpoint_control,1),JS_CFUNC_MAGIC_DEF("ref",0,endpoint_control,2),JS_CFUNC_MAGIC_DEF("unref",0,endpoint_control,3),JS_CFUNC_MAGIC_DEF("hasRef",0,endpoint_control,4),JS_CFUNC_MAGIC_DEF("getSize",0,endpoint_terminal,0),JS_CFUNC_MAGIC_DEF("watchResize",1,endpoint_terminal,1),JS_CFUNC_MAGIC_DEF("unwatchResize",0,endpoint_terminal,2),JS_CFUNC_MAGIC_DEF("releaseTerminal",0,endpoint_terminal,3),JS_CFUNC_MAGIC_DEF("joinTerminal",2,endpoint_terminal,4)};
-JSValue qaplet_js_io_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,int writing) {
+static JSValue new_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,int writing,int node_standard) {
   JSContext *c=r->context;pthread_once(&once,allocate_classes);
   if(!JS_IsRegisteredClass(r->engine,endpoint_class)){
     JSClassDef e={"QapletByteEndpoint",.finalizer=endpoint_finalizer},t={"QapletIOTask",.finalizer=task_finalizer};
@@ -234,8 +285,13 @@ JSValue qaplet_js_io_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,
   }
   JSValue object=JS_NewObjectClass(c,endpoint_class);if(JS_IsException(object))return object;
   js_endpoint *e=js_mallocz(c,sizeof(*e));if(!e){JS_FreeValue(c,object);return JS_EXCEPTION;}
-  e->token=*token;e->writing=writing;e->refs=1;e->resolve=e->reject=e->resize_callback=JS_UNDEFINED;JS_SetOpaque(object,e);
+  e->token=*token;e->writing=writing;e->node_standard=node_standard;e->refs=1;e->resolve=e->reject=e->resize_callback=JS_UNDEFINED;JS_SetOpaque(object,e);
   qaplet_tty_status terminal=QAPLET_TTY_STATUS_INIT;e->terminal=qaplet_get_tty_status(r,token,&terminal,NULL)==QAPLET_OK;
   if(promise_property(c,object,"closed",&e->resolve,&e->reject)<0){JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;}
+  if(node_standard && writing && JS_DefinePropertyValueStr(c,object,"prepare",JS_NewCFunctionMagic(c,endpoint_operation,"",1,JS_CFUNC_generic_magic,2),0)<0){
+    JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
+  }
   ++e->refs;e->next=r->js_io_endpoints;r->js_io_endpoints=e;r->io_js_deliver=deliver_io;r->io_js_control_deliver=deliver_control;r->io_js_endpoint_retained=endpoint_retained;r->tty_js_deliver=deliver_resize;return object;
 }
+JSValue qaplet_js_io_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,int writing){return new_endpoint(r,token,writing,0);}
+JSValue qaplet_js_io_node_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,int writing){return new_endpoint(r,token,writing,1);}

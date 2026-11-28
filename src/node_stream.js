@@ -23,6 +23,7 @@
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
+  const standardOutput = Symbol();
 
   class Stream extends EventEmitter {
     #record;
@@ -35,6 +36,7 @@
   }
 
   class Writable extends Stream {
+    #prepareWrite;
     #token;
     #queue = [];
     #active = null;
@@ -64,7 +66,7 @@
     #syncWrites = [];
     #endCallbacks = [];
 
-    constructor(options) {
+    constructor(options, key, prepareWrite) {
       const objectMode = !!options?.objectMode;
       const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);
       if (!isInteger(highWaterMark) || highWaterMark < 0)
@@ -86,6 +88,7 @@
         this.#decodeStrings = options?.decodeStrings !== false;
         this.#autoDestroy = options?.autoDestroy !== false;
         this.#emitClose = options?.emitClose !== false;
+        if (key === standardOutput) this.#prepareWrite = prepareWrite;
         for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
           const hook = options?.[name];
           if (typeof hook === 'function')
@@ -235,6 +238,7 @@
         entry.chunk = fromText(entry.chunk, entry.encoding);
         entry.encoding = 'buffer';
       } else if (entry.view) entry.chunk = asBuffer(entry.chunk);
+      if (this.#prepareWrite) entry.operation = this.#prepareWrite(entry.chunk, entry.bytes);
       native(ACCEPT, this.#token, entry.bytes, this.#objectMode);
       this.#length += entry.length;
       this.#pendingCallbacks++;
@@ -264,7 +268,7 @@
       this.#flushing = true;
       try {
         while (!this.#active && !this.#destroyed && !this.#errored && this.#queue.length) {
-          const vector = this.#queue.length > 1 && typeof this._writev === 'function';
+          const vector = !this.#prepareWrite && this.#queue.length > 1 && typeof this._writev === 'function';
           const entries = vector ? apply(splice, this.#queue, [0]) : [apply(shift, this.#queue, [])];
           this.#writeBatch(entries, vector);
         }
@@ -304,8 +308,13 @@
           for (const {chunk, encoding} of entries) apply(push, chunks, [{chunk, encoding}]);
           this._writev(chunks, done);
         } else {
-          const {chunk, encoding} = entries[0];
-          this._write(chunk, encoding, done);
+          const {chunk, encoding, operation} = entries[0];
+          if (this.#prepareWrite) {
+            if (operation) {
+              apply(then, operation.promise, [() => defer(done), error => defer(() => done(error))]);
+              operation.start();
+            } else done();
+          } else this._write(chunk, encoding, done);
         }
       } finally {
         synchronous = false;
@@ -1070,26 +1079,15 @@
       },
       destroy
     };
-    const output = {
-      __proto__: null,
-      write(chunk, encoding, done) {
-        let offset = 0;
-        const size = viewBytes(chunk);
-        function next() {
-          if (!endpoint || offset === size) { done(); return; }
-          const end = minimum(offset + ioBlock, size);
-          try {
-            settle(endpoint.write(sliceBuffer(chunk, offset, end)), () => {
-              offset = end;
-              next();
-            }, done);
-          } catch (error) { done(error); }
-        }
-        next();
-      },
-      destroy
+    const prepareWrite = (chunk, bytes) => {
+      if (!endpoint || !bytes) return null;
+      const operation = endpoint.prepare(chunk);
+      // Queued calls can be cancelled before their write hook is selected.
+      // Keep the rejection observed even when there is no active JS hook.
+      apply(then, operation.promise, [undefined, ignore]);
+      return operation;
     };
-    const value = stream === 0 ? new Readable(input) : new Writable(output);
+    const value = stream === 0 ? new Readable(input) : new Writable({__proto__: null, destroy}, standardOutput, prepareWrite);
     endpoint = open && open();
     if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
     return value;
