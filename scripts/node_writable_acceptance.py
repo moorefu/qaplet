@@ -21,6 +21,20 @@ TRACE_LIMIT = 1024 * 1024
 C_FIXTURES = ('budget.mjs', 'stop.mjs')
 DEFAULT_FIXTURE_SOURCE = 'tests/fixtures/node-oracle/writable-default-hard-limits.mjs'
 DEFAULT_FIXTURE_MEMBER = 'sdk/node-writable/default-hard-limits.mjs'
+LIFECYCLE_FIXTURE_SOURCE = 'tests/fixtures/node-writable/lifecycle.cjs'
+LIFECYCLE_FIXTURE_MEMBER = 'sdk/node-writable/lifecycle.cjs'
+LIFECYCLE_CASES = {
+    'sync-open': ['before end', 'final', 'after end', 'error', 'end callback'],
+    'async-open': ['before end', 'final', 'after end', 'before completion', 'end callback', 'error',
+                   'after completion'],
+    'sync-destroy': ['before end', 'final', 'destroy', 'after end', 'error', 'close', 'end callback'],
+    'async-destroy': ['before end', 'final', 'after end', 'before completion', 'end callback', 'destroy',
+                      'after completion', 'error', 'close'],
+    'abort-final': ['final', 'after end', 'destroy', 'after abort', 'end callback', 'error', 'close',
+                    'before completion', 'after completion'],
+    'throw-after-close': [['write', 'abc'], ['close', 5], ['before completion', 5], 'active callback',
+                          ['after completion', 2]],
+}
 
 
 def require(condition, message):
@@ -91,6 +105,24 @@ def generate_adapters(generated, fixtures):
         b"import {writeFileSync} from 'node:fs';import run from './writable.mjs';\n" + envelope +
         b"write(await run(process.argv[2]));\n")
     return [identity(path) for path in sorted(generated.iterdir())]
+
+
+def replay_lifecycle(output, fixture, oracle, product):
+    for scenario, expected in LIFECYCLE_CASES.items():
+        record = {'case_id': '22-' + scenario, 'fixture': identity(fixture), 'expected': expected}
+        for kind, command in (
+            ('oracle', [*oracle, fixture, scenario]),
+            ('execution', [*product, fixture, '--', scenario]),
+        ):
+            execution, body, trace_file = run_trace(output, kind + '-' + scenario, command, 'trace.json')
+            try:
+                trace = json.loads(body) if body is not None else None
+            except (ValueError, UnicodeError):
+                trace = None
+            record.update({kind: execution, kind + '_trace': trace, kind + '_trace_file': trace_file,
+                           kind + '_status': 'match' if trace == expected else 'fail'})
+        record['status'] = 'match' if record['oracle_status'] == record['execution_status'] == 'match' else 'fail'
+        yield record
 
 
 def matches_reference(body, reference):
@@ -188,6 +220,11 @@ def replay(args, report):
     default_source = selected_identity(canonical_default, recipe[DEFAULT_FIXTURE_SOURCE])
     selected_identity(default_fixture, default_source)
     selected_identity(default_fixture, members[DEFAULT_FIXTURE_MEMBER])
+    lifecycle_fixture = distribution / LIFECYCLE_FIXTURE_MEMBER
+    lifecycle_source = selected_identity(producer.parent / 'source' / LIFECYCLE_FIXTURE_SOURCE,
+                                         recipe[LIFECYCLE_FIXTURE_SOURCE])
+    selected_identity(lifecycle_fixture, lifecycle_source)
+    selected_identity(lifecycle_fixture, members[LIFECYCLE_FIXTURE_MEMBER])
     consumer = selected_identity(Path(__file__), recipe['scripts/node_writable_acceptance.py'])
     sdk_catalog = selected_identity(ROOT / 'scripts/sdk.py', recipe['scripts/sdk.py'])
     require(bool(args.loader) != windows, 'Linux requires its locked native loader; Windows uses PE')
@@ -260,6 +297,8 @@ def replay(args, report):
         record['status'] = 'match' if record['adapter_oracle_status'] == record['execution_status'] == 'match' else 'fail'
         report['cases'].append(record)
         print(cid, record['adapter_oracle_status'], record['execution_status'], flush=True)
+
+    report['cases'].extend(replay_lifecycle(output, lifecycle_fixture, [node, *lock['flags']], product))
 
     identity_fixture = generated / 'identity.mjs'
     identity_source = (fixtures / 'identity.mjs').read_bytes()

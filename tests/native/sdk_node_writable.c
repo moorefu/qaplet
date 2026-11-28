@@ -9,6 +9,7 @@ typedef enum { SETTLE_WRITES, STOP_HELD_WRITES, CLOSE_HELD_WRITES } retirement;
 typedef struct {
   unsigned seen;
   int sampled_admission;
+  int forbidden_delivery;
   qaplet_node_resource_snapshot before_admission;
   qaplet_node_resource_snapshot resources[MOMENTS];
   uint64_t operation_bytes[MOMENTS];
@@ -19,6 +20,10 @@ static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc,
   (void)call;
   observations *trace = userdata;
   if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE) return QAPLET_HOST_ERROR;
+  if (argv[0].number == 11) {
+    trace->forbidden_delivery = 1;
+    return QAPLET_HOST_ERROR;
+  }
   int before_admission = argv[0].number == -1;
   if (before_admission ? trace->seen || trace->sampled_admission :
       argv[0].number != trace->seen || trace->seen >= MOMENTS) return QAPLET_HOST_ERROR;
@@ -96,11 +101,11 @@ static int run(const char *fixture, retirement scenario) {
   CHECK(register_host(r, &trace) == QAPLET_OK);
   qaplet_progress p = QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(r, fixture, strlen(fixture), &p, NULL) == QAPLET_OK);
-  for (unsigned attempt = 0; trace.seen < (held_writes ? MOMENTS : 8) && attempt < 32; ++attempt)
+  for (unsigned attempt = 0; trace.seen < MOMENTS && attempt < 32; ++attempt)
     CHECK(qaplet_pump(r, &p, NULL) == QAPLET_OK);
 
+  CHECK(trace.seen == MOMENTS && !trace.forbidden_delivery);
   if (held_writes) {
-    CHECK(trace.seen == MOMENTS);
     CHECK(counts(&trace.resources[8], 1, 4, 1));
     uint64_t backing = trace.resources[8].backing_current_bytes;
     CHECK(backing >= 10);
@@ -118,21 +123,21 @@ static int run(const char *fixture, retirement scenario) {
     CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == backing);
 
     if (scenario == CLOSE_HELD_WRITES) {
-      CHECK(!close_runtime(r, QAPLET_OK) && trace.seen == MOMENTS);
+      CHECK(!close_runtime(r, QAPLET_OK) && !trace.forbidden_delivery);
       puts("Writable direct close with held writes: pass");
       return 0;
     }
     CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
     qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
-    CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && trace.seen == MOMENTS);
+    CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED && !trace.forbidden_delivery);
     CHECK(qaplet_get_node_resource_snapshot(r, &held, NULL) == QAPLET_OK);
     /* Stop suppresses the timer and its late write callback. The JavaScript
      * heap still owns the write until the Context is physically closed. */
     CHECK(counts(&held, 2, 8, 2) && held.backing_current_bytes == backing);
-    return close_runtime(r, QAPLET_EXECUTION_STOPPED);
+    CHECK(!close_runtime(r, QAPLET_EXECUTION_STOPPED) && !trace.forbidden_delivery);
+    return 0;
   }
 
-  CHECK(trace.seen == 8);
   CHECK(trace.sampled_admission && counts(&trace.before_admission, 2, 0, 0));
   CHECK(counts(&trace.resources[0], 2, 0, 0));
   CHECK(trace.resources[0].backing_current_bytes == trace.before_admission.backing_current_bytes &&
@@ -142,14 +147,18 @@ static int run(const char *fixture, retirement scenario) {
   CHECK(counts(&trace.resources[5], 2, 0, 2));
   CHECK(counts(&trace.resources[6], 1, 3, 1));
   CHECK(counts(&trace.resources[7], 0, 0, 0));
-  for (unsigned i = 0; i < 8; ++i) CHECK(trace.operation_bytes[i] == 0);
+  CHECK(counts(&trace.resources[8], 0, 0, 0));
+  CHECK(counts(&trace.resources[9], 1, 5, 2));
+  CHECK(counts(&trace.resources[10], 1, 2, 1));
+  for (unsigned i = 0; i < MOMENTS; ++i) CHECK(trace.operation_bytes[i] == 0);
   CHECK(trace.resources[7].stream_objects_peak == 2);
   CHECK(trace.resources[7].stream_queued_peak_bytes == 8);
   CHECK(trace.resources[7].stream_queued_peak_items == 3);
   qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK &&
         core.lifecycle == QAPLET_OPEN && !core.termination_reason);
-  return close_runtime(r, QAPLET_OK);
+  CHECK(!close_runtime(r, QAPLET_OK) && !trace.forbidden_delivery);
+  return 0;
 }
 
 int main(int argc, char **argv) {

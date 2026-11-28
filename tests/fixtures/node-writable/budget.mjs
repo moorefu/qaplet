@@ -93,3 +93,26 @@ text.end();
 await turn();
 check(refusedCallbacks === 0, 'refusals never acknowledge acceptance');
 observe(7);
+
+for (const queued of [false, true]) {
+  const original = Error('write callback threw');
+  let complete, queuedCallbacks = 0;
+  const stream = new Writable({
+    write(chunk, encoding, done) { complete = done; },
+  });
+  stream.write('abc', error => {
+    check(error == null, 'closed active write completes successfully');
+    throw original;
+  });
+  if (queued) stream.write('de', () => queuedCallbacks++);
+  stream.destroy();
+  await turn();
+  check(stream.closed && stream.writableLength === (queued ? 5 : 3), 'closed with unsettled writes');
+  if (queued) observe(9);
+  let thrown;
+  try { complete(); } catch (error) { thrown = error; }
+  check(thrown === original && stream.writableLength === (queued ? 2 : 0) && !queuedCallbacks,
+    'callback throw preserves remaining queued writes');
+  globalThis[queued ? 'closedWithQueuedWrite' : 'closedWithoutQueuedWrite'] = stream;
+  observe(queued ? 10 : 8);
+}

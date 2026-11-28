@@ -321,7 +321,14 @@
         this.emit('drain');
       }
       this.#pendingCallbacks -= callbacks.length;
-      for (const callback of callbacks) callback(error || null);
+      try {
+        for (const callback of callbacks) callback(error || null);
+      } catch (thrown) {
+        // A throwing callback can interrupt cancellation of the remaining
+        // queue. Retire only when the closed stream owns no more entries.
+        this.#retireIfClosed();
+        throw thrown;
+      }
       if (error && !this.#destroyed) {
         if (!synchronous) this.#finishCallbacks(this.#errored);
         this.#fail(this.#errored);
@@ -337,6 +344,7 @@
         if (typeof this._final === 'function') {
           this.#finalizing = true;
           let settled = false;
+          let synchronous = true;
           const complete = error => {
             if (settled) { this.#fail(multipleCallback(), true); return; }
             settled = true;
@@ -344,11 +352,12 @@
             if (this.#destroyed) { this.#retireIfClosed(); return; }
             if (error) {
               this.#finishCallbacks(error);
-              this.#fail(error);
+              this.#fail(error, synchronous);
             } else this.#prefinish();
           };
           try { this._final(complete); }
           catch (error) { if (settled) throw error; complete(error); }
+          finally { synchronous = false; }
         } else this.#prefinish();
       }
       this.#scheduleFinish();
@@ -440,7 +449,7 @@
     }
 
     #retireIfClosed() {
-      if (this.#closeDelivered && !this.#constructing && !this.#finalizing && !this.#active)
+      if (this.#closeDelivered && !this.#constructing && !this.#finalizing && !this.#active && !this.#queue.length)
         native(RETIRE, this.#token);
     }
   }
