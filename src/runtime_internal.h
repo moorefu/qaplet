@@ -54,7 +54,7 @@ struct qaplet_runtime {
   int node_enabled;
   /* Owner-side successful process.exit; independent of the core first cause. */
   unsigned node_exit_requested;
-  unsigned node_exit_listener_failed;
+  unsigned node_failure_exit_code_set;
   qaplet_application_reason node_natural_reason;
   JSValue node_exit_hooks;
   double node_default_max_listeners;
@@ -233,6 +233,24 @@ int qaplet_clock_locked(qaplet_runtime *, uint64_t *);
  * logical result is not sufficient. No provider may retain after close. */
 qaplet_code qaplet_native_retain(qaplet_runtime *);
 void qaplet_native_release(qaplet_runtime *);
+typedef struct {
+  void (*execute)(qaplet_work_context *, qaplet_runtime *, void *);
+  int (*result)(qaplet_runtime *, void *, JSValueConst, JSValue *);
+  void (*discard)(qaplet_runtime *, void *);
+} qaplet_native_work;
+typedef struct {
+  const qaplet_native_work *provider;
+  const void *key,*bytes;
+  size_t length;
+  const char *path;
+  size_t path_length;
+} qaplet_native_work_input;
+/* Copies the request and its optional variable data before publication.
+ * Delivery and discard run on the owner, after physical execution ends. */
+qaplet_code qaplet_native_work_submit(qaplet_runtime *, const qaplet_native_work_input *,
+                                     const void *, size_t, JSValueConst callback,
+                                     JSValueConst owner_data, uint64_t *id);
+void qaplet_native_work_cancel(qaplet_runtime *, uint64_t id);
 void qaplet_work_shutdown(qaplet_runtime *);
 void qaplet_work_close(qaplet_runtime *);
 /* Acceptance mutex held. Reap only exited threads; join proves physical exit. */
@@ -304,6 +322,9 @@ qaplet_code qaplet_execution_check(qaplet_runtime *);
 uint64_t qaplet_execution_wait_locked(const qaplet_runtime *, uint64_t now);
 /* Owner-only; borrows an obtained exception, checking Core before application/error state. */
 void qaplet_execution_capture_callback_exception(qaplet_runtime *, JSValueConst);
+void qaplet_execution_uncaught(qaplet_runtime *, JSValueConst, int from_promise);
+void qaplet_execution_entry_rejection(qaplet_runtime *);
+void qaplet_execution_rejection(qaplet_runtime *,int late,uint64_t cutoff);
 qaplet_code qaplet_execution_dispatch(qaplet_runtime *);
 /* Same check/claim as dispatch, while holding the acceptance mutex. */
 qaplet_code qaplet_execution_dispatch_locked(qaplet_runtime *);

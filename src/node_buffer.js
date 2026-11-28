@@ -444,11 +444,52 @@
   stream.isEncoding = Buffer.isEncoding;
   stream.measureText = (value, enc) => encode(value, encoding(enc)).written;
   stream.fromText = fromText;
+  stream.checkInputSize = limit;
   const viewInfo = value => apply(tag,value,[])===undefined ?
     [apply(viewBuffer,value,[]),apply(viewOffset,value,[]),apply(viewLength,value,[])] :
     [backing(value),offset(value),apply(byteLength,value,[])];
   stream.viewBytes = value => apply(tag,value,[])===undefined ?
     apply(viewLength,value,[]) : apply(byteLength,value,[]);
   stream.asBuffer = value => apply(has,brands,[value]) ? value : apply(from,Buffer,viewInfo(value));
+  stream.encoding = encoding;
+  stream.slice = Buffer.prototype.subarray;
+  stream.concat = Buffer.concat;
+  stream.decodeChunk = function(enc, pending, chunk, final) {
+    const size = chunk ? len(chunk) : 0;
+    let start = 0, text = '';
+    if (pending.length) {
+      const prefix = [...pending];
+      const width = enc === 'utf8' ? utf8Width(prefix[0]) :
+        enc === 'utf16le' ? (prefix.length === 1 ? 2 : 4) : 3;
+      while (prefix.length < width && start < size) {
+        if (enc === 'utf8' && (chunk[start] & 0xc0) !== 0x80) break;
+        prefix[prefix.length] = chunk[start++];
+      }
+      if (prefix.length < width && start === size && !final) return {text, pending: prefix};
+      text = decode(prefix, enc, 0, prefix.length);
+    }
+    let end = size;
+    if (!final && end > start) {
+      if (enc === 'utf8') {
+        let lead = end - 1;
+        while (lead > start && end - lead < 4 && (chunk[lead] & 0xc0) === 0x80) lead--;
+        if (utf8Width(chunk[lead]) > end - lead) end = lead;
+      } else if (enc === 'utf16le') {
+        if ((end - start) % 2) end--;
+        else if (chunk[end - 1] >= 0xd8 && chunk[end - 1] <= 0xdb) end -= 2;
+      } else if (enc === 'base64' || enc === 'base64url') end -= (end - start) % 3;
+    }
+    const next = [];
+    for (let i = end; i < size; i++) next[next.length] = chunk[i];
+    if (start < end) text += decode(chunk, enc, start, end);
+    return {text, pending: next};
+  };
+
+  function utf8Width(byte) {
+    if ((byte & 0xe0) === 0xc0) return 2;
+    if ((byte & 0xf0) === 0xe0) return 3;
+    if ((byte & 0xf8) === 0xf0) return 4;
+    return 1;
+  }
   return {Buffer};
 })

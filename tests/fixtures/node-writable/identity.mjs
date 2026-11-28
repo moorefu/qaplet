@@ -11,6 +11,6 @@ check(require('stream') === stream && require('node:stream') === stream, 'Common
 check(require('node:stream').Writable === Writable, 'Writable identity');
 check(new Writable() instanceof Stream && new Stream() instanceof EventEmitter, 'EventEmitter inheritance');
 check(isBuiltin('stream') && isBuiltin('node:stream') && builtinModules.includes('stream'), 'registration');
-check(stream.Readable === undefined && stream.pipeline === undefined && stream.prototype.pipe === undefined,
+check(stream.Duplex === undefined && stream.pipeline === undefined && stream.prototype.pipe === undefined,
   'deferred exports and methods stay absent');
 writeSync(1, '22-stream-identity\n');

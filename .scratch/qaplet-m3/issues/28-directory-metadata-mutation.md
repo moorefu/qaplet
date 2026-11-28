@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)、[26 逻辑 fd 与同步文件读写](26-logical-fd-sync-files.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q24、Q29、Q36
 **User stories:** US-085、US-086、US-087、US-088、US-095、US-096
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-28，在 `codex/qaplet-m3-28` 推进。冻结产品 `f094b60` 的 Windows realpath 差异原件保留。后续 `c567d34` 增加 Windows 路径和 junction 处理及受限的 POSIX 递归删除，Linux 八项和 Windows 七项同步对照通过，包含 realpath。原件见 `out/qaplet-m3/28-sync-c567d34-linux/report.json` 与 `out/qaplet-m3/28-sync-c567d34-windows/report.json`。异步 stat/lstat 的 `e1bef00` 正在构建验证。

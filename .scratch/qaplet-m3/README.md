@@ -62,6 +62,8 @@
 
 ## 当前 frontier
 
+2026-11-28，第 21、23、27 票在 Ubuntu 和 Windows x86_64 完成各自声明本地验收。已接收 25/48 票，即 01–23、26、27。第 24、29、30 票的直接前置已接收，第 28 票在独立工作树推进。正式 M3、其余原生目标、实际 64 KiB、耐久、严格证据、旧 M2 欠项和发布门禁待验。见[合入验收](validation-21-23-27-merge.md)。
+
 2026-11-28，已复核第 21、23、27 票的固定供应和独立两轴材料。第 23 票的 Readable 队列账本及解码额度、第 27 票的异步文件编码已用固定 Node 和 Ubuntu 供应复现，待修复后接收。第 28 票从 `041eb7c` 在 `codex/qaplet-m3-28` 领取，首个公开 `statSync`／`lstatSync` 对照在固定 Node 通过，在第 26 票供应复现缺失。已接收范围为 22/48 票。见[本轮复审](review-21-23-27-continuation.md)。
 
 2026-11-28：第 21 票有三处已复现的拒绝事件偏差，修复工作树为 `codex/qaplet-m3-21-rejection-repair`。[复审与反例](review-21-rejection-batches.md)
@@ -122,3 +124,5 @@
 2026-11-19：19在8ea4374完成本地声明范围验收；当前已接收01–12、16、19、26，13／17／18继续in_progress。14由fresh implement_14_interop从已验8ea4374正式领取，Execution为in_progress；15及其他解锁未领取票仍not_started，20继续等待17。原DAG、Status、父spec和正式门禁保持。
 
 2026-11-27：18 以 `d24c06e` 合入并完成声明的 Linux/Windows x86_64 本地范围验收，见[18 合入验收](validation-18-merge.md)。已接收 01–12、16、18、19、26 各自声明范围。正式 M3、其余原生目标、实际 64 KiB、耐久、严格证据及发布门禁待验。
+
+2026-11-28，第 21、23、27 票 Execution 为 `completed`。组合行为 `cc78447` 与能力查询跟进 `3d6d076` 保留各自供应和执行身份。见[合入验收](validation-21-23-27-merge.md)。

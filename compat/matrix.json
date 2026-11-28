@@ -204,8 +204,8 @@
     {
       "id": "node:fs/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "files"
     },
     {
       "id": "node:http",
@@ -455,6 +455,46 @@
     }
   ],
   "cases": [
+    {
+      "id": "21-root-handled",
+      "source": "tests/fixtures/node-exceptions/root-handled.cjs",
+      "seam": "Public file CLI and fixed Node compare error identity, class, code, origin, listener order, and application exit."
+    },
+    {
+      "id": "21-exception-error-channels",
+      "source": "tests/fixtures/node-exceptions/channels.cjs",
+      "seam": "Compare native file error fields through synchronous and callback throws and an actual timer Promise rejection."
+    },
+    {
+      "id": "21-initial-rejection-batch",
+      "source": "tests/fixtures/node-exceptions/initial-batch.cjs",
+      "seam": "The earlier listener adds a handler for a later member of the current rejection batch."
+    },
+    {
+      "id": "21-listener-throw-batch",
+      "source": "tests/fixtures/node-exceptions/listener-throw-batch.cjs",
+      "seam": "A throwing unhandledRejection listener ends its batch before uncaughtException delivery."
+    },
+    {
+      "id": "21-deleted-error-stack",
+      "source": "tests/fixtures/node-exceptions/deleted-error-stack.cjs",
+      "seam": "Deleting an Error's own stack changes its promotion into an uncaught exception."
+    },
+    {
+      "id": "21-late-warning-cutoff",
+      "source": "tests/fixtures/node-exceptions/late-warning-cutoff.cjs",
+      "seam": "Reentrant late handlers and new rejections retain their checkpoint order."
+    },
+    {
+      "id": "21-exception-public-c",
+      "source": "tests/native/sdk_node_exceptions.c",
+      "seam": "Package-external C Host asserts diagnostics, Promise identity, application and core outcomes, and retirement."
+    },
+    {
+      "id": "21-unsupported-exception-modes",
+      "source": "tests/fixtures/node-exceptions/unsupported.cjs",
+      "seam": "Public Node application checks capture methods and explicit domain loading."
+    },
     {
       "id": "04-sdk-copy",
       "source": "tests/native/sdk_m3_capabilities.c",
@@ -1531,6 +1571,31 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "27-async-open",
+      "source": "tests/fixtures/node-oracle/fs-async-open.mjs",
+      "seam": "Identical public CLI and fixed original Node callback open followed by descriptor read and close"
+    },
+    {
+      "id": "27-async-descriptor",
+      "source": "tests/fixtures/node-oracle/fs-async-descriptor.mjs",
+      "seam": "Same public CLI and fixed original Node short transfer, positioned read and descriptor close"
+    },
+    {
+      "id": "27-filehandle",
+      "source": "tests/fixtures/node-oracle/fs-filehandle.mjs",
+      "seam": "Same public CLI and fixed original Node FileHandle read, write, stat and in-flight close"
+    },
+    {
+      "id": "27-async-whole",
+      "source": "tests/fixtures/node-oracle/fs-async-whole.mjs",
+      "seam": "Same public CLI and fixed original Node callback/Promise whole files, borrowed handles and Abort"
+    },
+    {
+      "id": "27-mixed-logical-fd",
+      "source": "tests/fixtures/node-fs-async/host-async-mixed.mjs",
+      "seam": "Package-only C with real Linux FIFO verifies mixed logical fd admission, cursor recovery and physical closeSync before Runtime close"
+    },
+    {
       "id": "13-entry.cjs",
       "source": "tests/fixtures/node-package/entry.cjs",
       "seam": "unchanged assertion-only CLI and fixed Oracle"
@@ -2049,6 +2114,26 @@
       "id": "22-stream-identity",
       "source": "tests/fixtures/node-writable/identity.mjs",
       "seam": "Public bare/prefix CommonJS and ESM registration and default identity"
+    },
+    {
+      "id": "23-readable-oracle",
+      "source": "tests/fixtures/node-readable/readable.cjs",
+      "seam": "Public Node CLI and fixed Node Oracle for partial reads, decoding, EOF and object iteration"
+    },
+    {
+      "id": "23-readable-lifecycle",
+      "source": "tests/fixtures/node-readable/lifecycle.cjs",
+      "seam": "Public CLI and fixed Node for Readable construction, flow, terminal outcomes and decoder boundaries"
+    },
+    {
+      "id": "23-readable-budget",
+      "source": "tests/native/sdk_node_readable.c",
+      "seam": "Package-external C with configured public budgets and held decoder/iterator Context retirement"
+    },
+    {
+      "id": "23-readable-default-limits",
+      "source": "tests/fixtures/node-readable/default-limits.mjs",
+      "seam": "Product-only public CLI for default Stream count and aggregate and per-side queue caps"
     }
   ],
   "entries": [
@@ -9228,6 +9313,475 @@
       "evidence": []
     },
     {
+      "id": "27-files-open",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "open",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }",
+      "cases": ["27-async-open"],
+      "difference": "Returns a bounded Runtime-owned logical fd through an owner callback.",
+      "evidence": []
+    },
+    {
+      "id": "27-files-read",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (fd: number, callback: ReadCallback<QapletBuffer>): void; (fd: number, options: ReadOptions, callback: ReadCallback<QapletBuffer>): void; <T extends ArrayBufferView>(fd: number, options: ReadOptions & { buffer: T }, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, options: ReadOptions, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, offset: number, length: number, position: number | bigint | null, callback: ReadCallback<T>): void; }",
+      "cases": [
+        "27-async-descriptor"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-files-write",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ <T extends ArrayBufferView>(fd: number, data: T, callback: WriteCallback<T>): void; <T extends ArrayBufferView>(fd: number, data: T, options: WriteOptions, callback: WriteCallback<T>): void; <T extends ArrayBufferView>(fd: number, data: T, offset: number, length: number, position: number | null, callback: WriteCallback<T>): void; (fd: number, data: string, callback: WriteCallback<string>): void; (fd: number, data: string, position: number | null, callback: WriteCallback<string>): void; (fd: number, data: string, position: number | null, encoding: string, callback: WriteCallback<string>): void; }",
+      "cases": [
+        "27-async-descriptor"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-files-close",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number, callback: (error: Error | null) => void) => void",
+      "cases": [
+        "27-async-descriptor"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-promises",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "promises",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:fs/promises\").PromiseFS",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-open",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "open",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-default",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "PromiseFS",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.fd",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "FileHandle.prototype.fd",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.read",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; }",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.write",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; }",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.stat",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(options?: { bigint?: false }) => Promise<Stats>",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.close",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => Promise<void>",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-readFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, callback: ReadFileCallback<QapletBuffer>): void; (path: PathLike | number, options: string | (AsyncFileOptions & { encoding: string }), callback: ReadFileCallback<string>): void; (path: PathLike | number, options: (AsyncFileOptions & { encoding?: null }) | null, callback: ReadFileCallback<QapletBuffer>): void; (path: PathLike | number, options: AsyncFileOptions, callback: ReadFileCallback<QapletBuffer | string>): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-writeFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "writeFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, data: string | ArrayBufferView, callback: FileCallback): void; (path: PathLike | number, data: string | ArrayBufferView, options: string | AsyncFileOptions | null, callback: FileCallback): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-appendFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "appendFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, data: string | ArrayBufferView, callback: FileCallback): void; (path: PathLike | number, data: string | ArrayBufferView, options: string | AsyncFileOptions | null, callback: FileCallback): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-readFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "readFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-writeFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "writeFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-appendFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "appendFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-files-sync-while-async-pending",
+      "module": "node:fs",
+      "dimension": "profile",
+      "path": "logicalFd.syncWhileAsyncPending",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "27-mixed-logical-fd"
+      ],
+      "difference": "For an open logical fd with pending asynchronous work, readSync, writeSync, readFileSync, writeFileSync, appendFileSync and closeSync fail immediately with recoverable EBUSY. These calls leave the descriptor and cursor intact so callers can retry after completion. A successful closeSync closes the native file before returning. An accepted asynchronous close revokes the logical fd immediately, and outstanding work completes before physical close.",
+      "evidence": [
+        ".scratch/qaplet-m3/27-capability-evidence.json"
+      ]
+    },
+    {
       "id": "26-files-openSync",
       "module": "node:fs",
       "dimension": "export",
@@ -9279,9 +9833,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. Successful closeSync closes the native file before returning. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9307,9 +9862,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9335,9 +9891,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9364,9 +9921,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9393,9 +9951,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9422,9 +9981,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9915,7 +10475,7 @@
         "16-cjs-handled-export",
         "16-c-cjs-handled-export"
       ],
-      "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Node phase selection/timers, exact active accounting, exit and rejection events remain separately scoped tickets.",
+      "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Rejection events use the same owner checkpoint.",
       "evidence": []
     },
     {
@@ -10009,6 +10569,73 @@
       "evidence": [
         ".scratch/qaplet-m3/20-unsettled-custom-evidence.json"
       ]
+    },
+    {
+      "id": "21-node-process-exception-events",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["linux-x64", "win-x64"],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "21-root-handled",
+        "21-exception-error-channels",
+        "21-initial-rejection-batch",
+        "21-listener-throw-batch",
+        "21-deleted-error-stack",
+        "21-late-warning-cutoff",
+        "21-exception-public-c"
+      ],
+      "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
+      "evidence": [".scratch/qaplet-m3/21-capability-evidence.json"]
+    },
+    {
+      "id": "21-node-process-exception-events-unrun",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["linux-arm64", "darwin-x64", "darwin-arm64", "freebsd-x64", "openbsd-x64", "netbsd-x64"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "21-root-handled",
+        "21-exception-error-channels",
+        "21-initial-rejection-batch",
+        "21-listener-throw-batch",
+        "21-deleted-error-stack",
+        "21-late-warning-cutoff",
+        "21-exception-public-c"
+      ],
+      "difference": "Default throw policy and bounded exception handling are implemented. These targets have no applicable execution evidence.",
+      "evidence": []
+    },
+    {
+      "id": "21-node-process-other-exception-modes",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "non-default unhandled-rejection modes,domain,uncaught exception capture callbacks",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": ["21-unsupported-exception-modes"],
+      "difference": "The runtime supports the default throw mode. Domain and capture callback APIs are unavailable.",
+      "evidence": []
     },
     {
       "id": "18-node-perf_hooks-default",
@@ -11195,7 +11822,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Registered Stream/EventEmitter base identity and Writable share the instance stream object cap; other stream classes and combinators are absent.",
+      "difference": "Registered Stream/EventEmitter base identity, Readable and Writable share the instance stream object cap; Duplex, Transform, PassThrough and combinators are absent.",
       "evidence": []
     },
     {
@@ -11973,6 +12600,837 @@
       "declaration": "(this: Writable<Chunk>, error: Error | null, callback: StreamCallback) => void",
       "cases": [
         "22-writable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadableConstructor",
+      "cases": [
+        "23-readable-oracle",
+        "23-readable-lifecycle",
+        "23-readable-default-limits"
+      ],
+      "difference": "Qaplet applies finite Stream count and queue budgets. Calling Readable with an explicit receiver returns a fresh instance. Pipe and composition are outside this subset.",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-push",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.push",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(chunk: Input | null, encoding?: string) => boolean",
+      "cases": [
+        "23-readable-lifecycle",
+        "23-readable-budget"
+      ],
+      "difference": "Qaplet rejects hard-limit admission synchronously; push(false) can still indicate normal backpressure.",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-read",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size?: number) => Output | null",
+      "cases": [
+        "23-readable-lifecycle",
+        "23-readable-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-pause",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.pause",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-resume",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.resume",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-isPaused",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.isPaused",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-setEncoding",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.setEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(encoding?: string | null) => Readable<Input, string>",
+      "cases": [
+        "23-readable-lifecycle",
+        "23-readable-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-destroy",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(error?: Error | null) => this",
+      "cases": [
+        "23-readable-lifecycle",
+        "23-readable-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-iterator",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.iterator",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-Symbol-asyncIterator",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.Symbol.asyncIterator",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => ReadableIterator<Input, Output>",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-_read",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype._read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size: number) => void",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-_destroy",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype._destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readable",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableLength",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableObjectMode",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableEncoding",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string | null",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableFlowing",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableFlowing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean | null",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableEnded",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableEnded",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-destroyed",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.destroyed",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-closed",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.closed",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-errored",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.errored",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Error | null",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-objectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.objectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "Mode",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-highWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.highWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-encoding",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "Encoding | null",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-defaultEncoding",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.defaultEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-autoDestroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.autoDestroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-emitClose",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.emitClose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-signal",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-construct",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.construct",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-read",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, size: number) => void",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-destroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableIteratorOptions-destroyOnReturn",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableIteratorOptions.destroyOnReturn",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-lifecycle"
       ],
       "difference": "",
       "evidence": []

@@ -1247,7 +1247,10 @@ qaplet_code qaplet_run_entry_with_options(qaplet_runtime *runtime, const char *p
     code=qaplet_execution_check(runtime);
     if(JS_IsException(value)){
       JSValue error=JS_GetException(runtime->context);
-      if(!code && !runtime->node_exit_requested){code=qaplet_module_exception_code(runtime,error);qaplet_capture_exception(runtime,error);}
+      if(!code && !runtime->node_exit_requested){
+        qaplet_execution_uncaught(runtime,error,qaplet_node_checkpoint_entry_origin(runtime)==QAPLET_NODE_ESM_ROOT);
+        code=runtime->execution_code;
+      }
       JS_FreeValue(runtime->context,error);
     }
     /* CJS exports may themselves be arbitrary Promises. Only the actual ESM

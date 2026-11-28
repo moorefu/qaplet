@@ -7,6 +7,7 @@
 #include "pipe_write.h"
 #include <stdatomic.h>
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
@@ -16,7 +17,9 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
 /* Private protocol; mirrored by the provider constants in node_files.js. */
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
-  FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7};
+  FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
+  FILE_OPEN_ASYNC=8,FILE_READ_ASYNC=9,FILE_WRITE_ASYNC=10,FILE_CLOSE_ASYNC=11,FILE_STAT_ASYNC=12,
+  FILE_WHOLE_READ=13,FILE_WHOLE_WRITE=14,FILE_CANCEL=15};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -24,13 +27,14 @@ enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_PUBLIC_WINDOWS=NODE_FILEMAP|NODE_TEMPORARY|NODE_SHORT_LIVED|NODE_SEQUENTIAL|NODE_RANDOM};
 typedef struct file_record {
   struct file_record *next;
-  int token,fd,uncertain,streaming;
+  int token,fd,uncertain,streaming,closing,opening,physically_closed;
+  unsigned pending;
   /* Extension handles never enter the CRT fd table or escape this owner. */
   uint32_t windows_flags;int held_handles,reserved_handles,directory,view_uncertain,section_uncertain,handle_uncertain;
   int64_t handle,section,cursor,size;
   void *view;size_t view_bytes;
 } file_record;
-typedef struct {file_record *head;uint64_t count;} node_files;
+typedef struct {file_record *head;uint64_t count;int released;} node_files;
 /* Tokens are issued once in the process lifetime, never host descriptor values.
  * Exhaustion refuses admission before the open (and possible truncation). */
 static _Atomic uint64_t next_token=3;
@@ -54,7 +58,7 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
   return JS_Throw(c,e);
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
-static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && !f->uncertain)return f;return NULL;}
+static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && !f->opening && !f->closing && (f->pending || !f->uncertain))return f;return NULL;}
 /* Windows values are from the fixed original Node v24.21.0 fs.constants
  * and deps/uv/include/uv/win.h, not Cosmopolitan's O_* namespace. */
 static int numeric_flags(JSContext *c,int value,int *out){
@@ -108,26 +112,483 @@ static int flags(JSContext *c,JSValueConst value,int *out){
   JS_FreeCString(c,text);if(!found){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}return 0;
 }
 #include "node_files_windows.inc"
-static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));}
+static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));if(s->released && !s->head){r->node_files_state=NULL;qaplet_native_free(r,s,sizeof(*s));}}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
-static int close_record(qaplet_runtime *r,file_record *f,int *native){
-  f->token=0;int error=0,uncertain=0,held=f->windows_flags ? f->held_handles : 1;
+static int close_physical(qaplet_runtime *r,file_record *f,int *native){
+  if(f->physically_closed)return 0;
+  f->physically_closed=1;
+  int error=0,uncertain=0,held=f->held_handles;
   if(f->windows_flags){
     if(f->section && !f->section_uncertain){if(!windows_close_handle(f->section)){error=windows_error(native);++uncertain;f->section_uncertain=1;}else f->section=0;}
     if(f->handle!=-1 && !f->handle_uncertain){if(!windows_close_handle(f->handle)){if(!error)error=windows_error(native);++uncertain;f->handle_uncertain=1;}else f->handle=-1;}
     f->held_handles=0;
-  }else{int old=f->fd;f->fd=-1;if(close(old)){error=errno;if(native)*native=windows_error_source(error,*native);++uncertain;}}
+  }else if(f->fd>=0){int old=f->fd;f->fd=-1;if(close(old)){error=errno;if(native)*native=windows_error_source(error,*native);++uncertain;}}
   pthread_mutex_lock(&r->mutex);r->native_handles-=held;
   r->native_reserved_handles-=f->reserved_handles;f->reserved_handles=0;
   if(uncertain){f->uncertain=1;r->native_uncertain_handles+=uncertain;}
   if(error && !r->cleanup_reason){r->cleanup_reason=QAPLET_IO_ERROR;r->cleanup_error=error;r->process_cleanup_error_domain=QAPLET_ERROR_DOMAIN_ERRNO;}
   pthread_mutex_unlock(&r->mutex);
-  if(!f->uncertain)unlink_record(r,f);return error;
+  return error;
+}
+static int close_record(qaplet_runtime *r,file_record *f,int *native){
+  f->closing=1;
+  if(f->pending)return 0;
+  f->token=0;
+  int error=close_physical(r,f,native);
+  if(!f->uncertain)unlink_record(r,f);
+  return error;
+}
+typedef struct {
+  file_record *file;
+  int flags,numeric,failed,error,origin;
+  unsigned mode;
+} file_open_request;
+
+static void physical_path(char *path,size_t length){
+  if(!IsWindows())return;
+  for(size_t i=0;i<length;++i)if(path[i]=='\\')path[i]='/';
+  if(length>=3 && path[1]==':' && path[2]=='/'){path[1]=path[0];path[0]='/';}
+}
+
+static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uint32_t windows_flags,size_t extra,int asynchronous){
+  node_files *s=r->node_files_state;
+  unsigned handles=(windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
+  pthread_mutex_lock(&r->mutex);
+  qaplet_code code=QAPLET_OK;
+  if(s->count>=r->node_resource_limits.file_descriptors || !qaplet_native_handles_room_locked(r,handles) ||
+     sizeof(file_record)+extra>r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes)code=QAPLET_RESOURCE_LIMIT;
+  if(!code && !asynchronous)code=qaplet_operation_reserve_locked(r,0);
+  file_record *file=code ? NULL : qaplet_native_alloc_locked(r,sizeof(*file));
+  if(!code && !file){if(!asynchronous)qaplet_operation_retire_locked(r,0);code=QAPLET_MEMORY_LIMIT;}
+  int token=code ? -1 : issue();
+  if(!code && token<0){if(!asynchronous)qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
+  if(!code){
+    r->native_reserved_handles+=handles;
+    ++r->node_files_current;
+    if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;
+    ++s->count;
+    *file=(file_record){.next=s->head,.token=token,.fd=-1,.handle=-1,.windows_flags=windows_flags,.reserved_handles=handles,.opening=asynchronous};
+    s->head=request->file=file;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  if(code && file)qaplet_native_free(r,file,sizeof(*file));
+  return code;
+}
+
+static void execute_open(qaplet_runtime *r,file_open_request *request,char *path,size_t length){
+  file_record *file=request->file;
+  physical_path(path,length);
+  int origin=FILE_ERROR_NATIVE,raw;
+  if(file->windows_flags)raw=windows_open(r,file,path,request->mode,&origin);
+  else {
+    raw=open_file(path,request->flags|O_CLOEXEC,request->mode,request->numeric,&origin);
+    if(raw<0)origin=windows_error_source(errno,origin);
+    file->fd=raw;
+  }
+  request->failed=raw<0;
+  request->error=raw==-2 ? -1 : raw<0 ? errno : 0;
+  request->origin=origin;
+  if(!file->windows_flags){
+    pthread_mutex_lock(&r->mutex);
+    --r->native_reserved_handles;
+    --file->reserved_handles;
+    if(raw>=0){++r->native_handles;file->held_handles=1;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
+    pthread_mutex_unlock(&r->mutex);
+    struct stat status;
+    file->streaming=raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);
+  }
+}
+
+static void dispose_open(qaplet_runtime *r,file_record *file){
+  close_record(r,file,NULL);
+}
+
+static void file_open_worker(qaplet_work_context *work,qaplet_runtime *r,void *payload){
+  file_open_request *request=payload;
+  char *path=(char *)(request+1);
+  if(!qaplet_work_cancelled(work))execute_open(r,request,path,strlen(path));
+}
+
+static void file_open_discard(qaplet_runtime *r,void *payload){
+  file_open_request *request=payload;
+  if(!request->file)return;
+  --request->file->pending;
+  dispose_open(r,request->file);
+  request->file=NULL;
+}
+
+static int file_open_result(qaplet_runtime *r,void *payload,JSValueConst path,JSValue *args){
+  file_open_request *request=payload;
+  JSContext *c=r->context;
+  if(request->failed){
+    if(request->error==-1)qaplet_node_limit_error(c);
+    else os_error(c,request->error,"open",path,request->origin);
+    args[0]=JS_GetException(c);
+    file_open_discard(r,request);
+  }else{
+    args[1]=JS_NewInt32(c,request->file->token);
+    request->file->opening=0;
+    --request->file->pending;
+    request->file=NULL;
+  }
+  return 0;
+}
+
+static const qaplet_native_work open_work={file_open_worker,file_open_result,file_open_discard};
+
+static JSValue work_error(qaplet_runtime *r,qaplet_code code){
+  if(code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(r->context);
+  if(code==QAPLET_MEMORY_LIMIT)return JS_ThrowOutOfMemory(r->context);
+  if(code==QAPLET_HOST_ERROR){
+    pthread_mutex_lock(&r->mutex);
+    qaplet_control_failure_locked(r,r->work_snapshot.start_error);
+    pthread_mutex_unlock(&r->mutex);
+  }
+  return JS_ThrowInternalError(r->context,"Unable to submit file work");
+}
+
+typedef struct {
+  file_record *file;
+  int operation,error,origin;
+  int64_t position;
+  size_t offset,length,transferred;
+} file_io_request;
+
+static unsigned char *file_span(qaplet_runtime *r,JSValueConst value,size_t offset,size_t length,JSValue *backing){
+  if(JS_IsNull(value) && !length)return NULL;
+  JSContext *c=r->context;
+  size_t base,bytes,element,storage=0;
+  *backing=JS_GetTypedArrayBuffer(c,value,&base,&bytes,&element);
+  if(JS_IsException(*backing))return NULL;
+  JSValue size=JS_Call(c,r->typed_array_byte_length,value,0,NULL);
+  double actual;
+  if(JS_IsException(size) || JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,size);return NULL;}
+  JS_FreeValue(c,size);
+  unsigned char *data=JS_GetArrayBuffer(c,&storage,*backing);
+  if(!data && JS_HasException(c))return NULL;
+  if((!data && storage) || base>storage || actual<0 || (uint64_t)actual>storage-base ||
+     offset>(uint64_t)actual || length>(uint64_t)actual-offset){bad(c,"ERR_OUT_OF_RANGE",1);return NULL;}
+  return data ? data+base+offset : NULL;
+}
+
+static int continue_io(qaplet_runtime *r,qaplet_work_context *work){
+  return work ? !qaplet_work_cancelled(work) : active(r);
+}
+
+static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request *request,unsigned char *data){
+  file_record *f=request->file;
+  int writing=request->operation==FILE_WRITE,origin=FILE_ERROR_NATIVE;
+  int64_t position=request->position;
+  size_t length=request->length,done=0;
+  if(!f->windows_flags && writing && position< -1 && IsWindows()){
+    position=lseek(f->fd,0,SEEK_CUR);if(position<0)position=-1;
+  }
+  if(f->uncertain){request->error=EBADF;return;}
+  do {
+    size_t chunk=length-done;
+    if(chunk>r->m2_limits.io_block_bytes)chunk=r->m2_limits.io_block_bytes;
+    void *span=data ? data+done : NULL;
+    ssize_t got;
+    if(position>=0 && done>(uint64_t)(INT64_MAX-position))break;
+    int64_t at=position<0 ? ((f->windows_flags&NODE_FILEMAP) ? position : -1) : position+(int64_t)done;
+    do {
+      if(f->windows_flags)got=windows_io(r,f,span,chunk,at,writing,&origin);
+      else if(writing)got=at<0 ? qaplet_pipe_write(f->fd,span,chunk) : pwrite(f->fd,span,chunk,at);
+      else got=at<0 ? read(f->fd,span,chunk) : pread(f->fd,span,chunk,at);
+    }while(got==-1 && errno==EINTR && continue_io(r,work));
+    if(got<0){
+      request->error=got==-2 ? -1 : errno;
+      request->origin=f->windows_flags || got==-2 ? origin : windows_error_source(request->error,origin);
+      break;
+    }
+    done+=got;
+    if(!continue_io(r,work) || (size_t)got<chunk || f->streaming)break;
+  }while(done<length);
+  request->transferred=done;
+}
+
+static const char *file_syscall(int operation){
+  if(operation==FILE_CLOSE)return "close";
+  if(operation==FILE_STAT_ASYNC)return "fstat";
+  return operation==FILE_READ ? "read" : "write";
+}
+
+static void file_io_worker(qaplet_work_context *work,qaplet_runtime *r,void *payload){
+  file_io_request *request=payload;
+  if(qaplet_work_cancelled(work))return;
+  if(request->operation==FILE_CLOSE){
+    request->origin=FILE_ERROR_NATIVE;
+    request->error=close_physical(r,request->file,&request->origin);
+  }else if(request->operation==FILE_STAT_ASYNC){
+    file_record *f=request->file;
+    struct stat *st=(void *)(request+1);
+    request->origin=FILE_ERROR_NATIVE;
+    if(f->uncertain){request->error=EBADF;request->origin=FILE_ERROR_ADAPTER;}
+    else if(f->windows_flags){if(windows_stat(f,st,&request->origin))request->error=errno;}
+    else if(fstat(f->fd,st)){request->error=errno;request->origin=windows_error_source(request->error,request->origin);}
+  }else transfer(r,work,request,(unsigned char *)(request+1));
+}
+
+static void file_io_discard(qaplet_runtime *r,void *payload){
+  file_io_request *request=payload;
+  file_record *file=request->file;
+  if(!--file->pending && file->closing)close_record(r,file,NULL);
+}
+
+static double time_ms(struct timespec t){return (double)t.tv_sec*1000+t.tv_nsec/1000000.0;}
+
+static JSValue file_stats(JSContext *c,const struct stat *st){
+  double values[]={st->st_dev,st->st_mode,st->st_nlink,st->st_uid,st->st_gid,st->st_rdev,st->st_blksize,
+    st->st_ino,st->st_size,st->st_blocks,time_ms(st->st_atim),time_ms(st->st_mtim),time_ms(st->st_ctim),time_ms(st->st_birthtim)};
+  JSValue out=JS_NewArray(c);
+  if(JS_IsException(out))return out;
+  for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
+    if(JS_DefinePropertyValueUint32(c,out,i,JS_NewFloat64(c,values[i]),JS_PROP_C_W_E)<0){JS_FreeValue(c,out);return JS_EXCEPTION;}
+  }
+  return out;
+}
+
+static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destination,JSValue *args){
+  file_io_request *request=payload;
+  JSContext *c=r->context;
+  if(request->error && !request->transferred){
+    if(request->error==-1)qaplet_node_limit_error(c);
+    else os_error(c,request->error,file_syscall(request->operation),JS_UNDEFINED,request->origin);
+  }else if(request->operation==FILE_READ && request->transferred){
+    JSValue backing=JS_UNDEFINED;
+    unsigned char *target=file_span(r,destination,request->offset,request->transferred,&backing);
+    if(target)memcpy(target,request+1,request->transferred);
+    JS_FreeValue(c,backing);
+  }
+  if(JS_HasException(c))args[0]=JS_GetException(c);
+  else if(request->operation==FILE_STAT_ASYNC){
+    args[1]=file_stats(c,(const void *)(request+1));
+    if(JS_IsException(args[1]))return -1;
+  }else if(request->operation!=FILE_CLOSE)args[1]=JS_NewInt64(c,request->transferred);
+  return 0;
+}
+
+static const qaplet_native_work io_work={file_io_worker,file_io_result,file_io_discard};
+
+typedef struct {
+  file_open_request open;
+  int operation,error,origin;
+  const char *syscall;
+  int temporary;
+  size_t path_length,input_length,used,capacity;
+  unsigned char *output;
+} whole_file_request;
+
+static qaplet_code grow_whole_output(qaplet_runtime *r,whole_file_request *request,size_t minimum,size_t preferred){
+  pthread_mutex_lock(&r->mutex);
+  size_t native_room=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+  size_t data_room=r->m2_limits.operation_data_bytes-r->operation_data_current;
+  size_t additional=preferred;
+  if(additional>native_room)additional=native_room;
+  if(additional>data_room)additional=data_room;
+  if(additional<minimum ||
+     qaplet_operation_data_reserve_locked(r,additional)){
+    pthread_mutex_unlock(&r->mutex);
+    return QAPLET_RESOURCE_LIMIT;
+  }
+  size_t target=request->capacity+additional;
+  unsigned char *output=realloc(request->output,target);
+  if(!output){
+    qaplet_operation_data_retire_locked(r,additional);
+    qaplet_record_termination_locked(r,QAPLET_MEMORY_LIMIT);
+    pthread_mutex_unlock(&r->mutex);
+    return QAPLET_MEMORY_LIMIT;
+  }
+  r->snapshot.native_current_bytes+=additional;
+  if(r->snapshot.native_current_bytes>r->snapshot.native_peak_bytes)r->snapshot.native_peak_bytes=r->snapshot.native_current_bytes;
+  r->work_snapshot.data_bytes+=additional;
+  if(r->work_snapshot.data_bytes>r->work_snapshot.data_bytes_peak)r->work_snapshot.data_bytes_peak=r->work_snapshot.data_bytes;
+  pthread_mutex_unlock(&r->mutex);
+  request->output=output;request->capacity=target;
+  return QAPLET_OK;
+}
+
+static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_request *request){
+  file_record *file=request->open.file;
+  size_t maximum=r->node_resource_limits.whole_file_bytes,block=r->m2_limits.io_block_bytes;
+  if(file->uncertain){request->error=EBADF;return;}
+  if(!file->windows_flags){
+    struct stat status;
+    if(fstat(file->fd,&status)){
+      request->error=errno;request->origin=windows_error_source(errno,FILE_ERROR_NATIVE);request->syscall="fstat";
+      return;
+    }
+    if(S_ISREG(status.st_mode)){
+      off_t cursor=lseek(file->fd,0,SEEK_CUR);
+      if(cursor>=0 && status.st_size>cursor){
+        uint64_t remaining=status.st_size-cursor;
+        if(remaining>maximum){request->error=-1;return;}
+        qaplet_code code=grow_whole_output(r,request,remaining,remaining);
+        if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
+        if(code)return;
+      }
+    }
+  }
+  while(!qaplet_work_cancelled(work)){
+    unsigned char excess;
+    size_t remaining=maximum-request->used;
+    size_t chunk=remaining<block ? remaining : block;
+    if(request->used==request->capacity && remaining){
+      size_t growth=request->capacity ? request->capacity : block;
+      if(growth>remaining)growth=remaining;
+      qaplet_code code=grow_whole_output(r,request,1,growth);
+      if(code==QAPLET_MEMORY_LIMIT)return;
+    }
+    if(request->capacity-request->used<chunk)chunk=request->capacity-request->used;
+    /* A full quota still permits an EOF check. An allocation failure has
+     * already latched the core error and must not start this syscall. */
+    file_io_request io={.file=file,.operation=FILE_READ,.position=-1,.length=chunk ? chunk : 1};
+    transfer(r,work,&io,chunk ? request->output+request->used : &excess);
+    if(io.error){request->error=io.error;request->origin=io.origin;return;}
+    if(!io.transferred)return;
+    if(!chunk){request->error=-1;return;}
+    request->used+=io.transferred;
+  }
+}
+
+static void write_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_request *request,unsigned char *input){
+  file_record *file=request->open.file;
+  size_t remaining=request->input_length;
+  while(remaining && !qaplet_work_cancelled(work)){
+    file_io_request io={.file=file,.operation=FILE_WRITE,.position=-1,.length=remaining};
+    transfer(r,work,&io,input);
+    if(io.error){request->error=io.error;request->origin=io.origin;return;}
+    if(!io.transferred){request->error=EIO;return;}
+    input+=io.transferred;remaining-=io.transferred;
+  }
+}
+
+static void whole_file_worker(qaplet_work_context *work,qaplet_runtime *r,void *payload){
+  whole_file_request *request=payload;
+  file_record *file=request->open.file;
+  if(qaplet_work_cancelled(work))return;
+  unsigned char *input=(void *)(request+1);
+  if(request->temporary){
+    execute_open(r,&request->open,(char *)input+request->input_length,request->path_length);
+    if(request->open.failed){
+      request->error=request->open.error;request->origin=request->open.origin;request->syscall="open";
+    }
+  }
+  if(!request->error && !qaplet_work_cancelled(work)){
+    request->syscall=request->operation==FILE_WHOLE_READ ? "read" : "write";
+    if(request->operation==FILE_WHOLE_READ)read_whole(work,r,request);
+    else write_whole(work,r,request,input);
+  }
+  if(request->temporary){
+    int origin=FILE_ERROR_NATIVE,error=close_physical(r,file,&origin);
+    if(error && !request->error){request->error=error;request->origin=origin;request->syscall="close";}
+  }
+}
+
+static void whole_file_discard(qaplet_runtime *r,void *payload){
+  whole_file_request *request=payload;
+  file_record *file=request->open.file;
+  qaplet_native_free(r,request->output,request->capacity);
+  pthread_mutex_lock(&r->mutex);
+  qaplet_operation_data_retire_locked(r,request->capacity);
+  r->work_snapshot.data_bytes-=request->capacity;
+  pthread_mutex_unlock(&r->mutex);
+  if(!--file->pending && file->closing)close_record(r,file,NULL);
+}
+
+static int whole_file_result(qaplet_runtime *r,void *payload,JSValueConst owner_data,JSValue *args){
+  whole_file_request *request=payload;
+  JSContext *c=r->context;
+  if(request->error){
+    if(request->error==-1)qaplet_node_limit_error(c);
+    else {
+      JSValue path=request->temporary && request->syscall[0]=='o' ? JS_GetPropertyUint32(c,owner_data,0) : JS_UNDEFINED;
+      if(JS_IsException(path))return -1;
+      os_error(c,request->error,request->syscall,path,request->origin);
+      JS_FreeValue(c,path);
+    }
+    args[0]=JS_GetException(c);
+  }else if(request->operation==FILE_WHOLE_READ){
+    JSValue alloc=JS_GetPropertyUint32(c,owner_data,1);
+    JSValue size=JS_NewInt64(c,request->used);
+    JSValue target=JS_IsException(alloc) ? JS_EXCEPTION : JS_Call(c,alloc,JS_UNDEFINED,1,&size);
+    JS_FreeValue(c,alloc);
+    if(!JS_IsException(target) && request->used){
+      JSValue backing=JS_UNDEFINED;
+      unsigned char *bytes=file_span(r,target,0,request->used,&backing);
+      if(bytes)memcpy(bytes,request->output,request->used);
+      JS_FreeValue(c,backing);
+    }
+    if(JS_HasException(c)){JS_FreeValue(c,target);args[0]=JS_GetException(c);}
+    else args[1]=target;
+  }
+  return 0;
+}
+
+static const qaplet_native_work whole_work={whole_file_worker,whole_file_result,whole_file_discard};
+
+static JSValue submit_whole(qaplet_runtime *r,int operation,JSValueConst *argv){
+  JSContext *c=r->context;
+  whole_file_request request={.operation=operation,.temporary=JS_IsString(argv[1])};
+  qaplet_native_work_input input={.provider=&whole_work};
+  const char *path=NULL;
+  JSValue backing=JS_UNDEFINED;
+  if(operation==FILE_WHOLE_WRITE){
+    uint64_t length;
+    if(JS_ToIndex(c,&length,argv[6]))return JS_EXCEPTION;
+    if(length>r->node_resource_limits.whole_file_bytes)return qaplet_node_limit_error(c);
+    input.bytes=file_span(r,argv[5],0,length,&backing);
+    if(JS_HasException(c)){JS_FreeValue(c,backing);return JS_EXCEPTION;}
+    request.input_length=input.length=length;
+  }
+  qaplet_code code=QAPLET_OK;
+  if(request.temporary){
+    request.open.numeric=JS_IsNumber(argv[3]);
+    uint32_t mode,bits=0;
+    if(flags(c,argv[3],&request.open.flags) || JS_ToUint32(c,&mode,argv[4]) ||
+       (IsWindows() && request.open.numeric && JS_ToUint32(c,&bits,argv[3])))goto invalid;
+    request.open.mode=mode;
+    path=JS_ToCStringLen(c,&request.path_length,argv[1]);
+    if(!path)goto invalid;
+    if(request.path_length>r->node.limits.path_bytes){qaplet_node_limit_error(c);goto invalid;}
+    if(memchr(path,0,request.path_length) || !qaplet_utf8_valid(path,request.path_length)){bad(c,"ERR_INVALID_ARG_VALUE",0);goto invalid;}
+    input.path=path;input.path_length=request.path_length+1;
+    code=reserve_file(r,&request.open,bits&NODE_PUBLIC_WINDOWS ? bits : 0,input.length+input.path_length,1);
+    if(code){work_error(r,code);goto invalid;}
+    request.open.file->closing=1;
+  }else{
+    int32_t token;
+    if(JS_ToInt32(c,&token,argv[1]))goto invalid;
+    request.open.file=find(r->node_files_state,token);
+    if(!request.open.file){os_error(c,EBADF,operation==FILE_WHOLE_READ ? "fstat" : "write",JS_UNDEFINED,0);goto invalid;}
+    input.key=request.open.file;
+  }
+  ++request.open.file->pending;
+  uint64_t id;
+  code=qaplet_native_work_submit(r,&input,&request,sizeof(request),argv[7],argv[2],&id);
+  if(code){whole_file_discard(r,&request);work_error(r,code);goto invalid;}
+  if(path)JS_FreeCString(c,path);
+  JS_FreeValue(c,backing);
+  return JS_NewBigUint64(c,id);
+invalid:
+  if(path)JS_FreeCString(c,path);
+  JS_FreeValue(c,backing);
+  return JS_EXCEPTION;
 }
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op==FILE_CANCEL){
+    int64_t id;
+    if(JS_ToBigInt64(c,&id,argv[1]))return JS_EXCEPTION;
+    qaplet_native_work_cancel(r,(uint64_t)id);
+    return JS_UNDEFINED;
+  }
+  if(op==FILE_WHOLE_READ || op==FILE_WHOLE_WRITE){
+    if(!active(r))return JS_EXCEPTION;
+    return submit_whole(r,op,argv);
+  }
   if(op==FILE_IS_NATIVE_ERROR){
     pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);
     /* A latched allocation/core failure can never become the empty-view
@@ -145,53 +606,48 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     return valid?JS_UNDEFINED:bad(c,"ERR_INVALID_ARG_VALUE",0);
   }
   if(op==FILE_VALIDATE_FLAGS){int result;if(flags(c,argv[1],&result))return JS_EXCEPTION;return JS_UNDEFINED;}
-  if(op==FILE_OPEN){
-    if(!active(r))return JS_EXCEPTION;int native_flags;if(flags(c,argv[2],&native_flags))return JS_EXCEPTION;
+  if(op==FILE_OPEN || op==FILE_OPEN_ASYNC){
+    if(!active(r))return JS_EXCEPTION;
+    file_open_request request={.numeric=JS_IsNumber(argv[2])};
+    if(flags(c,argv[2],&request.flags))return JS_EXCEPTION;
     uint32_t extension=0,original=0;
-    if(IsWindows() && JS_IsNumber(argv[2])){int32_t bits;if(JS_ToInt32(c,&bits,argv[2]))return JS_EXCEPTION;original=bits;extension=original&NODE_PUBLIC_WINDOWS;}
-    /* FILEMAP|TEMPORARY admits its worst-case file+section responsibility
-     * before CREATE/TRUNC or delete-on-close. Unused capacity is not a handle. */
-    unsigned handles=extension && (original&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
-    uint32_t mode;if(JS_ToUint32(c,&mode,argv[3]))return JS_EXCEPTION;
+    if(IsWindows() && request.numeric){int32_t bits;if(JS_ToInt32(c,&bits,argv[2]))return JS_EXCEPTION;original=bits;extension=original&NODE_PUBLIC_WINDOWS;}
+    uint32_t mode;if(JS_ToUint32(c,&mode,argv[3]))return JS_EXCEPTION;request.mode=mode;
     size_t n;const char *text=JS_ToCStringLen(c,&n,argv[1]);if(!text)return JS_EXCEPTION;
     if(n>r->node.limits.path_bytes){JS_FreeCString(c,text);return qaplet_node_limit_error(c);}
     if(memchr(text,0,n)||!qaplet_utf8_valid(text,n)){JS_FreeCString(c,text);return bad(c,"ERR_INVALID_ARG_VALUE",0);}
-    /* CString storage is engine-accounted. Physical spelling is a bounded
-     * native copy, admitted along with the record before any filesystem effect. */
-    pthread_mutex_lock(&r->mutex);
-    int room=s->count<r->node_resource_limits.file_descriptors && qaplet_native_handles_room_locked(r,handles) && sizeof(file_record)+n+2<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
-    file_record *f=room ? qaplet_native_alloc_locked(r,sizeof(*f)) : NULL;
-    char *physical=f ? qaplet_native_alloc_locked(r,n+2) : NULL;
-    pthread_mutex_unlock(&r->mutex);
-    if(!room || !f || !physical){JS_FreeCString(c,text);if(f)qaplet_native_free(r,f,sizeof(*f));return !room ? qaplet_node_limit_error(c) : JS_ThrowOutOfMemory(c);}
-    memcpy(physical,text,n+1);JS_FreeCString(c,text);
-    if(IsWindows()){
-      for(size_t i=0;i<n;++i)if(physical[i]=='\\')physical[i]='/';
-      if(n>=3 && physical[1]==':' && physical[2]=='/'){physical[1]=physical[0];physical[0]='/';}
+    int asynchronous=op==FILE_OPEN_ASYNC;
+    qaplet_code code=reserve_file(r,&request,extension ? original : 0,n+1,asynchronous);
+    if(code){JS_FreeCString(c,text);return code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_ThrowOutOfMemory(c);}
+    file_record *file=request.file;
+    if(asynchronous){
+      file->pending=1;
+      qaplet_native_work_input input={.provider=&open_work,.path=text,.path_length=n+1};
+      code=qaplet_native_work_submit(r,&input,&request,sizeof(request),argv[5],IsWindows() ? argv[1] : argv[4],NULL);
+      JS_FreeCString(c,text);
+      if(!code)return JS_UNDEFINED;
+      file_open_discard(r,&request);
+      return work_error(r,code);
     }
-    int token=issue();if(token<0){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
-    if(!active(r)){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return JS_EXCEPTION;}
-    pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);
-    if(!code && !qaplet_native_handles_room_locked(r,handles)){qaplet_operation_retire_locked(r,0);code=QAPLET_RESOURCE_LIMIT;}
-    if(!code){r->native_reserved_handles+=handles;
-      ++r->node_files_current;if(r->node_files_current>r->node_files_peak)r->node_files_peak=r->node_files_current;++s->count;}
+    pthread_mutex_lock(&r->mutex);
+    int room=n+1<=r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes;
+    char *physical=room ? qaplet_native_alloc_locked(r,n+1) : NULL;
     pthread_mutex_unlock(&r->mutex);
-    if(code){qaplet_native_free(r,physical,n+2);qaplet_native_free(r,f,sizeof(*f));return qaplet_node_limit_error(c);}
-    *f=(file_record){.next=s->head,.token=token,.fd=-1,.handle=-1,.windows_flags=extension ? original : 0,.reserved_handles=handles};s->head=f;
-    int native_error=1,raw,error;
-    if(extension)raw=windows_open(r,f,physical,mode,&native_error);
-    else {raw=open_file(physical,native_flags|O_CLOEXEC,mode,JS_IsNumber(argv[2]),&native_error);f->fd=raw;
-      pthread_mutex_lock(&r->mutex);--r->native_reserved_handles;--f->reserved_handles;
-      if(raw>=0){++r->native_handles;f->held_handles=1;if(r->native_handles>r->native_handles_peak)r->native_handles_peak=r->native_handles;}
-      pthread_mutex_unlock(&r->mutex);}
-    error=raw<0 ? errno : 0;if(!extension&&raw<0)native_error=windows_error_source(error,native_error);
-    struct stat status;f->streaming=!extension && raw>=0 && fstat(raw,&status)==0 && S_ISFIFO(status.st_mode);qaplet_native_free(r,physical,n+2);
+    if(physical){memcpy(physical,text,n+1);if(active(r))execute_open(r,&request,physical,n);qaplet_native_free(r,physical,n+1);}
+    JS_FreeCString(c,text);
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(raw<0){if(extension)close_record(r,f,NULL);else unlink_record(r,f);return raw==-2 ? qaplet_node_limit_error(c) : os_error(c,error,"open",IsWindows() ? argv[1] : argv[4],native_error);}
-    if(!active(r)){close_record(r,f,NULL);return JS_EXCEPTION;}return JS_NewInt32(c,token);
+    if(!physical || !active(r)){dispose_open(r,file);return !room ? qaplet_node_limit_error(c) : !physical ? JS_ThrowOutOfMemory(c) : JS_EXCEPTION;}
+    if(request.failed){dispose_open(r,file);return request.error==-1 ? qaplet_node_limit_error(c) : os_error(c,request.error,"open",IsWindows() ? argv[1] : argv[4],request.origin);}
+    return JS_NewInt32(c,file->token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
-  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==FILE_CLOSE ? "close" : op==FILE_READ ? "read" : op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : "write",JS_UNDEFINED,0);
+  int asynchronous=op>=FILE_READ_ASYNC;
+  int operation=asynchronous && op!=FILE_STAT_ASYNC ? op-FILE_READ_ASYNC+FILE_READ : op;
+  const char *syscall=op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : file_syscall(operation);
+  file_record *f=find(s,token);if(!f)return os_error(c,EBADF,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
+  /* Waiting here would block the owner that retires async work. Reject before
+   * touching the shared cursor or revoking authority on a synchronous close. */
+  if(!asynchronous && f->pending)return os_error(c,EBUSY,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
   if(op==FILE_CLOSE){int origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
   if(op==FILE_REMAINING){
@@ -202,45 +658,46 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!f->windows_flags && !failed)extent=status.st_size;
     off_t cursor=f->windows_flags ? (f->directory ? -1 : f->cursor) : !failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;
     pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);
-    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,JS_ToBool(c,argv[2]) ? "read" : "fstat",JS_UNDEFINED,native_error);
+    if(!active(r))return JS_EXCEPTION;if(error)return os_error(c,error,syscall,JS_UNDEFINED,native_error);
     if(cursor<0 || cursor>=extent)return JS_NewInt32(c,0);
     uint64_t remaining=(uint64_t)(extent-cursor);
     if(remaining>r->node_resource_limits.whole_file_bytes)remaining=r->node_resource_limits.whole_file_bytes+1;
     return JS_NewInt64(c,remaining);
   }
-  uint64_t start,length;int64_t position;
-  if(JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) || (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&position,argv[5]) : JS_ToInt64(c,&position,argv[5])))return JS_EXCEPTION;
-  size_t offset=0,stale,element,backing=0;JSValue ab=JS_UNDEFINED;unsigned char *data=NULL;
+  file_io_request request={.file=f,.operation=operation,.position=-1};
+  uint64_t start=0,length=0;
+  int transfer_data=operation==FILE_READ || operation==FILE_WRITE;
+  if(transfer_data && (JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) ||
+     (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&request.position,argv[5]) : JS_ToInt64(c,&request.position,argv[5]))))return JS_EXCEPTION;
+  if(start>SIZE_MAX || length>SIZE_MAX)return bad(c,"ERR_OUT_OF_RANGE",1);
+  request.offset=start;request.length=length;
+  JSValue ab=JS_UNDEFINED;
   /* An empty write still validates the owned file/OS access mode. Detached
    * zero-byte views need no backing pointer and cannot authorize any bytes. */
-  if(!JS_IsNull(argv[2]) || length){
-    ab=JS_GetTypedArrayBuffer(c,argv[2],&offset,&stale,&element);if(JS_IsException(ab))return ab;
-    JSValue size=JS_Call(c,r->typed_array_byte_length,argv[2],0,NULL);double actual;
-    if(JS_IsException(size)||JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,ab);JS_FreeValue(c,size);return JS_EXCEPTION;}JS_FreeValue(c,size);
-    data=JS_GetArrayBuffer(c,&backing,ab);
-    if(!data && JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
-    if((!data && backing)||offset>backing||actual<0 || (uint64_t)actual>backing-offset || start>(uint64_t)actual || length>(uint64_t)actual-start){JS_FreeValue(c,ab);return bad(c,"ERR_OUT_OF_RANGE",1);}
+  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab) : NULL;
+  if(JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
+  if(asynchronous){
+    JSValueConst callback=transfer_data ? argv[6] : argv[2];
+    JSValueConst owner_data=operation==FILE_READ ? argv[2] : JS_UNDEFINED;
+    qaplet_native_work_input input={.provider=&io_work,.key=f,.bytes=operation==FILE_WRITE ? data : NULL,
+      .length=operation==FILE_STAT_ASYNC ? sizeof(struct stat) : length};
+    qaplet_code code=qaplet_native_work_submit(r,&input,&request,sizeof(request),callback,owner_data,NULL);
+    JS_FreeValue(c,ab);
+    if(code)return work_error(r,code);
+    ++f->pending;
+    if(operation==FILE_CLOSE)f->closing=1;
+    return JS_UNDEFINED;
   }
   pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
   if(code){JS_FreeValue(c,ab);return qaplet_node_limit_error(c);}
   /* No application code runs while the borrowed backing is used. The owned JS
    * reference stays alive through the native call. Positive short counts are
    * returned unchanged; only whole-file wrappers retry a short JS result. */
-  ssize_t got=0;uint64_t done=0;int error=0,native_error=1;
-  if(!f->windows_flags && op==FILE_WRITE && position< -1 && IsWindows()){position=lseek(f->fd,0,SEEK_CUR);if(position<0)position=-1;}
-  do {
-    size_t chunk=length-done;if(chunk>r->m2_limits.io_block_bytes)chunk=r->m2_limits.io_block_bytes;
-    void *span=data ? data+offset+start+done : NULL;
-    do {if(f->windows_flags)got=windows_io(r,f,span,chunk,position<0 ? ((f->windows_flags&NODE_FILEMAP) ? position : -1) : position+done,op==FILE_WRITE,&native_error);
-        else if(op==FILE_READ)got=position<0 ? read(f->fd,span,chunk) : pread(f->fd,span,chunk,position+done);
-        else got=position<0 ? qaplet_pipe_write(f->fd,span,chunk) : pwrite(f->fd,span,chunk,position+done);
-    }while(got==-1 && errno==EINTR && active(r));
-    if(got<0){error=got==-2 ? -1 : errno;if(!f->windows_flags&&got==-1)native_error=windows_error_source(error,native_error);break;}done+=got;
-    if(!active(r) || (uint64_t)got<chunk || f->streaming)break;
-  }while(done<length);
+  transfer(r,NULL,&request,data);
   pthread_mutex_lock(&r->mutex);qaplet_operation_retire_locked(r,0);pthread_mutex_unlock(&r->mutex);JS_FreeValue(c,ab);
   if(!active(r))return JS_EXCEPTION;
-  return error==-1 && !done ? qaplet_node_limit_error(c) : error && !done ? os_error(c,error,op==FILE_READ ? "read" : "write",JS_UNDEFINED,native_error) : JS_NewInt64(c,done);
+  if(request.error && !request.transferred)return request.error==-1 ? qaplet_node_limit_error(c) : os_error(c,request.error,file_syscall(operation),JS_UNDEFINED,request.origin);
+  return JS_NewInt64(c,request.transferred);
 }
 qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSContext *c=r->context;r->node_files_value=JS_UNDEFINED;
@@ -250,18 +707,34 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSValue factory=JS_Eval(c,node_files_source,sizeof(node_files_source)-1,"<qaplet:node-fs>",JS_EVAL_TYPE_GLOBAL);if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   /* Eager initialization occurs before any application code can mutate the
    * public modules. The factory captures these exact function references. */
-  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->node_resource_limits.buffer_bytes<65536 ? r->node_resource_limits.buffer_bytes : 65536)};
-  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,7,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,args[6]);JS_FreeValue(c,factory);
+  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->node_resource_limits.buffer_bytes<65536 ? r->node_resource_limits.buffer_bytes : 65536),r->node_abort_service};
+  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,8,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,args[6]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_files_value) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_state;if(!s)return;file_record *f=s->head;while(f){file_record *next=f->next;if(f->token)close_record(r,f,NULL);f=next;}}
-void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s && !s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}
-JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
-static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync"};
-static int initialize(JSContext *c,JSModuleDef *m){
-  qaplet_runtime *r=JS_GetContextOpaque(c);
-  for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)
-    if(qaplet_node_builtin_set_export(c,m,r->node_files_value,names[i])<0)return -1;
-  return qaplet_node_builtin_set_default(c,m,qaplet_node_files_value(r));
+void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s){s->released=1;if(!s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}}
+JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
+  return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
 }
-JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<7;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}
+static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
+  "open","read","write","close","readFile","writeFile","appendFile","promises",NULL};
+static const char *const promise_names[]={"open","readFile","writeFile","appendFile",NULL};
+static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  JSValue object=qaplet_node_files_value(r,module);
+  if(JS_IsException(object))return -1;
+  for(;*exports;++exports)if(qaplet_node_builtin_set_export(c,m,object,*exports)<0){
+    JS_FreeValue(c,object);return -1;
+  }
+  return qaplet_node_builtin_set_default(c,m,object);
+}
+static int initialize(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs",names);}
+static int initialize_promises(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs/promises",promise_names);}
+JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){
+  int promises=!strcmp(name,"node:fs/promises");
+  const char *const *exports=promises ? promise_names : names;
+  JSModuleDef *m=JS_NewCModule(r->context,name,promises ? initialize_promises : initialize);
+  if(!m || JS_AddModuleExport(r->context,m,"default")<0)return NULL;
+  for(;*exports;++exports)if(JS_AddModuleExport(r->context,m,*exports)<0)return NULL;
+  return m;
+}
