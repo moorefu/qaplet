@@ -59,6 +59,7 @@ check(source.listenerCount('end') === 0 && source.listenerCount('data') === 0 &&
 sink.removeListener('finish', extra);
 sink.removeListener('close', extra);
 source.pipe(sink);
+limited(() => new Duplex());
 observe(6);
 sink.destroy();
 await turn();

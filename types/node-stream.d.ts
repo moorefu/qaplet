@@ -115,8 +115,12 @@ declare module "node:stream" {
   }
   export interface Duplex<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
     extends Readable<Input, Output>,
-    Omit<Writable<Chunk>, keyof Stream | 'destroy' | '_destroy' | 'destroyed' | 'closed' | 'errored'> {
+    Omit<Writable<Chunk>, keyof Stream | 'destroy' | '_destroy' | 'destroyed' | 'closed' | 'errored'
+      | 'end' | 'setDefaultEncoding'> {
     allowHalfOpen: boolean;
+    end: (chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this;
+    setDefaultEncoding: (encoding: string) => this;
+    setEncoding: (encoding?: string | null) => Duplex<Input, string, Chunk>;
   }
   export interface DuplexOptions<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
     extends Omit<ReadableOptions<Input, Output>, 'read' | 'construct' | 'destroy'>,

@@ -4,7 +4,7 @@
 *.js text eol=lf
 *.mjs text eol=lf
 *.cjs text eol=lf
-tests/fixtures/node-duplex/half-open.cjs -text !eol
+tests/fixtures/node-duplex/half-open.cjs -text !eol whitespace=cr-at-eol
 tests/fixtures/node-duplex/types.ts text eol=lf
 tests/fixtures/sdk/m2-guest-*.sh text eol=lf
 *.json text eol=lf

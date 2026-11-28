@@ -15,6 +15,10 @@ const readable: Readable = duplex;
 const writable = new Writable({write(chunk, encoding, done) { done(); }});
 const sameDestination: typeof writable = readable.pipe(writable, {end: false});
 readable.unpipe(sameDestination);
+const writableSide: Writable<{name: string}> = duplex;
+duplex.end().read();
+duplex.setDefaultEncoding('utf8').read();
+duplex.setEncoding('utf8').write({name: 'text'});
 new Transform<string, Uint8Array, Uint8Array>({
   transform(chunk, encoding, done) { done(null, String(chunk.length)); },
   flush(done) { done(null, 'end'); },
