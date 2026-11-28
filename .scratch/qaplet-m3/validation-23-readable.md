@@ -18,3 +18,15 @@
 共享计费修改后的 [Writable CLI 回归](../../out/qaplet-m3/23-writable-linux-regression-e037eee/report.json) 在同一 SDK 上通过全部 43 项，包含固定 Node 的 CJS/ESM 比较、生命周期、默认硬限和公开能力发现。
 
 本地结论限定在记录中的 Linux / Windows x64 执行。完整平台、耐久与 64K 门禁保持 `not_run`，管道及组合流仍由后续票负责。
+
+## 审查修复的定向复验
+
+修复的冻结源码为 `9f37cece5bb2506ab8018b7a2732f81c4842b63b`，包含集成基线 `49c7120`。Ubuntu 从独立源码快照供应 SDK，共用主仓库 `.cache/`。配方 `f84d52dc071adb86e016e1d739fabd2b21a41448a11e67905cb2e20014fca12b`，SDK `b31e0beb8ce2da71981ed037173c3e02ae7a3db470c915da662ea00ec297c0cb`，CLI APE `03bdadeca262b75d9d65d10ab20397db44929a72280882e400d073342118a59f`。原始编译日志与输入绑定见[供应记录](../../out/qaplet-m3/23-sdk-9f37cec/sdk-build.json)和[构建工作流](../../out/qaplet-m3/23-sdk-9f37cec/workflow.json)。
+
+- 旧供应物在 Ubuntu 上重放原件，分别复现[用户修改 Array species 后的读取失败](../../out/qaplet-m3/23-review-repair/species-linux-red/report.json)、[UTF-16LE 队列错误拒绝](../../out/qaplet-m3/23-review-repair/decoded-linux-red/report.json)及[直接调用 `Readable(options)` 失败](../../out/qaplet-m3/23-review-repair/callable-linux-red/report.json)。
+- [Linux x64](../../out/qaplet-m3/23-linux-cli-9f37cec/report.json)和[Windows x64](../../out/qaplet-m3/23-windows-cli-9f37cec/report.json)消费同一 APE，各通过三项公开 CLI 用例。两项对照固定 Node v24.21.0，一项验证产品预算，npm 输入均为空。回归覆盖跨块读取、更改 Array species 后的内容及公开长度、共享 1 MiB 原始 backing 的两次 UTF-16LE 推入、输出侧超限及恢复，以及直接调用与继承构造。
+- [包外 C 构建](../../out/qaplet-m3/23-c-linux-replay-9f37cec/report.json)在 Ubuntu 链接并审计供应 ZIP 中的静态 SDK，首次执行阶段要求显式 loader。使用同一已审计 C APE 的[锁定 loader Linux x64 重放](../../out/qaplet-m3/23-review-repair/c-linux-x64/report.json)和 [Windows x64 原生消费](../../out/qaplet-m3/23-review-repair/c-win-x64/report.json)均通过，`native_cleanup_complete=true`。公开资源快照核对低限下编码输入独立拒绝、实际保留的四字节和两条目、超限后读取以及 stop 和直接 close 清零。
+- [SDK 声明检查](../../out/qaplet-m3/23-review-repair/types-9f37cec.json)使用 TypeScript 6.0.3，Readable 和 Writable 用例共零诊断。生成文件核对与 12 项能力合同测试通过。
+- 同一 Ubuntu 供应物通过 [Writable CLI 的全部 43 项回归](../../out/qaplet-m3/23-writable-linux-replay-9f37cec/report.json)。
+
+字节读取在变更资源账本前备好返回值及剩余条目。编码输入受单 Buffer 上限、backing 和引擎堆约束，队列预检按保留文本的 UTF-8 字节和待完成解码状态计费。显式传入已有接收者的 `Readable.call(receiver, options)` 返回新实例，此差异已登记在能力矩阵，并由 [Linux 定向对照](../../out/qaplet-m3/23-review-repair/legacy-linux/report.json)复验。此次复验范围是记录中的本地 x64 执行，矩阵的通用平台执行状态仍为 `not_run`。
