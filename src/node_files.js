@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
-(function(native, path, urls, buffers, maximum, windows, block) {
+(function(native, path, urls, buffers, maximum, windows, block, abort) {
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
-    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7;
+    REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
+    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12,
+    WHOLE_READ=13, WHOLE_WRITE=14, CANCEL=15;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -14,7 +16,9 @@
   const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
-  const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
+  const {TypeError,RangeError,Error,Date,Promise}=globalThis;
+  const nextTick=process.nextTick;
+  const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -32,7 +36,11 @@
   function fileDescriptor(n){return typeof n==='number'&&integer(n)&&n>=-2147483648&&n<=2147483647;}
   function fd(n){if(typeof n!=='number')type();if(!integer(n)||n<0||n>2147483647)range();return n;}
   function count(n,max){if(typeof n!=='number')type();if(!integer(n)||n<0||n>max)range();return n;}
-  function encoding(n){if(n===undefined||n===null)return 'utf8';if(typeof n!=='string'||!apply(isEncoding,Buffer,[n]))type('ERR_INVALID_ARG_VALUE');return n;}
+  function stringWriteBytes(value,codec){
+    const enc=typeof codec==='string'&&apply(isEncoding,Buffer,[codec])?codec:'utf8';
+    if(apply(lower,enc,[])==='hex'&&(value.length&1))type('ERR_INVALID_ARG_VALUE');
+    return apply(from,Buffer,[value,enc]);
+  }
   function bytes(v){
     if(!apply(isView,AB,[v]))type();
     let b,o,n;try{b=apply(tb,v,[]);o=apply(to,v,[]);n=apply(tl,v,[]);}catch(e){b=apply(db,v,[]);o=apply(doff,v,[]);n=apply(dl,v,[]);}
@@ -61,7 +69,35 @@
   }
   function mode(v){if(v===undefined||v===null)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
   function openSync(p,flags='r',m=438){p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);const loc=location(p);return native(OPEN,loc[1],flags,m,loc[0]);}
+  function open(p,flags,m,callback){
+    if(typeof flags==='function'){callback=flags;flags='r';m=undefined;}
+    else if(typeof m==='function'){callback=m;m=undefined;}
+    if(typeof callback!=='function')type();
+    try{
+      p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);
+      const loc=location(p);
+      native(OPEN_ASYNC,loc[1],flags,m,loc[0],(error,value)=>{
+        if(error)callback(error);else callback(null,value);
+      });
+    }catch(error){
+      if(error?.code!=='ERR_QAPLET_LIMIT')throw error;
+      nextTick(callback,error);
+    }
+  }
   function closeSync(n){native(CLOSE,fd(n));}
+  function asyncIO(callback,operation,n,...args){
+    try{native(operation,n,...args,callback);return true;}
+    catch(error){
+      if(error?.code!=='EBADF'&&error?.code!=='ERR_QAPLET_LIMIT')throw error;
+      nextTick(callback,error);
+      return false;
+    }
+  }
+  function close(n,callback){
+    n=fd(n);
+    if(typeof callback!=='function')type();
+    asyncIO(error=>callback(error),CLOSE_ASYNC,n);
+  }
   function position(v,reading,length=0){
     if(v===undefined||v===null)return -1;
     if(!reading)return typeof v==='number'&&integer(v)&&v>=-9223372036854775808&&v<9223372036854775808?v:-1;
@@ -86,11 +122,7 @@
   function writeSync(n,b,offset,length,at){
     if(!apply(isView,AB,[b])){
       if(typeof b!=='string')type();
-      /* Native Node string writes default unknown/non-string codecs to UTF-8;
-       * position objects/BigInts are not coerced. */
-      let enc=typeof length==='string'&&apply(isEncoding,Buffer,[length])?length:'utf8';
-      if(apply(lower,enc,[])==='hex'&&(b.length&1))type('ERR_INVALID_ARG_VALUE');
-      const data=apply(from,Buffer,[b,enc]);return native(WRITE,fd(n),data,0,size(data),position(offset,false));
+      const data=stringWriteBytes(b,length);return native(WRITE,fd(n),data,0,size(data),position(offset,false));
     }
     if(typeof offset==='object'){
       const o=offset??{__proto__:null};offset=o.offset;if(offset===undefined)offset=0;
@@ -103,6 +135,235 @@
     if(typeof length!=='number'||!integer(length)||length<0||offset>publicLength||length>publicLength-offset)range();
     if(length===0&&offset>viewSize(b))range();
     const data=length===0?null:bytes(b);return native(WRITE,fd(n),data,offset,length,position(at,false));
+  }
+  function read(n,b,offset,length,at,callback){
+    n=fd(n);
+    if(typeof b==='function'){callback=b;b=undefined;}
+    if(!apply(isView,AB,[b])){
+      if(b!=null&&typeof b!=='object')type();
+      if(typeof offset==='function')callback=offset;
+      offset=b;b=b?.buffer??apply(alloc,Buffer,[16384]);
+    }
+    if(typeof offset==='function'){callback=offset;offset=undefined;}
+    if(typeof length==='function'){callback=length;length=undefined;}
+    if(typeof at==='function'){callback=at;at=undefined;}
+    if(typeof callback!=='function')type();
+    if(offset!=null&&typeof offset==='object'){
+      const o=offset;offset=o.offset;length=o.length;at=o.position;
+    }
+    const span=viewSize(b);
+    offset=offset==null?0:count(offset,span);
+    length=length==null?span-offset:count(length,span-offset);
+    at=position(at,true,length);
+    if(!length){nextTick(callback,null,0,b);return;}
+    asyncIO((error,total)=>callback(error,total??0,b),READ_ASYNC,n,bytes(b),offset,length,at);
+  }
+  function write(n,b,offset,length,at,callback){
+    n=fd(n);
+    if(typeof offset==='function'){callback=offset;offset=undefined;}
+    if(typeof length==='function'){callback=length;length=undefined;}
+    if(typeof at==='function'){callback=at;at=undefined;}
+    if(typeof callback!=='function')type();
+    if(typeof b==='string'){
+      const data=stringWriteBytes(b,length);
+      asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,data,0,size(data),position(offset,false));
+      return;
+    }
+    if(offset!=null&&typeof offset==='object'){
+      const o=offset;offset=o.offset;length=o.length;at=o.position;
+    }
+    const span=viewSize(b);
+    offset=offset==null?0:count(offset,span);
+    length=length==null?span-offset:count(length,span-offset);
+    asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,length?bytes(b):null,offset,length,position(at,false));
+  }
+  class Stats {
+    constructor([dev,mode,nlink,uid,gid,rdev,blksize,ino,size,blocks,atimeMs,mtimeMs,ctimeMs,birthtimeMs]){
+      this.dev=dev;this.mode=mode;this.nlink=nlink;this.uid=uid;this.gid=gid;this.rdev=rdev;
+      this.blksize=blksize;this.ino=ino;this.size=size;this.blocks=blocks;
+      this.atimeMs=atimeMs;this.mtimeMs=mtimeMs;this.ctimeMs=ctimeMs;this.birthtimeMs=birthtimeMs;
+    }
+    isFile(){return (this.mode&0xf000)===0x8000;}
+    isDirectory(){return (this.mode&0xf000)===0x4000;}
+    isBlockDevice(){return (this.mode&0xf000)===0x6000;}
+    isCharacterDevice(){return (this.mode&0xf000)===0x2000;}
+    isSymbolicLink(){return (this.mode&0xf000)===0xa000;}
+    isFIFO(){return (this.mode&0xf000)===0x1000;}
+    isSocket(){return (this.mode&0xf000)===0xc000;}
+    get atime(){return new Date(this.atimeMs);}
+    get mtime(){return new Date(this.mtimeMs);}
+    get ctime(){return new Date(this.ctimeMs);}
+    get birthtime(){return new Date(this.birthtimeMs);}
+  }
+  function promiseCall(fn,args){
+    return new Promise((resolve,reject)=>fn(...args,(error,value)=>{if(error)reject(error);else resolve(value);}));
+  }
+  function closedHandle(syscall){
+    const error=new Error('File handle is closed');
+    error.code='EBADF';error.syscall=syscall;
+    return error;
+  }
+  const fileHandleKey={__proto__:null};
+  let isFileHandle,handleWhole;
+  class FileHandle {
+    #fd;
+    #requests=0;
+    #closing;
+    #whenIdle;
+    constructor(key,n){if(key!==fileHandleKey)type();this.#fd=n;}
+    static {
+      isFileHandle=value=>value!==null&&typeof value==='object'&&#fd in value;
+      handleWhole=(value,data,options,operation,flag)=>{
+        if(value.#fd<0)return new Promise(range);
+        const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
+        return value.#run(syscall,(n,done,retire)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done,retire));
+      };
+    }
+    get fd(){return this.#fd;}
+    #retire(){
+      --this.#requests;
+      if(!this.#requests&&this.#whenIdle){const start=this.#whenIdle;this.#whenIdle=undefined;start();}
+    }
+    #run(syscall,fn){
+      return new Promise((resolve,reject)=>{
+        if(this.#fd<0||this.#closing){reject(closedHandle(syscall));return;}
+        ++this.#requests;
+        const done=(error,result)=>{if(error)reject(error);else resolve(result);};
+        let physical=false;
+        const retire=()=>{if(!physical){physical=true;this.#retire();}};
+        try{fn(this.#fd,done,retire);}
+        catch(error){reject(error);retire();}
+      });
+    }
+    read(...args){
+      return this.#run('read',(n,done,retire)=>read(n,...args,(error,bytesRead,buffer)=>{
+        try{done(error,{bytesRead,buffer});}finally{retire();}
+      }));
+    }
+    write(...args){
+      return this.#run('write',(n,done,retire)=>write(n,...args,(error,bytesWritten,buffer)=>{
+        try{done(error,{bytesWritten,buffer});}finally{retire();}
+      }));
+    }
+    stat(o){
+      return this.#run('fstat',(n,done,retire)=>{
+        const bigint=o?.bigint;
+        if(bigint!==undefined&&typeof bigint!=='boolean')type();
+        if(bigint)type('ERR_QAPLET_UNSUPPORTED');
+        asyncIO((error,values)=>{
+          try{done(error,error?undefined:new Stats(values));}
+          catch(cause){done(cause);}
+          finally{retire();}
+        },STAT_ASYNC,n);
+      });
+    }
+    close(){
+      if(this.#closing)return this.#closing;
+      if(this.#fd<0)return new Promise(resolve=>resolve());
+      this.#closing=new Promise((resolve,reject)=>{
+        const start=()=>{
+          const accepted=asyncIO(error=>{
+            this.#closing=undefined;
+            if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
+            if(error)reject(error);else resolve();
+          },CLOSE_ASYNC,this.#fd);
+          if(accepted)this.#fd=-1;
+        };
+        if(this.#requests)this.#whenIdle=start;else start();
+      });
+      return this.#closing;
+    }
+  }
+  async function openPromise(p,flags,m){
+    const n=await promiseCall(open,[p,flags,m]);
+    return new FileHandle(fileHandleKey,n);
+  }
+  define(openPromise,'name',{__proto__:null,value:'open',configurable:true});
+  function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
+    const reading=operation===WHOLE_READ;
+    o=options(o,{__proto__:null,encoding:reading?null:'utf8',flag:defaultFlag,mode:438});
+    const codec=o.encoding,signal=o.signal;
+    if(signal!==undefined&&(signal===null||typeof signal!=='object'||!('aborted' in signal)))type();
+    if(reading){if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');}
+    else {
+      const flush=o.flush??false;
+      if(typeof flush!=='boolean')type();
+      if(flush)type('ERR_QAPLET_UNSUPPORTED');
+      if(typeof data==='string'){
+        const enc=codec||'utf8';
+        if(apply(byteLength,Buffer,[data,enc])>maximum)limit();
+        data=apply(from,Buffer,[data,enc]);
+      }else data=bytes(data);
+    }
+    const length=reading?0:size(data);
+    if(length>maximum)limit();
+    if(acceptFD&&fileDescriptor(p))return {operation,p:fd(p),data,length,codec,signal};
+    const loc=location(validated(p));
+    const flag=o.flag??defaultFlag;
+    native(VALIDATE_FLAGS,flag);
+    return {operation,p:loc[1],path:loc[windows?1:0],flags:flag,mode:mode(o.mode),data,length,codec,signal};
+  }
+  function abortError(signal){
+    const error=new Error('The operation was aborted',{cause:signal.reason});
+    error.name='AbortError';error.code='ABORT_ERR';return error;
+  }
+  const allocateResult=length=>apply(alloc,Buffer,[length]);
+  function runWhole(request,callback,retire){
+    const {operation,p,path,flags,mode,data,length,codec,signal}=request;
+    let settled=false,subscribed=false,id;
+    const remove=()=>{
+      if(!subscribed)return;
+      subscribed=false;
+      try{removeAbort(signal,onAbort);}catch{rollbackAbort(signal,onAbort);}
+    };
+    const complete=(error,value,deferred)=>{
+      if(settled)return;
+      settled=true;
+      remove();
+      if(!error&&operation===WHOLE_READ&&codec){
+        try{value=apply(stringify,value,[codec]);}catch(cause){error=cause;}
+      }
+      if(deferred)nextTick(callback,error,value);else callback(error,value);
+    };
+    const onAbort=()=>{
+      if(settled)return;
+      if(id!==undefined)native(CANCEL,id);
+      complete(abortError(signal),undefined,true);
+      if(id===undefined)retire?.();
+    };
+    const deliver=(error,value)=>{
+      try{complete(error,value,false);}finally{retire?.();}
+    };
+    try {
+      if(signal){
+        if(signal.aborted){onAbort();return;}
+        try{listenAbort(signal,onAbort);subscribed=true;}
+        catch(error){rollbackAbort(signal,onAbort);throw error;}
+        if(settled){remove();return;}
+        if(signal.aborted){onAbort();return;}
+      }
+      id=native(operation,p,[path,allocateResult],flags,mode,data,length,deliver);
+    }catch(error){complete(error,undefined,true);retire?.();}
+  }
+  function wholeCallback(p,data,o,callback,operation,flag){
+    if(typeof o==='function'){callback=o;o=undefined;}
+    if(typeof callback!=='function')type();
+    let request;
+    try{request=prepareWhole(p,data,o,operation,flag,true);}
+    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT')throw error;nextTick(callback,error);return;}
+    runWhole(request,(error,value)=>{
+      if(error||operation===WHOLE_WRITE)callback(error);else callback(null,value);
+    });
+  }
+  function readFile(p,o,callback){wholeCallback(p,undefined,o,callback,WHOLE_READ,'r');}
+  function writeFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'w');}
+  function appendFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'a');}
+  function wholePromise(p,data,o,operation,flag){
+    if(isFileHandle(p))return handleWhole(p,data,o,operation,flag);
+    return new Promise((resolve,reject)=>{
+      const request=prepareWhole(p,data,o,operation,flag,false);
+      runWhole(request,(error,value)=>{if(error)reject(error);else resolve(value);});
+    });
   }
   function readFileSync(p,o){
     o=options(o,{__proto__:null,flag:'r'});
@@ -138,5 +399,10 @@
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
+  const promises={open:openPromise,readFile:function readFile(p,o){return wholePromise(p,undefined,o,WHOLE_READ,'r');},
+    writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
+    appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');}};
+  const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
+    get promises(){return promises;}};
+  return {fs,promises};
 })
