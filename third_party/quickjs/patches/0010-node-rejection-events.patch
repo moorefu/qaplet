@@ -1,0 +1,199 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -373,7 +373,8 @@
+ 
+     JSHostPromiseRejectionTracker *host_promise_rejection_tracker;
+     void *host_promise_rejection_tracker_opaque;
+-    JSNodePromiseData *node_rejections_head, *node_rejections_tail;
++    JSNodePromiseData *node_rejections_head[2], *node_rejections_tail[2];
++    uint64_t node_rejection_sequence;
+ 
+     struct list_head job_list; /* list of JSJobEntry.link */
+ 
+@@ -56929,6 +56930,8 @@
+     JSNodePromiseData *previous, *next;
+     JSValue held_promise;
+     JSContext *owner;
++    uint64_t rejection_sequence;
++    BOOL reported, late;
+ };
+ 
+ static void js_node_rejection_remove(JSRuntime *rt, JSNodePromiseData *node)
+@@ -56939,11 +56942,11 @@
+     if (node->previous)
+         node->previous->next = node->next;
+     else
+-        rt->node_rejections_head = node->next;
++        rt->node_rejections_head[node->late] = node->next;
+     if (node->next)
+         node->next->previous = node->previous;
+     else
+-        rt->node_rejections_tail = node->previous;
++        rt->node_rejections_tail[node->late] = node->previous;
+     held = node->held_promise;
+     node->held_promise = JS_UNDEFINED;
+     node->previous = node->next = NULL;
+@@ -56951,7 +56954,7 @@
+ }
+ 
+ static void js_node_rejection_add(JSContext *ctx, JSValueConst promise,
+-                                  JSPromiseData *data)
++                                  JSPromiseData *data, BOOL late)
+ {
+     JSNodePromiseData *node;
+     JSRuntime *rt = ctx->rt;
+@@ -56960,39 +56963,90 @@
+     node = (JSNodePromiseData *)data;
+     if (!node->owner->node_module_policy || !JS_IsUndefined(node->held_promise))
+         return;
++    node->late = late;
++    if (!late)
++        node->rejection_sequence = ++rt->node_rejection_sequence;
+     node->held_promise = JS_DupValue(ctx, promise);
+-    node->previous = rt->node_rejections_tail;
++    node->previous = rt->node_rejections_tail[late];
+     if (node->previous)
+         node->previous->next = node;
+     else
+-        rt->node_rejections_head = node;
+-    rt->node_rejections_tail = node;
++        rt->node_rejections_head[late] = node;
++    rt->node_rejections_tail[late] = node;
+ }
+ 
+ static void js_clear_node_rejections(JSRuntime *rt, JSContext *owner)
+ {
+-    JSNodePromiseData *node = rt->node_rejections_head, *next;
+-    while (node) {
+-        next = node->next;
+-        if (!owner || node->owner == owner)
+-            js_node_rejection_remove(rt, node);
+-        node = next;
+-    }
++    JSNodePromiseData *node, *next;
++    for (int late = 0; late < 2; late++) {
++        for (node = rt->node_rejections_head[late]; node; node = next) {
++            next = node->next;
++            if (!owner || node->owner == owner)
++                js_node_rejection_remove(rt, node);
++        }
++    }
++}
++
++static JSNodePromiseData *js_node_rejection_first(JSContext *ctx, BOOL late,
++                                                  uint64_t cutoff)
++{
++    for (JSNodePromiseData *node = ctx->rt->node_rejections_head[late != 0]; node; node = node->next) {
++        if (node->owner == ctx)
++            return late || node->rejection_sequence <= cutoff ? node : NULL;
++    }
++    return NULL;
+ }
+ 
+ int JS_GetNodeUnhandledRejection(JSContext *ctx, JSValue *reason)
+ {
+-    JSNodePromiseData *node;
+     if (!reason)
+         return 0;
+-    *reason = JS_UNDEFINED;
+-    for (node = ctx->rt->node_rejections_head; node; node = node->next) {
+-        if (node->owner == ctx) {
+-            *reason = JS_DupValue(ctx, node->promise.promise_result);
+-            return 1;
+-        }
+-    }
+-    return 0;
++    JSNodePromiseData *node = js_node_rejection_first(ctx, FALSE, UINT64_MAX);
++    *reason = node ? JS_DupValue(ctx, node->promise.promise_result) : JS_UNDEFINED;
++    return node != NULL;
++}
++
++uint64_t JS_NodeRejectionSequence(JSContext *ctx)
++{
++    return ctx->rt->node_rejection_sequence;
++}
++
++int JS_NodeRejectionReady(JSContext *ctx, BOOL late, uint64_t cutoff)
++{
++    return js_node_rejection_first(ctx, late, cutoff) != NULL;
++}
++
++void JS_TakeNodeRejection(JSContext *ctx, BOOL late, uint64_t cutoff,
++                          JSValue *promise, JSValue *reason, uint64_t *sequence)
++{
++    JSNodePromiseData *node = js_node_rejection_first(ctx, late, cutoff);
++    assert(node);
++    *promise = JS_DupValue(ctx, node->held_promise);
++    *reason = late ? JS_UNDEFINED : JS_DupValue(ctx, node->promise.promise_result);
++    *sequence = node->rejection_sequence;
++    node->reported = !late;
++    js_node_rejection_remove(ctx->rt, node);
++}
++
++void JS_IgnoreNodeRejection(JSContext *ctx, JSValueConst promise)
++{
++    JSPromiseData *data = JS_GetOpaque(promise, JS_CLASS_PROMISE);
++    if (data && data->node_owned) {
++        JSNodePromiseData *node = (JSNodePromiseData *)data;
++        if (node->owner == ctx)
++            js_node_rejection_remove(ctx->rt, node);
++    }
++}
++
++int JS_NodeRejectionErrorLike(JSValueConst reason)
++{
++    if (JS_VALUE_GET_TAG(reason) != JS_TAG_OBJECT)
++        return FALSE;
++    JSObject *object = JS_VALUE_GET_OBJ(reason);
++    JSProperty *property;
++    /* Direct shape inspection cannot run an exotic or accessor callback. */
++    return object->class_id != JS_CLASS_PROXY &&
++        find_own_property(&property, object, JS_ATOM_stack) != NULL;
+ }
+ 
+ void JS_ClearNodeUnhandledRejections(JSContext *ctx)
+@@ -57128,7 +57182,7 @@
+ #endif
+     if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
+         JSRuntime *rt = ctx->rt;
+-        js_node_rejection_add(ctx, promise, s);
++        js_node_rejection_add(ctx, promise, s, FALSE);
+         if (rt->host_promise_rejection_tracker) {
+             rt->host_promise_rejection_tracker(ctx, promise, value, FALSE,
+                                                rt->host_promise_rejection_tracker_opaque);
+@@ -58221,8 +58275,13 @@
+         JSValueConst args[5];
+         if (s->promise_state == JS_PROMISE_REJECTED && !s->is_handled) {
+             JSRuntime *rt = ctx->rt;
+-            if (s->node_owned)
+-                js_node_rejection_remove(rt, (JSNodePromiseData *)s);
++            if (s->node_owned) {
++                JSNodePromiseData *node = (JSNodePromiseData *)s;
++                if (node->reported)
++                    js_node_rejection_add(ctx, promise, s, TRUE);
++                else
++                    js_node_rejection_remove(rt, node);
++            }
+             if (rt->host_promise_rejection_tracker) {
+                 rt->host_promise_rejection_tracker(ctx, promise, s->promise_result,
+                                                    TRUE, rt->host_promise_rejection_tracker_opaque);
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1110,6 +1110,17 @@
+  * and before Context close; Runtime destruction also clears remaining holds. */
+ int JS_GetNodeUnhandledRejection(JSContext *ctx, JSValue *reason);
+ void JS_ClearNodeUnhandledRejections(JSContext *ctx);
++/* FIFO late and initial notifications have separate queues. The current
++ * sequence bounds an initial batch while callbacks may create new candidates.
++ * Take transfers two owned values and remembers only a bit on the Promise;
++ * there is no external root from the first report to a possible late handle.
++ * Ignore is for an evaluator-owned root Promise reported by the host itself. */
++uint64_t JS_NodeRejectionSequence(JSContext *ctx);
++int JS_NodeRejectionReady(JSContext *ctx, JS_BOOL late, uint64_t cutoff);
++void JS_TakeNodeRejection(JSContext *ctx, JS_BOOL late, uint64_t cutoff,
++                          JSValue *promise, JSValue *reason, uint64_t *sequence);
++void JS_IgnoreNodeRejection(JSContext *ctx, JSValueConst promise);
++int JS_NodeRejectionErrorLike(JSValueConst reason);
+ 
+ /* load the dependencies of the module 'obj'. Useful when JS_ReadObject()
+    returns a module. */

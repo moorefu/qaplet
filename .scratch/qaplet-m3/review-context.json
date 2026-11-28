@@ -700,6 +700,11 @@
       "path": ".scratch/qaplet-m3/review-21-rejection-batches.md",
       "audience": "aggregate",
       "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-21-23-27-continuation.md",
+      "audience": "aggregate",
+      "kind": "report"
     }
   ]
 }

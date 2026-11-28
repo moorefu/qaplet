@@ -52,7 +52,7 @@ static JSValue exit_control(JSContext *c,JSValueConst self,int argc,JSValueConst
    * producer may publish stop after the clock check and before this lock. */
   if(r->snapshot.termination_reason){pthread_mutex_unlock(&r->mutex);return JS_Terminate(c,JS_TERMINATION_CORE);}
   r->node.exit_code=code;
-  if(!terminate && argc>1 && JS_ToBool(c,argv[1]))r->node_exit_listener_failed=1;
+  if(!terminate && argc>1 && JS_ToBool(c,argv[1]))r->node_failure_exit_code_set=1;
   if(terminate){
     r->node_exit_requested=1;r->event_accepting=0;
     r->node.application=QAPLET_APP_FINISHED;
@@ -73,10 +73,35 @@ static int install_exit(qaplet_runtime *r){
   r->node_exit_hooks=result;
   return 0;
 }
+static JSValue call_process_hook(qaplet_runtime *r, const char *name,
+                                 int argc, JSValueConst *argv){
+  JSContext *c=r->context;
+  JSValue hook=JS_GetPropertyStr(c,r->node_exit_hooks,name);
+  if(JS_IsException(hook))return hook;
+  JSValue result=JS_Call(c,hook,JS_UNDEFINED,argc,argv);
+  JS_FreeValue(c,hook);
+  return result;
+}
 JSValue qaplet_node_process_exit_hook(qaplet_runtime *r, qaplet_application_reason reason){
-  JSValue args[]={JS_NewBool(r->context,reason!=QAPLET_APP_REASON_NONE),
-    JS_NewBool(r->context,reason==QAPLET_APP_REASON_UNSETTLED_ENTRY)};
-  return JS_Call(r->context,r->node_exit_hooks,JS_UNDEFINED,2,args);
+  if(!reason)return call_process_hook(r,"beforeExit",0,NULL);
+  JSValue unsettled=JS_NewBool(r->context,reason==QAPLET_APP_REASON_UNSETTLED_ENTRY);
+  return call_process_hook(r,"finalExit",1,&unsettled);
+}
+JSValue qaplet_node_process_uncaught(qaplet_runtime *r, JSValueConst error, int from_promise){
+  JSValueConst args[]={error,JS_NewBool(r->context,from_promise)};
+  return call_process_hook(r,"uncaughtException",2,args);
+}
+JSValue qaplet_node_process_rejection(qaplet_runtime *r, JSValueConst promise,
+                                      JSValueConst reason, uint64_t sequence, int late){
+  if(late){
+    JSValueConst args[]={promise,JS_NewFloat64(r->context,(double)sequence)};
+    return call_process_hook(r,"rejectionHandled",2,args);
+  }
+  JSValueConst args[]={reason,promise};
+  return call_process_hook(r,"unhandledRejection",2,args);
+}
+JSValue qaplet_node_process_wrap_rejection(qaplet_runtime *r, JSValueConst reason){
+  return call_process_hook(r,"wrapRejection",1,&reason);
 }
 static JSValue windows_tmpdir(qaplet_runtime *r){
   JSContext *c=r->context;JSValue factory=JS_Eval(c,node_process_source,sizeof(node_process_source)-1,"node:os",JS_EVAL_TYPE_GLOBAL);

@@ -86,6 +86,16 @@ static void release_file_paths(qaplet_runtime *runtime, file_paths paths) {
 
 static qaplet_code windows_lstat_link(qaplet_runtime *, const char *, struct stat *, int *, int *);
 
+static qaplet_code read_file_stat(qaplet_runtime *runtime, enum file_operation operation, const char *path,
+                                  struct stat *status, int *error, int *origin) {
+  if (operation == FILE_STAT ? stat(path, status) : lstat(path, status)) {
+    *error = errno;
+    *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
+  } else if (operation == FILE_LSTAT && IsWindows() && !S_ISLNK(status->st_mode))
+    return windows_lstat_link(runtime, path, status, error, origin);
+  return QAPLET_OK;
+}
+
 static JSValue file_stat(JSContext *context, qaplet_runtime *runtime, enum file_operation operation,
                          JSValueConst physical, JSValueConst display, JSValueConst throw_if_missing) {
   if (!active(runtime)) return JS_EXCEPTION;
@@ -96,11 +106,7 @@ static JSValue file_stat(JSContext *context, qaplet_runtime *runtime, enum file_
   int running = active(runtime);
   int error = 0, origin = FILE_ERROR_NATIVE;
   qaplet_code code = QAPLET_OK;
-  if (running && (operation == FILE_STAT ? stat(paths.path, &status) : lstat(paths.path, &status))) {
-    error = errno;
-    origin = windows_error_source(error, origin);
-  } else if (running && operation == FILE_LSTAT && IsWindows() && !S_ISLNK(status.st_mode))
-    code = windows_lstat_link(runtime, paths.path, &status, &error, &origin);
+  if (running) code = read_file_stat(runtime, operation, paths.path, &status, &error, &origin);
   release_file_paths(runtime, paths);
   if (!running || !active(runtime)) return JS_EXCEPTION;
   if (code == QAPLET_RESOURCE_LIMIT) return qaplet_node_limit_error(context);

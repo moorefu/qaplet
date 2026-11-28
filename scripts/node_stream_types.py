@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Declarations for the registered Stream/Writable subset."""
+"""Declarations for the registered Stream subset."""
 METHODS = {
     'write': '(chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean',
     'end': '(chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this',
@@ -34,7 +34,46 @@ OPTIONS = {
     'final': '(this: Writable<Chunk>, callback: StreamCallback) => void',
     'destroy': '(this: Writable<Chunk>, error: Error | null, callback: StreamCallback) => void',
 }
-EXPORTS = {'default': 'StreamConstructor', 'Stream': 'StreamConstructor', 'Writable': 'WritableConstructor'}
+READABLE_METHODS = {
+    'push': '(chunk: Input | null, encoding?: string) => boolean',
+    'read': '(size?: number) => Output | null',
+    'pause': '() => this',
+    'resume': '() => this',
+    'isPaused': '() => boolean',
+    'setEncoding': '(encoding?: string | null) => Readable<Input, string>',
+    'destroy': '(error?: Error | null) => this',
+    'iterator': '(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>',
+    'Symbol.asyncIterator': '() => ReadableIterator<Input, Output>',
+    '_read': '(size: number) => void',
+    '_destroy': '(error: Error | null, callback: StreamCallback) => void',
+}
+READABLE_PROPERTIES = {
+    'readable': 'boolean',
+    'readableLength': 'number',
+    'readableHighWaterMark': 'number',
+    'readableObjectMode': 'boolean',
+    'readableEncoding': 'string | null',
+    'readableFlowing': 'boolean | null',
+    'readableEnded': 'boolean',
+    'destroyed': 'boolean',
+    'closed': 'boolean',
+    'errored': 'Error | null',
+}
+READABLE_OPTIONS = {
+    'objectMode': 'Mode',
+    'highWaterMark': 'number',
+    'encoding': 'Encoding | null',
+    'defaultEncoding': 'string',
+    'autoDestroy': 'boolean',
+    'emitClose': 'boolean',
+    'signal': 'AbortSignal',
+    'construct': '(this: Readable<Input, Output>, callback: StreamCallback) => void',
+    'read': '(this: Readable<Input, Output>, size: number) => void',
+    'destroy': '(this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void',
+}
+ITERATOR_OPTIONS = {'destroyOnReturn': 'boolean'}
+EXPORTS = {'default': 'StreamConstructor', 'Stream': 'StreamConstructor', 'Writable': 'WritableConstructor',
+           'Readable': 'ReadableConstructor'}
 MODULE = 'node:stream'
 IMPLEMENTED = {(MODULE, name): ('function', declaration) for name, declaration in EXPORTS.items()}
 IMPLEMENTED.update({(MODULE, 'Writable.prototype.' + name): ('function', declaration)
@@ -44,6 +83,15 @@ IMPLEMENTED.update({(MODULE, 'Writable.prototype.' + name): ('number' if declara
                     for name, declaration in PROPERTIES.items()})
 IMPLEMENTED.update({(MODULE, 'WritableOptions.' + name): ('profile', declaration)
                     for name, declaration in OPTIONS.items()})
+IMPLEMENTED.update({(MODULE, 'Readable.prototype.' + name): ('function', declaration)
+                    for name, declaration in READABLE_METHODS.items()})
+IMPLEMENTED.update({(MODULE, 'Readable.prototype.' + name): (declaration if declaration in ('number', 'boolean') else
+                    'string' if name == 'readableEncoding' else 'boolean' if name == 'readableFlowing' else
+                    'object', declaration) for name, declaration in READABLE_PROPERTIES.items()})
+IMPLEMENTED.update({(MODULE, 'ReadableOptions.' + name): ('profile', declaration)
+                    for name, declaration in READABLE_OPTIONS.items()})
+IMPLEMENTED.update({(MODULE, 'ReadableIteratorOptions.' + name): ('profile', declaration)
+                    for name, declaration in ITERATOR_OPTIONS.items()})
 
 
 def declarations(matrix):
@@ -52,7 +100,7 @@ def declarations(matrix):
     lines = [
         '/// <reference path="./node-events.d.ts" />',
         '/// <reference path="./node-abort.d.ts" />',
-        '// Generated from compat/matrix.json; Writable stream subset.',
+        '// Generated from compat/matrix.json; Stream subset.',
         'declare module "node:stream" {',
         '  import type {EventEmitter} from "node:events";',
         '  export type StreamCallback = (error?: Error | null) => void;',
@@ -79,13 +127,55 @@ def declarations(matrix):
         '    ): Writable<Chunk, WritableByteChunk>;',
         '    readonly prototype: Writable;',
         '  }',
+        '  export type ReadableByteChunk = string | ArrayBufferView | undefined;',
+        '  export type ReadableByteOutput = Uint8Array & {toString(encoding?: string, start?: number, end?: number): string};',
+        '  export type ReadableObjectChunk = {} | undefined;',
+        '  export interface ReadableIterator<Input, Output> extends AsyncIterableIterator<Output> {',
+        '    stream: Readable<Input, Output>;',
+        '  }',
+        '  export interface Readable<Input = ReadableByteChunk, Output = ReadableByteOutput> extends Stream {',
+    ]
+    for name in READABLE_METHODS:
+        member = '[Symbol.asyncIterator]' if name == 'Symbol.asyncIterator' else name
+        lines.append(f"    {member}: {entries['Readable.prototype.' + name]};")
+    for name in READABLE_PROPERTIES:
+        lines.append(f"    readonly {name}: {entries['Readable.prototype.' + name]};")
+    lines += ['  }', '  export interface ReadableIteratorOptions {']
+    for name in ITERATOR_OPTIONS:
+        lines.append(f"    {name}?: {entries['ReadableIteratorOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export interface ReadableOptions<Input = ReadableByteChunk, Output = ReadableByteOutput,',
+        '    Mode extends boolean = boolean, Encoding extends string = string> {',
+    ]
+    for name in READABLE_OPTIONS:
+        lines.append(f"    {name}?: {entries['ReadableOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export interface ReadableConstructor {',
+        '    new <Chunk extends ReadableObjectChunk = ReadableObjectChunk>(',
+        '      options: ReadableOptions<Chunk, Chunk, true, never> & {objectMode: true}',
+        '    ): Readable<Chunk, Chunk>;',
+        '    new (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):',
+        '      Readable<ReadableByteChunk, string>;',
+        '    new (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;',
+        '    <Chunk extends ReadableObjectChunk = ReadableObjectChunk>(',
+        '      options: ReadableOptions<Chunk, Chunk, true, never> & {objectMode: true}',
+        '    ): Readable<Chunk, Chunk>;',
+        '    (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):',
+        '      Readable<ReadableByteChunk, string>;',
+        '    (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;',
+        '    readonly prototype: Readable;',
+        '  }',
         '  export interface StreamConstructor {',
         '    new (): Stream;',
         '    Stream: StreamConstructor;',
         '    Writable: WritableConstructor;',
+        '    Readable: ReadableConstructor;',
         '  }',
         f"  export const Stream: {entries['Stream']};",
         f"  export const Writable: {entries['Writable']};",
+        f"  export const Readable: {entries['Readable']};",
         f"  const stream: {entries['default']};",
         '  export default stream;',
         '}',

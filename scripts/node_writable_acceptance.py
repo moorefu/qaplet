@@ -316,7 +316,7 @@ def replay(args, report):
         exports = {entry['path'] for entry in matrix['entries']
                    if entry['module'] == 'node:stream' and entry['dimension'] == 'export'}
         passed = (matrix == expected and module['registered'] and module['bare'] and module['provider'] == 'stream'
-                  and exports == {'default', 'Stream', 'Writable'}
+                  and {'default', 'Stream', 'Writable'} <= exports
                   and not any(item['registered'] for item in matrix['builtins'] if item['id'].startswith('node:stream/')))
     report['cases'].append({'case_id': '22-static-capability-shape', 'status': 'pass' if passed else 'fail',
                             'execution': execution})

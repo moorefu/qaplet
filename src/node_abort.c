@@ -75,7 +75,11 @@ static void timer_deliver(qaplet_runtime *r,const qaplet_timer *token,void *opaq
   if(!timer->state->stopped && !qaplet_execution_check(r)) {
     qaplet_node_checkpoint_delivery(r);
     JSValue result=JS_Call(r->context,function,JS_UNDEFINED,0,NULL);
-    if(JS_IsException(result)){JSValue error=JS_GetException(r->context);if(!qaplet_execution_check(r)&&!r->node_exit_requested){qaplet_capture_exception(r,error);r->execution_code=qaplet_module_exception_code(r,error);}JS_FreeValue(r->context,error);}
+    if(JS_IsException(result)){
+      JSValue error=JS_GetException(r->context);
+      qaplet_execution_capture_callback_exception(r,error);
+      JS_FreeValue(r->context,error);
+    }
     JS_FreeValue(r->context,result);
   }
   JS_FreeValue(r->context,function);timer_release(r->engine,timer);
