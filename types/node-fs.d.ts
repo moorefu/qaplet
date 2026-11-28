@@ -21,6 +21,11 @@ declare module "node:fs" {
     (path: PathLike, options: StatAsyncOptions, callback: StatCallback): void;
   }
   export interface MakeDirectoryOptions { mode?: number | string; recursive?: boolean; }
+  export type MakeDirectoryCallback = (error: Error | null, path?: string) => void;
+  export interface MakeDirectoryAsync {
+    (path: PathLike, callback: MakeDirectoryCallback): void;
+    (path: PathLike, options: number | string | MakeDirectoryOptions, callback: MakeDirectoryCallback): void;
+  }
   export interface MakeDirectorySync {
     (path: PathLike, options?: number | string | (MakeDirectoryOptions & { recursive?: false })): void;
     (path: PathLike, options: MakeDirectoryOptions): string | undefined;
@@ -76,10 +81,14 @@ declare module "node:fs" {
     lstat: StatAsync;
     Stats: typeof Stats;
     mkdirSync: MakeDirectorySync;
+    mkdir: MakeDirectoryAsync;
     renameSync: (oldPath: PathLike, newPath: PathLike) => void;
+    rename: (oldPath: PathLike, newPath: PathLike, callback: FileCallback) => void;
     unlinkSync: (path: PathLike) => void;
+    unlink: (path: PathLike, callback: FileCallback) => void;
     rmSync: (path: PathLike, options?: RemoveOptions) => void;
     accessSync: (path: PathLike, mode?: number | null) => void;
+    access: { (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; };
     existsSync: (path: PathLike) => boolean;
     constants: AccessConstants;
     readdirSync: ReadDirectorySync;
@@ -106,10 +115,14 @@ declare module "node:fs" {
   export const stat: StatAsync;
   export const lstat: StatAsync;
   export const mkdirSync: MakeDirectorySync;
+  export const mkdir: MakeDirectoryAsync;
   export const renameSync: (oldPath: PathLike, newPath: PathLike) => void;
+  export const rename: (oldPath: PathLike, newPath: PathLike, callback: FileCallback) => void;
   export const unlinkSync: (path: PathLike) => void;
+  export const unlink: (path: PathLike, callback: FileCallback) => void;
   export const rmSync: (path: PathLike, options?: RemoveOptions) => void;
   export const accessSync: (path: PathLike, mode?: number | null) => void;
+  export const access: { (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; };
   export const existsSync: (path: PathLike) => boolean;
   export const constants: AccessConstants;
   export const readdirSync: ReadDirectorySync;
@@ -120,7 +133,7 @@ declare module "node:fs" {
 }
 declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }
 declare module "node:fs/promises" {
-  import type { AsyncFileOptions, PathLike, ReadOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";
+  import type { AsyncFileOptions, MakeDirectoryOptions, PathLike, ReadOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";
   export interface ReadResult<T> { bytesRead: number; buffer: T; }
   export interface WriteResult<T> { bytesWritten: number; buffer: T; }
   export interface FileHandle {
@@ -133,6 +146,10 @@ declare module "node:fs/promises" {
   export interface PromiseFS {
     stat: (path: PathLike, options?: StatAsyncOptions) => Promise<Stats>;
     lstat: (path: PathLike, options?: StatAsyncOptions) => Promise<Stats>;
+    mkdir: (path: PathLike, options?: number | string | MakeDirectoryOptions) => Promise<string | undefined>;
+    rename: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
+    unlink: (path: PathLike) => Promise<void>;
+    access: (path: PathLike, mode?: number | null) => Promise<void>;
     open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
     readFile: { (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; };
     writeFile: (path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>;
@@ -140,6 +157,10 @@ declare module "node:fs/promises" {
   }
   export const stat: (path: PathLike, options?: StatAsyncOptions) => Promise<Stats>;
   export const lstat: (path: PathLike, options?: StatAsyncOptions) => Promise<Stats>;
+  export const mkdir: (path: PathLike, options?: number | string | MakeDirectoryOptions) => Promise<string | undefined>;
+  export const rename: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
+  export const unlink: (path: PathLike) => Promise<void>;
+  export const access: (path: PathLike, mode?: number | null) => Promise<void>;
   export const open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
   export const readFile: { (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; };
   export const writeFile: (path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>;

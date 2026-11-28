@@ -1531,6 +1531,11 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-mutation-async",
+      "source": "tests/fixtures/node-fs/mutation-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous mode, rename error fields and actual effects"
+    },
+    {
       "id": "28-metadata-async",
       "source": "tests/fixtures/node-fs/metadata-async.mjs",
       "seam": "Identical fixed Node and public CLI fixture for callback and Promise metadata, owner callback ordering and errors"
@@ -10120,6 +10125,206 @@
         "28-metadata-async"
       ],
       "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "MakeDirectoryAsync",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rename",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlink",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-access",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; }",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-mkdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: number | string | MakeDirectoryOptions) => Promise<string | undefined>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rename",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-unlink",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-access",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number | null) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
       "evidence": []
     },
     {

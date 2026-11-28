@@ -428,18 +428,23 @@
   }
   function statSync(p, options = { __proto__: null }) { return statPath(STAT, p, options); }
   function lstatSync(p, options = { __proto__: null }) { return statPath(LSTAT, p, options); }
+  function queueMetadata(operation, p, dest, mode, complete) {
+    try {
+      const source = location(validated(p));
+      const target = operation === RENAME ? location(validated(dest)) : [];
+      const display = windows ? 1 : 0;
+      native(METADATA_ASYNC, operation, source[1], source[display], complete, target[1], target[display], mode);
+    } catch (error) {
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      nextTick(complete, error);
+    }
+  }
   function statCallback(operation, p, o, callback) {
     if (typeof o === 'function' && callback === undefined) { callback = o; o = undefined; }
     if (typeof callback !== 'function') type();
     if (o?.bigint === true) type('ERR_QAPLET_UNSUPPORTED');
     const complete = (error, fields) => error ? callback(error) : callback(null, statsFromFields(fields));
-    try {
-      const loc = location(validated(p));
-      native(METADATA_ASYNC, operation, loc[1], loc[windows ? 1 : 0], complete);
-    } catch (error) {
-      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
-      nextTick(complete, error);
-    }
+    queueMetadata(operation, p, undefined, 0, complete);
   }
   function stat(p, o, callback) { statCallback(STAT, p, o, callback); }
   function lstat(p, o, callback) { statCallback(LSTAT, p, o, callback); }
@@ -450,7 +455,7 @@
     const display = windows ? 1 : 0;
     return native(operation, source[1], source[display], target[1], target[display], m);
   }
-  function mkdirSync(p, options) {
+  function mkdirOptions(options) {
     let m = 511, recursive = false;
     if (typeof options === 'number' || typeof options === 'string') m = mode(options);
     else if (options) {
@@ -462,6 +467,10 @@
       if (permissions === null) type();
       if (permissions !== undefined) m = mode(permissions);
     }
+    return [m, recursive];
+  }
+  function mkdirSync(p, options) {
+    const [m, recursive] = mkdirOptions(options);
     p = validated(p);
     if (!recursive) return mutate(MKDIR, p, undefined, m);
     const loc = location(p);
@@ -470,6 +479,23 @@
   }
   function renameSync(p, dest) { return mutate(RENAME, validated(p), validated(dest), 0); }
   function unlinkSync(p) { return mutate(UNLINK, validated(p), undefined, 0); }
+  function mkdir(p, options, callback) {
+    if (typeof options === 'function' && callback === undefined) { callback = options; options = undefined; }
+    if (typeof callback !== 'function') type();
+    const [m, recursive] = mkdirOptions(options);
+    queueMetadata(recursive ? MKDIR_RECURSIVE : MKDIR, p, undefined, m, (error, created) => {
+      if (error) callback(error);
+      else callback(null, windows && created !== undefined ? apply(namespaced, undefined, [created]) : created);
+    });
+  }
+  function rename(p, dest, callback) {
+    if (typeof callback !== 'function') type();
+    queueMetadata(RENAME, p, dest, 0, error => callback(error));
+  }
+  function unlink(p, callback) {
+    if (typeof callback !== 'function') type();
+    queueMetadata(UNLINK, p, undefined, 0, error => callback(error));
+  }
   class SystemError extends Error {
     constructor(p) {
       super('Path is a directory');
@@ -494,6 +520,11 @@
   function accessSync(p, m) {
     p = validated(p);
     return mutate(ACCESS, p, undefined, count(m ?? 0, 7));
+  }
+  function access(p, m, callback) {
+    if (typeof m === 'function' && callback === undefined) { callback = m; m = undefined; }
+    if (typeof callback !== 'function') type();
+    queueMetadata(ACCESS, p, undefined, count(m ?? 0, 7), error => callback(error));
   }
   function existsSync(p) {
     try { p = validated(p); }
@@ -537,9 +568,13 @@
     writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
     appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');},
     stat:function stat(p,o){return promiseCall(statCallback,[STAT,p,o]);},
-    lstat:function lstat(p,o){return promiseCall(statCallback,[LSTAT,p,o]);}};
+    lstat:function lstat(p,o){return promiseCall(statCallback,[LSTAT,p,o]);},
+    mkdir(p,o){return promiseCall(mkdir,[p,o]);},
+    rename(p,dest){return promiseCall(rename,[p,dest]);},
+    unlink(p){return promiseCall(unlink,[p]);},
+    access(p,m){return promiseCall(access,[p,m]);}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
-    stat,lstat,statSync,lstatSync,Stats,mkdirSync,renameSync,unlinkSync,rmSync,accessSync,existsSync,constants,readdirSync,Dirent,realpathSync,
+    stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rmSync,access,accessSync,existsSync,constants,readdirSync,Dirent,realpathSync,
     get promises(){return promises;}};
   return {fs,promises};
 })

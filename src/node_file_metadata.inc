@@ -126,9 +126,13 @@ static int simple_file_call(enum file_operation operation, file_paths paths, uin
   }
 }
 
+static const char *simple_file_syscall(enum file_operation operation) {
+  static const char *const syscalls[] = {"mkdir", "rename", "unlink", "access", "access"};
+  return syscalls[operation - FILE_MKDIR];
+}
+
 static JSValue file_mutation(JSContext *context, qaplet_runtime *runtime, enum file_operation operation,
                              JSValueConst *arguments) {
-  static const char *const syscalls[] = {"mkdir", "rename", "unlink", "access", "access"};
   if (!active(runtime)) return JS_EXCEPTION;
   uint32_t mode = 0;
   if (JS_ToUint32(context, &mode, arguments[5])) return JS_EXCEPTION;
@@ -144,7 +148,7 @@ static JSValue file_mutation(JSContext *context, qaplet_runtime *runtime, enum f
   if (!running || !active(runtime)) return JS_EXCEPTION;
   if (operation == FILE_EXISTS) return JS_NewBool(context, !error);
   if (!error) return JS_UNDEFINED;
-  return file_os_error(context, error, syscalls[operation - FILE_MKDIR], arguments[2], arguments[4], origin);
+  return file_os_error(context, error, simple_file_syscall(operation), arguments[2], arguments[4], origin);
 }
 
 static size_t mkdir_path_root(const char *path) {
@@ -158,7 +162,7 @@ static size_t mkdir_path_root(const char *path) {
 
 /* Walk backward to an existing or creatable ancestor, then create the missing
  * descendants in their original spelling. Only one bounded path is retained. */
-static qaplet_code mkdir_parents(qaplet_runtime *runtime, char *path, uint32_t mode,
+static qaplet_code mkdir_parents(qaplet_runtime *runtime, qaplet_work_context *work, char *path, uint32_t mode,
                                  size_t *created, int *failure, int *origin) {
   size_t root = mkdir_path_root(path), full = strlen(path), end = full;
   uint64_t depth = 0, visited = 0;
@@ -169,7 +173,7 @@ static qaplet_code mkdir_parents(qaplet_runtime *runtime, char *path, uint32_t m
       code = QAPLET_RESOURCE_LIMIT;
       break;
     }
-    code = qaplet_execution_check(runtime);
+    code = work ? (qaplet_work_cancelled(work) ? QAPLET_CANCELLED : QAPLET_OK) : qaplet_execution_check(runtime);
     if (code) break;
     ++visited;
     char saved = path[end];
@@ -229,7 +233,7 @@ static JSValue file_mkdir_recursive(JSContext *context, qaplet_runtime *runtime,
   if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
   size_t created = 0;
   int error = 0, origin = FILE_ERROR_NATIVE;
-  qaplet_code code = mkdir_parents(runtime, paths.path, permissions, &created, &error, &origin);
+  qaplet_code code = mkdir_parents(runtime, NULL, paths.path, permissions, &created, &error, &origin);
   JSValue result = JS_UNDEFINED;
   if (!active(runtime)) result = JS_EXCEPTION;
   else if (code == QAPLET_RESOURCE_LIMIT) result = qaplet_node_limit_error(context);
