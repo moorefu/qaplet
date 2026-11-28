@@ -66,7 +66,7 @@
     #syncWrites = [];
     #endCallbacks = [];
 
-    constructor(options, key, prepareWrite) {
+    constructor(options, key = undefined, prepareWrite = undefined) {
       const objectMode = !!options?.objectMode;
       const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);
       if (!isInteger(highWaterMark) || highWaterMark < 0)

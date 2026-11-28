@@ -79,7 +79,15 @@ static void settle(qaplet_runtime *r,JSValue function,JSValue value) {
 static void release_endpoint(JSContext *c,js_endpoint *e){if(!--e->refs)js_free(c,e);}
 static void endpoint_finalizer(JSRuntime *engine,JSValue value){js_endpoint *e=JS_GetOpaque(value,endpoint_class);if(e && !--e->refs)js_free_rt(engine,e);}
 static void task_finalizer(JSRuntime *engine,JSValue value){js_io_task *t=JS_GetOpaque(value,task_class);if(t && !--t->refs)js_free_rt(engine,t);}
-static int promise_property(JSContext *c,JSValue object,const char *name,JSValue *resolve,JSValue *reject){JSValue callbacks[2],promise=JS_NewPromiseCapability(c,callbacks);if(JS_IsException(promise))return -1;*resolve=callbacks[0];*reject=callbacks[1];return JS_DefinePropertyValueStr(c,object,name,promise,JS_PROP_ENUMERABLE);}
+static int promise_property(JSContext *c,JSValue object,const char *name,JSValue *resolve,JSValue *reject,int internal){
+  JSValue callbacks[2],promise=JS_NewPromiseCapability(c,callbacks);
+  if(JS_IsException(promise))return -1;
+  *resolve=callbacks[0];*reject=callbacks[1];
+  /* These promises are consumed by the stdio adapter's saved intrinsic.
+   * Suppress guest constructor/species lookup during native admission. */
+  if(internal && JS_DefinePropertyValueStr(c,promise,"constructor",JS_UNDEFINED,0)<0){JS_FreeValue(c,promise);return -1;}
+  return JS_DefinePropertyValueStr(c,object,name,promise,JS_PROP_ENUMERABLE);
+}
 static void refresh_closed(qaplet_runtime *r,js_endpoint *e) {
   if(e->closed)return;qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
   unsigned delivered=0;
@@ -226,7 +234,7 @@ static JSValue endpoint_operation(JSContext *c,JSValueConst self,int argc,JSValu
   else if(!code){double n=0;if(!JS_IsNumber(argv[0]) || JS_ToFloat64(c,&n,argv[0]) || !isfinite(n) || n<1 || floor(n)!=n)code=QAPLET_INVALID_ARGUMENT;else if(n>r->m2_limits.io_block_bytes)code=QAPLET_VALUE_TOO_LARGE;else length=(size_t)n;}
   JSValue object=JS_UNDEFINED;js_io_task *t=NULL;
   if(!code){object=JS_NewObjectClass(c,task_class);if(JS_IsException(object))code=QAPLET_MEMORY_LIMIT;}
-  if(!code){t=js_mallocz(c,sizeof(*t));if(!t)code=QAPLET_MEMORY_LIMIT;else {t->refs=1;t->resolve=t->reject=JS_UNDEFINED;t->token=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;JS_SetOpaque(object,t);if(promise_property(c,object,"promise",&t->resolve,&t->reject)<0)code=QAPLET_MEMORY_LIMIT;}}
+  if(!code){t=js_mallocz(c,sizeof(*t));if(!t)code=QAPLET_MEMORY_LIMIT;else {t->refs=1;t->resolve=t->reject=JS_UNDEFINED;t->token=(qaplet_io_operation)QAPLET_IO_OPERATION_INIT;JS_SetOpaque(object,t);if(promise_property(c,object,"promise",&t->resolve,&t->reject,e->node_standard)<0)code=QAPLET_MEMORY_LIMIT;}}
   if(!code && prepared && JS_DefinePropertyValueStr(c,object,"start",JS_NewCFunction(c,task_start,"",0),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code && e->node_standard && !writing){
     for(js_io_task *previous=r->js_io_tasks;previous;previous=previous->next){
@@ -279,7 +287,7 @@ static int deliver_io(qaplet_runtime *r,const qaplet_io_operation *token) {
       if(JS_IsException(bytes) || JS_DefinePropertyValueStr(c,value,"bytes",bytes,JS_PROP_C_W_E)<0){JS_FreeValue(c,value);value=JS_EXCEPTION;}}
   }
   else {
-    value=JS_NewObject(c);
+    value=t->endpoint->node_standard ? JS_NewObjectProto(c,JS_NULL) : JS_NewObject(c);
     if(!JS_IsException(value) && t->endpoint->writing){if(JS_DefinePropertyValueStr(c,value,"bytesWritten",JS_NewFloat64(c,result.length),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);value=JS_EXCEPTION;}}
     else if(!JS_IsException(value)){
       JSValue bytes=copied_bytes(c,data,result.length);
@@ -327,7 +335,7 @@ static JSValue new_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,in
   js_endpoint *e=js_mallocz(c,sizeof(*e));if(!e){JS_FreeValue(c,object);return JS_EXCEPTION;}
   e->token=*token;e->writing=writing;e->node_standard=node_standard;e->refs=1;e->resolve=e->reject=e->resize_callback=JS_UNDEFINED;JS_SetOpaque(object,e);
   qaplet_tty_status terminal=QAPLET_TTY_STATUS_INIT;e->terminal=qaplet_get_tty_status(r,token,&terminal,NULL)==QAPLET_OK;
-  if(promise_property(c,object,"closed",&e->resolve,&e->reject)<0){JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;}
+  if(promise_property(c,object,"closed",&e->resolve,&e->reject,node_standard)<0){JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;}
   if(node_standard && writing && JS_DefinePropertyValueStr(c,object,"prepare",JS_NewCFunctionMagic(c,endpoint_operation,"",1,JS_CFUNC_generic_magic,2),0)<0){
     JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
   }

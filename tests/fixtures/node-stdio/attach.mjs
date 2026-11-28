@@ -7,10 +7,16 @@ let completed = 0;
 let events = 0;
 onEvent(() => { events++; });
 sample(2);
-stdout.write(data, error => {
-  if (error) throw error;
-  if (++completed !== 1) throw new Error('first callback order');
-});
+const species = Object.getOwnPropertyDescriptor(Promise, Symbol.species);
+Object.defineProperty(Promise, Symbol.species, {configurable: true, get() { throw new Error('guest species'); }});
+try {
+  stdout.write(data, error => {
+    if (error) throw error;
+    if (++completed !== 1) throw new Error('first callback order');
+  });
+} finally {
+  Object.defineProperty(Promise, Symbol.species, species);
+}
 data.fill(0x78);
 stdout.write('B\n', error => {
   if (error) throw error;

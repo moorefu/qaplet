@@ -68,7 +68,7 @@ static const char node_stream_source[] =
   "    #syncWrites = [];\n"
   "    #endCallbacks = [];\n"
   "\n"
-  "    constructor(options, key, prepareWrite) {\n"
+  "    constructor(options, key = undefined, prepareWrite = undefined) {\n"
   "      const objectMode = !!options?.objectMode;\n"
   "      const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);\n"
   "      if (!isInteger(highWaterMark) || highWaterMark < 0)\n"
