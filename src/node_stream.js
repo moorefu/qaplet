@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark) {
+(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, install) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -23,6 +23,7 @@
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
+  let fileReadableError, fileReadablePush, drainFileWritable;
 
   class Stream extends EventEmitter {
     #record;
@@ -45,6 +46,7 @@
     #decodeStrings;
     #defaultEncoding;
     #autoDestroy;
+    #closeOnFinish = false;
     #emitClose;
     #signal;
     #onAbort;
@@ -63,6 +65,14 @@
     #pendingCallbacks = 0;
     #syncWrites = [];
     #endCallbacks = [];
+
+    static {
+      drainFileWritable = stream => {
+        stream.#closeOnFinish = true;
+        if (stream.#finished || stream.#errored) stream.destroy(stream.#errored);
+        else stream.end();
+      };
+    }
 
     constructor(options) {
       const objectMode = !!options?.objectMode;
@@ -381,7 +391,7 @@
         this.#detachSignal();
         this.#finishCallbacks(null);
         this.emit('finish');
-        if (this.#autoDestroy) this.destroy();
+        if (this.#autoDestroy || this.#closeOnFinish) this.destroy();
       });
     }
 
@@ -394,7 +404,7 @@
     #fail(error, deferEvent = false) {
       if (this.#destroyed) return;
       if (!this.#errored) this.#errored = error;
-      if (this.#autoDestroy || this.#constructing) this.destroy(this.#errored);
+      if (this.#autoDestroy || this.#closeOnFinish || this.#constructing) this.destroy(this.#errored);
       else {
         const deliver = () => {
           this.#abandonQueued();
@@ -494,6 +504,11 @@
     #errored = null;
     #errorEmitted = false;
 
+    static {
+      fileReadableError = (stream, error) => stream.#fail(error);
+      fileReadablePush = (stream, chunk) => stream.#push(chunk, undefined, true);
+    }
+
     constructor(options) {
       const objectMode = !!options?.objectMode;
       const highWaterMark = options?.highWaterMark ?? (objectMode ? 16 : byteHighWaterMark);
@@ -544,10 +559,18 @@
     _read() { throw failure('ERR_METHOD_NOT_IMPLEMENTED', '_read is not implemented'); }
     _destroy(error, callback) { callback(error); }
 
-    push(chunk, encoding) {
+    push(chunk, encoding) { return this.#push(chunk, encoding, false); }
+
+    #push(chunk, encoding, fileInput) {
       if (chunk === null) {
         if (!this.#eof) {
-          if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          try {
+            if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          } catch (error) {
+            if (!fileInput) throw error;
+            this.#fail(error);
+            return false;
+          }
           this.#reading = false;
           this.#eof = true;
           this.#retireIfEmpty();
@@ -586,15 +609,21 @@
 
       const direct = this.#flowing === true && !this.#synchronous && !this.#length && this.listenerCount('data') > 0;
       let entry;
-      if (!this.#objectMode && !text) {
-        // Decode work has the per-Buffer input bound. Only its output and
-        // pending bytes compete with retained queue data.
-        if (this.#decoderName) checkInputSize(bytes);
-        else native(CHECK, this.#token, bytes, false);
-        const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
-        if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
-        else entry = this.#store(data, bytes, bytes, direct);
-      } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      try {
+        if (!this.#objectMode && !text) {
+          // Decode work has the per-Buffer input bound. Only its output and
+          // pending bytes compete with retained queue data.
+          if (this.#decoderName) checkInputSize(bytes);
+          else native(CHECK, this.#token, bytes, false);
+          const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
+          if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
+          else entry = this.#store(data, bytes, bytes, direct);
+        } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      } catch (error) {
+        if (!fileInput) throw error;
+        this.#fail(error);
+        return false;
+      }
       this.#reading = false;
       if (entry) {
         if (direct) this.emit('data', entry.chunk);
@@ -889,7 +918,7 @@
         this.#constructing = false;
         if (this.#destroyed) this.#startDestroy(this.#errored ?? error ?? null);
         else if (error) this.#fail(error, true);
-        else this.#scheduleRefill();
+        else if (this.#needReadable || this.#flowing) this.#scheduleRefill();
       });
       try { this._construct(complete); }
       catch (error) { complete(error); }
@@ -1043,5 +1072,6 @@
   defineProperty(Stream, 'Stream', {value: Stream, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Writable', {value: Writable, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Readable', {value: Readable, writable: true, configurable: true, enumerable: true});
+  install({fileReadableError, fileReadablePush, drainFileWritable, defer});
   return Stream;
 })

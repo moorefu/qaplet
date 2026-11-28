@@ -1,8 +1,10 @@
 /// <reference path="./node-abort.d.ts" />
 /// <reference path="./node-buffer.d.ts" />
 /// <reference path="./node-url.d.ts" />
+/// <reference path="./node-stream.d.ts" />
 // Generated from compat/matrix.json; logical files.
 declare module "node:fs" {
+  import type { Readable, ReadableByteChunk, ReadableByteOutput, StreamCallback, Writable } from "node:stream";
   export type PathLike = string | import("node:url").URL;
   export type OpenCallback = (error: Error | null, fd: number) => void;
   export type ReadCallback<T> = (error: Error | null, bytesRead: number, buffer: T) => void;
@@ -13,6 +15,50 @@ declare module "node:fs" {
   export interface WriteOptions { offset?: number; length?: number; position?: number | null; }
   export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }
   export interface AsyncFileOptions extends FileOptions { signal?: AbortSignal; flush?: false; }
+  export interface FileStreamOptions {
+    fd?: number | import("node:fs/promises").FileHandle | null;
+    flags?: string | number;
+    mode?: string | number;
+    autoClose?: boolean;
+    emitClose?: boolean;
+    highWaterMark?: number;
+    start?: number;
+    signal?: AbortSignal;
+  }
+  export interface ReadStreamOptions extends FileStreamOptions {
+    encoding?: string | null;
+    end?: number;
+  }
+  export interface WriteStreamOptions extends FileStreamOptions {
+    encoding?: string | null;
+    flush?: false;
+  }
+  export interface FileStream {
+    readonly fd: number | null; readonly pending: boolean; readonly path?: string;
+    readonly flags?: string | number; readonly mode?: string | number; readonly start?: number; readonly autoClose: boolean;
+    close(callback?: StreamCallback): void;
+  }
+  export interface ReadStream<Output = ReadableByteOutput | string> extends Readable<ReadableByteChunk, Output>, FileStream {
+    readonly bytesRead: number; readonly end: number;
+  }
+  export interface WriteStream extends Writable, FileStream { readonly bytesWritten: number; }
+  export interface CreateReadStream {
+    (path: PathLike | null | undefined, options: string | (ReadStreamOptions & { encoding: string })): ReadStream<string>;
+    (path: PathLike | null | undefined, options?: (ReadStreamOptions & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;
+    (path: PathLike | null | undefined, options: ReadStreamOptions): ReadStream;
+  }
+  export type CreateWriteStream = (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null) => WriteStream;
+  export interface ReadStreamConstructor extends CreateReadStream {
+    new (path: PathLike | null | undefined, options: string | (ReadStreamOptions & { encoding: string })): ReadStream<string>;
+    new (path: PathLike | null | undefined, options?: (ReadStreamOptions & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;
+    new (path: PathLike | null | undefined, options: ReadStreamOptions): ReadStream;
+    readonly prototype: ReadStream;
+  }
+  export interface WriteStreamConstructor {
+    (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null): WriteStream;
+    new (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null): WriteStream;
+    readonly prototype: WriteStream;
+  }
   export interface Stats {
     dev: number; mode: number; nlink: number; uid: number; gid: number; rdev: number; blksize: number; ino: number; size: number; blocks: number;
     atimeMs: number; mtimeMs: number; ctimeMs: number; birthtimeMs: number;
@@ -34,6 +80,10 @@ declare module "node:fs" {
     readFileSync: (path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string;
     writeFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
     appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
+    createReadStream: CreateReadStream;
+    createWriteStream: CreateWriteStream;
+    ReadStream: ReadStreamConstructor;
+    WriteStream: WriteStreamConstructor;
     promises: import("node:fs/promises").PromiseFS;
   }
   export const open: { (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; };
@@ -50,13 +100,23 @@ declare module "node:fs" {
   export const readFileSync: (path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string;
   export const writeFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
   export const appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
+  export const createReadStream: CreateReadStream;
+  export const createWriteStream: CreateWriteStream;
+  export const ReadStream: ReadStreamConstructor;
+  export const WriteStream: WriteStreamConstructor;
   export const promises: import("node:fs/promises").PromiseFS;
   const _default: FS;
   export default _default;
 }
 declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }
 declare module "node:fs/promises" {
-  import type { AsyncFileOptions, PathLike, ReadOptions, Stats, WriteOptions } from "node:fs";
+  import type { AsyncFileOptions, PathLike, ReadOptions, ReadStream, ReadStreamOptions, Stats, WriteOptions, WriteStream, WriteStreamOptions } from "node:fs";
+  import type { ReadableByteOutput } from "node:stream";
+  export interface CreateHandleReadStream {
+    (options: Omit<ReadStreamOptions, "fd"> & { encoding: string }): ReadStream<string>;
+    (options?: (Omit<ReadStreamOptions, "fd"> & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;
+    (options: Omit<ReadStreamOptions, "fd">): ReadStream;
+  }
   export interface ReadResult<T> { bytesRead: number; buffer: T; }
   export interface WriteResult<T> { bytesWritten: number; buffer: T; }
   export interface FileHandle {
@@ -65,6 +125,8 @@ declare module "node:fs/promises" {
     write: { <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; };
     stat: (options?: { bigint?: false }) => Promise<Stats>;
     close: () => Promise<void>;
+    createReadStream: CreateHandleReadStream;
+    createWriteStream: (options?: Omit<WriteStreamOptions, "fd"> | null) => WriteStream;
   }
   export interface PromiseFS {
     open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;

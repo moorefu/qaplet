@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: MIT */
-(function(native, path, urls, buffers, maximum, windows, block, abort, streams) {
+(function(native, path, urls, buffers, maximum, windows, block, abort, streams, streamService) {
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
     OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12,
     WHOLE_READ=13, WHOLE_WRITE=14, CANCEL=15;
-  const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
+  const {apply,construct}=Reflect;
+  const {getPrototypeOf:getProto,getOwnPropertyDescriptor:desc,defineProperty:define,setPrototypeOf}=Object;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
   const db=desc(DV.prototype,'buffer').get, doff=desc(DV.prototype,'byteOffset').get, dl=desc(DV.prototype,'byteLength').get;
@@ -22,6 +23,7 @@
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   const {Readable,Writable}=streams;
+  const {fileReadableError,fileReadablePush,drainFileWritable,defer}=streamService;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -282,26 +284,29 @@
         },STAT_ASYNC,n);
       });
     }
-    createReadStream(options){return new ReadStream(undefined,options,this);}
-    createWriteStream(options){return new WriteStream(undefined,options,this);}
+    createReadStream(options){return new ReadStream(undefined,{__proto__:null,...options,fd:this});}
+    createWriteStream(options){return new WriteStream(undefined,{__proto__:null,...options,fd:this});}
     close(){return this.#close();}
     #close(){
       if(this.#closing)return this.#closing;
       if(this.#fd<0)return new Promise(resolve=>resolve());
       this.#closing=new Promise((resolve,reject)=>{
         const start=()=>{
-          const accepted=asyncIO(error=>{
-            this.#closing=undefined;
-            if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
-            if(error)reject(error);else resolve();
-          },CLOSE_ASYNC,this.#fd);
-          if(accepted)this.#fd=-1;
+          try{
+            const accepted=asyncIO(error=>{
+              this.#closing=undefined;
+              if(error?.code!=='ERR_QAPLET_LIMIT')this.#fd=-1;
+              if(error)reject(error);else resolve();
+            },CLOSE_ASYNC,this.#fd);
+            if(accepted)this.#fd=-1;
+          }catch(error){this.#closing=undefined;reject(error);}
         };
         this.#whenIdle=start;
       });
+      const closing=this.#closing;
       this.#startCloseIfIdle();
       apply(setEach,this.#streams,[closeStream=>closeStream()]);
-      return this.#closing;
+      return closing;
     }
   }
   async function openPromise(p,flags,m){
@@ -314,6 +319,11 @@
     if(o.fs!=null||o.windowsHandle!=null)type('ERR_QAPLET_UNSUPPORTED');
     return o;
   }
+  function prematureClose(){
+    const error=new Error('Premature file stream close');
+    error.code='ERR_STREAM_PREMATURE_CLOSE';
+    return error;
+  }
   class StreamFile {
     fd;
     path;
@@ -323,8 +333,8 @@
     #whenIdle;
     #handle;
     #closeStream;
-    constructor(path,o,defaultFlags,handle){
-      const descriptor=handle??o.fd;
+    constructor(path,o,defaultFlags){
+      const descriptor=o.fd;
       this.#handle=isFileHandle(descriptor)?descriptor:undefined;
       this.fd=descriptor==null?null:fd(this.#handle?handleStreamFd(this.#handle):descriptor);
       if(this.fd===null){
@@ -375,15 +385,16 @@
       if(this.#pending)this.#whenIdle=finish;else finish();
     }
   }
-  class ReadStream extends Readable {
+  class FileReadStream extends Readable {
     #file;
     #pos;
     #start;
     #end;
+    #autoClose;
     #bytesRead=0;
-    constructor(p,o,handle){
+    constructor(p,o){
       o=streamOptions(o);
-      const file=new StreamFile(p,o,'r',handle);
+      const file=new StreamFile(p,o,'r');
       const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
       const end=o.end===undefined||o.end===Infinity?Infinity:count(o.end,Number.MAX_SAFE_INTEGER);
       if(start>end)range();
@@ -391,6 +402,7 @@
       super({__proto__:null,highWaterMark:o.highWaterMark===undefined?65536:o.highWaterMark,
         encoding:o.encoding,autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
       this.#file=file;
+      this.#autoClose=autoClose;
       this.#pos=this.#start=start;
       this.#end=end;
       file.attach(()=>this.destroy());
@@ -403,37 +415,60 @@
     get start(){return this.#start;}
     get end(){return this.#end;}
     get bytesRead(){return this.#bytesRead;}
+    get autoClose(){return this.#autoClose;}
     _construct(done){this.#file.construct(this,done);}
     _read(n){
       const length=min(n,this.#end-(this.#pos??this.#bytesRead)+1);
-      if(length<=0){this.push(null);return;}
+      if(length<=0){fileReadablePush(this,null);return;}
       const data=apply(alloc,Buffer,[length]);
       this.#file.transfer(READ_ASYNC,data,0,length,this.#pos,(error,got)=>{
         if(this.destroyed)return;
-        if(error){this.destroy(error);return;}
-        if(!got){this.push(null);return;}
+        if(error){fileReadableError(this,error);return;}
+        if(!got){fileReadablePush(this,null);return;}
         if(this.#pos!==undefined)this.#pos+=got;
         this.#bytesRead+=got;
-        this.push(got===length?data:apply(from,Buffer,[apply(subarray,data,[0,got])]));
+        let chunk=data;
+        if(got!==length){
+          try{chunk=apply(from,Buffer,[apply(subarray,data,[0,got])]);}
+          catch(error){fileReadableError(this,error);return;}
+        }
+        fileReadablePush(this,chunk);
       });
     }
     _destroy(error,done){this.#file.destroy(error,done);}
+    close(callback){
+      if(typeof callback==='function'){
+        const result=()=>this.errored??(this.readableEnded?undefined:prematureClose());
+        if(this.closed)defer(()=>callback(result()));
+        else{
+          const fail=error=>{this.removeListener('close',complete);callback(error);};
+          const complete=()=>{this.removeListener('error',fail);callback(result());};
+          this.once('error',fail);
+          this.once('close',complete);
+        }
+      }
+      this.destroy();
+    }
   }
-  class WriteStream extends Writable {
+  class FileWriteStream extends Writable {
     #file;
     #pos;
     #start;
+    #autoClose;
     #bytesWritten=0;
-    constructor(p,o,handle){
+    constructor(p,o){
       o=streamOptions(o);
-      const file=new StreamFile(p,o,'w',handle);
+      if(o.flush!=null&&typeof o.flush!=='boolean')type();
+      if(o.flush)type('ERR_QAPLET_UNSUPPORTED');
+      const file=new StreamFile(p,o,'w');
       const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
       const autoClose=o.autoClose===undefined||!!o.autoClose;
       super({__proto__:null,highWaterMark:o.highWaterMark,defaultEncoding:o.encoding,
         autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
       this.#file=file;
+      this.#autoClose=autoClose;
       this.#pos=this.#start=start;
-      file.attach(()=>this.destroy());
+      file.attach(()=>drainFileWritable(this));
     }
     get fd(){return this.#file.fd;}
     get pending(){return this.fd===null;}
@@ -442,6 +477,7 @@
     get mode(){return this.#file.mode;}
     get start(){return this.#start;}
     get bytesWritten(){return this.#bytesWritten;}
+    get autoClose(){return this.#autoClose;}
     _construct(done){this.#file.construct(this,done);}
     _write(data,encoding,done){
       const length=size(data);
@@ -471,7 +507,22 @@
       submit();
     }
     _destroy(error,done){this.#file.destroy(error,done);}
+    close(callback){
+      if(callback){
+        if(this.closed&&typeof callback==='function'){defer(callback);return;}
+        this.on('close',callback);
+      }
+      drainFileWritable(this);
+    }
   }
+  function ReadStream(p,o){return construct(FileReadStream,[p,o],new.target??ReadStream);}
+  function WriteStream(p,o){return construct(FileWriteStream,[p,o],new.target??WriteStream);}
+  setPrototypeOf(ReadStream,Readable);
+  setPrototypeOf(WriteStream,Writable);
+  ReadStream.prototype=FileReadStream.prototype;
+  WriteStream.prototype=FileWriteStream.prototype;
+  ReadStream.prototype.constructor=ReadStream;
+  WriteStream.prototype.constructor=WriteStream;
   function createReadStream(p,o){return new ReadStream(p,o);}
   function createWriteStream(p,o){return new WriteStream(p,o);}
   function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
@@ -598,7 +649,7 @@
     writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
     appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
-    createReadStream,createWriteStream,
+    createReadStream,createWriteStream,ReadStream,WriteStream,
     get promises(){return promises;}};
   return {fs,promises};
 })
