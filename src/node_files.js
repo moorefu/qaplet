@@ -14,7 +14,7 @@
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
   const db=desc(DV.prototype,'buffer').get, doff=desc(DV.prototype,'byteOffset').get, dl=desc(DV.prototype,'byteLength').get;
   const Buffer=buffers.Buffer, from=Buffer.from, alloc=Buffer.alloc, concat=Buffer.concat, stringify=Buffer.prototype.toString, byteLength=Buffer.byteLength, isEncoding=Buffer.isEncoding;
-  const resolve=path.resolve, namespaced=path.toNamespacedPath, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
+  const resolve=path.resolve, joinPath=path.join, namespaced=path.toNamespacedPath, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
   const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
@@ -593,30 +593,34 @@
     o = options(o, { __proto__: null });
     const recursive = o.recursive;
     if (recursive != null && typeof recursive !== 'boolean') type();
-    if (recursive) type('ERR_QAPLET_UNSUPPORTED');
-    return [!!o.withFileTypes, o.encoding || 'utf8'];
+    const enc = o.encoding || 'utf8';
+    if (recursive && enc !== 'utf8' && enc !== 'utf-8') type('ERR_QAPLET_UNSUPPORTED');
+    const types = !!o.withFileTypes;
+    const flags = (types ? 1 : 0) | (recursive ? 2 : 0); // Native directory_options protocol.
+    return [types, enc, flags];
   }
   function decodeDirectory(entries, types, enc, p) {
     for (let i = 0; i < entries.length; ++i) {
       const entry = entries[i];
       const buffer = apply(from, Buffer, [new U8(entry[0])]);
       const name = enc === 'buffer' ? buffer : apply(stringify, buffer, [enc]);
-      entries[i] = types ? new Dirent(name, entry[1], p) : name;
+      const parent = entry[2] === undefined ? p : apply(joinPath, undefined, [p, entry[2]]);
+      entries[i] = types ? new Dirent(name, entry[1], parent) : name;
     }
     return entries;
   }
   function readdirSync(p, o) {
-    const [types, enc] = readDirectoryOptions(o);
+    const [types, enc, flags] = readDirectoryOptions(o);
     p = validated(p);
     const loc = location(p);
-    return decodeDirectory(native(READDIR, loc[1], loc[windows ? 1 : 0], types), types, enc, p);
+    return decodeDirectory(native(READDIR, loc[1], loc[windows ? 1 : 0], flags), types, enc, p);
   }
   function readdir(p, o, callback) {
     if (typeof o === 'function' && callback === undefined) { callback = o; o = undefined; }
     if (typeof callback !== 'function') type();
-    const [types, enc] = readDirectoryOptions(o);
+    const [types, enc, flags] = readDirectoryOptions(o);
     let display;
-    display = queueMetadata(READDIR, p, undefined, types, (error, entries) => {
+    display = queueMetadata(READDIR, p, undefined, flags, (error, entries) => {
       if (error) return callback(error);
       let decoded;
       try { decoded = decodeDirectory(entries, types, enc, display); }

@@ -584,7 +584,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
-  if(op==FILE_READDIR)return file_readdir(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]));
+  if(op==FILE_READDIR){uint32_t flags;if(JS_ToUint32(c,&flags,argv[3]))return JS_EXCEPTION;return file_readdir(c,r,argv[1],argv[2],flags);}
   if(op==FILE_MKDIR_RECURSIVE)return file_mkdir_recursive(c,r,argv[1],argv[2],argv[3],argv[4]);
   if(op==FILE_RM)return file_rm(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]),JS_ToBool(c,argv[4]));
   if(op==FILE_REALPATH)return file_realpath(c,r,argv[1]);

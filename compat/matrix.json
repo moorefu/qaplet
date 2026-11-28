@@ -1531,6 +1531,21 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-readdir-tree",
+      "source": "tests/fixtures/node-fs/readdir-tree.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for bounded recursive listing and Dirent parent paths"
+    },
+    {
+      "id": "28-traversal-limits-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C public limits, actual partial POSIX removal effects and native retirement"
+    },
+    {
+      "id": "28-metadata-permissions",
+      "source": "tests/fixtures/node-fs/metadata-permissions.mjs",
+      "seam": "Identical real Ubuntu permission denials and untouched file effects through fixed Node and Qaplet"
+    },
+    {
       "id": "28-remove-async",
       "source": "tests/fixtures/node-fs/remove-async.mjs",
       "seam": "Identical fixed Node and public CLI fixture for callback and Promise rm, force and actual file effects"
@@ -10411,9 +10426,10 @@
       "callable": true,
       "declaration": "ReadDirectoryAsync",
       "cases": [
-        "28-directory-async"
+        "28-directory-async",
+        "28-readdir-tree"
       ],
-      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive directory listing is unsupported.",
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
       "evidence": []
     },
     {
@@ -10461,9 +10477,10 @@
       "callable": true,
       "declaration": "(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>",
       "cases": [
-        "28-directory-async"
+        "28-directory-async",
+        "28-readdir-tree"
       ],
-      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive directory listing is unsupported.",
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
       "evidence": []
     },
     {
@@ -10563,7 +10580,8 @@
       "callable": true,
       "declaration": "StatSync",
       "cases": [
-        "28-metadata-sync"
+        "28-metadata-sync",
+        "28-metadata-permissions"
       ],
       "difference": "Number-valued basic Stats; bigint:true is unsupported.",
       "evidence": []
@@ -10790,9 +10808,11 @@
       "declaration": "ReadDirectorySync",
       "cases": [
         "28-directory-sync",
-        "28-directory-c-limits"
+        "28-directory-c-limits",
+        "28-readdir-tree",
+        "28-traversal-limits-c"
       ],
-      "difference": "Basic directory entries and encodings; nonrecursive listing only.",
+      "difference": "Basic directory entries and encodings. Recursive listing supports UTF-8 and enforces instance traversal limits.",
       "evidence": []
     },
     {
