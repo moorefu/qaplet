@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,13 +12,14 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"async file C line %d: %s\n",__LINE__,#test); return 1; } } while (0)
 
-typedef struct { unsigned calls; int descriptor; } observation;
+typedef struct { pthread_t owner; unsigned calls; int descriptor; } observation;
 
 static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *opaque) {
   (void)runtime;
   (void)call;
   observation *state=opaque;
+  if(!pthread_equal(state->owner,pthread_self()))return QAPLET_WRONG_THREAD;
   if(argc!=1 || argv[0].type!=QAPLET_VALUE_DOUBLE || argv[0].number<3) return QAPLET_HOST_ERROR;
   state->descriptor=(int)argv[0].number;
   ++state->calls;
@@ -25,6 +27,7 @@ static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
 }
 
 static qaplet_code register_host(qaplet_runtime *runtime, observation *state, int foreign) {
+  state->owner=pthread_self();
   qaplet_host_export exports[]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
   exports[0].name="observe";
   exports[0].name_length=7;

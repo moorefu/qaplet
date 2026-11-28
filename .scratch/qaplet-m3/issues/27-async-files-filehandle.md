@@ -36,3 +36,5 @@
 2026-11-28：从集成提交 `a554360913b784d06e1c70dcae92535f1d30a945` 在 `codex/qaplet-m3-27` 领取。沿用 Q5／Q47／Q53 的公开 CLI、包外纯 C 与固定 Node Oracle 接缝，构建供应在 Ubuntu。
 
 2026-11-28：完成实现候选 `bd934b4d50b1d47e8a693531be671186790b3871` 的 Ubuntu 固定输入供应。Linux／Windows 各四个公开差分通过，包外纯 C 在 Linux 验证真实在途读、低额度及活跃 Abort 的部分字节与实际退休。见[实施验证](../validation-27-implementation.md)。维持 `in_progress`，等待独立复审和根集成接收。
+
+2026-11-28：组合已接收的14后冻结产品 `455395d7c07fc8cd2cdb6296086f69ab9ec5cb85`。Linux／Windows 各五个固定差分通过，包含 FS 和 FS Promises 的模块身份及命名导出同步。Linux 包外 C 重验 owner、真实阻塞与 Abort 部分结果，另保留 native calloc 拒绝与 engine heap 拒绝的首因及清理证据。见[组合验证](../validation-27-implementation.md#composition-with-accepted-esm-and-commonjs-interoperability)。维持 `in_progress` 等待复审与接收。
