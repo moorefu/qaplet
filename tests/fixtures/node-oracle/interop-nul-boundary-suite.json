@@ -6,9 +6,10 @@
       "option": "embedded NUL in a statically recognized property name",
       "fixture": "../node-interop/commonjs-nul.mjs",
       "inputs": ["commonjs-nul.cjs"],
+      "files": ["observation.json"],
       "contract": {
         "exit_code": 0,
-        "stdout": "json",
+        "stdout": "empty",
         "stderr": "empty"
       },
       "known_difference": "Node: hasSlot=true, slotValue=42. Qaplet: hasSlot=false, slotValue=null. Both retain defaultValue=42 and the separate prefix=17.",
