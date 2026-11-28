@@ -29,6 +29,17 @@ def cli(script, *args, **kwargs):
 
 
 class EncodingPreflight(unittest.TestCase):
+    def test_preflight_rejects_embedded_commonjs_lexer_without_source_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            header = repo / "src/cjs_lexer_js.h"
+            header.parent.mkdir()
+            shutil.copyfile(ROOT / "src/cjs_lexer_js.h", header)
+            result = cli("dev.py", "preflight", "--repo", repo, "--report", repo / "out/preflight.json")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("source.lock.json", result.stdout)
+
     def test_preflight_rejects_implicit_fixture_encoding_and_accepts_binary_and_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

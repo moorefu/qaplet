@@ -18,6 +18,21 @@
       "stdio": "regular-files"
     },
     {
+      "id": "14-esm-require-cache",
+      "api": "require(ESM) / require.cache",
+      "option": "publish the returned ESM value, honor replacement and republish after deletion without changing ESM identity",
+      "fixture": "../node-interop/esm-require-cache.cjs",
+      "inputs": [
+        "esm-require-cache.mjs"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
       "id": "14-tla",
       "api": "require(ESM)",
       "option": "direct and transitive top-level await refuse before body execution and still reject after successful import",
