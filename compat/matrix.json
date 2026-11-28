@@ -2034,6 +2034,11 @@
       "id": "22-stream-identity",
       "source": "tests/fixtures/node-writable/identity.mjs",
       "seam": "Public bare/prefix CommonJS and ESM registration and default identity"
+    },
+    {
+      "id": "23-readable-oracle",
+      "source": "tests/fixtures/node-readable/readable.cjs",
+      "seam": "Public Node CLI and fixed Node Oracle for decoding, EOF and object iteration"
     }
   ],
   "entries": [
@@ -11178,7 +11183,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Registered Stream/EventEmitter base identity and Writable share the instance stream object cap; other stream classes and combinators are absent.",
+      "difference": "Registered Stream/EventEmitter base identity, Readable and Writable share the instance stream object cap; Duplex, Transform, PassThrough and combinators are absent.",
       "evidence": []
     },
     {
@@ -11956,6 +11961,831 @@
       "declaration": "(this: Writable<Chunk>, error: Error | null, callback: StreamCallback) => void",
       "cases": [
         "22-writable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadableConstructor",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "Qaplet applies finite Stream count and queue budgets; pipe/composition are outside this subset.",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-push",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.push",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(chunk: Input | null, encoding?: string) => boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "Qaplet rejects hard-limit admission synchronously; push(false) can still indicate normal backpressure.",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-read",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size?: number) => Output | null",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-pause",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.pause",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-resume",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.resume",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-isPaused",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.isPaused",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-setEncoding",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.setEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(encoding?: string | null) => Readable<Input, string>",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-destroy",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(error?: Error | null) => this",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-iterator",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.iterator",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-Symbol-asyncIterator",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.Symbol.asyncIterator",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => ReadableIterator<Input, Output>",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-_read",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype._read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(size: number) => void",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-_destroy",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype._destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readable",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableLength",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableObjectMode",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableEncoding",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string | null",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableFlowing",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableFlowing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean | null",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-readableEnded",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.readableEnded",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-destroyed",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.destroyed",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-closed",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.closed",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-Readable-prototype-errored",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Readable.prototype.errored",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Error | null",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-objectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.objectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "Mode",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-highWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.highWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-encoding",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "Encoding | null",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-defaultEncoding",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.defaultEncoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-autoDestroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.autoDestroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-emitClose",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.emitClose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-signal",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-construct",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.construct",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-read",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, size: number) => void",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableOptions-destroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableOptions.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "23-readable-oracle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "23-stream-ReadableIteratorOptions-destroyOnReturn",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "ReadableIteratorOptions.destroyOnReturn",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "23-readable-oracle"
       ],
       "difference": "",
       "evidence": []

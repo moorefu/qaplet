@@ -184,6 +184,7 @@ RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
            "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py", "types/node-stream.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("tests/fixtures/node-oracle/writable-default-hard-limits.mjs", "tests/fixtures/node-oracle/writable-types.ts",
            "scripts/node_writable_acceptance.py")
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
@@ -1130,6 +1131,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-buffer", distribution / "node-buffer")
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
+    shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
                     distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")

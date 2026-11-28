@@ -1,6 +1,7 @@
 /// <reference path="./node-events.d.ts" />
 /// <reference path="./node-abort.d.ts" />
-// Generated from compat/matrix.json; Writable stream subset.
+/// <reference path="./node-buffer.d.ts" />
+// Generated from compat/matrix.json; Stream subset.
 declare module "node:stream" {
   import type {EventEmitter} from "node:events";
   export type StreamCallback = (error?: Error | null) => void;
@@ -48,13 +49,68 @@ declare module "node:stream" {
     ): Writable<Chunk, WritableByteChunk>;
     readonly prototype: Writable;
   }
+  export type ReadableByteChunk = string | ArrayBufferView | undefined;
+  export type ReadableObjectChunk = {} | undefined;
+  export interface ReadableIterator<Input, Output> extends AsyncIterableIterator<Output> {
+    stream: Readable<Input, Output>;
+  }
+  export interface Readable<Input = ReadableByteChunk, Output = QapletBuffer> extends Stream {
+    push: (chunk: Input | null, encoding?: string) => boolean;
+    read: (size?: number) => Output | null;
+    pause: () => this;
+    resume: () => this;
+    isPaused: () => boolean;
+    setEncoding: (encoding?: string | null) => Readable<Input, string>;
+    destroy: (error?: Error | null) => this;
+    iterator: (options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>;
+    [Symbol.asyncIterator]: () => ReadableIterator<Input, Output>;
+    _read: (size: number) => void;
+    _destroy: (error: Error | null, callback: StreamCallback) => void;
+    readonly readable: boolean;
+    readonly readableLength: number;
+    readonly readableHighWaterMark: number;
+    readonly readableObjectMode: boolean;
+    readonly readableEncoding: string | null;
+    readonly readableFlowing: boolean | null;
+    readonly readableEnded: boolean;
+    readonly destroyed: boolean;
+    readonly closed: boolean;
+    readonly errored: Error | null;
+  }
+  export interface ReadableIteratorOptions {
+    destroyOnReturn?: boolean;
+  }
+  export interface ReadableOptions<Input = ReadableByteChunk, Output = QapletBuffer,
+    Mode extends boolean = boolean, Encoding extends string = string> {
+    objectMode?: Mode;
+    highWaterMark?: number;
+    encoding?: Encoding | null;
+    defaultEncoding?: string;
+    autoDestroy?: boolean;
+    emitClose?: boolean;
+    signal?: AbortSignal;
+    construct?: (this: Readable<Input, Output>, callback: StreamCallback) => void;
+    read?: (this: Readable<Input, Output>, size: number) => void;
+    destroy?: (this: Readable<Input, Output>, error: Error | null, callback: StreamCallback) => void;
+  }
+  export interface ReadableConstructor {
+    new <Chunk extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: ReadableOptions<Chunk, Chunk, true, never> & {objectMode: true}
+    ): Readable<Chunk, Chunk>;
+    new (options: ReadableOptions<ReadableByteChunk, string, false> & {encoding: string}):
+      Readable<ReadableByteChunk, string>;
+    new (options?: ReadableOptions<ReadableByteChunk, QapletBuffer, false, never> | null): Readable;
+    readonly prototype: Readable;
+  }
   export interface StreamConstructor {
     new (): Stream;
     Stream: StreamConstructor;
     Writable: WritableConstructor;
+    Readable: ReadableConstructor;
   }
   export const Stream: StreamConstructor;
   export const Writable: WritableConstructor;
+  export const Readable: ReadableConstructor;
   const stream: StreamConstructor;
   export default stream;
 }

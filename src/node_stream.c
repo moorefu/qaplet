@@ -7,7 +7,7 @@
 #include "node_stream_source.h"
 #include "libc/dce.h"
 
-enum stream_operation { STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE };
+enum stream_operation { STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE, STREAM_REPLACE };
 typedef struct {
   qaplet_runtime *runtime;
   uint64_t bytes, items;
@@ -63,24 +63,27 @@ static JSValue make_stream(JSContext *context, qaplet_runtime *r) {
   return value;
 }
 
-static int queue_room(stream_record *stream, uint64_t bytes, int object_mode) {
+static int queue_room(stream_record *stream, uint64_t bytes, uint64_t items, int object_mode,
+                      uint64_t drop_bytes, uint64_t drop_items) {
   qaplet_runtime *r = stream->runtime;
   const qaplet_node_resource_limits *limits = &r->node_resource_limits;
   const qaplet_node_resource_snapshot *resources = &r->node_resources;
-  if (resources->stream_queued_current_items >= limits->stream_queued_items ||
-      bytes > limits->stream_queued_bytes - resources->stream_queued_current_bytes)
+  if (items > limits->stream_queued_items - (resources->stream_queued_current_items - drop_items) ||
+      bytes > limits->stream_queued_bytes - (resources->stream_queued_current_bytes - drop_bytes))
     return 0;
-  return object_mode ? stream->items < limits->stream_side_items :
-    bytes <= limits->stream_side_bytes - stream->bytes;
+  return object_mode ? items <= limits->stream_side_items - (stream->items - drop_items) :
+    bytes <= limits->stream_side_bytes - (stream->bytes - drop_bytes);
 }
 
-static void accept_locked(stream_record *stream, uint64_t bytes) {
+static void replace_locked(stream_record *stream, uint64_t bytes, uint64_t items,
+                           uint64_t drop_bytes, uint64_t drop_items) {
   qaplet_node_resource_snapshot *resources = &stream->runtime->node_resources;
-  ++stream->items;
-  stream->bytes += bytes;
-  if (++resources->stream_queued_current_items > resources->stream_queued_peak_items)
+  stream->items = stream->items - drop_items + items;
+  stream->bytes = stream->bytes - drop_bytes + bytes;
+  resources->stream_queued_current_items = resources->stream_queued_current_items - drop_items + items;
+  if (resources->stream_queued_current_items > resources->stream_queued_peak_items)
     resources->stream_queued_peak_items = resources->stream_queued_current_items;
-  resources->stream_queued_current_bytes += bytes;
+  resources->stream_queued_current_bytes = resources->stream_queued_current_bytes - drop_bytes + bytes;
   if (resources->stream_queued_current_bytes > resources->stream_queued_peak_bytes)
     resources->stream_queued_peak_bytes = resources->stream_queued_current_bytes;
 }
@@ -96,6 +99,10 @@ static JSValue stream_operation(JSContext *context, JSValueConst self, int argc,
   int64_t bytes = 0;
   if (argc > 2 && JS_ToInt64(context, &bytes, argv[2])) return JS_EXCEPTION;
   int object_mode = argc > 3 && JS_ToBool(context, argv[3]);
+  int64_t items = 1, drop_bytes = 0, drop_items = 0;
+  if (argc >= 7 && (JS_ToInt64(context, &items, argv[4]) ||
+      JS_ToInt64(context, &drop_bytes, argv[5]) || JS_ToInt64(context, &drop_items, argv[6])))
+    return JS_EXCEPTION;
   int limit = 0, invalid = 0;
   pthread_mutex_lock(&r->mutex);
   if (operation == STREAM_RETIRE) {
@@ -104,15 +111,14 @@ static JSValue stream_operation(JSContext *context, JSValueConst self, int argc,
   } else if (!stream->live || bytes < 0) invalid = 1;
   else if (operation == STREAM_RELEASE) {
     if (!stream->items || (uint64_t)bytes > stream->bytes) invalid = 1;
-    else {
-      --stream->items;
-      stream->bytes -= bytes;
-      --r->node_resources.stream_queued_current_items;
-      r->node_resources.stream_queued_current_bytes -= bytes;
+    else replace_locked(stream, 0, 0, bytes, 1);
+  } else if (operation == STREAM_CHECK || operation == STREAM_ACCEPT || operation == STREAM_REPLACE) {
+    invalid = items < 0 || drop_bytes < 0 || drop_items < 0 ||
+      (uint64_t)drop_bytes > stream->bytes || (uint64_t)drop_items > stream->items;
+    if (!invalid) {
+      limit = !queue_room(stream, bytes, items, object_mode, drop_bytes, drop_items);
+      if (!limit && operation != STREAM_CHECK) replace_locked(stream, bytes, items, drop_bytes, drop_items);
     }
-  } else if (operation == STREAM_CHECK || operation == STREAM_ACCEPT) {
-    limit = !queue_room(stream, bytes, object_mode);
-    if (!limit && operation == STREAM_ACCEPT) accept_locked(stream, bytes);
   } else invalid = 1;
   pthread_mutex_unlock(&r->mutex);
   if (invalid) return JS_ThrowInternalError(context, "Invalid stream accounting");
@@ -148,6 +154,7 @@ JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->cont
 static int initialize(JSContext *context, JSModuleDef *module) {
   qaplet_runtime *r = JS_GetContextOpaque(context);
   if (JS_SetModuleExport(context, module, "Writable", JS_GetPropertyStr(context, r->node_stream_value, "Writable")) < 0 ||
+      JS_SetModuleExport(context, module, "Readable", JS_GetPropertyStr(context, r->node_stream_value, "Readable")) < 0 ||
       JS_SetModuleExport(context, module, "Stream", qaplet_node_stream_value(r)) < 0)
     return -1;
   return JS_SetModuleExport(context, module, "default", qaplet_node_stream_value(r));
@@ -156,6 +163,7 @@ static int initialize(JSContext *context, JSModuleDef *module) {
 JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r) {
   JSModuleDef *module = JS_NewCModule(r->context, "node:stream", initialize);
   if (!module || JS_AddModuleExport(r->context, module, "Writable") < 0 ||
+      JS_AddModuleExport(r->context, module, "Readable") < 0 ||
       JS_AddModuleExport(r->context, module, "Stream") < 0 ||
       JS_AddModuleExport(r->context, module, "default") < 0)
     return NULL;
