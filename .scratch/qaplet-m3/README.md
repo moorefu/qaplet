@@ -62,7 +62,9 @@
 
 ## 当前 frontier
 
-2026-11-28：第 14、21、22 票的固定候选已建立独立审查材料。第 22 票的双轴复审确认 `_final` 错误偏序和 stop 负测观测缺口，修复在 `codex/qaplet-m3-22-final-order` 推进，见[复审与公开复现](review-22-final-order.md)。第 27 票已从 `a554360` 在独立工作树领取，固定 Node 与旧 Ubuntu 制品已取得 `fs/promises.open` 的公开对照红线。
+2026-11-28：第 14、21、22 票的固定候选已建立独立审查材料。第 22 票的双轴复审确认 `_final` 错误偏序和 stop 负测观测缺口，修复在 `codex/qaplet-m3-22-final-order` 推进，见[复审与公开复现](review-22-final-order.md)。第 27 票已从 `a554360` 在独立工作树领取，固定 Node 与旧 Ubuntu 制品已取得 `fs.open` 回调的公开对照红线。
+
+第 14 票复审确认同步 `require(ESM)` 缺少 `require.cache` 条目，固定 Node 与 Ubuntu 供应的 Windows APE 已复现。候选进入修复，见[复审与公开复现](review-14-require-cache.md)。
 
 2026-11-27：已接收 20/48 票的声明本地范围，即 01–13、15–20、26。20 以 `ffbe06d5` 无快进合入并解锁 21。14 和 22 在独立工作树实施或复审。正式 M3、其余原生目标、实际 64 KiB 页、耐久、严格证据、旧 M2 欠项和发布门禁待验。见[20 合入验收](validation-20-merge.md)、[15 合入验收](validation-15-merge.md)。
 
