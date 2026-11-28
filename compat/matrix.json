@@ -1496,6 +1496,11 @@
       "seam": "Identical fixed Node and public CLI assertion fixture for basic Stats and native metadata errors"
     },
     {
+      "id": "28-mutation-sync",
+      "source": "tests/fixtures/node-fs/mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for synchronous mutations, access and path fields"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9533,6 +9538,156 @@
         "28-metadata-sync"
       ],
       "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: number | string | MakeDirectoryOptions) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Single-directory creation; recursive:true is unsupported in this slice.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-renameSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "renameSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlinkSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlinkSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-accessSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "accessSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-existsSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "existsSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => boolean",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-constants",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "constants",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "AccessConstants",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Four access mode constants.",
       "evidence": []
     },
     {

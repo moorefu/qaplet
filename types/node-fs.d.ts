@@ -7,6 +7,8 @@ declare module "node:fs" {
   export interface WriteOptions { offset?: number; length?: number; position?: number | null; }
   export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }
   export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }
+  export interface MakeDirectoryOptions { mode?: number | string; recursive?: false; }
+  export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }
   export interface StatSync {
     (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;
     (path: PathLike, options: StatOptions): Stats | undefined;
@@ -30,6 +32,12 @@ declare module "node:fs" {
     statSync: StatSync;
     lstatSync: StatSync;
     Stats: typeof Stats;
+    mkdirSync: (path: PathLike, options?: number | string | MakeDirectoryOptions) => void;
+    renameSync: (oldPath: PathLike, newPath: PathLike) => void;
+    unlinkSync: (path: PathLike) => void;
+    accessSync: (path: PathLike, mode?: number) => void;
+    existsSync: (path: PathLike) => boolean;
+    constants: AccessConstants;
   }
   export const openSync: (path: PathLike, flags?: string | number, mode?: string | number) => number;
   export const closeSync: (fd: number) => void;
@@ -40,6 +48,12 @@ declare module "node:fs" {
   export const appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
   export const statSync: StatSync;
   export const lstatSync: StatSync;
+  export const mkdirSync: (path: PathLike, options?: number | string | MakeDirectoryOptions) => void;
+  export const renameSync: (oldPath: PathLike, newPath: PathLike) => void;
+  export const unlinkSync: (path: PathLike) => void;
+  export const accessSync: (path: PathLike, mode?: number) => void;
+  export const existsSync: (path: PathLike) => boolean;
+  export const constants: AccessConstants;
   const _default: FS;
   export default _default;
 }

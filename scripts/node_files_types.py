@@ -11,8 +11,14 @@ METHODS={
  'statSync':'StatSync',
  'lstatSync':'StatSync',
  'Stats':'typeof Stats',
+ 'mkdirSync':'(path: PathLike, options?: number | string | MakeDirectoryOptions) => void',
+ 'renameSync':'(oldPath: PathLike, newPath: PathLike) => void',
+ 'unlinkSync':'(path: PathLike) => void',
+ 'accessSync':'(path: PathLike, mode?: number) => void',
+ 'existsSync':'(path: PathLike) => boolean',
+ 'constants':'AccessConstants',
  'default':'FS'}
-IMPLEMENTED={('node:fs',k):('object' if k=='default' else 'function',v) for k,v in METHODS.items()}
+IMPLEMENTED={('node:fs',k):('object' if k in ('default','constants') else 'function',v) for k,v in METHODS.items()}
 def declarations():
  lines=['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json.', 'declare module "node:fs" {',
  '  export type PathLike = string | import("node:url").URL;',
@@ -20,6 +26,8 @@ def declarations():
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',
  '  export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }',
  '  export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }',
+ '  export interface MakeDirectoryOptions { mode?: number | string; recursive?: false; }',
+ '  export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }',
  '  export interface StatSync {',
  '    (path: PathLike, options?: StatOptions & { throwIfNoEntry?: true }): Stats;',
  '    (path: PathLike, options: StatOptions): Stats | undefined;',

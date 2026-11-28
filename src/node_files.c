@@ -8,6 +8,7 @@
 #include "pipe_write.h"
 #include <stdatomic.h>
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
@@ -18,7 +19,7 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 /* Private protocol; mirrored by the provider constants in node_files.js. */
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
-  FILE_STAT=8,FILE_LSTAT=9};
+  FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -41,7 +42,7 @@ static JSValue bad(JSContext *c,const char *code,int range){
   if(range)JS_ThrowRangeError(c,"File argument out of range");else JS_ThrowTypeError(c,"Invalid file argument");
   JSValue e=JS_GetException(c);if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}return JS_Throw(c,e);
 }
-static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
+static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueConst path,JSValueConst dest,int native){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
   qaplet_node_os_identity(error,native==FILE_ERROR_WINDOWS_ACCESS_DENIED,&name,&number);
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
@@ -50,10 +51,14 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
   JS_DefinePropertyValueStr(c,e,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
   if(!JS_IsUndefined(path))JS_DefinePropertyValueStr(c,e,"path",JS_DupValue(c,path),JS_PROP_C_W_E);
+  if(!JS_IsUndefined(dest))JS_DefinePropertyValueStr(c,e,"dest",JS_DupValue(c,dest),JS_PROP_C_W_E);
   /* Actual native errors stay in their native domain; ordinary OS refusals do
    * not become a core first cause. Queries do not execute application getters. */
   if(native){pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);}
   return JS_Throw(c,e);
+}
+static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
+  return file_os_error(c,error,syscall,path,JS_UNDEFINED,native);
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
 static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && !f->uncertain)return f;return NULL;}
@@ -132,6 +137,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
+  if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
   if(op==FILE_IS_NATIVE_ERROR){
     pthread_mutex_lock(&r->mutex);int terminated=r->snapshot.termination_reason!=QAPLET_OK;pthread_mutex_unlock(&r->mutex);
     /* A latched allocation/core failure can never become the empty-view
@@ -262,7 +268,7 @@ void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_s
 void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s && !s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}
 JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
 static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
-  "statSync","lstatSync","Stats"};
+  "statSync","lstatSync","Stats","mkdirSync","renameSync","unlinkSync","accessSync","existsSync","constants"};
 static int initialize(JSContext *c,JSModuleDef *m){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)
