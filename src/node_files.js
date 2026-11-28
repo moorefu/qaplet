@@ -289,30 +289,37 @@
     createWriteStream(options){return new WriteStream(undefined,{__proto__:null,...options,fd:this});}
     close(){return this.#close();}
     #close(streamOwned=false){
-      if(this.#closing)return this.#closing;
+      if(this.#closing)return this.#closing.result(streamOwned);
       if(this.#fd<0)return new Promise(resolve=>resolve());
-      const operation=streamOwned||apply(setSize,this.#streams,[])?STREAM_CLOSE:CLOSE_ASYNC;
-      let failed=false,failure;
+      const attached=apply(setSize,this.#streams,[]);
+      const operation=streamOwned||attached?STREAM_CLOSE:CLOSE_ASYNC;
+      let failed=false,failure,publicClose;
       const recordFailure=error=>{if(!failed){failed=true;failure=error;}};
-      this.#closing=new Promise((resolve,reject)=>{
-        const settle=()=>{
+      // Stream destruction waits for the descriptor result. The FileHandle
+      // caller also owns errors thrown while asking its streams to finish.
+      const physicalClose=new Promise((resolve,reject)=>{
+        const settle=error=>{
           this.#closing=undefined;
-          if(failed)reject(failure);else resolve();
+          if(error)reject(error);else resolve();
         };
         const start=()=>{
           try{
             const descriptor=this.#fd;
             const accepted=asyncIO(error=>{
               this.#fd=error?.code==='ERR_QAPLET_LIMIT'?descriptor:-1;
-              if(error)recordFailure(error);
-              settle();
+              settle(error);
             },operation,descriptor);
             if(accepted)this.#fd=-1;
-          }catch(error){recordFailure(error);settle();}
+          }catch(error){settle(error);}
         };
         this.#whenIdle=start;
       });
-      const closing=this.#closing;
+      const result=owned=>owned||!attached?physicalClose:(publicClose??=apply(promiseThen,physicalClose,[
+        ()=>{if(failed)throw failure;},
+        error=>{throw failed?failure:error;}
+      ]));
+      this.#closing={__proto__:null,result};
+      const closing=result(streamOwned);
       apply(setEach,this.#streams,[closeStream=>{
         try{closeStream(recordFailure);}
         catch(error){recordFailure(error);}

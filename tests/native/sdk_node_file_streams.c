@@ -35,7 +35,10 @@ static qaplet_code observe(qaplet_runtime *runtime, uint64_t call, size_t argc,
   (void)runtime;
   (void)call;
   unsigned *phase = opaque;
-  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE || argv[0].number != *phase + 1)
+  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE)
+    return QAPLET_HOST_ERROR;
+  if (argv[0].number == 0) return release_guard ? QAPLET_OK : QAPLET_HOST_ERROR;
+  if (argv[0].number != *phase + 1)
     return QAPLET_HOST_ERROR;
   ++*phase;
   return QAPLET_OK;

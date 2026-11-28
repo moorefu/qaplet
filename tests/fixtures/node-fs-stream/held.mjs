@@ -10,7 +10,7 @@ const idle = fs.createReadStream(undefined, { fd: guard, highWaterMark: 0 });
 
 const idleClosed = new Promise((resolve, reject) => {
   idle.on('error', reject);
-  idle.on('close', resolve);
+  idle.on('close', () => { observe(0); resolve(); });
 });
 const activeClosed = new Promise((resolve, reject) => {
   let aborted = false;
