@@ -12,8 +12,18 @@ METHODS={
  'readFileSync':'(path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string',
  'writeFileSync':'(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void',
  'appendFileSync':'(path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void',
+ 'promises':'import("node:fs/promises").PromiseFS',
  'default':'FS'}
-IMPLEMENTED={('node:fs',k):('object' if k=='default' else 'function',v) for k,v in METHODS.items()}
+PROMISES={'open':'(path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>',
+          'default':'PromiseFS'}
+FILE_HANDLE={'fd':('number','number'),
+ 'read':('function','{ (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; }'),
+ 'write':('function','{ <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; }'),
+ 'stat':('function','(options?: { bigint?: false }) => Promise<Stats>'),
+ 'close':('function','() => Promise<void>')}
+IMPLEMENTED={('node:fs',k):('object' if k in ('default','promises') else 'function',v) for k,v in METHODS.items()}
+IMPLEMENTED.update({('node:fs/promises',k):('object' if k=='default' else 'function',v) for k,v in PROMISES.items()})
+IMPLEMENTED.update({('node:fs/promises','FileHandle.prototype.'+k):v for k,v in FILE_HANDLE.items()})
 def declarations():
  lines=['/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json; logical files.', 'declare module "node:fs" {',
  '  export type PathLike = string | import("node:url").URL;',
@@ -23,11 +33,31 @@ def declarations():
  '  export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }',
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',
  '  export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }',
+ '  export interface Stats {',
+ '    dev: number; mode: number; nlink: number; uid: number; gid: number; rdev: number; blksize: number; ino: number; size: number; blocks: number;',
+ '    atimeMs: number; mtimeMs: number; ctimeMs: number; birthtimeMs: number;',
+ '    readonly atime: Date; readonly mtime: Date; readonly ctime: Date; readonly birthtime: Date;',
+ '    isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean; isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;',
+ '  }',
  '  export interface FS {']
  for k,v in METHODS.items():
   if k!='default':lines.append('    '+k+': '+v+';')
  lines+=['  }']
  for k,v in METHODS.items():
   if k!='default':lines.append('  export const '+k+': '+v+';')
- lines+=['  const _default: FS;', '  export default _default;', '}', 'declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }']
+ lines+=['  const _default: FS;', '  export default _default;', '}', 'declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }',
+ 'declare module "node:fs/promises" {', '  import type { PathLike, ReadOptions, Stats, WriteOptions } from "node:fs";',
+ '  export interface ReadResult<T> { bytesRead: number; buffer: T; }',
+ '  export interface WriteResult<T> { bytesWritten: number; buffer: T; }',
+ '  export interface FileHandle {']
+ for k,(_,v) in FILE_HANDLE.items():
+  lines.append('    '+('readonly ' if k=='fd' else '')+k+': '+v+';')
+ lines+=['  }','  export interface PromiseFS {']
+ for k,v in PROMISES.items():
+  if k!='default':lines.append('    '+k+': '+v+';')
+ lines+=['  }']
+ for k,v in PROMISES.items():
+  if k!='default':lines.append('  export const '+k+': '+v+';')
+ lines+=['  const promiseDefault: PromiseFS;', '  export default promiseDefault;', '}',
+ 'declare module "fs/promises" { export * from "node:fs/promises"; export { default } from "node:fs/promises"; }']
  return '\n'.join(lines)+'\n'

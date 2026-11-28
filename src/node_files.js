@@ -4,7 +4,7 @@
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
-    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11;
+    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -15,7 +15,7 @@
   const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
   const size=v=>apply(tl,v,[]);
-  const TypeError=globalThis.TypeError, RangeError=globalThis.RangeError;
+  const {TypeError,RangeError,Error,Date,Promise}=globalThis;
   const nextTick=process.nextTick;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
@@ -174,6 +174,85 @@
     length=length==null?span-offset:count(length,span-offset);
     asyncIO((error,total)=>callback(error,total??0,b),WRITE_ASYNC,n,length?bytes(b):null,offset,length,position(at,false));
   }
+  class Stats {
+    constructor([dev,mode,nlink,uid,gid,rdev,blksize,ino,size,blocks,atimeMs,mtimeMs,ctimeMs,birthtimeMs]){
+      this.dev=dev;this.mode=mode;this.nlink=nlink;this.uid=uid;this.gid=gid;this.rdev=rdev;
+      this.blksize=blksize;this.ino=ino;this.size=size;this.blocks=blocks;
+      this.atimeMs=atimeMs;this.mtimeMs=mtimeMs;this.ctimeMs=ctimeMs;this.birthtimeMs=birthtimeMs;
+    }
+    isFile(){return (this.mode&0xf000)===0x8000;}
+    isDirectory(){return (this.mode&0xf000)===0x4000;}
+    isBlockDevice(){return (this.mode&0xf000)===0x6000;}
+    isCharacterDevice(){return (this.mode&0xf000)===0x2000;}
+    isSymbolicLink(){return (this.mode&0xf000)===0xa000;}
+    isFIFO(){return (this.mode&0xf000)===0x1000;}
+    isSocket(){return (this.mode&0xf000)===0xc000;}
+    get atime(){return new Date(this.atimeMs);}
+    get mtime(){return new Date(this.mtimeMs);}
+    get ctime(){return new Date(this.ctimeMs);}
+    get birthtime(){return new Date(this.birthtimeMs);}
+  }
+  function promiseCall(fn,args){
+    return new Promise((resolve,reject)=>fn(...args,(error,value)=>{if(error)reject(error);else resolve(value);}));
+  }
+  function closedHandle(syscall){
+    const error=new Error('File handle is closed');
+    error.code='EBADF';error.syscall=syscall;
+    return error;
+  }
+  const fileHandleKey={__proto__:null};
+  class FileHandle {
+    #fd;
+    #requests=0;
+    #closing;
+    #whenIdle;
+    constructor(key,n){if(key!==fileHandleKey)type();this.#fd=n;}
+    get fd(){return this.#fd;}
+    #retire(){
+      --this.#requests;
+      if(!this.#requests&&this.#whenIdle){const start=this.#whenIdle;this.#whenIdle=undefined;start();}
+    }
+    #run(syscall,fn){
+      return new Promise((resolve,reject)=>{
+        if(this.#fd<0||this.#closing){reject(closedHandle(syscall));return;}
+        ++this.#requests;
+        try{fn(this.#fd,(error,result)=>{if(error)reject(error);else resolve(result);this.#retire();});}
+        catch(error){reject(error);this.#retire();}
+      });
+    }
+    read(...args){
+      return this.#run('read',(n,done)=>read(n,...args,(error,bytesRead,buffer)=>done(error,{bytesRead,buffer})));
+    }
+    write(...args){
+      return this.#run('write',(n,done)=>write(n,...args,(error,bytesWritten,buffer)=>done(error,{bytesWritten,buffer})));
+    }
+    stat(o){
+      return this.#run('fstat',(n,done)=>{
+        const bigint=o?.bigint;
+        if(bigint!==undefined&&typeof bigint!=='boolean')type();
+        if(bigint)type('ERR_QAPLET_UNSUPPORTED');
+        asyncIO((error,values)=>done(error,error?undefined:new Stats(values)),STAT_ASYNC,n);
+      });
+    }
+    close(){
+      if(this.#closing)return this.#closing;
+      if(this.#fd<0)return new Promise(resolve=>resolve());
+      this.#closing=new Promise((resolve,reject)=>{
+        const start=()=>close(this.#fd,error=>{
+          if(error?.code==='ERR_QAPLET_LIMIT')this.#closing=undefined;
+          else this.#fd=-1;
+          if(error)reject(error);else resolve();
+        });
+        if(this.#requests)this.#whenIdle=start;else start();
+      });
+      return this.#closing;
+    }
+  }
+  async function openPromise(p,flags,m){
+    const n=await promiseCall(open,[p,flags,m]);
+    return new FileHandle(fileHandleKey,n);
+  }
+  define(openPromise,'name',{__proto__:null,value:'open',configurable:true});
   function readFileSync(p,o){
     o=options(o,{__proto__:null,flag:'r'});
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
@@ -208,5 +287,8 @@
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  return {open,read,write,close,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync};
+  const promises={open:openPromise};
+  const fs={open,read,write,close,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
+    get promises(){return promises;}};
+  return {fs,promises};
 })

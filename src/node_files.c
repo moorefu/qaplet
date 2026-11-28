@@ -17,7 +17,7 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 /* Private protocol; mirrored by the provider constants in node_files.js. */
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
-  FILE_OPEN_ASYNC=8,FILE_READ_ASYNC=9,FILE_WRITE_ASYNC=10,FILE_CLOSE_ASYNC=11};
+  FILE_OPEN_ASYNC=8,FILE_READ_ASYNC=9,FILE_WRITE_ASYNC=10,FILE_CLOSE_ASYNC=11,FILE_STAT_ASYNC=12};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -307,7 +307,9 @@ static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request
 }
 
 static const char *file_syscall(int operation){
-  return operation==FILE_CLOSE ? "close" : operation==FILE_READ ? "read" : "write";
+  if(operation==FILE_CLOSE)return "close";
+  if(operation==FILE_STAT_ASYNC)return "fstat";
+  return operation==FILE_READ ? "read" : "write";
 }
 
 static void file_io_worker(qaplet_work_context *work,qaplet_runtime *r,void *payload){
@@ -316,6 +318,13 @@ static void file_io_worker(qaplet_work_context *work,qaplet_runtime *r,void *pay
   if(request->operation==FILE_CLOSE){
     request->origin=FILE_ERROR_NATIVE;
     request->error=close_physical(r,request->file,&request->origin);
+  }else if(request->operation==FILE_STAT_ASYNC){
+    file_record *f=request->file;
+    struct stat *st=(void *)(request+1);
+    request->origin=FILE_ERROR_NATIVE;
+    if(f->uncertain){request->error=EBADF;request->origin=FILE_ERROR_ADAPTER;}
+    else if(f->windows_flags){if(windows_stat(f,st,&request->origin))request->error=errno;}
+    else if(fstat(f->fd,st)){request->error=errno;request->origin=windows_error_source(request->error,request->origin);}
   }else transfer(r,work,request,(unsigned char *)(request+1));
 }
 
@@ -323,6 +332,19 @@ static void file_io_discard(qaplet_runtime *r,void *payload){
   file_io_request *request=payload;
   file_record *file=request->file;
   if(!--file->pending && file->closing)close_record(r,file,NULL);
+}
+
+static double time_ms(struct timespec t){return (double)t.tv_sec*1000+t.tv_nsec/1000000.0;}
+
+static JSValue file_stats(JSContext *c,const struct stat *st){
+  double values[]={st->st_dev,st->st_mode,st->st_nlink,st->st_uid,st->st_gid,st->st_rdev,st->st_blksize,
+    st->st_ino,st->st_size,st->st_blocks,time_ms(st->st_atim),time_ms(st->st_mtim),time_ms(st->st_ctim),time_ms(st->st_birthtim)};
+  JSValue out=JS_NewArray(c);
+  if(JS_IsException(out))return out;
+  for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
+    if(JS_DefinePropertyValueUint32(c,out,i,JS_NewFloat64(c,values[i]),JS_PROP_C_W_E)<0){JS_FreeValue(c,out);return JS_EXCEPTION;}
+  }
+  return out;
 }
 
 static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destination,JSValue *args){
@@ -338,7 +360,10 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
     JS_FreeValue(c,backing);
   }
   if(JS_HasException(c))args[0]=JS_GetException(c);
-  else if(request->operation!=FILE_CLOSE)args[1]=JS_NewInt64(c,request->transferred);
+  else if(request->operation==FILE_STAT_ASYNC){
+    args[1]=file_stats(c,(const void *)(request+1));
+    if(JS_IsException(args[1]))return -1;
+  }else if(request->operation!=FILE_CLOSE)args[1]=JS_NewInt64(c,request->transferred);
   return 0;
 }
 
@@ -395,7 +420,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
   int asynchronous=op>=FILE_READ_ASYNC;
-  int operation=asynchronous ? op-FILE_READ_ASYNC+FILE_READ : op;
+  int operation=asynchronous && op!=FILE_STAT_ASYNC ? op-FILE_READ_ASYNC+FILE_READ : op;
   file_record *f=find(s,token);if(!f)return os_error(c,EBADF,op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : file_syscall(operation),JS_UNDEFINED,0);
   if(op==FILE_CLOSE){int origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
@@ -416,20 +441,22 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   }
   file_io_request request={.file=f,.operation=operation,.position=-1};
   uint64_t start=0,length=0;
-  if(operation!=FILE_CLOSE && (JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) ||
+  int transfer_data=operation==FILE_READ || operation==FILE_WRITE;
+  if(transfer_data && (JS_ToIndex(c,&start,argv[3]) || JS_ToIndex(c,&length,argv[4]) ||
      (JS_IsBigInt(c,argv[5]) ? JS_ToBigInt64(c,&request.position,argv[5]) : JS_ToInt64(c,&request.position,argv[5]))))return JS_EXCEPTION;
   if(start>SIZE_MAX || length>SIZE_MAX)return bad(c,"ERR_OUT_OF_RANGE",1);
   request.offset=start;request.length=length;
   JSValue ab=JS_UNDEFINED;
   /* An empty write still validates the owned file/OS access mode. Detached
    * zero-byte views need no backing pointer and cannot authorize any bytes. */
-  unsigned char *data=operation==FILE_CLOSE ? NULL : file_span(r,argv[2],start,length,&ab);
+  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab) : NULL;
   if(JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   if(asynchronous){
     const void *input=operation==FILE_WRITE ? data : NULL;
-    JSValueConst callback=operation==FILE_CLOSE ? argv[2] : argv[6];
+    JSValueConst callback=transfer_data ? argv[6] : argv[2];
     JSValueConst owner_data=operation==FILE_READ ? argv[2] : JS_UNDEFINED;
-    qaplet_code code=qaplet_native_work_submit(r,&io_work,f,&request,sizeof(request),input,length,callback,owner_data);
+    size_t tail=operation==FILE_STAT_ASYNC ? sizeof(struct stat) : length;
+    qaplet_code code=qaplet_native_work_submit(r,&io_work,f,&request,sizeof(request),input,tail,callback,owner_data);
     JS_FreeValue(c,ab);
     if(code)return work_error(r,code);
     ++f->pending;
@@ -461,7 +488,27 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
 }
 void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_state;if(!s)return;file_record *f=s->head;while(f){file_record *next=f->next;if(f->token)close_record(r,f,NULL);f=next;}}
 void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s){s->released=1;if(!s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}}
-JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
-static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync","open","read","write","close"};
-static int initialize(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);for(unsigned i=0;i<sizeof(names)/sizeof(*names);++i)if(JS_SetModuleExport(c,m,names[i],JS_GetPropertyStr(c,r->node_files_value,names[i]))<0)return -1;return JS_SetModuleExport(c,m,"default",qaplet_node_files_value(r));}
-JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<sizeof(names)/sizeof(*names);++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}
+JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
+  return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
+}
+static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
+  "open","read","write","close","promises",NULL};
+static const char *const promise_names[]={"open",NULL};
+static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  JSValue object=qaplet_node_files_value(r,module);
+  for(;*exports;++exports)if(JS_SetModuleExport(c,m,*exports,JS_GetPropertyStr(c,object,*exports))<0){
+    JS_FreeValue(c,object);return -1;
+  }
+  return JS_SetModuleExport(c,m,"default",object);
+}
+static int initialize(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs",names);}
+static int initialize_promises(JSContext *c,JSModuleDef *m){return initialize_exports(c,m,"node:fs/promises",promise_names);}
+JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){
+  int promises=!strcmp(name,"node:fs/promises");
+  const char *const *exports=promises ? promise_names : names;
+  JSModuleDef *m=JS_NewCModule(r->context,name,promises ? initialize_promises : initialize);
+  if(!m || JS_AddModuleExport(r->context,m,"default")<0)return NULL;
+  for(;*exports;++exports)if(JS_AddModuleExport(r->context,m,*exports)<0)return NULL;
+  return m;
+}

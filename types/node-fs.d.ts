@@ -9,6 +9,12 @@ declare module "node:fs" {
   export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }
   export interface WriteOptions { offset?: number; length?: number; position?: number | null; }
   export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }
+  export interface Stats {
+    dev: number; mode: number; nlink: number; uid: number; gid: number; rdev: number; blksize: number; ino: number; size: number; blocks: number;
+    atimeMs: number; mtimeMs: number; ctimeMs: number; birthtimeMs: number;
+    readonly atime: Date; readonly mtime: Date; readonly ctime: Date; readonly birthtime: Date;
+    isFile(): boolean; isDirectory(): boolean; isBlockDevice(): boolean; isCharacterDevice(): boolean; isSymbolicLink(): boolean; isFIFO(): boolean; isSocket(): boolean;
+  }
   export interface FS {
     open: { (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; };
     close: (fd: number, callback: (error: Error | null) => void) => void;
@@ -21,6 +27,7 @@ declare module "node:fs" {
     readFileSync: (path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string;
     writeFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
     appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
+    promises: import("node:fs/promises").PromiseFS;
   }
   export const open: { (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; };
   export const close: (fd: number, callback: (error: Error | null) => void) => void;
@@ -33,7 +40,27 @@ declare module "node:fs" {
   export const readFileSync: (path: PathLike | number, options?: string | FileOptions | null) => QapletBuffer | string;
   export const writeFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
   export const appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
+  export const promises: import("node:fs/promises").PromiseFS;
   const _default: FS;
   export default _default;
 }
 declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }
+declare module "node:fs/promises" {
+  import type { PathLike, ReadOptions, Stats, WriteOptions } from "node:fs";
+  export interface ReadResult<T> { bytesRead: number; buffer: T; }
+  export interface WriteResult<T> { bytesWritten: number; buffer: T; }
+  export interface FileHandle {
+    readonly fd: number;
+    read: { (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; };
+    write: { <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; };
+    stat: (options?: { bigint?: false }) => Promise<Stats>;
+    close: () => Promise<void>;
+  }
+  export interface PromiseFS {
+    open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
+  }
+  export const open: (path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>;
+  const promiseDefault: PromiseFS;
+  export default promiseDefault;
+}
+declare module "fs/promises" { export * from "node:fs/promises"; export { default } from "node:fs/promises"; }

@@ -6,6 +6,7 @@
 #include "libc/nt/createfile.h"
 #include <stdbool.h>
 #include "libc/nt/struct/byhandlefileinformation.h"
+#include "libc/fmt/wintime.internal.h"
 /* Exact locked thunks: files.h itself duplicates the SID authority tag. */
 extern bool32 GetFileInformationByHandle(int64_t,struct NtByHandleFileInformation *);
 extern bool32 SetFileTime(int64_t,const struct NtFileTime *,const struct NtFileTime *,const struct NtFileTime *);
@@ -35,6 +36,22 @@ static int windows_extent(file_record *f,int64_t *size,int *native){
   if(!GetFileInformationByHandle(f->handle,&info)){windows_error(native);return -1;}
   *size=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
   f->directory=!!(info.dwFileAttributes&kNtFileAttributeDirectory);return 0;
+}
+static int windows_stat(file_record *f,struct stat *st,int *native){
+  struct NtByHandleFileInformation info;
+  if(!GetFileInformationByHandle(f->handle,&info)){windows_error(native);return -1;}
+  int directory=info.dwFileAttributes&kNtFileAttributeDirectory;
+  int readonly=info.dwFileAttributes&kNtFileAttributeReadonly;
+  st->st_mode=(directory ? S_IFDIR|0111 : S_IFREG)|(readonly ? 0444 : 0666);
+  st->st_size=(uint64_t)info.nFileSizeHigh<<32|info.nFileSizeLow;
+  st->st_ino=(uint64_t)info.nFileIndexHigh<<32|info.nFileIndexLow;
+  st->st_dev=info.dwVolumeSerialNumber;
+  st->st_nlink=info.nNumberOfLinks;
+  st->st_atim=FileTimeToTimeSpec(info.ftLastAccessTime);
+  st->st_mtim=FileTimeToTimeSpec(info.ftLastWriteTime);
+  st->st_birthtim=FileTimeToTimeSpec(info.ftCreationTime);
+  st->st_ctim=st->st_mtim;
+  return 0;
 }
 /* Reservations constrain admission but are not actual handles or peaks. */
 static void windows_handle_created(qaplet_runtime *r,file_record *f){
@@ -171,6 +188,7 @@ static int windows_close_handle(int64_t handle){(void)handle;return 0;}
 static int windows_error_source(int error,int native){(void)error;return native;}
 static int windows_error(int *native){(void)native;return ENOSYS;}
 static int windows_extent(file_record *f,int64_t *size,int *native){(void)f;(void)size;(void)native;errno=ENOSYS;return -1;}
+static int windows_stat(file_record *f,struct stat *st,int *native){(void)f;(void)st;(void)native;errno=ENOSYS;return -1;}
 static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,int *native){(void)r;(void)f;(void)path;(void)mode;(void)native;errno=ENOSYS;return -1;}
 static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,int *native){(void)r;(void)f;(void)data;(void)length;(void)position;(void)writing;(void)native;errno=ENOSYS;return -1;}
 #endif

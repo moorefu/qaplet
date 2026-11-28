@@ -204,8 +204,8 @@
     {
       "id": "node:fs/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "files"
     },
     {
       "id": "node:http",
@@ -1524,6 +1524,11 @@
       "id": "27-async-descriptor",
       "source": "tests/fixtures/node-oracle/fs-async-descriptor.mjs",
       "seam": "Same public CLI and fixed original Node short transfer, positioned read and descriptor close"
+    },
+    {
+      "id": "27-filehandle",
+      "source": "tests/fixtures/node-oracle/fs-filehandle.mjs",
+      "seam": "Same public CLI and fixed original Node FileHandle read, write, stat and in-flight close"
     },
     {
       "id": "13-entry.cjs",
@@ -9287,6 +9292,206 @@
       "declaration": "(fd: number, callback: (error: Error | null) => void) => void",
       "cases": [
         "27-async-descriptor"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-promises",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "promises",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:fs/promises\").PromiseFS",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-open",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "open",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, flags?: string | number, mode?: string | number) => Promise<FileHandle>",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-default",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "PromiseFS",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.fd",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "FileHandle.prototype.fd",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.read",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; }",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.write",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; }",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.stat",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(options?: { bigint?: false }) => Promise<Stats>",
+      "cases": [
+        "27-filehandle"
+      ],
+      "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-FileHandle.prototype.close",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => Promise<void>",
+      "cases": [
+        "27-filehandle"
       ],
       "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
       "evidence": []
