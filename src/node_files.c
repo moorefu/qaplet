@@ -707,8 +707,8 @@ qaplet_code qaplet_node_files_init(qaplet_runtime *r){
   JSValue factory=JS_Eval(c,node_files_source,sizeof(node_files_source)-1,"<qaplet:node-fs>",JS_EVAL_TYPE_GLOBAL);if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   /* Eager initialization occurs before any application code can mutate the
    * public modules. The factory captures these exact function references. */
-  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->node_resource_limits.buffer_bytes<65536 ? r->node_resource_limits.buffer_bytes : 65536),r->node_abort_service};
-  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,8,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,args[6]);JS_FreeValue(c,factory);
+  JSValue args[]={JS_NewCFunction(c,perform,"",6),r->node_path_value,r->node_url_value,r->node_buffer_exports,JS_NewInt64(c,r->node_resource_limits.whole_file_bytes),JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->node_resource_limits.buffer_bytes<65536 ? r->node_resource_limits.buffer_bytes : 65536),r->node_abort_service,r->node_stream_value};
+  r->node_files_value=JS_Call(c,factory,JS_UNDEFINED,9,args);JS_FreeValue(c,args[0]);JS_FreeValue(c,args[4]);JS_FreeValue(c,args[6]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_files_value) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_state;if(!s)return;file_record *f=s->head;while(f){file_record *next=f->next;if(f->token)close_record(r,f,NULL);f=next;}}
@@ -717,7 +717,7 @@ JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
 }
 static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
-  "open","read","write","close","readFile","writeFile","appendFile","promises",NULL};
+  "open","read","write","close","readFile","writeFile","appendFile","createReadStream","promises",NULL};
 static const char *const promise_names[]={"open","readFile","writeFile","appendFile",NULL};
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);

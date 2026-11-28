@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function(native, path, urls, buffers, maximum, windows, block, abort) {
+(function(native, path, urls, buffers, maximum, windows, block, abort, streams) {
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
@@ -19,6 +19,7 @@
   const {TypeError,RangeError,Error,Date,Promise}=globalThis;
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
+  const {Readable}=streams;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -279,6 +280,84 @@
     return new FileHandle(fileHandleKey,n);
   }
   define(openPromise,'name',{__proto__:null,value:'open',configurable:true});
+  function streamOptions(o){
+    o=options(o,{__proto__:null});
+    if(o.fs!=null||o.windowsHandle!=null)type('ERR_QAPLET_UNSUPPORTED');
+    return o;
+  }
+  class ReadStream extends Readable {
+    #fd;
+    #reading=false;
+    #closeAfterRead;
+    #pos;
+    #start;
+    #end;
+    #bytesRead=0;
+    constructor(p,o){
+      o=streamOptions(o);
+      const descriptor=o.fd==null?null:fd(o.fd);
+      const pathname=descriptor===null?validated(p):undefined;
+      const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
+      const end=o.end===undefined||o.end===Infinity?Infinity:count(o.end,Number.MAX_SAFE_INTEGER);
+      if(start>end)range();
+      const autoClose=o.autoClose===undefined||!!o.autoClose;
+      super({__proto__:null,highWaterMark:o.highWaterMark===undefined?65536:o.highWaterMark,
+        encoding:o.encoding,autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
+      this.#fd=descriptor;
+      this.#pos=this.#start=start;
+      this.#end=end;
+      if(pathname!==undefined){
+        this.path=pathname;
+        this.flags=o.flags===undefined?'r':o.flags;
+        this.mode=o.mode===undefined?438:o.mode;
+      }
+    }
+    get fd(){return this.#fd;}
+    get pending(){return this.#fd===null;}
+    get start(){return this.#start;}
+    get end(){return this.#end;}
+    get bytesRead(){return this.#bytesRead;}
+    _construct(done){
+      if(this.#fd!==null){done();return;}
+      open(this.path,this.flags,this.mode,(error,n)=>{
+        if(error){done(error);return;}
+        this.#fd=n;
+        done();
+        this.emit('open',n);
+        this.emit('ready');
+      });
+    }
+    _read(n){
+      const length=min(n,this.#end-(this.#pos??this.#bytesRead)+1);
+      if(length<=0){this.push(null);return;}
+      const data=apply(alloc,Buffer,[length]);
+      this.#reading=true;
+      try{
+        read(this.#fd,data,0,length,this.#pos,(error,got)=>{
+          this.#reading=false;
+          if(this.#closeAfterRead){
+            const close=this.#closeAfterRead;this.#closeAfterRead=undefined;close(error);return;
+          }
+          if(error){this.destroy(error);return;}
+          if(!got){this.push(null);return;}
+          if(this.#pos!==undefined)this.#pos+=got;
+          this.#bytesRead+=got;
+          this.push(got===length?data:apply(from,Buffer,[apply(subarray,data,[0,got])]));
+        });
+      }catch(error){this.#reading=false;throw error;}
+    }
+    _destroy(error,done){
+      const finish=readError=>{
+        const reason=error||readError;
+        const n=this.#fd;
+        if(n===null){done(reason);return;}
+        this.#fd=null;
+        close(n,closeError=>done(reason||closeError));
+      };
+      if(this.#reading)this.#closeAfterRead=finish;else finish();
+    }
+  }
+  function createReadStream(p,o){return new ReadStream(p,o);}
   function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
     const reading=operation===WHOLE_READ;
     o=options(o,{__proto__:null,encoding:reading?null:'utf8',flag:defaultFlag,mode:438});
@@ -403,6 +482,7 @@
     writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
     appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
+    createReadStream,
     get promises(){return promises;}};
   return {fs,promises};
 })
