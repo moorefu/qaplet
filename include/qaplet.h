@@ -343,6 +343,9 @@ typedef struct {
   qaplet_m2_config native;
   qaplet_m3_limits limits;
   qaplet_mode mode;
+  /* Each Node route requires ATTACH or IGNORE. Attach borrows the current
+   * Host route subject to the standard I/O and terminal support checks below.
+   * Ignore supplies EOF or discards output without touching a Host route. */
   uint32_t stdio[3];
   /* Complete replacement environment, KEY=value strings. Empty means empty.
    * Explicit application argv is base.argv; cwd is base.cwd (NULL snapshots cwd).

@@ -62,7 +62,7 @@ static int attached(void){
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;c.stdio[1]=QAPLET_NODE_STDIO_ATTACH;
   qaplet_runtime *r=NULL;char *b=NULL;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !copied(r,1,&b));
-  CHECK(strstr(b,"\"configured\":\"attach\",\"attached\":true,\"kind\":2") && strstr(b,"\"node_stream_api\":false"));free(b);
+  CHECK(strstr(b,"\"configured\":\"attach\",\"attached\":true,\"kind\":2") && strstr(b,"\"node_stream_api\":true"));free(b);
   CHECK(!retire(r));puts("M3 actual inherited file attachment and Host output survive close: pass");return 0;
 }
 static qaplet_code during_drive(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){

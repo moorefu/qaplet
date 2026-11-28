@@ -55,6 +55,7 @@ CONSUMERS = {
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-writable-consume": ("sdk_node_writable", (), True),
     "node-readable-consume": ("sdk_node_readable", (), True),
+    "node-stdio-consume": ("sdk_node_stdio", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
     "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
@@ -79,6 +80,8 @@ HOST_UNITS = (
     ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_writable.c", "host-node-writable.c", None, None),
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
+    ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
+    ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
     ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
@@ -191,6 +194,10 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_readable.py", "scripts/node_readable_acceptance.py")
+RECIPE += ("scripts/sdk_node_stdio.py", "scripts/node_oracle.py", "tests/fixtures/node-oracle/stdio-suite.json",
+           "tests/fixtures/node-oracle/stdio-redirected.mjs", "tests/fixtures/node-oracle/stdio-tail.cjs",
+           "tests/fixtures/node-oracle/stdio-broken.cjs", "tests/fixtures/node-oracle/stdio-input.mjs")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-stdio").rglob("*")) if path.is_file())
 RECIPE += ("tests/fixtures/node-oracle/writable-default-hard-limits.mjs", "tests/fixtures/node-oracle/writable-types.ts",
            "scripts/node_writable_acceptance.py")
 RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
@@ -1140,6 +1147,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
     shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
+    shutil.copytree(ROOT / "tests/fixtures/node-stdio", distribution / "node-stdio")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
                     distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")

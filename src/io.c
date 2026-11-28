@@ -31,7 +31,7 @@ extern bool32 DuplicateHandle(int64_t,int64_t,int64_t,int64_t *,uint32_t,bool32,
 
 typedef struct io_operation io_operation;
 typedef struct io_endpoint {
-  uint64_t generation, handoffs;
+  uint64_t generation, handoffs, prepared_writes;
   uint32_t write_chunk;
   int active, writing, finishing, ended, detached, fd, referenced, standard, regular, sync_pipe;
   int64_t handle;
@@ -246,6 +246,7 @@ static void cancel_native_locked(qaplet_runtime *r,io_operation *o) {
 static void cancel_locked(qaplet_runtime *r,io_operation *o) {
   if(o->state!=QAPLET_IO_PENDING)return;
   o->state=QAPLET_IO_CANCELLED;o->code=QAPLET_CANCELLED;
+  if(o->prepared)--o->endpoint->prepared_writes;
   increment(&r->io_pool->snapshot.cancelled);++r->io_pool->snapshot.retained_results;
   cancel_native_locked(r,o);
   if(!o->physical && o->endpoint->pending==o)o->endpoint->pending=NULL;
@@ -264,12 +265,13 @@ static void complete_locked(qaplet_runtime *r,io_operation *o,size_t n,int error
   if(o->state==QAPLET_IO_PENDING){
     if(error || eof || !o->writing || o->length==o->size){
       o->code=error ? QAPLET_IO_ERROR : QAPLET_OK;o->state=error ? QAPLET_IO_FAILED : QAPLET_IO_SUCCEEDED;
+      if(o->prepared)--e->prepared_writes;
       o->error=error;o->error_domain=error ? domain : 0;o->eof=eof;++p->snapshot.retained_results;increment(&p->snapshot.completed);
     }
   } else if(error && error!=995 && !o->error){o->error=error;o->error_domain=domain;}
   if(o->state!=QAPLET_IO_PENDING){
     if(e->pending==o)e->pending=NULL;
-    if(eof || (error && error!=995) || e->finishing || e->ended){if(e->terminal && error && error!=995)close_terminal_group_locked(r,e);else close_endpoint_locked(r,e);}
+    if(eof || (error && error!=995) || (e->finishing && !e->prepared_writes) || e->ended){if(e->terminal && error && error!=995)close_terminal_group_locked(r,e);else close_endpoint_locked(r,e);}
   }
   qaplet_wake_locked(r);pthread_cond_broadcast(&r->native_condition);
 }
@@ -301,7 +303,7 @@ static void *wait_operation(void *opaque) {
     if(waited!=0){
       /* A helper's ordinary I/O wait error is an operation result, not proof
        * that its pending kernel request stopped using the reserved buffer. */
-      if(o->state==QAPLET_IO_PENDING){o->state=QAPLET_IO_FAILED;o->code=QAPLET_IO_ERROR;o->error=error;o->error_domain=QAPLET_ERROR_DOMAIN_WIN32;++r->io_pool->snapshot.retained_results;increment(&r->io_pool->snapshot.completed);}
+      if(o->state==QAPLET_IO_PENDING){o->state=QAPLET_IO_FAILED;o->code=QAPLET_IO_ERROR;o->error=error;o->error_domain=QAPLET_ERROR_DOMAIN_WIN32;if(o->prepared)--o->endpoint->prepared_writes;++r->io_pool->snapshot.retained_results;increment(&r->io_pool->snapshot.completed);}
       close_endpoint_locked(r,o->endpoint);cancel_native_locked(r,o);
       /* Keep a waiter until cancellation really completes, so an external
        * owner receives a completion wake without periodic collection. A
@@ -846,7 +848,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   else if(!e)code=QAPLET_INVALID_HANDLE;
   else if(e->writing!=writing || e->ended || e->finishing)code=QAPLET_BAD_STATE;
   else if(prepared && !e->standard)code=QAPLET_INVALID_HANDLE;
-  else if(e->pending && !prepared)code=QAPLET_BUSY;
+  else if(!prepared && (e->pending || e->prepared_writes))code=QAPLET_BUSY;
   else if(IsWindows() && e->terminal && writing && !qaplet_utf8_valid(input,n))code=QAPLET_INVALID_UTF8;
   else if(r->operations_current>=r->m2_limits.operations || (!owned && n>r->m2_limits.operation_data_bytes-r->operation_data_current))code=QAPLET_RESOURCE_LIMIT;
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
@@ -866,7 +868,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   if(!code){
     uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
     if(!prepared)code=start_operation_helper_locked(r,o);
-    if(!code){o->active=1;o->handoff=1;if(!prepared)e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
+    if(!code){o->active=1;o->handoff=1;if(prepared)++e->prepared_writes;else e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
   }
   if(code && reserved)qaplet_operation_retire_locked(r,owned ? 0 : n);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);if(code && !owned)qaplet_native_free(r,data,n);return qaplet_report(d,code);
@@ -902,6 +904,7 @@ static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operatio
       if(!e->pending){
         if(operation_needs_helper(e) && !operation_helper_room(r,e)){
           o->state=QAPLET_IO_FAILED;o->code=QAPLET_RESOURCE_LIMIT;
+          --e->prepared_writes;
           ++p->snapshot.retained_results;increment(&p->snapshot.completed);
           progressed=1;continue;
         }
@@ -998,7 +1001,7 @@ int qaplet_io_cancel_retry_locked(qaplet_runtime *r) {
 int qaplet_io_referenced_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];
-    if(o->active && o->handoff && o->endpoint->referenced && (o->state==QAPLET_IO_PENDING || !o->physical))return 1;}
+    if(o->active && o->handoff && (o->prepared || o->endpoint->referenced) && (o->state==QAPLET_IO_PENDING || !o->physical))return 1;}
   if(p)for(uint64_t i=0;i<r->m2_limits.native_handles;++i)if(p->endpoints[i].active && p->endpoints[i].resize_watch && p->endpoints[i].referenced)return 1;
   return r->io_js_control_refs!=0;
 }
@@ -1108,7 +1111,7 @@ static qaplet_code endpoint_control(qaplet_runtime *r,const qaplet_io_endpoint *
         if(o->active && o->prepared && o->endpoint==e)cancel_locked(r,o);
       }
     }
-    if(!e->pending || !finish)close_endpoint_locked(r,e);
+    if((!e->pending && !e->prepared_writes) || !finish)close_endpoint_locked(r,e);
     qaplet_wake_locked(r);
   }
   pthread_mutex_unlock(&r->mutex);qaplet_io_collect(r);return qaplet_report(d,code);
