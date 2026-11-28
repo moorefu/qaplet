@@ -1506,6 +1506,16 @@
       "seam": "Identical fixed Node and public CLI fixture for directory encodings, Dirent identity and scandir errors"
     },
     {
+      "id": "28-recursive-mutation-sync",
+      "source": "tests/fixtures/node-fs/recursive-mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive mkdir and forced nonrecursive removal"
+    },
+    {
+      "id": "28-directory-c-limits",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C consumer for public directory item, byte and descriptor budgets and retirement"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -9563,11 +9573,12 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(path: PathLike, options?: number | string | MakeDirectoryOptions) => void",
+      "declaration": "MakeDirectorySync",
       "cases": [
-        "28-mutation-sync"
+        "28-mutation-sync",
+        "28-recursive-mutation-sync"
       ],
-      "difference": "Single-directory creation; recursive:true is unsupported in this slice.",
+      "difference": "Recursive creation observes the instance traversal limits and retains side effects that occurred before an error.",
       "evidence": []
     },
     {
@@ -9638,7 +9649,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(path: PathLike, mode?: number) => void",
+      "declaration": "(path: PathLike, mode?: number | null) => void",
       "cases": [
         "28-mutation-sync"
       ],
@@ -9715,7 +9726,8 @@
       "callable": true,
       "declaration": "ReadDirectorySync",
       "cases": [
-        "28-directory-sync"
+        "28-directory-sync",
+        "28-directory-c-limits"
       ],
       "difference": "Basic directory entries and encodings; nonrecursive listing only.",
       "evidence": []
@@ -9743,6 +9755,31 @@
         "28-directory-sync"
       ],
       "difference": "Basic directory entries and encodings; nonrecursive listing only.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rmSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rmSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: RemoveOptions) => void",
+      "cases": [
+        "28-recursive-mutation-sync"
+      ],
+      "difference": "Nonrecursive file and link removal, including force for missing paths. Directory recursion and retries are unsupported.",
       "evidence": []
     },
     {

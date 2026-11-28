@@ -7,7 +7,12 @@ declare module "node:fs" {
   export interface WriteOptions { offset?: number; length?: number; position?: number | null; }
   export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }
   export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }
-  export interface MakeDirectoryOptions { mode?: number | string; recursive?: false; }
+  export interface MakeDirectoryOptions { mode?: number | string; recursive?: boolean; }
+  export interface MakeDirectorySync {
+    (path: PathLike, options?: number | string | (MakeDirectoryOptions & { recursive?: false })): void;
+    (path: PathLike, options: MakeDirectoryOptions): string | undefined;
+  }
+  export interface RemoveOptions { force?: boolean; recursive?: false; }
   export interface AccessConstants { readonly F_OK: 0; readonly R_OK: 4; readonly W_OK: 2; readonly X_OK: 1; }
   export interface ReadDirectoryOptions { encoding?: string | null; withFileTypes?: boolean; recursive?: false; }
   export interface ReadDirectorySync {
@@ -43,10 +48,11 @@ declare module "node:fs" {
     statSync: StatSync;
     lstatSync: StatSync;
     Stats: typeof Stats;
-    mkdirSync: (path: PathLike, options?: number | string | MakeDirectoryOptions) => void;
+    mkdirSync: MakeDirectorySync;
     renameSync: (oldPath: PathLike, newPath: PathLike) => void;
     unlinkSync: (path: PathLike) => void;
-    accessSync: (path: PathLike, mode?: number) => void;
+    rmSync: (path: PathLike, options?: RemoveOptions) => void;
+    accessSync: (path: PathLike, mode?: number | null) => void;
     existsSync: (path: PathLike) => boolean;
     constants: AccessConstants;
     readdirSync: ReadDirectorySync;
@@ -61,10 +67,11 @@ declare module "node:fs" {
   export const appendFileSync: (path: PathLike | number, data: string | ArrayBufferView, options?: string | FileOptions | null) => void;
   export const statSync: StatSync;
   export const lstatSync: StatSync;
-  export const mkdirSync: (path: PathLike, options?: number | string | MakeDirectoryOptions) => void;
+  export const mkdirSync: MakeDirectorySync;
   export const renameSync: (oldPath: PathLike, newPath: PathLike) => void;
   export const unlinkSync: (path: PathLike) => void;
-  export const accessSync: (path: PathLike, mode?: number) => void;
+  export const rmSync: (path: PathLike, options?: RemoveOptions) => void;
+  export const accessSync: (path: PathLike, mode?: number | null) => void;
   export const existsSync: (path: PathLike) => boolean;
   export const constants: AccessConstants;
   export const readdirSync: ReadDirectorySync;

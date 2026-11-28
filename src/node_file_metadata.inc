@@ -126,3 +126,118 @@ static JSValue file_mutation(JSContext *context, qaplet_runtime *runtime, enum f
   if (!error) return JS_UNDEFINED;
   return file_os_error(context, error, syscalls[operation - FILE_MKDIR], arguments[2], arguments[4], origin);
 }
+
+static size_t mkdir_path_root(const char *path) {
+  if (path[0] != '/') return 0;
+  if (!IsWindows()) return 1;
+  if (path[1] != '/') return path[1] && path[2] == '/' ? 3 : 1;
+  const char *server = strchr(path + 2, '/');
+  const char *share = server ? strchr(server + 1, '/') : NULL;
+  return share ? (size_t)(share - path + 1) : strlen(path);
+}
+
+/* Walk backward to an existing or creatable ancestor, then create the missing
+ * descendants in their original spelling. Only one bounded path is retained. */
+static qaplet_code mkdir_parents(qaplet_runtime *runtime, char *path, uint32_t mode,
+                                 size_t *created, int *failure, int *origin) {
+  size_t root = mkdir_path_root(path), full = strlen(path), end = full;
+  uint64_t depth = 0, visited = 0;
+  qaplet_code code = QAPLET_OK;
+  int reducing = 1;
+  for (;;) {
+    if (visited == runtime->node_resource_limits.recursive_items || depth >= runtime->node_resource_limits.recursive_depth) {
+      code = QAPLET_RESOURCE_LIMIT;
+      break;
+    }
+    code = qaplet_execution_check(runtime);
+    if (code) break;
+    ++visited;
+    char saved = path[end];
+    path[end] = 0;
+    int status = mkdir(path, mode);
+    int error = status ? errno : 0;
+    int current_origin = windows_error_source(error, FILE_ERROR_NATIVE);
+    if (error == EEXIST) {
+      struct stat attributes;
+      if (!stat(path, &attributes) && S_ISDIR(attributes.st_mode)) error = 0;
+    }
+    path[end] = saved;
+    if (!error) {
+      if (!status && !*created) *created = end;
+      if (end == full) break;
+      reducing = 0;
+      while (end < full && path[end] == '/') ++end;
+      while (end < full && path[end] != '/') ++end;
+      while (end < full && path[end] == '/' && path[end + 1] == 0) ++end;
+      continue;
+    }
+    if (reducing && error == ENOENT && end > root) {
+      while (end > root && path[end - 1] == '/') --end;
+      while (end > root && path[end - 1] != '/') --end;
+      while (end > root && path[end - 1] == '/') --end;
+      ++depth;
+      continue;
+    }
+    *failure = error;
+    *origin = current_origin;
+    break;
+  }
+  return code;
+}
+
+static JSValue mkdir_created_path(JSContext *context, qaplet_runtime *runtime, char *path, size_t created,
+                                 JSValueConst original) {
+  if (IsWindows()) {
+    path[created] = 0;
+    return qaplet_node_filename(runtime, path);
+  }
+  size_t original_length;
+  const char *name = JS_ToCStringLen(context, &original_length, original);
+  if (!name) return JS_EXCEPTION;
+  size_t prefix = strlen(path) - original_length;
+  JSValue result = created > prefix ? JS_NewStringLen(context, name, created - prefix) : JS_UNDEFINED;
+  JS_FreeCString(context, name);
+  return result;
+}
+
+static JSValue file_mkdir_recursive(JSContext *context, qaplet_runtime *runtime, JSValueConst physical,
+                                   JSValueConst display, JSValueConst original, JSValueConst mode) {
+  if (!active(runtime)) return JS_EXCEPTION;
+  uint32_t permissions;
+  if (JS_ToUint32(context, &permissions, mode)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  size_t created = 0;
+  int error = 0, origin = FILE_ERROR_NATIVE;
+  qaplet_code code = mkdir_parents(runtime, paths.path, permissions, &created, &error, &origin);
+  JSValue result = JS_UNDEFINED;
+  if (!active(runtime)) result = JS_EXCEPTION;
+  else if (code == QAPLET_RESOURCE_LIMIT) result = qaplet_node_limit_error(context);
+  else if (error) result = os_error(context, error, "mkdir", display, origin);
+  else if (created) result = mkdir_created_path(context, runtime, paths.path, created, original);
+  release_file_paths(runtime, paths);
+  return result;
+}
+
+static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst physical, JSValueConst display, int force) {
+  if (!active(runtime)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  const char *syscall = "lstat";
+  int error = 0, origin = FILE_ERROR_NATIVE, directory = 0;
+  struct stat status;
+  if (lstat(paths.path, &status)) {
+    error = errno;
+    origin = windows_error_source(error, FILE_ERROR_NATIVE);
+  } else if (S_ISDIR(status.st_mode)) directory = 1;
+  else if (active(runtime) && unlink(paths.path)) {
+    error = errno;
+    origin = windows_error_source(error, FILE_ERROR_NATIVE);
+    syscall = "unlink";
+  }
+  release_file_paths(runtime, paths);
+  if (!active(runtime)) return JS_EXCEPTION;
+  if (directory) return JS_TRUE;
+  if (error && !(force && error == ENOENT)) return os_error(context, error, syscall, display, origin);
+  return JS_UNDEFINED;
+}

@@ -4,13 +4,14 @@
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7, STAT=16, LSTAT=17,
-    MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23;
+    MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23,
+    MKDIR_RECURSIVE=24, RM=25;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
   const db=desc(DV.prototype,'buffer').get, doff=desc(DV.prototype,'byteOffset').get, dl=desc(DV.prototype,'byteLength').get;
   const Buffer=buffers.Buffer, from=Buffer.from, alloc=Buffer.alloc, concat=Buffer.concat, stringify=Buffer.prototype.toString, byteLength=Buffer.byteLength, isEncoding=Buffer.isEncoding;
-  const resolve=path.resolve, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
+  const resolve=path.resolve, namespaced=path.toNamespacedPath, fileURLToPath=urls.fileURLToPath, urlProto=urls.URL.prototype;
   const uh=desc(urlProto,'href').get, up=desc(urlProto,'protocol').get, un=desc(urlProto,'hostname').get, uPath=desc(urlProto,'pathname').get;
   const bigint=BigInt, integer=Number.isInteger, safe=Number.isSafeInteger, min=Math.min, parseOctal=parseInt,
     subarray=Buffer.prototype.subarray, regexTest=RegExp.prototype.test, lower=String.prototype.toLowerCase;
@@ -184,17 +185,46 @@
     return native(operation, source[1], source[display], target[1], target[display], m);
   }
   function mkdirSync(p, options) {
-    let m = 511;
+    let m = 511, recursive = false;
     if (typeof options === 'number' || typeof options === 'string') m = mode(options);
     else if (options) {
-      if (options.recursive !== undefined && typeof options.recursive !== 'boolean') type();
-      if (options.recursive) type('ERR_QAPLET_UNSUPPORTED');
-      if (options.mode !== undefined) m = mode(options.mode);
+      if (options.recursive !== undefined) {
+        recursive = options.recursive;
+        if (typeof recursive !== 'boolean') type();
+      }
+      const permissions = options.mode;
+      if (permissions === null) type();
+      if (permissions !== undefined) m = mode(permissions);
     }
-    return mutate(MKDIR, validated(p), undefined, m);
+    p = validated(p);
+    if (!recursive) return mutate(MKDIR, p, undefined, m);
+    const loc = location(p);
+    const created = native(MKDIR_RECURSIVE, loc[1], loc[windows ? 1 : 0], p, m);
+    return windows && created !== undefined ? apply(namespaced, undefined, [created]) : created;
   }
   function renameSync(p, dest) { return mutate(RENAME, validated(p), validated(dest), 0); }
   function unlinkSync(p) { return mutate(UNLINK, validated(p), undefined, 0); }
+  class SystemError extends Error {
+    constructor(p) {
+      super('Path is a directory');
+      this.code = 'ERR_FS_EISDIR';
+      this.errno = 21;
+      this.syscall = 'rm';
+      this.path = p;
+      this.info = { code: 'EISDIR', message: 'is a directory', path: p, syscall: 'rm', errno: 21 };
+    }
+  }
+  function rmSync(p, o) {
+    p = validated(p);
+    if (o !== undefined && (o === null || typeof o !== 'object')) type();
+    const recursive = o?.recursive;
+    const force = o?.force;
+    if (recursive !== undefined && typeof recursive !== 'boolean') type();
+    if (force !== undefined && typeof force !== 'boolean') type();
+    if (recursive || o?.maxRetries > 0 || o?.retryDelay !== undefined) type('ERR_QAPLET_UNSUPPORTED');
+    const loc = location(p);
+    if (native(RM, loc[1], loc[windows ? 1 : 0], !!force)) throw new SystemError(p);
+  }
   function accessSync(p, m) {
     p = validated(p);
     return mutate(ACCESS, p, undefined, count(m ?? 0, 7));
@@ -229,5 +259,5 @@
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
   return {openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,statSync,lstatSync,Stats,
-    mkdirSync,renameSync,unlinkSync,accessSync,existsSync,constants,readdirSync,Dirent};
+    mkdirSync,renameSync,unlinkSync,rmSync,accessSync,existsSync,constants,readdirSync,Dirent};
 })

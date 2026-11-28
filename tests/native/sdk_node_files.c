@@ -62,6 +62,31 @@ static int stop_conversion(const char *fixture){
  char *path=leaf(fixture,"host-stop.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(entry(r,path,&p)==QAPLET_EXECUTION_STOPPED&&o.seen==1);free(path);
  qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL)&&s.termination_reason==QAPLET_EXECUTION_STOPPED);CHECK(!finish(r));return 0;
 }
+static int directory_limits(const char *fixture) {
+ qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
+ config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+ qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
+ limits.file_descriptors=1;
+ limits.directory_items=2;
+ limits.directory_name_bytes=4;
+ qaplet_runtime *runtime=NULL;
+ CHECK(!qaplet_create_m3_with_resources(&config,&limits,&runtime,NULL,NULL));
+ observed result={0};
+ CHECK(!register_host(runtime,&result,0));
+ qaplet_m3_snapshot initial=QAPLET_M3_SNAPSHOT_INIT;
+ CHECK(!qaplet_get_m3_snapshot(runtime,&initial,NULL));
+ char *path=leaf(fixture,"host-directory-limits.mjs");
+ CHECK(path);
+ qaplet_progress progress=QAPLET_PROGRESS_INIT;
+ CHECK(!entry(runtime,path,&progress)&&progress.phase==QAPLET_PHASE_DONE&&result.seen==3);
+ free(path);
+ CHECK(result.handles[0]==initial.native_handles);
+ CHECK(result.handles[1]==initial.native_handles+1);
+ CHECK(result.handles[2]==initial.native_handles);
+ qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
+ CHECK(!qaplet_get_snapshot(runtime,&core,NULL)&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason);
+ return finish(runtime);
+}
 static int native_limits(const char *fixture,int storage){
  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  qaplet_runtime *r=NULL;
@@ -111,4 +136,4 @@ static int windows_lifetime(const char *fixture){
  qaplet_m2_snapshot final=QAPLET_M2_SNAPSHOT_INIT;CHECK(!qaplet_get_m2_snapshot(r,&final,NULL)&&final.native_handles==baseline.native_handles&&final.native_handles_peak==baseline.native_handles+2);CHECK(!finish(r));
  return 0;
 }
-int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}
+int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!directory_limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}
