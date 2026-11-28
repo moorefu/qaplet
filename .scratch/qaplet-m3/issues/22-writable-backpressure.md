@@ -5,7 +5,7 @@
 **Blocked by:** [06 EventTarget 与 Abort 组合取消](06-event-target-abort.md)、[09 Buffer 构造、文本与共享 backing](09-buffer-text-backing.md)、[16 nextTick 与可续接 Node 检查点](16-nexttick-checkpoints.md)
 
 **Status:** ready-for-agent
-**Execution state:** implemented_pending_review
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q29、Q30
 **User stories:** US-071、US-072、US-074、US-075、US-076、US-078
@@ -65,3 +65,5 @@ Ubuntu WSL Linux x64 和 Windows x64 各执行 16 组 × CJS/ESM 展开的 32 �
 Ubuntu 供应完成 114 条命令。Linux x64 和 Windows x64 各通过 44 项普通检查，包括 38 项固定 Node 结果匹配和同一包外 C APE 的退役检查。两宿主的监督进程全部回收。本票无 npm 输入。索引 `out/qaplet-m3/22-final-order-support-6619519/evidence-index.json` 封存供应、SDK recipe、CLI APE、纯 C APE、原始执行收据和旧版复现，SHA256 为 `5b257cc76899e9eb1d2f86065638c88e42a633ead4ef1eb49ffafc929369be29`。
 
 同一 SDK 的独立 Linux x64 受控 allocator／首因 probe 和 Windows 严格 TypeScript 6.0.3 类型编译均通过，收据为 `out/qaplet-m3/22-final-order-controlled-6619519/report.json` 与 `out/qaplet-m3/22-final-order-types-6619519/report.json`。原 `b33574e` 证据仍由前述索引绑定原供应。其余宿主及 64 KiB guest 本次未运行。修复候选交回独立复审。
+
+2026-11-28，声明本地范围通过独立复审与集成验收。候选 `8f916f2` 以 `5562c29` 无快进合入。主工作区的 1,059 项 SDK 配方输入与固定供应逐字一致，Ubuntu 预检、生成核验及 12 项能力合同通过。包外 C 补测在两宿主观察到 `_final` 待结算时 Abort 关闭后仍持有一个 Stream 槽，迟到完成后归零，并通过 close、quiesce 和 destroy。见[第 22 票合入验收](../validation-22-merge.md)。
