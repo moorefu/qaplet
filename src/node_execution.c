@@ -108,9 +108,8 @@ void qaplet_node_execution_dispose(qaplet_runtime *runtime) {
 JSValue qaplet_node_performance_value(qaplet_runtime *runtime) {return JS_DupValue(runtime->context,runtime->node_performance_exports);}
 static int initialize_performance(JSContext *context,JSModuleDef *module) {
   qaplet_runtime *runtime=JS_GetContextOpaque(context);JSValue object=qaplet_node_performance_value(runtime);
-  JSValue performance=JS_GetPropertyStr(context,object,"performance");
-  if(JS_IsException(performance)||JS_SetModuleExport(context,module,"performance",performance)<0){JS_FreeValue(context,object);return -1;}
-  return JS_SetModuleExport(context,module,"default",object);
+  if(qaplet_node_builtin_set_export(context,module,object,"performance")<0){JS_FreeValue(context,object);return -1;}
+  return qaplet_node_builtin_set_default(context,module,object);
 }
 JSModuleDef *qaplet_node_performance_load(qaplet_runtime *runtime,const char *name) {
   JSModuleDef *module=JS_NewCModule(runtime->context,name,initialize_performance);

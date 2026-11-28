@@ -139,10 +139,11 @@ static const char *const promise_names[]={"setTimeout","setImmediate",NULL};
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   JSValue o=qaplet_node_timers_value(r,module);
-  for(;*exports;++exports)if(JS_SetModuleExport(c,m,*exports,JS_GetPropertyStr(c,o,*exports))<0){
+  if(JS_IsException(o))return -1;
+  for(;*exports;++exports)if(qaplet_node_builtin_set_export(c,m,o,*exports)<0){
     JS_FreeValue(c,o);return -1;
   }
-  return JS_SetModuleExport(c,m,"default",o);
+  return qaplet_node_builtin_set_default(c,m,o);
 }
 static int initialize(JSContext *c,JSModuleDef *m){
   return initialize_exports(c,m,"node:timers",names);

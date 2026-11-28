@@ -30,13 +30,13 @@ C queries use caller-owned `qaplet_result` buffers, make no allocations or JS/OS
 probes and remain available through CLOSED; hosts retain/join callers before
 destroy. HostNotify reentry remains BUSY. No old enum/structure layout changes.
 
-The initial `node:module` is partial: it supplies the frozen `builtinModules`
-array and noncoercing `isBuiltin` predicate. Bare `module` and `node:module` share
-one identity. It has no default Module constructor, `createRequire`,
-`syncBuiltinESMExports`, or other future callable. The default's deliberate
-absence differs from the Oracle and preserves natural missing-export
-SyntaxError/missing-method TypeError behavior. Registered identity says nothing
-about lazy engine initialization succeeding within an instance's finite budgets.
+The partial `node:module` supplies the frozen `builtinModules` array,
+`isBuiltin`, `createRequire`, and `syncBuiltinESMExports`. Bare `module` and
+`node:module` share one identity through normal resolution. Explicit sync
+updates declared ESM named bindings from initialized canonical providers while
+preserving each default export. Importing the Oracle's default Module constructor
+produces a link SyntaxError in Qaplet. Provider registration and initialization
+within an instance's finite budgets are separate observations.
 
 The fixed Oracle's known identities are separate from registered Qaplet
 providers. Known unprovided identities and unknown `node:` requests are rejected

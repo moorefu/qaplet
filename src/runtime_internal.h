@@ -197,6 +197,9 @@ const char *qaplet_node_builtin(const char *,size_t,int *);
 qaplet_code qaplet_node_register_builtins(qaplet_runtime *);
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *,const char *);
 JSValue qaplet_node_builtin_value(qaplet_runtime *,const char *);
+int qaplet_node_builtin_set_export(JSContext *,JSModuleDef *,JSValueConst,const char *);
+int qaplet_node_builtin_set_default(JSContext *,JSModuleDef *,JSValue);
+JSValue qaplet_node_sync_builtin_exports(JSContext *,JSValueConst,int,JSValueConst *);
 /* Owner only. Application finalization retires managed native work without
  * changing the independent core lifecycle or discarding physical ownership. */
 void qaplet_application_shutdown(qaplet_runtime *);
