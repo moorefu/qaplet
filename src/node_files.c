@@ -717,7 +717,7 @@ JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
 }
 static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
-  "open","read","write","close","readFile","writeFile","appendFile","createReadStream","promises",NULL};
+  "open","read","write","close","readFile","writeFile","appendFile","createReadStream","createWriteStream","promises",NULL};
 static const char *const promise_names[]={"open","readFile","writeFile","appendFile",NULL};
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);

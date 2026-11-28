@@ -19,7 +19,7 @@
   const {TypeError,RangeError,Error,Date,Promise}=globalThis;
   const nextTick=process.nextTick;
   const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
-  const {Readable}=streams;
+  const {Readable,Writable}=streams;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -285,79 +285,150 @@
     if(o.fs!=null||o.windowsHandle!=null)type('ERR_QAPLET_UNSUPPORTED');
     return o;
   }
+  class StreamFile {
+    fd;
+    path;
+    flags;
+    mode;
+    #pending=false;
+    #whenIdle;
+    constructor(path,o,defaultFlags){
+      this.fd=o.fd==null?null:fd(o.fd);
+      if(this.fd===null){
+        this.path=validated(path);
+        this.flags=o.flags===undefined?defaultFlags:o.flags;
+        this.mode=o.mode===undefined?438:o.mode;
+      }
+    }
+    construct(stream,done){
+      if(this.fd!==null){done();return;}
+      open(this.path,this.flags,this.mode,(error,n)=>{
+        if(error){done(error);return;}
+        this.fd=n;
+        done();
+        stream.emit('open',n);
+        stream.emit('ready');
+      });
+    }
+    transfer(operation,data,offset,length,at,done){
+      this.#pending=true;
+      try{
+        asyncIO((error,got)=>{
+          this.#pending=false;
+          const close=this.#whenIdle;
+          this.#whenIdle=undefined;
+          try{done(error,got??0);}finally{close?.(error);}
+        },operation,this.fd,length?bytes(data):null,offset,length,at??-1);
+      }catch(error){this.#pending=false;throw error;}
+    }
+    destroy(error,done){
+      const finish=ioError=>{
+        const reason=error||ioError;
+        const n=this.fd;
+        if(n===null){done(reason);return;}
+        this.fd=null;
+        close(n,closeError=>done(reason||closeError));
+      };
+      if(this.#pending)this.#whenIdle=finish;else finish();
+    }
+  }
   class ReadStream extends Readable {
-    #fd;
-    #reading=false;
-    #closeAfterRead;
+    #file;
     #pos;
     #start;
     #end;
     #bytesRead=0;
     constructor(p,o){
       o=streamOptions(o);
-      const descriptor=o.fd==null?null:fd(o.fd);
-      const pathname=descriptor===null?validated(p):undefined;
+      const file=new StreamFile(p,o,'r');
       const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
       const end=o.end===undefined||o.end===Infinity?Infinity:count(o.end,Number.MAX_SAFE_INTEGER);
       if(start>end)range();
       const autoClose=o.autoClose===undefined||!!o.autoClose;
       super({__proto__:null,highWaterMark:o.highWaterMark===undefined?65536:o.highWaterMark,
         encoding:o.encoding,autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
-      this.#fd=descriptor;
+      this.#file=file;
       this.#pos=this.#start=start;
       this.#end=end;
-      if(pathname!==undefined){
-        this.path=pathname;
-        this.flags=o.flags===undefined?'r':o.flags;
-        this.mode=o.mode===undefined?438:o.mode;
-      }
     }
-    get fd(){return this.#fd;}
-    get pending(){return this.#fd===null;}
+    get fd(){return this.#file.fd;}
+    get pending(){return this.fd===null;}
+    get path(){return this.#file.path;}
+    get flags(){return this.#file.flags;}
+    get mode(){return this.#file.mode;}
     get start(){return this.#start;}
     get end(){return this.#end;}
     get bytesRead(){return this.#bytesRead;}
-    _construct(done){
-      if(this.#fd!==null){done();return;}
-      open(this.path,this.flags,this.mode,(error,n)=>{
-        if(error){done(error);return;}
-        this.#fd=n;
-        done();
-        this.emit('open',n);
-        this.emit('ready');
-      });
-    }
+    _construct(done){this.#file.construct(this,done);}
     _read(n){
       const length=min(n,this.#end-(this.#pos??this.#bytesRead)+1);
       if(length<=0){this.push(null);return;}
       const data=apply(alloc,Buffer,[length]);
-      this.#reading=true;
-      try{
-        read(this.#fd,data,0,length,this.#pos,(error,got)=>{
-          this.#reading=false;
-          if(this.#closeAfterRead){
-            const close=this.#closeAfterRead;this.#closeAfterRead=undefined;close(error);return;
-          }
-          if(error){this.destroy(error);return;}
-          if(!got){this.push(null);return;}
-          if(this.#pos!==undefined)this.#pos+=got;
-          this.#bytesRead+=got;
-          this.push(got===length?data:apply(from,Buffer,[apply(subarray,data,[0,got])]));
-        });
-      }catch(error){this.#reading=false;throw error;}
+      this.#file.transfer(READ_ASYNC,data,0,length,this.#pos,(error,got)=>{
+        if(this.destroyed)return;
+        if(error){this.destroy(error);return;}
+        if(!got){this.push(null);return;}
+        if(this.#pos!==undefined)this.#pos+=got;
+        this.#bytesRead+=got;
+        this.push(got===length?data:apply(from,Buffer,[apply(subarray,data,[0,got])]));
+      });
     }
-    _destroy(error,done){
-      const finish=readError=>{
-        const reason=error||readError;
-        const n=this.#fd;
-        if(n===null){done(reason);return;}
-        this.#fd=null;
-        close(n,closeError=>done(reason||closeError));
+    _destroy(error,done){this.#file.destroy(error,done);}
+  }
+  class WriteStream extends Writable {
+    #file;
+    #pos;
+    #start;
+    #bytesWritten=0;
+    constructor(p,o){
+      o=streamOptions(o);
+      const file=new StreamFile(p,o,'w');
+      const start=o.start===undefined?undefined:count(o.start,Number.MAX_SAFE_INTEGER);
+      const autoClose=o.autoClose===undefined||!!o.autoClose;
+      super({__proto__:null,highWaterMark:o.highWaterMark,defaultEncoding:o.encoding,
+        autoDestroy:autoClose,emitClose:o.emitClose,signal:o.signal});
+      this.#file=file;
+      this.#pos=this.#start=start;
+    }
+    get fd(){return this.#file.fd;}
+    get pending(){return this.fd===null;}
+    get path(){return this.#file.path;}
+    get flags(){return this.#file.flags;}
+    get mode(){return this.#file.mode;}
+    get start(){return this.#start;}
+    get bytesWritten(){return this.#bytesWritten;}
+    _construct(done){this.#file.construct(this,done);}
+    _write(data,encoding,done){
+      const length=size(data);
+      let offset=0,attempts=0;
+      const submit=()=>{
+        try{this.#file.transfer(WRITE_ASYNC,data,offset,length-offset,this.#pos,complete);}
+        catch(error){done(error);}
       };
-      if(this.#reading)this.#closeAfterRead=finish;else finish();
+      const complete=(error,got)=>{
+        if(this.destroyed){
+          const cause=new Error('Write stream destroyed');
+          cause.code='ERR_STREAM_DESTROYED';
+          done(error||cause);
+          return;
+        }
+        if(error&&error.code!=='EAGAIN'){done(error);return;}
+        offset+=got;
+        this.#bytesWritten+=got;
+        if(this.#pos!==undefined)this.#pos+=got;
+        if(offset===length){done();return;}
+        attempts=got?0:attempts+1;
+        if(attempts<=5){submit();return;}
+        const cause=new Error('File write made no progress');
+        cause.code='ERR_SYSTEM_ERROR';
+        done(cause);
+      };
+      submit();
     }
+    _destroy(error,done){this.#file.destroy(error,done);}
   }
   function createReadStream(p,o){return new ReadStream(p,o);}
+  function createWriteStream(p,o){return new WriteStream(p,o);}
   function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
     const reading=operation===WHOLE_READ;
     o=options(o,{__proto__:null,encoding:reading?null:'utf8',flag:defaultFlag,mode:438});
@@ -482,7 +553,7 @@
     writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
     appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');}};
   const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
-    createReadStream,
+    createReadStream,createWriteStream,
     get promises(){return promises;}};
   return {fs,promises};
 })
