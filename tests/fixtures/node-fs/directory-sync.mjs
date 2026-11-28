@@ -32,4 +32,4 @@ let failure;
 try { readdirSync('listing/missing'); } catch (error) { failure = error; }
 equal(failure?.code, 'ENOENT');
 equal(failure.syscall, 'scandir');
-equal(failure.path, 'listing/missing');
+equal(failure.path, process.platform === 'win32' ? resolve('listing/missing') : 'listing/missing');

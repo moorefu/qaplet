@@ -168,34 +168,36 @@
   }
   function statPath(operation, p, o) {
     p = validated(p);
-    if (o != null && typeof o !== 'object') type();
-    if (o?.bigint) type('ERR_QAPLET_UNSUPPORTED');
+    if (o.bigint === true) type('ERR_QAPLET_UNSUPPORTED');
     const loc = location(p);
-    const fields = native(operation, loc[1], loc[0], o?.throwIfNoEntry !== false);
+    const fields = native(operation, loc[1], loc[windows ? 1 : 0], o.throwIfNoEntry !== false);
     if (fields !== undefined) return new Stats(fields[0], fields[1], fields[2], fields[3],
       fields[4], fields[5], fields[6], fields[7], fields[8], fields[9], fields[10], fields[11], fields[12], fields[13]);
   }
-  function statSync(p, options) { return statPath(STAT, p, options); }
-  function lstatSync(p, options) { return statPath(LSTAT, p, options); }
+  function statSync(p, options = { __proto__: null }) { return statPath(STAT, p, options); }
+  function lstatSync(p, options = { __proto__: null }) { return statPath(LSTAT, p, options); }
   const constants = Object.freeze({ __proto__: null, F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 });
   function mutate(operation, p, dest, m) {
     const source = location(p);
     const target = dest === undefined ? [] : location(dest);
-    return native(operation, source[1], source[0], target[1], target[0], m);
+    const display = windows ? 1 : 0;
+    return native(operation, source[1], source[display], target[1], target[display], m);
   }
   function mkdirSync(p, options) {
-    p = validated(p);
-    const config = options !== null && typeof options === 'object' ? options : null;
-    if (config?.recursive !== undefined && typeof config.recursive !== 'boolean') type();
-    if (config?.recursive) type('ERR_QAPLET_UNSUPPORTED');
-    const m = config ? config.mode : options;
-    return mutate(MKDIR, p, undefined, m == null ? 511 : mode(m));
+    let m = 511;
+    if (typeof options === 'number' || typeof options === 'string') m = mode(options);
+    else if (options) {
+      if (options.recursive !== undefined && typeof options.recursive !== 'boolean') type();
+      if (options.recursive) type('ERR_QAPLET_UNSUPPORTED');
+      if (options.mode !== undefined) m = mode(options.mode);
+    }
+    return mutate(MKDIR, validated(p), undefined, m);
   }
   function renameSync(p, dest) { return mutate(RENAME, validated(p), validated(dest), 0); }
   function unlinkSync(p) { return mutate(UNLINK, validated(p), undefined, 0); }
-  function accessSync(p, m = 0) {
+  function accessSync(p, m) {
     p = validated(p);
-    return mutate(ACCESS, p, undefined, count(m, 7));
+    return mutate(ACCESS, p, undefined, count(m ?? 0, 7));
   }
   function existsSync(p) {
     try { p = validated(p); }
@@ -208,15 +210,15 @@
     return mutate(EXISTS, p, undefined, 0);
   }
   function readdirSync(p, o) {
-    p = validated(p);
     o = options(o, { __proto__: null });
+    p = validated(p);
     const recursive = o.recursive;
-    if (recursive !== undefined && typeof recursive !== 'boolean') type();
+    if (recursive != null && typeof recursive !== 'boolean') type();
     if (recursive) type('ERR_QAPLET_UNSUPPORTED');
     const types = !!o.withFileTypes;
     const enc = o.encoding || 'utf8';
     const loc = location(p);
-    const entries = native(READDIR, loc[1], loc[0], types);
+    const entries = native(READDIR, loc[1], loc[windows ? 1 : 0], types);
     for (let i = 0; i < entries.length; ++i) {
       const entry = entries[i];
       const buffer = apply(from, Buffer, [new U8(entry[0])]);

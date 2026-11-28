@@ -22,7 +22,7 @@ try { renameSync(source, destination); } catch (error) { failure = error; }
 equal(failure?.constructor, Error);
 equal(failure.code, 'ENOENT');
 equal(failure.syscall, 'rename');
-equal(failure.path, source);
-equal(failure.dest, destination);
+equal(failure.path, process.platform === 'win32' ? resolve(source) : source);
+equal(failure.dest, process.platform === 'win32' ? resolve(destination) : destination);
 equal(unlinkSync(destination), undefined);
 equal(existsSync(destination), false);

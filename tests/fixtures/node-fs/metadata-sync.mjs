@@ -27,6 +27,6 @@ for (const [operation, syscall] of [[statSync, 'stat'], [lstatSync, 'lstat']]) {
   equal(failure?.constructor, Error);
   equal(failure.code, 'ENOENT');
   equal(failure.syscall, syscall);
-  equal(failure.path, 'missing');
+  equal(failure.path, process.platform === 'win32' ? resolve('missing') : 'missing');
   equal(failure.errno < 0, true);
 }
