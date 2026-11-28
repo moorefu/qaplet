@@ -170,7 +170,7 @@ static int held_read(const char *entry, int stopping) {
 static int limits(const char *entry, const char *mode) {
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (size_t i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
-  config.native.limits.operation_data_bytes = 64;
+  if (!strcmp(mode, "limits")) config.native.limits.operation_data_bytes = 64;
   config.native.limits.io_block_bytes = 2;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
   limits.buffer_bytes = 4096;

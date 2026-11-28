@@ -1,5 +1,7 @@
 # 29 · File stream ownership validation
 
+The [review repair validation](validation-29-review-repair.md) covers the later repair. This record describes the earlier frozen product.
+
 The isolated branch is `codex/qaplet-m3-29`. Implementation started at accepted integration `cdc630d68dc71e07822a103fac4781e181429ac4`. The frozen product is `779351545bccaf8f0ee4c6de58dd74a9ad0812ad`, which includes integration `6f11b5bb20d7d4ebada5deeffb3b8cf21b6c479f`. The final test-fixture changes are external consumer inputs. The frozen product recipe matches all corresponding current checkout bytes. Local acceptance remains pending independent review.
 
 ## Product supply
