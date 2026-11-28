@@ -19,4 +19,21 @@
 
 独立 Windows 探索位于 `out/qaplet-m3/14-cache-validation-70d382f/exploratory/`。Node 在 ESM 体执行中可见 `loaded=false` 的缓存项，Qaplet 在 require 成功后发布。显式删除缓存并把 typeless `.js` 改写成 CJS 后，Node 的 require 读取新值 9，Qaplet 返回既有 ESM 值 7。两者仍通过 import 观察到值 7。这两项保持 mismatch；上述 18 项验收范围为成功缓存、普通失败及所列重载组合。
 
-本记录的供应和执行均绑定 `70d382f`。ARM64、macOS、64 KiB 实机、耐久与正式连续性门禁仍待执行。
+上述独立修复的供应和执行均绑定 `70d382f`。ARM64、macOS、64 KiB 实机、耐久与正式连续性门禁仍待执行。
+
+## 合入第 22 票后的供应
+
+已接收的 Writable 产品集成提交 `5562c29268cde922ee14d194cac43b7046635d3f` 合入后，冻结供应源码 `77b52bc30652b549462ada296d6c46699ddd92d4`。Ubuntu 22.04 x64 使用相同 build-sdk 入口、显式 source-ref 和新目录 `out/qaplet-m3/14-22-cache-repair-sdk-77b52bc`。workflow 与 producer 均通过，核验 1,740 个源码文件。Pinned input ID 与前述供应一致。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| SDK recipe | `9d1742f6195efacbeeff0cb912670eb7ec88dc37c8c11b274f8847351c7b2e18` |
+| SDK aggregate | `8c993ef10627f0eaca7eb02b79d800fd3cd54ac8ecb39bf34f135cd34e0913c7` |
+| SDK ZIP | `17c314e59f4562b2ad408e00f2c8f1a454b716dbb79694ec9ba4178652d6a06b` |
+| CLI | `572d91e79a779782b54e32ea2a49ed2ffb1517064433b8905e6adae4a7f7701a` |
+
+合并保留 lexer 与 Writable 源码预检，并从合并后的能力矩阵重新生成输出。预检、生成文件一致性和 12 项能力契约均通过。两个宿主使用相同 CLI 各通过普通互操作 18/18、CJS 5/5、JSON 9/9，并再次精确观察声明的 NUL 差异。
+
+独立的 `stream-builtin-sync.json` 在两宿主各通过 1/1，验证共同的 Stream default 身份、普通写入与显式同步的区别，以及 `Stream` 和 `Writable` 两个 named exports 的替换与恢复。合并后的 Stream provider 使用既有的 builtin 导出同步接口。命令、固定 Node 签名回执、源码、产物与原始输出在 `out/qaplet-m3/14-22-cache-validation-77b52bc/`。
+
+从合并供应重新编译的互操作 C probe（`01d761398a066073000e971ae4a436d78af36deb72f85e3c9508841a016b9f7f`）在两宿主各通过 4/4，包外公开入口与退役验证结果一致。当前 `node_writable_acceptance.py` 绑定该供应与 Ubuntu 包外消费者回执，在两宿主各通过 44/44。它使用同一 Writable C APE `9e6f9e58b3e3e87c7fcc1d7e1b309942bb1d58cb2ae13dbc481db7c5f6fb8a65`，回执位于 `writable-c-linux/`、`writable-linux/` 和 `writable-windows/`。
