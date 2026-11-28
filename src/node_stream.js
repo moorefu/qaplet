@@ -952,7 +952,8 @@
           else if (!this.#flowing) this.resume();
         }
       } catch (error) {
-        this.#unpipeConnection(connection, false);
+        try { this.#unpipeConnection(connection, false); }
+        catch { /* Keep the registration error if a removal listener throws. */ }
         throw error;
       }
       return destination;
@@ -992,7 +993,7 @@
         catch (cause) { error ??= cause; }
       }
       connection.listeners.length = 0;
-      if (index !== -1 && !this.#pipes.length) this.pause();
+      if (notify && index !== -1 && !this.#pipes.length) this.pause();
       else if (connection.waiting) this.#resumePipes();
       if (notify) connection.destination.emit('unpipe', this, {hasUnpiped: true});
       if (error) throw error;
