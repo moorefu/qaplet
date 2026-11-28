@@ -1531,6 +1531,11 @@
       "seam": "Same public CLI and fixed original Node FileHandle read, write, stat and in-flight close"
     },
     {
+      "id": "27-async-whole",
+      "source": "tests/fixtures/node-oracle/fs-async-whole.mjs",
+      "seam": "Same public CLI and fixed original Node callback/Promise whole files, borrowed handles and Abort"
+    },
+    {
       "id": "13-entry.cjs",
       "source": "tests/fixtures/node-package/entry.cjs",
       "seam": "unchanged assertion-only CLI and fixed Oracle"
@@ -9494,6 +9499,156 @@
         "27-filehandle"
       ],
       "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-readFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, callback: ReadFileCallback<QapletBuffer>): void; (path: PathLike | number, options: string | (AsyncFileOptions & { encoding: string }), callback: ReadFileCallback<string>): void; (path: PathLike | number, options: (AsyncFileOptions & { encoding?: null }) | null, callback: ReadFileCallback<QapletBuffer>): void; (path: PathLike | number, options: AsyncFileOptions, callback: ReadFileCallback<QapletBuffer | string>): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-writeFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "writeFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, data: string | ArrayBufferView, callback: FileCallback): void; (path: PathLike | number, data: string | ArrayBufferView, options: string | AsyncFileOptions | null, callback: FileCallback): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-fs-appendFile",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "appendFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | number, data: string | ArrayBufferView, callback: FileCallback): void; (path: PathLike | number, data: string | ArrayBufferView, options: string | AsyncFileOptions | null, callback: FileCallback): void; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-readFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "readFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; }",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-writeFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "writeFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
+      "evidence": []
+    },
+    {
+      "id": "27-promises-appendFile",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "appendFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>",
+      "cases": [
+        "27-async-whole"
+      ],
+      "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
       "evidence": []
     },
     {

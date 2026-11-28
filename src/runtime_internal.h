@@ -234,11 +234,19 @@ typedef struct {
   int (*result)(qaplet_runtime *, void *, JSValueConst, JSValue *);
   void (*discard)(qaplet_runtime *, void *);
 } qaplet_native_work;
+typedef struct {
+  const qaplet_native_work *provider;
+  const void *key,*bytes;
+  size_t length;
+  const char *path;
+  size_t path_length;
+} qaplet_native_work_input;
 /* Copies the request and its optional variable data before publication.
  * Delivery and discard run on the owner, after physical execution ends. */
-qaplet_code qaplet_native_work_submit(qaplet_runtime *, const qaplet_native_work *, const void *key,
-                                     const void *, size_t, const void *, size_t,
-                                     JSValueConst callback, JSValueConst owner_data);
+qaplet_code qaplet_native_work_submit(qaplet_runtime *, const qaplet_native_work_input *,
+                                     const void *, size_t, JSValueConst callback,
+                                     JSValueConst owner_data, uint64_t *id);
+void qaplet_native_work_cancel(qaplet_runtime *, uint64_t id);
 void qaplet_work_shutdown(qaplet_runtime *);
 void qaplet_work_close(qaplet_runtime *);
 /* Acceptance mutex held. Reap only exited threads; join proves physical exit. */

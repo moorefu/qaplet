@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MIT */
-(function(native, path, urls, buffers, maximum, windows, block) {
+(function(native, path, urls, buffers, maximum, windows, block, abort) {
   'use strict';
   /* Private operation protocol, mirrored by enum file_operation in C. */
   const OPEN=0, READ=1, WRITE=2, CLOSE=3, VALIDATE_FLAGS=4,
     REMAINING=5, VALIDATE_PATH=6, IS_NATIVE_ERROR=7,
-    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12;
+    OPEN_ASYNC=8, READ_ASYNC=9, WRITE_ASYNC=10, CLOSE_ASYNC=11, STAT_ASYNC=12,
+    WHOLE_READ=13, WHOLE_WRITE=14, CANCEL=15;
   const apply=Reflect.apply, getProto=Object.getPrototypeOf, desc=Object.getOwnPropertyDescriptor, define=Object.defineProperty;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
   const ta=getProto(U8.prototype), tb=desc(ta,'buffer').get, to=desc(ta,'byteOffset').get, tl=desc(ta,'byteLength').get;
@@ -17,6 +18,7 @@
   const size=v=>apply(tl,v,[]);
   const {TypeError,RangeError,Error,Date,Promise}=globalThis;
   const nextTick=process.nextTick;
+  const listenAbort=abort.listen,removeAbort=abort.remove,rollbackAbort=abort.rollback;
   /* The pinned engine returns zero for an out-of-bounds DataView length.
    * Node's observable getter throws TypeError. Keep ordinary property lookup
    * (including user overrides) and correct only this intrinsic in Node mode. */
@@ -207,6 +209,11 @@
     #closing;
     #whenIdle;
     constructor(key,n){if(key!==fileHandleKey)type();this.#fd=n;}
+    static has(value){return value!==null&&typeof value==='object'&&#fd in value;}
+    static whole(value,data,options,operation,flag){
+      const syscall=operation===WHOLE_READ?'readFile':flag==='a'?'appendFile':'writeFile';
+      return value.#run(syscall,(n,done)=>runWhole(prepareWhole(n,data,options,operation,flag,true),done));
+    }
     get fd(){return this.#fd;}
     #retire(){
       --this.#requests;
@@ -253,6 +260,89 @@
     return new FileHandle(fileHandleKey,n);
   }
   define(openPromise,'name',{__proto__:null,value:'open',configurable:true});
+  function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
+    const reading=operation===WHOLE_READ;
+    o=options(o,{__proto__:null,encoding:reading?null:'utf8',flag:defaultFlag,mode:438});
+    const codec=o.encoding,signal=o.signal;
+    if(signal!==undefined&&(signal===null||typeof signal!=='object'||!('aborted' in signal)))type();
+    if(reading){if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');}
+    else {
+      const flush=o.flush??false;
+      if(typeof flush!=='boolean')type();
+      if(flush)type('ERR_QAPLET_UNSUPPORTED');
+      if(typeof data==='string'){
+        const enc=codec||'utf8';
+        if(apply(byteLength,Buffer,[data,enc])>maximum)limit();
+        data=apply(from,Buffer,[data,enc]);
+      }else data=bytes(data);
+    }
+    const length=reading?0:size(data);
+    if(length>maximum)limit();
+    if(acceptFD&&fileDescriptor(p))return {operation,p:fd(p),data,length,codec,signal};
+    const loc=location(validated(p));
+    const flag=o.flag??defaultFlag;
+    native(VALIDATE_FLAGS,flag);
+    return {operation,p:loc[1],path:loc[windows?1:0],flags:flag,mode:mode(o.mode),data,length,codec,signal};
+  }
+  function abortError(signal){
+    const error=new Error('The operation was aborted',{cause:signal.reason});
+    error.name='AbortError';error.code='ABORT_ERR';return error;
+  }
+  const allocateResult=length=>apply(alloc,Buffer,[length]);
+  function runWhole(request,callback){
+    const {operation,p,path,flags,mode,data,length,codec,signal}=request;
+    let settled=false,subscribed=false,id;
+    const remove=()=>{
+      if(!subscribed)return;
+      subscribed=false;
+      try{removeAbort(signal,onAbort);}catch{rollbackAbort(signal,onAbort);}
+    };
+    const complete=(error,value,deferred)=>{
+      if(settled)return;
+      settled=true;
+      remove();
+      if(!error&&operation===WHOLE_READ&&codec){
+        try{value=apply(stringify,value,[codec]);}catch(cause){error=cause;}
+      }
+      if(deferred)nextTick(callback,error,value);else callback(error,value);
+    };
+    const onAbort=()=>{
+      if(settled)return;
+      if(id!==undefined)native(CANCEL,id);
+      complete(abortError(signal),undefined,true);
+    };
+    try {
+      if(signal){
+        if(signal.aborted){onAbort();return;}
+        try{listenAbort(signal,onAbort);subscribed=true;}
+        catch(error){rollbackAbort(signal,onAbort);throw error;}
+        if(settled){remove();return;}
+        if(signal.aborted){onAbort();return;}
+      }
+      id=native(operation,p,[path,allocateResult],flags,mode,data,length,complete);
+    }catch(error){complete(error,undefined,true);}
+  }
+  function wholeCallback(p,data,o,callback,operation,flag){
+    if(typeof o==='function'){callback=o;o=undefined;}
+    if(typeof callback!=='function')type();
+    let request;
+    try{request=prepareWhole(p,data,o,operation,flag,true);}
+    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT')throw error;nextTick(callback,error);return;}
+    runWhole(request,(error,value)=>{
+      if(error||operation===WHOLE_WRITE)callback(error);else callback(null,value);
+    });
+  }
+  function readFile(p,o,callback){wholeCallback(p,undefined,o,callback,WHOLE_READ,'r');}
+  function writeFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'w');}
+  function appendFile(p,data,o,callback){wholeCallback(p,data,o,callback,WHOLE_WRITE,'a');}
+  const isFileHandle=FileHandle.has,handleWhole=FileHandle.whole;
+  function wholePromise(p,data,o,operation,flag){
+    if(isFileHandle(p))return handleWhole(p,data,o,operation,flag);
+    return new Promise((resolve,reject)=>{
+      const request=prepareWhole(p,data,o,operation,flag,false);
+      runWhole(request,(error,value)=>{if(error)reject(error);else resolve(value);});
+    });
+  }
   function readFileSync(p,o){
     o=options(o,{__proto__:null,flag:'r'});
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
@@ -287,8 +377,10 @@
     const copy={__proto__:null,...o};if(!copy.flag||fileDescriptor(p))copy.flag='a';writeFileSync(p,data,copy);
   }
   for(const [fn,n] of [[openSync,3],[readSync,5],[writeSync,5]])define(fn,'length',{__proto__:null,value:n,configurable:true});
-  const promises={open:openPromise};
-  const fs={open,read,write,close,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
+  const promises={open:openPromise,readFile:function readFile(p,o){return wholePromise(p,undefined,o,WHOLE_READ,'r');},
+    writeFile:function writeFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'w');},
+    appendFile:function appendFile(p,data,o){return wholePromise(p,data,o,WHOLE_WRITE,'a');}};
+  const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
     get promises(){return promises;}};
   return {fs,promises};
 })

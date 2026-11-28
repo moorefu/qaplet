@@ -47,9 +47,9 @@ static int windows_stat(file_record *f,struct stat *st,int *native){
   st->st_ino=(uint64_t)info.nFileIndexHigh<<32|info.nFileIndexLow;
   st->st_dev=info.dwVolumeSerialNumber;
   st->st_nlink=info.nNumberOfLinks;
-  st->st_atim=FileTimeToTimeSpec(info.ftLastAccessTime);
-  st->st_mtim=FileTimeToTimeSpec(info.ftLastWriteTime);
-  st->st_birthtim=FileTimeToTimeSpec(info.ftCreationTime);
+  st->st_atim=FileTimeToTimeSpec(info.ftLastAccessFileTime);
+  st->st_mtim=FileTimeToTimeSpec(info.ftLastWriteFileTime);
+  st->st_birthtim=FileTimeToTimeSpec(info.ftCreationFileTime);
   st->st_ctim=st->st_mtim;
   return 0;
 }
