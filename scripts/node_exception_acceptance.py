@@ -104,7 +104,7 @@ def reference_cases(directory, report):
         if expected_code:
             marker = ('listener-marker' if 'throws' in name else
                       'string-marker' if 'string' in name else 'original-marker')
-        yield name, source, shared, expected_code, expected_trace, marker
+        yield name, source, source_identity, shared, expected_code, expected_trace, marker
 
 
 def main():
@@ -141,10 +141,10 @@ def main():
             print(report['reason'])
             return 1
     else:
-        fixtures = ((name, ROOT / 'tests/fixtures/node-exceptions' / name, None, *repository_cases[name], None)
+        fixtures = ((name, ROOT / 'tests/fixtures/node-exceptions' / name, None, None, *repository_cases[name], None)
                     for name in args.case or repository_cases)
-    for name, source, shared, expected_code, expected_trace, marker in fixtures:
-        case = {'id': name, 'source': identity(source), 'expected_code': expected_code,
+    for name, source, bound_source, shared, expected_code, expected_trace, marker in fixtures:
+        case = {'id': name, 'source': bound_source or identity(source), 'expected_code': expected_code,
                 'expected_trace': expected_trace, 'stderr_marker': marker}
         for provider, command in (('product', product), ('oracle', oracle)):
             directory = output / name / provider

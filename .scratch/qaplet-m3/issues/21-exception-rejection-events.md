@@ -36,3 +36,5 @@
 2026-11-19：仅提前完成固定原版Node的有界参考探索，本票仍not_started、依赖20未解锁。原件索引 `out/qaplet-m3/21-exception-events-exploration/index.json`（SHA256 `4a0e57edb2156d8a59ad546ff0925125fb40a156319637863658662b3f2443cc`），说明在共享外部笔记 `qaplet-m3-21-exception-events-exploration.md`。Linux/Windows各16组×CJS/ESM，共64次实际执行；固定三flag、清除四项规范Node环境变量、全部有界退出并reap。覆盖根/回调/Promise异常、早/迟处理、monitor及监听器自身抛错；ESM根失败的origin和拒绝事件路径与CJS区分。root独立核对318索引项、323个物理文件、14个固定Git blob及两宿主32份相同fixture和启动后轨迹，记录 `out/qaplet-m3/21-root-verification.json`。这不是Qaplet差分或验收；安全诊断、预算/真实OOM、core FAILED、stop/close和其余平台未实跑，仍须实施本票时完成。
 
 2026-11-28，在依赖 20 已接收的基线实施并验证本票。普通 Ubuntu 供应的 `0d41fb00877d459538702d40ada6078955edbb99` 在 Ubuntu 和 Windows x86_64 通过固定 Node、公开 C、当前 capability 及适用邻票回归。原红线、受控产物、实际 OS 错误和独立故障各自保存，见[本地验收](../21-validation.md)。交独立审查与根接收。
+
+2026-11-28：复审反例、证据绑定及 held-native 负例修复已完成本地核验。普通供应包含已接收的 14/22，Ubuntu 和 Windows 同字节消费均通过。独立复审与集成接收待后续确认。详见 [复审修复验证](../21-rejection-repair-validation.md)。
