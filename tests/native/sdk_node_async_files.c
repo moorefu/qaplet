@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Public SDK consumer. The FIFO is a real OS fixture on an Ubuntu filesystem. */
 #include "qaplet.h"
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -48,6 +50,30 @@ static qaplet_m3_config settings(void) {
   return config;
 }
 
+static int pipe_reader_blocked(void){
+  /* A running SDK slot can precede entry into read(2). Inspect the real
+   * Linux wait channel before stopping so the kernel wait is deterministic. */
+  DIR *tasks=opendir("/proc/self/task");
+  if(!tasks)return 0;
+  struct dirent *task;
+  int blocked=0;
+  while((task=readdir(tasks))!=NULL){
+    if(task->d_name[0]=='.')continue;
+    char path[96],name[64];
+    int length=snprintf(path,sizeof(path),"/proc/self/task/%s/wchan",task->d_name);
+    if(length<0 || (size_t)length>=sizeof(path))continue;
+    int fd=open(path,O_RDONLY);
+    if(fd<0)continue;
+    ssize_t count=read(fd,name,sizeof(name)-1);
+    close(fd);
+    if(count<=0)continue;
+    name[count]=0;
+    if(strstr(name,"pipe_read")){blocked=1;break;}
+  }
+  closedir(tasks);
+  return blocked;
+}
+
 static int held_read(const char *path, int *retired_token) {
   /* Keeping a writer open makes the worker block in the actual read call. */
   int guard=open("held.fifo",O_RDWR|O_NONBLOCK);
@@ -62,13 +88,14 @@ static int held_read(const char *path, int *retired_token) {
   qaplet_progress progress=QAPLET_PROGRESS_INIT;
   CHECK(qaplet_run_entry(runtime,path,strlen(path),&progress,NULL)==QAPLET_OK);
   qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;
+  int blocked=0;
   for(unsigned i=0;i<1000;++i){
     CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
     CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK);
-    if(state.calls && work.running==1)break;
+    if(state.calls && work.running==1 && (blocked=pipe_reader_blocked()))break;
     usleep(1000);
   }
-  CHECK(progress.phase==QAPLET_PHASE_PENDING && state.calls==1 && work.running==1);
+  CHECK(progress.phase==QAPLET_PHASE_PENDING && state.calls==1 && work.running==1 && blocked);
   *retired_token=state.descriptor;
   qaplet_resource_snapshot held=QAPLET_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK);
@@ -87,6 +114,7 @@ static int held_read(const char *path, int *retired_token) {
   CHECK(held.operations==0 && held.operation_data_bytes==0 && state.calls==1);
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
   CHECK(close(guard)==0 && unlink("held.fifo")==0);
+  puts("held read observed in Linux pipe_read and retired after write");
   return 0;
 }
 
@@ -116,11 +144,74 @@ static int admission(const char *path, int foreign) {
   return 0;
 }
 
+static int aborted_write(const char *path){
+  int guard=open("write.fifo",O_RDWR|O_NONBLOCK);
+  struct stat fixture;
+  CHECK(guard>=0 && fstat(guard,&fixture)==0 && S_ISFIFO(fixture.st_mode));
+  qaplet_m3_config config=settings();
+  qaplet_runtime *runtime=NULL;
+  CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+  observation state={0};
+  CHECK(register_host(runtime,&state,0)==QAPLET_OK);
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  CHECK(qaplet_run_entry(runtime,path,strlen(path),&progress,NULL)==QAPLET_OK);
+  char first;
+  ssize_t count=-1;
+  for(unsigned i=0;i<1000;++i){
+    count=read(guard,&first,1);
+    if(count==1)break;
+    CHECK(count<0 && errno==EAGAIN);
+    CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
+    usleep(1000);
+  }
+  CHECK(count==1 && first=='q');
+  CHECK(qaplet_post_event(runtime,1,0,NULL,0,NULL)==QAPLET_OK);
+  for(unsigned i=0;i<1000 && !state.calls;++i){
+    CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
+    if(!state.calls)usleep(1000);
+  }
+  CHECK(state.calls==1);
+  qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;
+  CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK && work.running==1 && work.operations==1);
+  qaplet_resource_snapshot held=QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK && held.operation_data_bytes>=512*1024);
+  unsigned char chunk[4096];
+  size_t transferred=1;
+  int physical_exit=0;
+  for(unsigned i=0;i<1000;++i){
+    count=read(guard,chunk,sizeof(chunk));
+    if(count>0){
+      for(ssize_t j=0;j<count;++j)CHECK(chunk[j]=='q');
+      transferred+=(size_t)count;
+      continue;
+    }
+    CHECK(count<0 && errno==EAGAIN);
+    CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK);
+    if(!work.running){
+      if(physical_exit)break;
+      physical_exit=1;
+      continue; /* Check the real pipe again after the worker's last write. */
+    }
+    usleep(1000);
+  }
+  printf("aborted write left %zu FIFO bytes, worker running %llu\n",transferred,(unsigned long long)work.running);
+  CHECK(work.running==0 && transferred>1 && transferred<512*1024);
+  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_run(runtime,&drive,NULL)==QAPLET_OK && state.calls==1);
+  CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK && held.operations==0 && held.operation_data_bytes==0);
+  CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
+  CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
+  CHECK(close(guard)==0 && unlink("write.fifo")==0);
+  return 0;
+}
+
 int main(int argc,char **argv){
-  CHECK(argc==3);
+  CHECK(argc==3 || argc==4);
   int foreign=0;
   CHECK(held_read(argv[1],&foreign)==0);
   CHECK(admission(argv[2],foreign)==0);
+  if(argc==4)CHECK(aborted_write(argv[3])==0);
   puts("async file physical retirement and quota recovery: pass");
   return 0;
 }
