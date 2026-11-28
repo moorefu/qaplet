@@ -34,3 +34,13 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-28，从 `cdc630d` 在 `codex/qaplet-m3-24` 的独立工作树领取。首份半关闭 fixture 和 Ubuntu／Windows x86_64 原件位于 `out/qaplet-m3/24-duplex-tracer/`。固定 Node v24.21.0 的类身份、`end` 中最后一笔写入、回调、`finish`、`close` 轨迹在两端一致。组合供应 `cc78447` 在构造 Duplex 时失败，作为实施红线。
+
+2026-11-28，实施候选从集成基线 `6f11b5b` 冻结为 `6320f7f528d722811596ddb43e9d1098c9fe06ca`。单个 Duplex 共用一个 Stream 归属记录，两侧的字节和条目额度独立。Transform 和 PassThrough 在可读侧背压下控制写入续接。pipe/unpipe 在目标结束、出错或关闭后清理连接监听器。
+
+Ubuntu 以根工作区缓存完成 114 条供应命令。Linux x64 和 Windows x64 使用同一份 APE 字节，各通过四项固定 Node v24.21.0 的公开差分、43 项 Writable 回归和三项 Readable 回归。原始半关闭 fixture 保留 978 字节，使用已接受供应的红线和新供应的绿线均保存在索引中。Windows 的 TypeScript 6.0.3 严格检查、Ubuntu 预检和 12 项能力合同均通过。
+
+包外纯 C 消费者在 Ubuntu 只使用封存 SDK 的公开头文件和 archive 编译。Linux x64 和 Windows x64 执行同一 C APE，观测了硬限拒绝、共享 backing、监听器回退、两侧持有、stop、直接 close、quiesce 和 destroy。补充用例在实例仍有余量时触发两侧各自的硬限。普通限额拒绝后 Runtime 保持 OPEN。关闭后队列、backing、监听器和引擎字节归零，迟到 timer 未作 JS 交付。
+
+固定 Node 在显式销毁一条仅因可读背压而停住的 Transform 写入时，可以在 close 后保留该写入。Qaplet 以 ERR_STREAM_DESTROYED 结算并归还写队列额度。实测两端都保留此前已接收的可读数据，均未发出 drain 或 finish。该差异保存在能力矩阵和独立原始回放中。
+
+证据索引为 `out/qaplet-m3/24-validation-6320f7f/evidence-index.json`，SHA256 `29ca51fb4e62f6b4c8dd7c5dbb26370cfdacc918a39bea31e3701f9ffc152419`。SDK recipe、SDK 聚合、CLI APE 和包外 C APE 身份分别为 `a2f52f7f953de27ae93509b5878253696be496557a7681d242270e09f127379a`、`b1936a5765cb157b856c161044d9e0133e0480ed271f5f1dcfe1f3be2eebde08`、`366f3bf0fae1c5eb88fa41694d9494e96187ca5860f5f2bc5b1c6c98b526c9f4` 和 `bddff4a0f731417c7093ead4577f3a775a5220da2bfc092e4331de1788885349`。本票没有 npm 输入。其他宿主、64 KiB guest 和新受控引擎注入保持未运行。候选交回独立审查与集成。
