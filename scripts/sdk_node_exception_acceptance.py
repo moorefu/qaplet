@@ -12,7 +12,8 @@ from foundation import command, host_facts
 from node_package_acceptance import ROOT, run
 from workflow_support import identity, write_json
 
-CASES = ('diagnostic', 'getter', 'proxy', 'late', 'budget', 'allocation', 'stop', 'close')
+CASES = ('diagnostic', 'getter', 'proxy', 'rejection-shape', 'late', 'budget', 'allocation',
+         'stop', 'close', 'held-close')
 FAULTS = ('engine', 'native', 'control')
 MEMBERS = ('sdk/include/qaplet.h', 'sdk/lib/libqaplet.a', 'sdk/lib/.aarch64/libqaplet.a')
 
@@ -81,7 +82,8 @@ def consume(args, output, report):
                   not Path(observed['stderr_log']).read_bytes() and
                   raw.replace(b'\r\n', b'\n') == (f'exception {kind} {case}: pass\n').encode())
         directory = Path(observed['cwd'])
-        evidence = [identity(directory / filename) for filename in ('entry.cjs', 'entry.mjs', 'trace.log', 'forbidden.log')
+        evidence = [identity(directory / filename) for filename in
+                    ('entry.cjs', 'entry.mjs', 'trace.log', 'forbidden.log', 'held-observation.json')
                     if (directory / filename).is_file()]
         report['cases'].append({'id': case, 'observation': observed, 'files': evidence, 'passed': bool(passed)})
         print(case, 'pass' if passed else 'fail')

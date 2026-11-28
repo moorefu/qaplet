@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Compare application exception events through the file CLI and fixed Node."""
 import argparse
+import hashlib
 import json
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from node_finish_acceptance import product_inputs
 from node_package_acceptance import ROOT, package_arguments, package_oracle, run
@@ -51,27 +52,46 @@ FILE_IMPORTS = {
 REFERENCE_HEADER = b"log('start',{version:process.version,platform:process.platform,arch:process.arch,flags:process.execArgv});\n"
 
 
+def retained_bytes(path, expected):
+    raw = path.read_bytes()
+    actual = {'path': str(path), 'size_bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+    if any(expected[key] != actual[key] for key in expected):
+        raise ValueError('Retained reference evidence differs: ' + path.name)
+    return raw, actual
+
+
+def retained_payload(directory, name, index):
+    matches = [item for item in index if PureWindowsPath(item['path']).name == name]
+    if len(matches) != 1:
+        raise ValueError('Expected one retained index entry for ' + name)
+    return retained_bytes(directory / name, {key: matches[0][key] for key in ('size_bytes', 'sha256')})
+
+
 def reference_cases(directory, report):
-    index = identity(directory / 'index.json')
-    if index['sha256'] != REFERENCE_INDEX:
-        raise ValueError('Reference evidence index differs from the accepted exploration')
+    index_raw, index = retained_bytes(directory / 'index.json', {'sha256': REFERENCE_INDEX})
+    files = json.loads(index_raw)['files']
     target = report['oracle_configuration']['target']
-    reference_path = directory / (target + '.json')
-    reference = json.loads(reference_path.read_bytes())
+    reference_raw, observation = retained_payload(directory, target + '.json', files)
+    fixture_raw, fixture_index = retained_payload(directory, 'fixture-index.json', files)
+    reference = json.loads(reference_raw)
     if (reference['target'] != target or reference['flags'] != report['flags'] or
             reference['executable_before']['sha256'] != report['oracle']['sha256'] or
             not reference['all_supervised_reaped'] or not reference['inputs_unchanged']):
         raise ValueError('Reference provider differs from the currently verified fixed Node')
-    report['reference'] = {'index': index, 'observation': identity(reference_path),
-                           'fixture_index': identity(directory / 'fixture-index.json')}
+    report['reference'] = {'index': index, 'observation': observation, 'fixture_index': fixture_index}
+    fixture_entries = json.loads(fixture_raw)
+    by_id = {(item['case'], item['format']): item for item in fixture_entries}
+    observation_ids = {(item['case'], item['format']) for item in reference['cases']}
+    if len(fixture_entries) != 32 or len(reference['cases']) != 32 or len(by_id) != 32 or by_id.keys() != observation_ids:
+        raise ValueError('Expected the same 32 identities in the retained fixture index and host report')
     for case in reference['cases']:
         name = case['case'] + '.' + case['format']
         source = directory / 'fixtures' / name
-        source_identity = identity(source)
-        for field in ('size_bytes', 'sha256'):
-            if source_identity[field] != case['fixture'][field]:
+        original, source_identity = retained_payload(source.parent, name, files)
+        fixture = by_id[case['case'], case['format']]
+        for key in ('size_bytes', 'sha256'):
+            if source_identity[key] != case['fixture'][key] or source_identity[key] != fixture[key]:
                 raise ValueError('Reference fixture differs from the retained raw observation: ' + name)
-        original = source.read_bytes()
         if any(original.count(fragment) != 1 for fragment in (REFERENCE_FS, REFERENCE_LOG, REFERENCE_HEADER)):
             raise ValueError('Cannot apply the exact event-file transport to ' + name)
         shared = (original.replace(REFERENCE_FS, FILE_IMPORTS[case['format']])
@@ -113,7 +133,13 @@ def main():
     if args.reference_dir:
         if args.case:
             parser.error('--case applies only to repository fixtures')
-        fixtures = reference_cases(args.reference_dir.resolve(strict=True), report)
+        try:
+            fixtures = list(reference_cases(args.reference_dir.resolve(strict=True), report))
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            report.update(status='fail', reason=str(error))
+            write_json(output / 'report.json', report)
+            print(report['reason'])
+            return 1
     else:
         fixtures = ((name, ROOT / 'tests/fixtures/node-exceptions' / name, None, *repository_cases[name], None)
                     for name in args.case or repository_cases)
@@ -151,8 +177,6 @@ def main():
         case['status'] = 'pass' if all(case[p]['passed'] for p in ('product', 'oracle')) else 'fail'
         report['cases'].append(case)
         print(name, case['status'])
-    if args.reference_dir and len(report['cases']) != 32:
-        raise ValueError('Expected all 32 retained CJS and ESM reference observations')
     report['status'] = 'pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail'
     write_json(output / 'report.json', report)
     return report['status'] != 'pass'
