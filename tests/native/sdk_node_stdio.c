@@ -120,6 +120,9 @@ int main(int argc, char **argv) {
   CHECK(!run(argv[3], EXIT));
   CHECK(!run(argv[4], INPUT));
   CHECK(fcntl(STDOUT_FILENO, F_GETFL) == flags);
+  /* The Host C library can track its own cursor. Check the actual file extent
+   * and position the Host cursor before using the surviving descriptor. */
+  CHECK(lseek(STDOUT_FILENO, 0, SEEK_END) == 8);
   CHECK(write(STDOUT_FILENO, "borrowed handle intact\n", 23) == 23);
   return 0;
 }
