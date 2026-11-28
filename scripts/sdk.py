@@ -180,6 +180,9 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/node_files.c", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-fs").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += ("src/node_resources.c", "src/node_resources.h", "src/node_buffer.c", "src/node_buffer.h", "src/node_buffer.js", "src/node_buffer_js.h", "scripts/node_buffer_source.py")
+RECIPE += ("src/cjs_lexer_js.h", "scripts/embed_cjs_lexer.py",
+           "third_party/cjs-module-lexer/lexer.js", "third_party/cjs-module-lexer/LICENSE",
+           "third_party/cjs-module-lexer/source.lock.json")
 RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "scripts/node_buffer_types.py", "scripts/node_buffer_oracle_cases.mjs", "scripts/node_buffer_numeric_cases.mjs", "types/node-buffer.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_resources.py",)
@@ -466,6 +469,8 @@ CLI_CASES = (
 def recipe():
     from capabilities import generate
     generate(check=True)
+    from embed_cjs_lexer import generate as cjs_lexer_source
+    cjs_lexer_source(check=True)
     from embed_node_path_url import generate as path_url_source
     from node_url_inputs import check as url_inputs
     path_url_source(check=True);url_inputs()
@@ -1150,6 +1155,8 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-execution.md",distribution / "EXECUTION-README.md")
     shutil.copyfile(ROOT / "docs/development/node-checkpoints.md",distribution / "CHECKPOINTS-README.md")
     shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
+    shutil.copyfile(ROOT / "third_party/cjs-module-lexer/LICENSE", distribution / "CJS-MODULE-LEXER-LICENSE")
+    shutil.copyfile(ROOT / "third_party/cjs-module-lexer/source.lock.json", distribution / "compat/cjs-module-lexer-inputs.json")
     shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
     shutil.copyfile(ROOT / "docs/development/node-path-url.md", distribution / "PATH-URL-README.md")
     shutil.copyfile(ROOT / "third_party/node-url/AUDITED-NOTICES.txt", distribution / "NODE-URL-NOTICES.txt")

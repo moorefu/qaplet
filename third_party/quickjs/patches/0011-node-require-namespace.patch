@@ -1,0 +1,152 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -928,6 +928,7 @@
+     int import_entries_size;
+ 
+     JSValue module_ns;
++    JSValue require_ns; /* Node require facade, retaining the same live var refs */
+     JSValue func_obj; /* only used for JS modules */
+     JSModuleInitFunc *init_func; /* only used for C modules */
+     BOOL has_tla : 8; /* true if func_obj contains await */
+@@ -30721,6 +30722,7 @@
+     add_gc_object(ctx->rt, &m->header, JS_GC_OBJ_TYPE_MODULE);
+     m->module_name = name;
+     m->module_ns = JS_UNDEFINED;
++    m->require_ns = JS_UNDEFINED;
+     m->func_obj = JS_UNDEFINED;
+     m->eval_exception = JS_UNDEFINED;
+     m->link_exception = JS_UNDEFINED;
+@@ -30758,6 +30760,7 @@
+     }
+ 
+     JS_MarkValue(rt, m->module_ns, mark_func);
++    JS_MarkValue(rt, m->require_ns, mark_func);
+     JS_MarkValue(rt, m->func_obj, mark_func);
+     JS_MarkValue(rt, m->eval_exception, mark_func);
+     JS_MarkValue(rt, m->link_exception, mark_func);
+@@ -30800,6 +30803,7 @@
+     js_free_rt(rt, m->async_parent_modules);
+ 
+     JS_FreeValueRT(rt, m->module_ns);
++    JS_FreeValueRT(rt, m->require_ns);
+     JS_FreeValueRT(rt, m->func_obj);
+     JS_FreeValueRT(rt, m->eval_exception);
+     JS_FreeValueRT(rt, m->link_exception);
+@@ -31493,7 +31497,7 @@
+     }
+ }
+ 
+-static JSValue js_build_module_ns(JSContext *ctx, JSModuleDef *m)
++static JSValue js_build_module_ns(JSContext *ctx, JSModuleDef *m, JSAtom synthetic)
+ {
+     JSValue obj;
+     JSObject *p;
+@@ -31551,12 +31555,39 @@
+         }
+     }
+ 
++    if (synthetic != JS_ATOM_NULL) {
++        ExportedNameEntry *en;
++        if (js_resize_array(ctx, (void **)&s->exported_names,
++                            sizeof(s->exported_names[0]),
++                            &s->exported_names_size, s->exported_names_count + 1))
++            goto fail;
++        en = &s->exported_names[s->exported_names_count++];
++        memset(en, 0, sizeof(*en));
++        en->export_name = synthetic;
++    }
++
+     /* sort the exported names */
+     rqsort(s->exported_names, s->exported_names_count,
+            sizeof(s->exported_names[0]), exported_names_cmp, ctx);
+ 
+     for(i = 0; i < s->exported_names_count; i++) {
+         ExportedNameEntry *en = &s->exported_names[i];
++        if (js_check_termination(ctx))
++            goto fail;
++        if (synthetic != JS_ATOM_NULL && en->export_name == synthetic) {
++            JSVarRef *var_ref = js_create_var_ref(ctx, FALSE);
++            if (!var_ref)
++                goto fail;
++            var_ref->value = JS_TRUE;
++            pr = add_property(ctx, p, synthetic,
++                              JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_VARREF);
++            if (!pr) {
++                free_var_ref(ctx->rt, var_ref);
++                goto fail;
++            }
++            pr->u.var_ref = var_ref;
++            continue;
++        }
+         switch(en->export_type) {
+         case EXPORTED_NAME_NORMAL:
+             {
+@@ -31602,12 +31633,57 @@
+ {
+     if (JS_IsUndefined(m->module_ns)) {
+         JSValue val;
+-        val = js_build_module_ns(ctx, m);
++        val = js_build_module_ns(ctx, m, JS_ATOM_NULL);
+         if (JS_IsException(val))
+             return JS_EXCEPTION;
+         m->module_ns = val;
+     }
+     return JS_DupValue(ctx, m->module_ns);
++}
++
++/* Node's require facade is distinct only when default exists and the module
++ * does not already export __esModule. Its namespace slots share live var refs;
++ * the synthetic true slot has ordinary namespace write rejection semantics. */
++JSValue JS_GetModuleRequireNamespace(JSContext *ctx, JSModuleDef *m)
++{
++    JSValue ns, facade;
++    JSAtom marker;
++    int has_default, has_marker;
++    if (!ctx->node_module_policy)
++        return JS_ThrowTypeError(ctx, "Node module expected");
++    if (js_check_termination(ctx))
++        return JS_EXCEPTION;
++    ns = JS_GetModuleNamespace(ctx, m);
++    if (JS_IsException(ns))
++        return ns;
++    marker = JS_NewAtom(ctx, "__esModule");
++    if (marker == JS_ATOM_NULL) {
++        JS_FreeValue(ctx, ns);
++        return JS_EXCEPTION;
++    }
++    has_default = JS_HasProperty(ctx, ns, JS_ATOM_default);
++    has_marker = JS_HasProperty(ctx, ns, marker);
++    if (has_default < 0 || has_marker < 0) {
++        JS_FreeAtom(ctx, marker);
++        JS_FreeValue(ctx, ns);
++        return JS_EXCEPTION;
++    }
++    if (!has_default || has_marker) {
++        JS_FreeAtom(ctx, marker);
++        return js_termination_result(ctx, ns);
++    }
++    JS_FreeValue(ctx, ns);
++    if (JS_IsUndefined(m->require_ns)) {
++        facade = js_build_module_ns(ctx, m, marker);
++        if (!JS_IsException(facade))
++            m->require_ns = facade;
++    } else {
++        facade = m->require_ns;
++    }
++    JS_FreeAtom(ctx, marker);
++    if (JS_IsException(facade))
++        return facade;
++    return js_termination_result(ctx, JS_DupValue(ctx, facade));
+ }
+ 
+ /* Load all the required modules for module 'm' */
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1058,6 +1058,7 @@
+ 
+ JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
+ JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
++JSValue JS_GetModuleRequireNamespace(JSContext *ctx, JSModuleDef *m);
+ 
+ /* JS Job support */
+ 

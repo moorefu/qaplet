@@ -67,6 +67,10 @@ def preflight(repo, receipt=None):
     if (repo / "src/node_files.js").is_file():
         from embed_node_files import generate as files_source
         files_source(check=True,root=repo)
+    if (repo / "src/cjs_lexer_js.h").exists() or (repo / "third_party/cjs-module-lexer").exists():
+        from embed_cjs_lexer import generate as cjs_lexer_source
+        cjs_lexer_source(check=True, root=repo)
+        result["embedded_cjs_lexer_source_consistency"] = "pass"
     if (repo / "src/node_stream.js").is_file():
         from embed_node_stream import generate as stream_source
         stream_source(check=True,root=repo)

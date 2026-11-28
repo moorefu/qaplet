@@ -7,6 +7,7 @@
 | 组件 | 实际身份与许可范围 |
 | --- | --- |
 | QuickJS | Bellard commit `e621135dc542e000e31038bedc52944aa0adaf1a`；原始 MIT 许可位于 `third_party/quickjs/LICENSE`，SHA-256 `598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d`；有序 ARM64 full-pointer overlay 独立记录于 `patches.json`，不改写上游身份。 |
+| cjs-module-lexer | Core 与 SDK 嵌入固定 npm 版本 `2.1.1`，上游提交 `1910c8a095b741be468e4098b1490c906e6412cf`。MIT 许可、npm 归档来源与摘要记录于 `third_party/cjs-module-lexer/LICENSE` 和 `third_party/cjs-module-lexer/source.lock.json`。 |
 | Nightly / libcosmo | 原始官方 Nightly artifact 来自 run `41169443573`，归档 SHA-256 `f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf`。两个 CPU 的 libcosmo.a、工具、归档许可文件均按 `toolchains/cosmocc.lock.json` 记录；运行库按各组件 embedded notice 适用，不能套用项目 MIT 或独立 helper 的 ISC。完整 libc 源码关联仍为 `unproven`。 |
 | 独立 APE helper 源码 | 固定 Cosmopolitan commit `aefad27c09ffda64c6ac64bd69f758e9f9c7b91d`；loader/packer 源码闭包逐文件声明 ISC/MIT，包括 packer 的 HACL* MIT notice。来源和 ordered patch 见 `third_party/ape-helpers/`；交付的 `artifacts/ape-helper-notices/` 保留 LICENSE、source.lock.json 和 HACL-LICENSE.txt。此许可声明不外推到整个 Nightly libc。 |
 | Zig | `toolchains/startup-loaders.lock.json` 固定 0.15.2 原归档/编译器；MIT，归档内其他组件保留各自许可。仅用于 Ubuntu 构建独立 Apple Silicon loader，不是所有 Core APE 的运行库声明。 |

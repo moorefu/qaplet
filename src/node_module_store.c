@@ -567,9 +567,8 @@ int qaplet_node_check_esm_extension(qaplet_runtime *r,const char *path) {
   if(qaplet_node_deferred_extension(extension))return reject(r,QAPLET_UNSUPPORTED,"ERR_QAPLET_UNSUPPORTED",1);
   return reject(r,QAPLET_MODULE_LOAD,"ERR_UNKNOWN_FILE_EXTENSION",1);
 }
-int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_request request,qaplet_node_format *format,JSValue *compiled) {
-  JSContext *c=r->context;*compiled=JS_UNDEFINED;
-  qaplet_package_snapshot *scope=NULL;
+static int classify_file(qaplet_runtime *r,const char *path,qaplet_node_request request,
+                         qaplet_node_format *format,qaplet_package_snapshot **scope) {
   const char *base=strrchr(path,'/');base=base ? base+1 : path;
   /* ESM observes extensionless dotfiles; the CJS .js handler separately
    * recognizes its .mjs/.cjs/.js filename suffixes, including leading dots. */
@@ -581,9 +580,21 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
    * uses package scope; ESM loading checks its canonical target extension. */
   else if(request==QAPLET_NODE_REQUIRE && (!extension || strcmp(extension,".js")))*format=QAPLET_NODE_DETECT;
   else {
-    if(package_format(r,path,format,&scope))return -1;
-    if(request==QAPLET_NODE_MAIN && (!extension || strcmp(extension,".js")) && *format!=QAPLET_NODE_ESM){*format=QAPLET_NODE_DETECT;scope=NULL;}
+    if(package_format(r,path,format,scope))return -1;
+    if(request==QAPLET_NODE_MAIN && (!extension || strcmp(extension,".js")) && *format!=QAPLET_NODE_ESM){*format=QAPLET_NODE_DETECT;*scope=NULL;}
   }
+  return 0;
+}
+int qaplet_node_classify_require(qaplet_runtime *r,const char *path,qaplet_node_format *format) {
+  qaplet_package_snapshot *scope=NULL;
+  return classify_file(r,path,QAPLET_NODE_REQUIRE,format,&scope);
+}
+int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *source,size_t length,qaplet_node_request request,qaplet_node_format *format,JSValue *compiled) {
+  JSContext *c=r->context;*compiled=JS_UNDEFINED;
+  qaplet_package_snapshot *scope=NULL;
+  int scanning=request==QAPLET_NODE_SCAN_REQUIRE;
+  if(scanning)request=QAPLET_NODE_REQUIRE;
+  if(classify_file(r,path,request,format,&scope))return -1;
   if(*format==QAPLET_NODE_ESM)return 0;
   size_t offset=length>=3 && !memcmp(source,"\xef\xbb\xbf",3) ? 3 : 0;
   /* CJS strips a shebang only at the original start; BOM+shebang is invalid. */
@@ -609,8 +620,13 @@ int qaplet_node_select_format(qaplet_runtime *r,const char *path,const char *sou
     *compiled=JS_UNDEFINED;
     if(declared_cjs){JS_Throw(c,cjs_error);return QAPLET_NODE_CJS_SYNTAX_WARNING;}
     JS_FreeValue(c,cjs_error);*format=request==QAPLET_NODE_MAIN ? QAPLET_NODE_CJS_MAIN_ESM : QAPLET_NODE_ESM;
-    if(scope&&!scope->typeless_warning&&!strstr(path,"/node_modules/")){if(format_warning(r,0,scope))return -1;}
+    if(!scanning&&scope&&!scope->typeless_warning&&!strstr(path,"/node_modules/")){if(format_warning(r,0,scope))return -1;}
     return check(r);
+  }
+  if(scanning&&outcome==JS_COMPILE_SYNTAX_ERROR&&!check(r)) {
+    JS_FreeValue(c,JS_GetException(c));JS_FreeValue(c,cjs_error);
+    *compiled=JS_UNDEFINED;*format=QAPLET_NODE_CJS;
+    return 0;
   }
   if(outcome==JS_COMPILE_SYNTAX_ERROR && !check(r)){JS_FreeValue(c,JS_GetException(c));JS_Throw(c,cjs_error);}
   else JS_FreeValue(c,cjs_error);

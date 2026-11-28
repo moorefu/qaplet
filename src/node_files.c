@@ -258,5 +258,10 @@ void qaplet_node_files_shutdown(qaplet_runtime *r){node_files *s=r->node_files_s
 void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);if(r->context){JS_FreeValue(r->context,r->node_files_value);r->node_files_value=JS_UNDEFINED;}node_files *s=r->node_files_state;if(s && !s->head){qaplet_native_free(r,s,sizeof(*s));r->node_files_state=NULL;}}
 JSValue qaplet_node_files_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_files_value);}
 static const char *names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync"};
-static int initialize(JSContext *c,JSModuleDef *m){qaplet_runtime *r=JS_GetContextOpaque(c);for(unsigned i=0;i<7;++i)if(JS_SetModuleExport(c,m,names[i],JS_GetPropertyStr(c,r->node_files_value,names[i]))<0)return -1;return JS_SetModuleExport(c,m,"default",qaplet_node_files_value(r));}
+static int initialize(JSContext *c,JSModuleDef *m){
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  for(size_t i=0;i<sizeof(names)/sizeof(*names);++i)
+    if(qaplet_node_builtin_set_export(c,m,r->node_files_value,names[i])<0)return -1;
+  return qaplet_node_builtin_set_default(c,m,qaplet_node_files_value(r));
+}
 JSModuleDef *qaplet_node_files_load(qaplet_runtime *r,const char *name){JSModuleDef *m=JS_NewCModule(r->context,name,initialize);if(!m||JS_AddModuleExport(r->context,m,"default")<0)return NULL;for(unsigned i=0;i<7;++i)if(JS_AddModuleExport(r->context,m,names[i])<0)return NULL;return m;}

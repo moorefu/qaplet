@@ -9,6 +9,17 @@ const errorShape = error => [error.name, error.code, error.cause];
 
 async function lifecycle() {
   trace.push(['identity', new Readable() instanceof Stream, require('stream').Readable === Readable]);
+  const canonical = require('node:stream');
+  const namespace = await import('node:stream');
+  const {syncBuiltinESMExports} = require('node:module');
+  const replacement = function Replacement() {};
+  canonical.Readable = replacement;
+  const held = namespace.Readable === Readable;
+  syncBuiltinESMExports();
+  const synced = namespace.Readable === replacement;
+  canonical.Readable = Readable;
+  syncBuiltinESMExports();
+  trace.push(['named export', namespace.default === canonical, held, synced, namespace.Readable === Readable]);
   trace.push(['defaults', new Readable().readableHighWaterMark, new Readable({objectMode: true}).readableHighWaterMark,
     new Readable({encoding: 'UTF8'}).readableEncoding]);
   const flow = new Readable({highWaterMark: 0, read(n) { trace.push(['read', n]); }});

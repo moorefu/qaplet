@@ -1,0 +1,31 @@
+{
+  "name": "cjs-module-lexer",
+  "version": "2.1.1",
+  "license": "MIT",
+  "git_head": "1910c8a095b741be468e4098b1490c906e6412cf",
+  "archive": {
+    "url": "https://registry.npmjs.org/cjs-module-lexer/-/cjs-module-lexer-2.1.1.tgz",
+    "sha256": "2d007b5d59beffd123d690ce10efee06a5d238279ad507fabe1fc132eaf87d31",
+    "size_bytes": 44259,
+    "integrity": "sha512-+CmxIZ/L2vNcEfvNtLdU0ZQ6mbq3FZnwAP2PPTiKP+1QOoKwlKlPgb8UKV0Dds7QVaMnHm+FwSft2VB0s/SLjQ=="
+  },
+  "files": {
+    "lexer.js": {
+      "sha256": "0d6ae6bdacb6a56581b61a5cfc1df9fcb72abd0097c15a4996fb2a7d02e27284",
+      "size_bytes": 53761
+    },
+    "LICENSE": {
+      "sha256": "6b0c1f98ec71a46b44276c4e5095822f33efaba2dfac61c17c24fe5d666ccaee",
+      "size_bytes": 1085
+    }
+  },
+  "comparison": {
+    "node": "v24.21.0",
+    "flags": [
+      "--require-module",
+      "--no-addons",
+      "--unhandled-rejections=throw"
+    ],
+    "oracle_lexer": "Merve 1.2.2"
+  }
+}

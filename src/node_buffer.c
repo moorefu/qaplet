@@ -177,9 +177,9 @@ void qaplet_node_buffer_dispose(qaplet_runtime *r){
 }
 JSValue qaplet_node_buffer_exports(qaplet_runtime *r){return JS_DupValue(r->context,r->node_buffer_exports);}
 static int initialize(JSContext *c,JSModuleDef *m){
-  qaplet_runtime *r=JS_GetContextOpaque(c);JSValue value=JS_GetPropertyStr(c,r->node_buffer_exports,"Buffer");
-  if(JS_SetModuleExport(c,m,"Buffer",value)<0)return -1;
-  return JS_SetModuleExport(c,m,"default",JS_DupValue(c,r->node_buffer_exports));
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  if(qaplet_node_builtin_set_export(c,m,r->node_buffer_exports,"Buffer")<0)return -1;
+  return qaplet_node_builtin_set_default(c,m,JS_DupValue(c,r->node_buffer_exports));
 }
 JSModuleDef *qaplet_node_buffer_load(qaplet_runtime *r,const char *name){
   JSModuleDef *m=JS_NewCModule(r->context,name,initialize);

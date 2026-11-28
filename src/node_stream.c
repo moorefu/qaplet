@@ -153,11 +153,11 @@ JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->cont
 
 static int initialize(JSContext *context, JSModuleDef *module) {
   qaplet_runtime *r = JS_GetContextOpaque(context);
-  if (JS_SetModuleExport(context, module, "Writable", JS_GetPropertyStr(context, r->node_stream_value, "Writable")) < 0 ||
-      JS_SetModuleExport(context, module, "Readable", JS_GetPropertyStr(context, r->node_stream_value, "Readable")) < 0 ||
-      JS_SetModuleExport(context, module, "Stream", qaplet_node_stream_value(r)) < 0)
+  if (qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Writable") < 0 ||
+      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Readable") < 0 ||
+      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Stream") < 0)
     return -1;
-  return JS_SetModuleExport(context, module, "default", qaplet_node_stream_value(r));
+  return qaplet_node_builtin_set_default(context, module, qaplet_node_stream_value(r));
 }
 
 JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r) {

@@ -74,8 +74,8 @@ static const char *url_names[]={"URL","URLSearchParams","fileURLToPath","pathToF
 static int initialize(JSContext *c,JSModuleDef *m,const char *name){
   JSValue object=qaplet_node_path_url_value(JS_GetContextOpaque(c),name);if(JS_IsException(object))return -1;
   const char **exports=!strcmp(name,"node:url") ? url_names : names;size_t count=!strcmp(name,"node:url") ? sizeof(url_names)/sizeof(*url_names) : sizeof(names)/sizeof(*names);
-  for(size_t i=0;i<count;++i){JSValue value=JS_GetPropertyStr(c,object,exports[i]);if(JS_IsException(value) || JS_SetModuleExport(c,m,exports[i],value)<0){JS_FreeValue(c,object);return -1;}}
-  return JS_SetModuleExport(c,m,"default",object);
+  for(size_t i=0;i<count;++i)if(qaplet_node_builtin_set_export(c,m,object,exports[i])<0){JS_FreeValue(c,object);return -1;}
+  return qaplet_node_builtin_set_default(c,m,object);
 }
 static int init_path(JSContext *c,JSModuleDef *m){return initialize(c,m,"node:path");}
 static int init_posix(JSContext *c,JSModuleDef *m){return initialize(c,m,"node:path/posix");}
