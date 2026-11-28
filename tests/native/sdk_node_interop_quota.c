@@ -13,6 +13,8 @@ typedef struct {
   unsigned calls;
 } observations;
 
+typedef enum { SINGLE_SOURCE, SOURCE_CACHE, MODULE_COUNT, LINK_FAILURE } trial_kind;
+
 static int write_file(const char *path, const char *text) {
   FILE *file = fopen(path, "wb");
   if (!file) return -1;
@@ -35,7 +37,7 @@ static qaplet_code checkpoint(qaplet_runtime *runtime, uint64_t call,
   return QAPLET_OK;
 }
 
-int main(void) {
+static int trial(trial_kind kind, uint64_t baseline_modules) {
   static const char application[] =
     "import { checkpoint } from 'host:interop';\n"
     "import { createRequire } from 'node:module';\n"
@@ -49,21 +51,49 @@ int main(void) {
     "checkpoint();\n"
     "if (require('./temporary.cjs').value !== 9 || require('./preserved.cjs').value !== 1)\n"
     "  throw Error('staged source ownership after rollback');\n";
+  static const char link_application[] =
+    "import { checkpoint } from 'host:interop';\n"
+    "import { createRequire } from 'node:module';\n"
+    "const require = createRequire(import.meta.url);\n"
+    "checkpoint();\n"
+    "let rejected;\n"
+    "try { await import('./missing.mjs'); } catch (error) { rejected = error; }\n"
+    "if (!(rejected instanceof SyntaxError) || globalThis.linkBodyRan)\n"
+    "  throw Error('missing named export did not stop graph evaluation');\n"
+    "checkpoint();\n"
+    "const retained = require('./preserved.cjs');\n"
+    "if (retained.value !== 1 || (await import('./preserved.cjs')).default !== retained)\n"
+    "  throw Error('link failure lost the successfully staged source');\n";
+  static const char accepted[] = "if (false) __exportStar(require('./preserved.cjs'), exports);\n";
+  static const char preserved[] = "exports.value = 1;\n";
+  static const char rejected[] =
+    "if (false) __exportStar(require('./preserved.cjs'), exports);\n"
+    "if (false) __exportStar(require('./temporary.cjs'), exports);\n"
+    "if (false) __exportStar(require('./large.cjs'), exports);\n";
+  static const char temporary[] = "exports.value = 2;\n";
+  static const char missing[] = "import { missing } from './preserved.cjs';\nglobalThis.linkBodyRan = true;\n";
   char large[4098];
-  memset(large, ' ', sizeof(large) - 1);
-  large[sizeof(large) - 1] = 0;
-  CHECK(!write_file("entry.mjs", application));
-  CHECK(!write_file("accepted.cjs", "if (false) __exportStar(require('./preserved.cjs'), exports);\n"));
-  CHECK(!write_file("preserved.cjs", "exports.value = 1;\n"));
-  CHECK(!write_file("rejected.cjs",
-                   "if (false) __exportStar(require('./preserved.cjs'), exports);\n"
-                   "if (false) __exportStar(require('./temporary.cjs'), exports);\n"
-                   "if (false) __exportStar(require('./large.cjs'), exports);\n"));
-  CHECK(!write_file("temporary.cjs", "exports.value = 2;\n"));
+  size_t large_length = kind == SINGLE_SOURCE ? sizeof(large) - 1 : 128;
+  memset(large, ' ', large_length);
+  large[large_length] = 0;
+  CHECK(!write_file("entry.mjs", kind == LINK_FAILURE ? link_application : application));
+  CHECK(!write_file("accepted.cjs", accepted));
+  CHECK(!write_file("preserved.cjs", preserved));
+  CHECK(!write_file("rejected.cjs", rejected));
+  CHECK(!write_file("temporary.cjs", temporary));
   CHECK(!write_file("large.cjs", large));
+  CHECK(!write_file("missing.mjs", missing));
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   config.stdio[0] = config.stdio[1] = config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
   config.base.limits.source_bytes = 4096;
+  if (kind == SOURCE_CACHE)
+    config.base.limits.source_cache_bytes = strlen(application) + strlen(accepted) + strlen(preserved) +
+      strlen(rejected) + strlen(temporary) + large_length - 1;
+  if (kind == MODULE_COUNT) {
+    /* Five new identities precede the refusal: the Host module, the entry,
+     * the accepted facade, and the accepted and preserved CJS records. */
+    config.base.limits.module_count = baseline_modules + 5 + 2;
+  }
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK);
   observations seen = {QAPLET_SNAPSHOT_INIT, QAPLET_SNAPSHOT_INIT, 0};
@@ -88,8 +118,8 @@ int main(void) {
   qaplet_code code = qaplet_run_entry(runtime, "entry.mjs", sizeof("entry.mjs") - 1, &progress, &diagnostic);
   if (!code) code = qaplet_run(runtime, &drive, &diagnostic);
   if (code) fprintf(stderr, "%s\n", message);
-  printf("code=%d checks=%u source before=%llu rejected=%llu modules before=%llu rejected=%llu\n",
-         code, seen.calls, (unsigned long long)seen.before.source_cache_bytes,
+  printf("trial=%d code=%d checks=%u source before=%llu rejected=%llu modules before=%llu rejected=%llu\n",
+         kind, code, seen.calls, (unsigned long long)seen.before.source_cache_bytes,
          (unsigned long long)seen.rejected.source_cache_bytes,
          (unsigned long long)seen.before.module_count, (unsigned long long)seen.rejected.module_count);
   CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
@@ -99,7 +129,30 @@ int main(void) {
         !closed.source_cache_bytes && !closed.module_count && !closed.engine_current_bytes);
   CHECK(qaplet_destroy(runtime, NULL) == QAPLET_OK);
   CHECK(code == QAPLET_OK && seen.calls == 2 && seen.rejected.termination_reason == QAPLET_OK);
-  CHECK(seen.before.source_cache_bytes == seen.rejected.source_cache_bytes);
-  CHECK(seen.before.module_count + 1 == seen.rejected.module_count);
+  if (kind == LINK_FAILURE) {
+    CHECK(seen.before.source_cache_bytes + strlen(missing) + strlen(preserved) == seen.rejected.source_cache_bytes);
+    CHECK(seen.before.module_count + 3 == seen.rejected.module_count);
+  } else {
+    CHECK(seen.before.source_cache_bytes == seen.rejected.source_cache_bytes);
+    CHECK(seen.before.module_count + 1 == seen.rejected.module_count);
+  }
+  if (kind == MODULE_COUNT) CHECK(seen.before.module_count + 2 == config.base.limits.module_count);
+  if (kind == SOURCE_CACHE) CHECK(seen.before.source_cache_bytes == strlen(application) + strlen(accepted) + strlen(preserved));
+  return 0;
+}
+
+int main(void) {
+  qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
+  config.stdio[0] = config.stdio[1] = config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
+  qaplet_runtime *runtime = NULL;
+  qaplet_snapshot baseline = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_get_snapshot(runtime, &baseline, NULL) == QAPLET_OK);
+  CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
+  CHECK(qaplet_destroy(runtime, NULL) == QAPLET_OK);
+  CHECK(!trial(SINGLE_SOURCE, baseline.module_count));
+  CHECK(!trial(SOURCE_CACHE, baseline.module_count));
+  CHECK(!trial(MODULE_COUNT, baseline.module_count));
+  CHECK(!trial(LINK_FAILURE, baseline.module_count));
   return 0;
 }

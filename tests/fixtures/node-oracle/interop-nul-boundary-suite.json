@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "14-cjs-nul-boundary",
+      "api": "import(CJS)",
+      "option": "embedded NUL in a statically recognized property name",
+      "fixture": "../node-interop/commonjs-nul.mjs",
+      "inputs": ["commonjs-nul.cjs"],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "json",
+        "stderr": "empty"
+      },
+      "known_difference": "Node: hasSlot=true, slotValue=42. Qaplet: hasSlot=false, slotValue=null. Both retain defaultValue=42 and the separate prefix=17.",
+      "stdio": "regular-files"
+    }
+  ]
+}

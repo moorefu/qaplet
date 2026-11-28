@@ -1,5 +1,5 @@
 {
-  "grammar_scope": "Tracked case options define the supported lexical and interop combinations. A CommonJS static export name containing U+0000 has no named ESM slot because the current native export-name interface uses NUL-terminated names; the CommonJS default value retains its own property.",
+  "grammar_scope": "Tracked case options define the supported lexical and interop combinations. See interop-nul-boundary-suite.json for the CommonJS static export name containing U+0000.",
   "cases": [
     {
       "id": "14-sync",
@@ -52,7 +52,7 @@
     {
       "id": "14-ordinary-failure",
       "api": "require(ESM) / import(ESM)",
-      "option": "preserve the same ordinary evaluation exception and execute the failed module once",
+      "option": "preserve the same ordinary evaluation exception and execute the failed module once without publishing a cache entry",
       "fixture": "../node-interop/throw.cjs",
       "inputs": [
         "throw.mjs"
@@ -98,7 +98,7 @@
     {
       "id": "14-special-export",
       "api": "require(ESM)",
-      "option": "module.exports string export overrides the returned value while preserving ESM bindings",
+      "option": "module.exports string export overrides the returned and cached value while preserving ESM bindings",
       "fixture": "../node-interop/module-exports.cjs",
       "inputs": [
         "module-exports.mjs"
@@ -118,6 +118,23 @@
       "inputs": [
         "commonjs-names.cjs"
       ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "14-cjs-post-link-source",
+      "api": "import(CJS) / require(CJS)",
+      "option": "preserve successfully scanned CommonJS source through a missing named export link failure",
+      "fixture": "../node-interop/post-link-source.cjs",
+      "inputs": [
+        "post-link-target.cjs",
+        "post-link-missing.mjs"
+      ],
+      "files": ["post-link-target.cjs"],
       "contract": {
         "exit_code": 0,
         "stdout": "empty",
@@ -218,7 +235,7 @@
     {
       "id": "14-require-file-identity",
       "api": "require(ESM)",
-      "option": "keep the accepted typeless .js ESM job after the file is rewritten as CommonJS",
+      "option": "publish and keep the accepted typeless .js ESM job after the file is rewritten as CommonJS",
       "fixture": "../node-interop/require-file-identity.cjs",
       "inputs": [
         "require-format.js"
