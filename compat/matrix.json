@@ -1641,6 +1641,11 @@
       "seam": "Same public CLI and fixed original Node callback/Promise whole files, borrowed handles and Abort"
     },
     {
+      "id": "27-mixed-logical-fd",
+      "source": "tests/fixtures/node-fs-async/host-async-mixed.mjs",
+      "seam": "Package-only C with real Linux FIFO verifies mixed logical fd admission, cursor recovery and physical closeSync before Runtime close"
+    },
+    {
       "id": "13-entry.cjs",
       "source": "tests/fixtures/node-package/entry.cjs",
       "seam": "unchanged assertion-only CLI and fixed Oracle"
@@ -9800,6 +9805,33 @@
       "evidence": []
     },
     {
+      "id": "27-files-sync-while-async-pending",
+      "module": "node:fs",
+      "dimension": "profile",
+      "path": "logicalFd.syncWhileAsyncPending",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64"
+      ],
+      "status": "partial",
+      "execution": "pass",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "27-mixed-logical-fd"
+      ],
+      "difference": "For an open logical fd with pending asynchronous work, readSync, writeSync, readFileSync, writeFileSync, appendFileSync and closeSync fail immediately with recoverable EBUSY. These calls leave the descriptor and cursor intact so callers can retry after completion. A successful closeSync closes the native file before returning. An accepted asynchronous close revokes the logical fd immediately, and outstanding work completes before physical close.",
+      "evidence": [
+        ".scratch/qaplet-m3/27-capability-evidence.json"
+      ]
+    },
+    {
       "id": "26-files-openSync",
       "module": "node:fs",
       "dimension": "export",
@@ -9851,9 +9883,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. Successful closeSync closes the native file before returning. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9879,9 +9912,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9907,9 +9941,10 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9936,9 +9971,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9965,9 +10001,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
@@ -9994,9 +10031,10 @@
         "26-options",
         "26-spans",
         "26-public-c",
-        "26-numeric-flags"
+        "26-numeric-flags",
+        "27-mixed-logical-fd"
       ],
-      "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "difference": "Owned, bounded logical fd. The call raises recoverable EBUSY while asynchronous work is pending on that fd. See FILES-README.md.",
       "evidence": []
     },
     {
