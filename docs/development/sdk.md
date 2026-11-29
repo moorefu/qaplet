@@ -67,8 +67,9 @@ timeout is an incomplete execution, never proof of native cleanup.
 `scripts/sdk_node_mixed.py` builds the Node-mode C Host outside the source tree
 using a frozen Ubuntu `--supplier` report and its `--archive`. It runs a real
 child, file streams, stdio, timers, Host events and native work together.
-The six cases exercise full-queue delivery, both stop/claim orders, strong exit,
-execution-budget failure and closing an unsettled entry. Replay the audited Host
+The cases exercise full-queue delivery, both stop/claim orders, strong exit,
+execution-budget failure, closing an unsettled entry and shared Work/I/O
+admission limits. Replay the audited Host
 on another platform with `--replay UBUNTU_OUT/report.json` and the same archive.
 Provide `--loader` on hosts that need the native APE loader and a fresh
 `--output-dir`. `--case` selects individual cases. The report separates child

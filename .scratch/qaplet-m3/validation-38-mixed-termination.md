@@ -64,3 +64,24 @@ Ubuntu WSL x86_64 和原生 Windows x86_64 均以实际 4 KiB 页通过六项。
 | `38-dependencies.py` | `8128ee45544541251241bfea4c07cb7e893b3b6bf96fe447d70b37b405b63a16` |
 
 Ubuntu 复跑 `python3 -B scripts/sdk_node_mixed.py --supplier SEALED/sdk-build.json --archive SEALED/qaplet-sdk.zip --loader NATIVE_APE_LOADER --output-dir NEW_OUT`。其他宿主消费同一 Host，加入 `--replay UBUNTU_OUT/report.json`，平台需要时指定其原生 loader。`--case` 可选择一个或多个用例。给定供应必须来自成功冻结的 Ubuntu SDK。
+
+## 独立审查修复后的复验
+
+消费者修复沿用上面的 `23fe2889f6ee42b1617dca7f9ad7b879b5c41562` 封存 SDK ZIP 和普通 CLI。上一轮六项原件保留其初始消费者身份。本轮 Ubuntu 新编译并审计包外 C Host，原生 Windows 复跑同一 Host 和 JS，两个宿主各通过八项。
+
+- 文件 pipeline 的 Promise 完成和 stdio 的写回调始终记录到 C owner。Host 在发布 stop 前或关闭 PENDING Context 前开启检查，拥有回调时在认领标记处开启。Windows `stop-after-claim` 实际有一次认领前的 stdout 回调，保留为合法观察。五项非自然路径均未观察到界线后的回调，也未观察到禁止的其他 JS 续行。释放 worker 后直接从已经关闭的状态调用 quiesce，核对返回、保留数据读写和真实退役后才 destroy。故障路径上 worker 借用的跟踪存储具有进程生命周期。
+- 自然 stdout 实际使用空的正则文件。C owner 在输出回调中以 `fstat` 读回其大小为六字节，早于自然 `beforeExit`、`exit`。监督器随后核对实际 `stdio\n` 字节和包含 NUL 的文件 pipeline 输出。
+- 强退出探针在 Promise executor、同步 `finally`、外层及 Promise handler 布置无宿主调用的纯 JS 循环。正常路径仍只运行同步 `exit` hook，应用码 7，无核心失败。单独灵敏度对照将立即退出改为 `exitCode = 7`，循环触发实际应用 deadline，消费者以驱动码 17 拒绝。另一份夹具仅在认领后插入文件回调标记，消费者在独立的界线断言拒绝。两份夹具修改仅用于验证消费者断言，不属于产品通过结果。
+- 两个新增 C 用例分别配置 1 操作／64 字节和 4 操作／3 字节。已发布但未经 owner handoff 的 Work 占用一个记录和两个字节。真实 stdout 写入在共享额度下当场拒绝，输出 token 不变，I/O 接受计数仍为零。Work handoff 后保留的结果仍占用额度。释放该结果后，同一写入入口接受并完成两个字节，原始 stdout 仅包含 `OK`。两项拒绝均保持 OPEN 且无首因或清理错误。
+- Ubuntu 命令刻意传入相对 `--loader`。解析后的绝对路径同时用于 supervisor 启动与 Host 转发给真实 child 的参数，运行前后核对同一 loader 字节。
+
+| 修复后对象 | SHA-256 |
+| --- | --- |
+| `38-review-repair-v2-linux/report.json` | `f4b2635038b7e15f617547ed530f323dd09c39f9047cded3a236f5e47afc0551` |
+| `38-review-repair-v2-windows/report.json` | `24df4d952e06ce4c557a35657a8e1ddf0195999e96010c00ce724fd63e02389c` |
+| `38-review-sensitivity-linux/report.json` | `c8ee31e164e897877ad5540d1b54e7d370a570a485b1a63beef05c4acc556a55` |
+| `38-review-negative.py` | `ca4c9ce1b93577d600e2549c974a4681d7d651f15ac97cfd8fb002f5f9062457` |
+| 包外 Node 混合 Host APE | `7953c4bae648744062838423c0074d6d7b71592c1dd2584c5e5c833f7d822683` |
+| `tests/native/sdk_node_mixed.c` | `e9847f59b1a05a0cd97cb16a485876459111463d58b25d2ec5a46e35842d5313` |
+| `tests/fixtures/modules/node-mixed-sdk.mjs` | `380ed24c51e537b9621bdf8293901424b8935934f2009c010ca62bc1b8ae1d8b` |
+| `scripts/sdk_node_mixed.py` | `c9bcc8d73865c85e190930ee75cf48dd202ffd99fb505f18fb846a0f1d74e71f` |

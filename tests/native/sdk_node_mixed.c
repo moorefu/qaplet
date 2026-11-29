@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,11 +32,12 @@ typedef struct {
   FILE *evidence;
   char marks[16][16];
   unsigned count;
+  unsigned io_callbacks_before_terminal, io_callbacks_after_terminal;
   int child_pid;
   int64_t child_handle;
   pthread_mutex_t mutex;
   pthread_cond_t condition;
-  bool wait_for_claim, claimed, producer_finished;
+  bool abrupt, terminal_boundary, wait_for_claim, claimed, producer_finished;
   bool work_entered, release_work, work_returned, held_data_valid;
   qaplet_code stop_code;
 } trace;
@@ -57,14 +59,30 @@ static qaplet_code mark(qaplet_runtime *runtime, uint64_t call, size_t argc,
   }
   if (argv[0].type != QAPLET_VALUE_STRING || argv[0].length >= sizeof(t->marks[0]) ||
       t->count == sizeof(t->marks) / sizeof(t->marks[0])) return QAPLET_HOST_ERROR;
-  char *next = t->marks[t->count++];
+  char next[sizeof(t->marks[0])] = {0};
   memcpy(next, argv[0].data, argv[0].length);
-  if (t->wait_for_claim && !strcmp(next, "claimed")) {
-    pthread_mutex_lock(&t->mutex);
-    t->claimed = true;
-    pthread_cond_broadcast(&t->condition);
-    while (!t->producer_finished) pthread_cond_wait(&t->condition, &t->mutex);
-    pthread_mutex_unlock(&t->mutex);
+  if (t->abrupt && (!strcmp(next, "file") || !strcmp(next, "stdio"))) {
+    if (t->terminal_boundary) ++t->io_callbacks_after_terminal;
+    else ++t->io_callbacks_before_terminal;
+    fprintf(t->evidence, "owner %s callback before terminal boundary=%d\n", next, !t->terminal_boundary);
+    return QAPLET_OK;
+  }
+  if (!strcmp(next, "stdio")) {
+    struct stat output;
+    if (fstat(STDOUT_FILENO, &output) || !S_ISREG(output.st_mode) || output.st_size != sizeof("stdio\n") - 1)
+      return QAPLET_HOST_ERROR;
+    fprintf(t->evidence, "owner stdout already written bytes=%lld\n", (long long)output.st_size);
+  }
+  memcpy(t->marks[t->count++], next, sizeof(next));
+  if (!strcmp(next, "claimed")) {
+    t->terminal_boundary = true;
+    if (t->wait_for_claim) {
+      pthread_mutex_lock(&t->mutex);
+      t->claimed = true;
+      pthread_cond_broadcast(&t->condition);
+      while (!t->producer_finished) pthread_cond_wait(&t->condition, &t->mutex);
+      pthread_mutex_unlock(&t->mutex);
+    }
   }
   return QAPLET_OK;
 }
@@ -163,17 +181,11 @@ static int published(qaplet_runtime *runtime, qaplet_work_task *task) {
     sched_yield();
   } while (milliseconds() < deadline);
   CHECK(work.state == QAPLET_WORK_SUCCEEDED && work.pending_handoff && !work.physical_pending);
-  qaplet_resource_snapshot resources = QAPLET_RESOURCE_SNAPSHOT_INIT;
-  CHECK(!qaplet_get_resource_snapshot(runtime, &resources, NULL));
-  CHECK(resources.operations >= 1 && resources.operation_data_bytes >= 2);
-  qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
-  CHECK(!qaplet_get_snapshot(runtime, &snapshot, NULL) && snapshot.queue_depth == 256);
   return 0;
 }
 
-static int retired(qaplet_runtime *runtime) {
+static int quiescent(qaplet_runtime *runtime) {
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
-  CHECK(!qaplet_close(runtime, NULL) && !qaplet_close(runtime, NULL));
   CHECK(!qaplet_quiesce(runtime, 2000, &drive, NULL) && drive.reason == QAPLET_DRIVE_QUIESCENT);
   qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
   qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
@@ -187,7 +199,6 @@ static int retired(qaplet_runtime *runtime) {
   qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
   CHECK(!qaplet_get_work_snapshot(runtime, &work, NULL) && !work.worker_threads && !work.worker_stack_bytes);
   CHECK(qaplet_post_event(runtime, 1, 0, NULL, 0, NULL) == QAPLET_BAD_STATE);
-  CHECK(!qaplet_destroy(runtime, NULL));
   return 0;
 }
 
@@ -211,6 +222,11 @@ static int saturation(trace *t) {
   qaplet_runtime *runtime = t->runtime;
   qaplet_work_task work = QAPLET_WORK_TASK_INIT;
   CHECK(!published(runtime, &work));
+  qaplet_resource_snapshot resources = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_resource_snapshot(runtime, &resources, NULL));
+  CHECK(resources.operations >= 1 && resources.operation_data_bytes >= 2);
+  qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_snapshot(runtime, &state, NULL) && state.queue_depth == 256);
   CHECK(qaplet_work_cancel(runtime, &work, NULL) == QAPLET_ALREADY_COMPLETED);
   CHECK(!qaplet_post_signal(runtime, QAPLET_SIGNAL_SIGTERM, NULL));
   qaplet_code completed = drive_application(runtime);
@@ -224,7 +240,6 @@ static int saturation(trace *t) {
     for (unsigned j = 1; j < 7; ++j) seen += !strcmp(t->marks[j], expected[i]);
     CHECK(seen == 1);
   }
-  qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
   CHECK(!qaplet_get_snapshot(runtime, &state, NULL));
   CHECK(state.events_consumed == 256 && !state.queue_depth && !state.events_dropped);
   CHECK(state.limits.engine_heap_bytes == 64 * 1024 * 1024 && state.limits.native_storage_bytes == 16 * 1024 * 1024);
@@ -233,6 +248,8 @@ static int saturation(trace *t) {
   qaplet_work_result result = QAPLET_WORK_RESULT_INIT;
   result.buffer = &output;
   result.capacity = 1;
+  qaplet_work_status work_status = QAPLET_WORK_STATUS_INIT;
+  CHECK(!qaplet_get_work_status(runtime, &work, &work_status, NULL) && !work_status.pending_handoff);
   CHECK(!qaplet_work_copy_result(runtime, &work, &result, NULL) && result.state == QAPLET_WORK_SUCCEEDED && output == 17);
   CHECK(!qaplet_work_release(runtime, &work, NULL));
   qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
@@ -240,8 +257,48 @@ static int saturation(trace *t) {
         app.application_reason == QAPLET_APP_REASON_NATURAL && !app.exit_code &&
         app.lifecycle == QAPLET_OPEN && !app.termination_reason && !app.cleanup_reason);
   CHECK(app.native_limits.operations == 128 && app.native_limits.operation_data_bytes == 8 * 1024 * 1024);
-  CHECK(!retired(runtime));
+  CHECK(!qaplet_close(runtime, NULL) && !qaplet_close(runtime, NULL));
+  CHECK(!quiescent(runtime) && !qaplet_destroy(runtime, NULL));
   fputs("mixed Node SDK saturation: pass\n", t->evidence);
+  return 0;
+}
+
+static int refused_write(qaplet_runtime *runtime, const qaplet_io_endpoint *stdout_endpoint) {
+  qaplet_io_operation refused = QAPLET_IO_OPERATION_INIT;
+  CHECK(qaplet_io_write(runtime, stdout_endpoint, "NO", 2, &refused, NULL) == QAPLET_RESOURCE_LIMIT);
+  CHECK(!refused.runtime_id && !refused.slot && !refused.generation);
+  qaplet_io_snapshot shared = QAPLET_IO_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_io_snapshot(runtime, &shared, NULL) && !shared.accepted &&
+        shared.shared_operations == 1 && shared.shared_data_bytes == 2);
+  return 0;
+}
+
+static int shared_limit(trace *t, const char *mode) {
+  qaplet_runtime *runtime = t->runtime;
+  qaplet_io_endpoint stdout_endpoint = QAPLET_IO_ENDPOINT_INIT;
+  qaplet_stdio_info info = QAPLET_STDIO_INFO_INIT;
+  CHECK(!qaplet_stdio_get(runtime, 1, &stdout_endpoint, &info, NULL) && info.attached && info.kind == QAPLET_STDIO_FILE);
+  qaplet_work_task work = QAPLET_WORK_TASK_INIT;
+  CHECK(!published(runtime, &work));
+  CHECK(!refused_write(runtime, &stdout_endpoint));
+  CHECK(!drive_application(runtime));
+  qaplet_work_status status = QAPLET_WORK_STATUS_INIT;
+  CHECK(!qaplet_get_work_status(runtime, &work, &status, NULL) && !status.pending_handoff && !status.physical_pending);
+  CHECK(!refused_write(runtime, &stdout_endpoint));
+  CHECK(!qaplet_work_release(runtime, &work, NULL));
+  qaplet_io_operation accepted = QAPLET_IO_OPERATION_INIT;
+  CHECK(!qaplet_io_write(runtime, &stdout_endpoint, "OK", 2, &accepted, NULL));
+  CHECK(!drive_application(runtime));
+  qaplet_io_result result = QAPLET_IO_RESULT_INIT;
+  CHECK(!qaplet_io_copy_result(runtime, &accepted, &result, NULL) && !result.code && result.length == 2);
+  CHECK(!qaplet_io_release(runtime, &accepted, NULL));
+  qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_m3_snapshot(runtime, &app, NULL) && app.lifecycle == QAPLET_OPEN &&
+        !app.termination_reason && !app.cleanup_reason);
+  fprintf(t->evidence, "shared limits operations=%llu bytes=%llu; I/O refused before accept and during retained result, accepted after release\n",
+          (unsigned long long)app.native_limits.operations, (unsigned long long)app.native_limits.operation_data_bytes);
+  CHECK(!qaplet_close(runtime, NULL) && !quiescent(runtime) && !qaplet_destroy(runtime, NULL));
+  fprintf(t->evidence, "mixed Node SDK %s: pass\n", mode);
   return 0;
 }
 
@@ -292,11 +349,6 @@ static int pending_quiescence(trace *t) {
            waits[i], milliseconds() - start, (unsigned long long)resources.operations,
            (unsigned long long)resources.operation_data_bytes, (unsigned long long)work.worker_stack_bytes);
   }
-  pthread_mutex_lock(&t->mutex);
-  CHECK(t->work_entered && !t->work_returned);
-  t->release_work = true;
-  pthread_cond_broadcast(&t->condition);
-  pthread_mutex_unlock(&t->mutex);
   return 0;
 }
 
@@ -319,6 +371,7 @@ static int abrupt(trace *t, const char *mode) {
   qaplet_timer_snapshot timers = QAPLET_TIMER_SNAPSHOT_INIT;
   if (early_stop || late_stop) {
     if (early_stop) CHECK(!qaplet_post_signal(runtime, QAPLET_SIGNAL_SIGTERM, NULL));
+    t->terminal_boundary = early_stop;
     t->wait_for_claim = late_stop;
     CHECK(!pthread_create(&producer, NULL, request_stop, t));
   }
@@ -333,6 +386,7 @@ static int abrupt(trace *t, const char *mode) {
   if (!pending_close) {
     qaplet_code execution = drive_application(runtime);
     if (late_stop) CHECK(!pthread_join(producer, NULL) && !t->stop_code);
+    fprintf(t->evidence, "owner drive code=%u\n", (unsigned)execution);
     CHECK(execution == expected);
     CHECK(!verify_child(t, true));
     fputs("managed child retired before Context close\n", t->evidence);
@@ -345,6 +399,7 @@ static int abrupt(trace *t, const char *mode) {
     if (strong_exit) CHECK(app.exit_code == 7);
     if (core_failure) CHECK(!qaplet_request_stop(runtime, NULL));
   }
+  if (pending_close) t->terminal_boundary = true;
   CHECK(!qaplet_close(runtime, NULL) && !qaplet_close(runtime, NULL));
   if (pending_close) CHECK(!verify_child(t, true));
   if (IsWindows()) CHECK(CloseHandle(t->child_handle));
@@ -359,7 +414,16 @@ static int abrupt(trace *t, const char *mode) {
   if (strong_exit) CHECK(!strcmp(t->marks[2], "exit"));
   qaplet_m2_diagnostic detail = QAPLET_M2_DIAGNOSTIC_INIT;
   CHECK(!qaplet_get_m2_diagnostic(runtime, &detail, NULL) && detail.primary_reason == expected && !detail.cleanup_reason);
-  CHECK(!retired(runtime) && t->work_returned && t->held_data_valid);
+  pthread_mutex_lock(&t->mutex);
+  CHECK(t->work_entered && !t->work_returned);
+  t->release_work = true;
+  pthread_cond_broadcast(&t->condition);
+  pthread_mutex_unlock(&t->mutex);
+  CHECK(!quiescent(runtime) && t->work_returned && t->held_data_valid);
+  CHECK(t->terminal_boundary && !t->io_callbacks_after_terminal);
+  fprintf(t->evidence, "owner I/O callbacks before terminal=%u after terminal=%u\n",
+          t->io_callbacks_before_terminal, t->io_callbacks_after_terminal);
+  CHECK(!qaplet_destroy(runtime, NULL));
   fprintf(t->evidence, "mixed Node SDK %s: pass\n", mode);
   return 0;
 }
@@ -376,6 +440,8 @@ int main(int argc, char **argv) {
         !strncmp(argv[5], "path=", 5) && !strncmp(argv[6], "path=", 5));
   const char *fixture = argv[1] + 5, *self = argv[2] + 5, *loader = argv[3], *mode = argv[4];
   bool ordinary = !strcmp(mode, "saturation"), loaded = strcmp(loader, "-");
+  bool operation_limit = !strcmp(mode, "shared-operation-limit"), data_limit = !strcmp(mode, "shared-data-limit");
+  bool limits_case = operation_limit || data_limit;
   const char *child_mode = ordinary ? "--child-emit" : "--child-hold";
   qaplet_string args[] = {string(mode), string(argv[5] + 5), string(argv[6] + 5),
                         string(loaded ? loader : self), string(loaded ? self : child_mode), string(child_mode)};
@@ -383,14 +449,30 @@ int main(int argc, char **argv) {
   config.base.argc = loaded ? 6 : 5;
   config.base.argv = args;
   if (!strcmp(mode, "core-failure")) config.base.limits.execution_timeout_ms = 1000;
+  if (limits_case) {
+    config.native.limits.operations = operation_limit ? 1 : 4;
+    config.native.limits.operation_data_bytes = operation_limit ? 64 : 3;
+    config.native.limits.io_block_bytes = 2;
+  }
   config.stdio[0] = config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
   config.stdio[1] = QAPLET_NODE_STDIO_ATTACH;
-  trace t = {.owner = pthread_self(), .mutex = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER};
+  qaplet_node_execution_config execution = QAPLET_NODE_EXECUTION_CONFIG_INIT;
+  if (!strcmp(mode, "strong-exit")) execution.total_timeout_ms = 5000;
+  static trace t = {.mutex = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER};
+  t.owner = pthread_self();
+  t.abrupt = !ordinary && !limits_case;
+  struct stat stdout_stat;
+  CHECK(!fstat(STDOUT_FILENO, &stdout_stat) && S_ISREG(stdout_stat.st_mode) && !stdout_stat.st_size);
   t.evidence = fopen("owner.log", "wb");
   CHECK(t.evidence);
   CHECK(!setvbuf(t.evidence, NULL, _IONBF, 0));
-  CHECK(!qaplet_create_m3(&config, &t.runtime, NULL));
+  CHECK(!qaplet_create_m3_with_execution(&config, NULL, &execution, &t.runtime, NULL, NULL));
   CHECK(!register_bindings(t.runtime, &t));
+  if (limits_case) {
+    CHECK(!shared_limit(&t, mode));
+    CHECK(!fclose(t.evidence));
+    return 0;
+  }
   CHECK(qaplet_post_event(t.runtime, 0, 0, NULL, 0, NULL) == QAPLET_NO_HANDLER);
   char message[512] = {0};
   qaplet_diagnostic diagnostic = QAPLET_DIAGNOSTIC_INIT;

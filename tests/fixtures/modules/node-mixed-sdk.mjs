@@ -9,8 +9,9 @@ import { mark } from 'host:mixed';
 const [mode, inputPath, outputPath, command, ...args] = process.argv;
 const ordinary = mode === 'saturation';
 const continuation = () => mark('continuation');
-let terminating = false;
-const duringCleanup = () => { if (terminating) continuation(); };
+// If any enclosing JS resumes, it cannot reach the Host boundary. The native
+// supervisor bounds the observation even if an accepted exit disarms JS deadlines.
+const pureJsContinuation = () => { for (;;) {} };
 
 if (!ordinary) {
   const input = new Uint8Array([17]);
@@ -29,14 +30,13 @@ child.on('close', (code, signal) => {
 });
 if (!ordinary) mark(child.pid);
 pipeline(createReadStream(inputPath), createWriteStream(outputPath))
-  .then(() => ordinary ? mark('file') : duringCleanup(), error => {
-    if (!ordinary) return duringCleanup();
-    throw new Error(`file ${error.code} ${error.syscall} ${error.path}`);
+  .then(() => mark('file'), error => {
+    mark('file');
+    if (ordinary) throw new Error(`file ${error.code} ${error.syscall} ${error.path}`);
   });
 process.stdout.write('stdio\n', error => {
+  mark('stdio');
   if (error) throw error;
-  if (ordinary) mark('stdio');
-  else duringCleanup();
 });
 setTimeout(() => ordinary ? mark('timer') : continuation(), ordinary ? 1 : 30000);
 process.once('SIGTERM', (name, number) => {
@@ -50,16 +50,22 @@ onEvent(({ type, token, payload }) => {
       !payload.every((byte, i) => byte === ((next + i) & 255))) throw new Error('event copy or order');
   if (!ordinary) {
     mark('claimed');
-    terminating = true;
     Promise.resolve().then(continuation);
     process.nextTick(continuation);
     if (mode === 'strong-exit') {
       try {
-        new Promise(() => process.exit(7)).catch(continuation).finally(continuation);
+        new Promise(() => {
+          try {
+            process.exit(7);
+            for (;;) {}
+          } finally {
+            for (;;) {}
+          }
+        }).catch(pureJsContinuation).finally(pureJsContinuation);
       } finally {
-        continuation();
+        for (;;) {}
       }
-      continuation();
+      for (;;) {}
     }
     if (mode === 'core-failure') {
       try {

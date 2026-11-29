@@ -24,7 +24,8 @@ SOURCE = ROOT / 'tests/native/sdk_node_mixed.c'
 FIXTURE = ROOT / 'tests/fixtures/modules/node-mixed-sdk.mjs'
 MEMBERS = ('sdk/include/qaplet.h', 'sdk/lib/libqaplet.a', 'sdk/lib/.aarch64/libqaplet.a')
 DATA = b'file stream\0bytes\n'
-CASES = ('saturation', 'stop-before-claim', 'stop-after-claim', 'strong-exit', 'core-failure', 'pending-close')
+CASES = ('saturation', 'stop-before-claim', 'stop-after-claim', 'strong-exit', 'core-failure', 'pending-close',
+         'shared-operation-limit', 'shared-data-limit')
 
 
 def require_identity(path, expected):
@@ -97,6 +98,8 @@ def replay(directory, host, fixture, loader, case):
               observations[-1:] == [f'mixed Node SDK {case}: pass'.encode()])
     if case == 'saturation':
         passed = passed and stdout == b'stdio\n' and target.is_file() and target.read_bytes() == DATA
+    elif case in ('shared-operation-limit', 'shared-data-limit'):
+        passed = passed and stdout == b'OK'
     return dict(case=case, status='pass' if passed else 'fail', command=command, input=identity(seed),
                 output=identity(target) if target.is_file() else None, native_cleanup_complete=passed,
                 owner_trace=identity(trace) if trace.is_file() else None)
@@ -135,13 +138,16 @@ def main():
             report['consumer_receipt'] = identity(args.replay)
         else:
             compile_host(supply, args.archive.resolve(), directory, report)
-        report['loader'] = identity(args.loader) if args.loader else None
+        loader = args.loader.resolve(strict=True) if args.loader else None
+        report['loader'] = identity(loader) if loader else None
         host = Path(report['host_artifact']['path'])
         fixture = Path(report['fixture']['path'])
         for name in args.case or CASES:
-            report['cases'].append(replay(directory, host, fixture, args.loader, name))
+            report['cases'].append(replay(directory, host, fixture, loader, name))
         require_identity(host, report['host_artifact'])
         require_identity(fixture, report['fixture'])
+        if loader:
+            require_identity(loader, report['loader'])
         report['status'] = 'pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail'
     finally:
         write_json(directory / 'report.json', report)
