@@ -3,10 +3,14 @@
 #include "node_files.h"
 #include "node_resources.h"
 #include "node_files_source.h"
+#include "node_module_store.h"
 #include "node_os_error.h"
 #include "pipe_write.h"
 #include <stdatomic.h>
+#include <dirent.h>
 #include <limits.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,7 +23,9 @@ extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_VALIDATE_FLAGS=4,FILE_REMAINING=5,FILE_VALIDATE_PATH=6,FILE_IS_NATIVE_ERROR=7,
   FILE_OPEN_ASYNC=8,FILE_READ_ASYNC=9,FILE_WRITE_ASYNC=10,FILE_CLOSE_ASYNC=11,FILE_STAT_ASYNC=12,
-  FILE_WHOLE_READ=13,FILE_WHOLE_WRITE=14,FILE_CANCEL=15};
+  FILE_WHOLE_READ=13,FILE_WHOLE_WRITE=14,FILE_CANCEL=15,
+  FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
+  FILE_READDIR=23,FILE_MKDIR_RECURSIVE=24,FILE_RM=25,FILE_REALPATH=26,FILE_METADATA_ASYNC=27};
 enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
@@ -43,7 +49,7 @@ static JSValue bad(JSContext *c,const char *code,int range){
   if(range)JS_ThrowRangeError(c,"File argument out of range");else JS_ThrowTypeError(c,"Invalid file argument");
   JSValue e=JS_GetException(c);if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}return JS_Throw(c,e);
 }
-static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
+static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueConst path,JSValueConst dest,int native){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
   qaplet_node_os_identity(error,native==FILE_ERROR_WINDOWS_ACCESS_DENIED,&name,&number);
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
@@ -52,10 +58,14 @@ static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst 
   JS_DefinePropertyValueStr(c,e,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
   if(!JS_IsUndefined(path))JS_DefinePropertyValueStr(c,e,"path",JS_DupValue(c,path),JS_PROP_C_W_E);
+  if(!JS_IsUndefined(dest))JS_DefinePropertyValueStr(c,e,"dest",JS_DupValue(c,dest),JS_PROP_C_W_E);
   /* Actual native errors stay in their native domain; ordinary OS refusals do
    * not become a core first cause. Queries do not execute application getters. */
   if(native){pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);}
   return JS_Throw(c,e);
+}
+static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
+  return file_os_error(c,error,syscall,path,JS_UNDEFINED,native);
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
 static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && !f->opening && !f->closing && (f->pending || !f->uncertain))return f;return NULL;}
@@ -112,6 +122,10 @@ static int flags(JSContext *c,JSValueConst value,int *out){
   JS_FreeCString(c,text);if(!found){bad(c,"ERR_INVALID_ARG_VALUE",0);return -1;}return 0;
 }
 #include "node_files_windows.inc"
+#include "node_file_metadata.inc"
+#include "node_file_directory.inc"
+#include "node_file_realpath.inc"
+#include "node_file_remove.inc"
 static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));if(s->released && !s->head){r->node_files_state=NULL;qaplet_native_free(r,s,sizeof(*s));}}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
@@ -156,7 +170,7 @@ static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uin
   unsigned handles=(windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
   pthread_mutex_lock(&r->mutex);
   qaplet_code code=QAPLET_OK;
-  if(s->count>=r->node_resource_limits.file_descriptors || !qaplet_native_handles_room_locked(r,handles) ||
+  if(r->node_files_current>=r->node_resource_limits.file_descriptors || !qaplet_native_handles_room_locked(r,handles) ||
      sizeof(file_record)+extra>r->snapshot.limits.native_storage_bytes-r->snapshot.native_current_bytes)code=QAPLET_RESOURCE_LIMIT;
   if(!code && !asynchronous)code=qaplet_operation_reserve_locked(r,0);
   file_record *file=code ? NULL : qaplet_native_alloc_locked(r,sizeof(*file));
@@ -248,6 +262,8 @@ static JSValue work_error(qaplet_runtime *r,qaplet_code code){
   return JS_ThrowInternalError(r->context,"Unable to submit file work");
 }
 
+#include "node_file_metadata_work.inc"
+
 typedef struct {
   file_record *file;
   int operation,error,origin;
@@ -336,18 +352,6 @@ static void file_io_discard(qaplet_runtime *r,void *payload){
   if(!--file->pending && file->closing)close_record(r,file,NULL);
 }
 
-static double time_ms(struct timespec t){return (double)t.tv_sec*1000+t.tv_nsec/1000000.0;}
-
-static JSValue file_stats(JSContext *c,const struct stat *st){
-  double values[]={st->st_dev,st->st_mode,st->st_nlink,st->st_uid,st->st_gid,st->st_rdev,st->st_blksize,
-    st->st_ino,st->st_size,st->st_blocks,time_ms(st->st_atim),time_ms(st->st_mtim),time_ms(st->st_ctim),time_ms(st->st_birthtim)};
-  JSValue out=JS_NewArray(c);
-  if(JS_IsException(out))return out;
-  for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
-    if(JS_DefinePropertyValueUint32(c,out,i,JS_NewFloat64(c,values[i]),JS_PROP_C_W_E)<0){JS_FreeValue(c,out);return JS_EXCEPTION;}
-  }
-  return out;
-}
 
 static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destination,JSValue *args){
   file_io_request *request=payload;
@@ -363,7 +367,7 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
   }
   if(JS_HasException(c))args[0]=JS_GetException(c);
   else if(request->operation==FILE_STAT_ASYNC){
-    args[1]=file_stats(c,(const void *)(request+1));
+    args[1]=file_stat_fields(c,(const void *)(request+1));
     if(JS_IsException(args[1]))return -1;
   }else if(request->operation!=FILE_CLOSE)args[1]=JS_NewInt64(c,request->transferred);
   return 0;
@@ -579,6 +583,13 @@ invalid:
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
+  if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
+  if(op==FILE_READDIR){uint32_t flags;if(JS_ToUint32(c,&flags,argv[3]))return JS_EXCEPTION;return file_readdir(c,r,argv[1],argv[2],flags);}
+  if(op==FILE_MKDIR_RECURSIVE)return file_mkdir_recursive(c,r,argv[1],argv[2],argv[3],argv[4]);
+  if(op==FILE_RM)return file_rm(c,r,argv[1],argv[2],JS_ToBool(c,argv[3]),JS_ToBool(c,argv[4]));
+  if(op==FILE_REALPATH)return file_realpath(c,r,argv[1]);
+  if(op==FILE_METADATA_ASYNC)return submit_file_metadata(c,r,argv);
   if(op==FILE_CANCEL){
     int64_t id;
     if(JS_ToBigInt64(c,&id,argv[1]))return JS_EXCEPTION;
@@ -717,8 +728,10 @@ JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
 }
 static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
-  "open","read","write","close","readFile","writeFile","appendFile","promises",NULL};
-static const char *const promise_names[]={"open","readFile","writeFile","appendFile",NULL};
+  "open","read","write","close","readFile","writeFile","appendFile","promises",
+  "stat","lstat","statSync","lstatSync","Stats","mkdir","mkdirSync","rename","renameSync","unlink","unlinkSync","access",
+  "accessSync","existsSync","constants","readdir","readdirSync","Dirent","rm","rmSync","realpath","realpathSync",NULL};
+static const char *const promise_names[]={"open","readFile","writeFile","appendFile","stat","lstat","mkdir","rename","unlink","access","readdir","realpath","rm",NULL};
 static int initialize_exports(JSContext *c,JSModuleDef *m,const char *module,const char *const *exports){
   qaplet_runtime *r=JS_GetContextOpaque(c);
   JSValue object=qaplet_node_files_value(r,module);
