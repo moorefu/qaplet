@@ -30,11 +30,15 @@ from nightly_toolchain import write_json
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
 from workflow_support import guard_evidence_outputs, workspace, write_evidence_report
 
+PACKAGE_SCHEMA_VERSION = 1
+PACKAGE_VERSION = "0.1.0"
+
 # Operation -> (specialized consumer module, fixture arguments, writes output-dir).
 # A module of None uses package_consume's existing general/example/fault route.
 CONSUMERS = {
     "package-consume": (None, (), True),
     "example-consume": (None, (), True),
+    "node-example-consume": (None, (), True),
     "fault-consume": (None, (), True),
     "tty-consume": ("sdk_tty", (), True),
     "mixed-consume": ("sdk_mixed", (), True),
@@ -173,6 +177,7 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
 RECIPE += ("src/cli.c", "src/cli_console.h", "tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py", "scripts/sdk_matrix.py", "scripts/sdk_guest.py")
 RECIPE += ("examples/application.c", "examples/application-m2.c", "examples/SDK-README.md", "scripts/sdk_m2_example.py")
+RECIPE += ("examples/application-node.c", "scripts/sdk_node_example.py")
 RECIPE += ("tests/fixtures/sdk/m2-example-input.bin",)
 RECIPE += ("scripts/sdk_tty.py", "scripts/m2_tty_terminal.py")
 RECIPE += ("scripts/sdk_mixed.py",)
@@ -597,9 +602,10 @@ def package_consume(args, report, directory):
     external = Path(tempfile.mkdtemp(prefix="qaplet-sdk-consumer-"))
     if external.is_relative_to(ROOT) or external.is_relative_to(Path(workspace(ROOT)["main_checkout"])):
         raise BuildError("Package consumer must be outside the source tree")
+    source = "application-node.c" if args.operation == "node-example-consume" else "application.c"
     report["external_consumer"] = {"directory": str(external), "package": identity(supplied / producer["package"]["file"]),
         "include_directories": [str(external / "sdk/include")], "private_headers": False,
-        "archive": str(external / "sdk/lib/libqaplet.a"), "source": str(external / "sdk/application.c")}
+        "archive": str(external / "sdk/lib/libqaplet.a"), "source": str(external / "sdk" / source)}
     with zipfile.ZipFile(supplied / producer["package"]["file"]) as archive:
         archive.extractall(external)
     check_package(producer, external, check_archive=False)
@@ -624,9 +630,26 @@ def package_consume(args, report, directory):
     helpers = prepare_portable_helpers(args, report, directory, tree)
     report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(args.build_report),
                   package=producer["package"])
+    if args.operation == 'node-example-consume':
+        from sdk_node_example import run_cases
+        try:
+            compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'node-example-build', output,
+                            application='application-node')
+            measured_host(args, report, directory)
+            run_cases(report, directory, external, output / 'qaplet-node-example.com', select_loader(args, report), args.timeout)
+            check_package(producer, external, check_archive=False)
+            check_package(producer, supplied)
+            verify_inputs(args, report, directory, stage='after')
+            recheck(report['native_toolchain'], original, component('cosmocc', purpose=consumption_purpose('build', args.controlled_probe)))
+            report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
+                          reason='Sealed Node-mode C example compiled and run outside the source checkout')
+        finally:
+            shutil.rmtree(external)
+            report['external_consumer']['directory_removed'] = not external.exists()
+        return
     if args.operation == 'example-consume':
         compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm1-example-build', output)
-        compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm2-example-build', output, m2=True)
+        compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm2-example-build', output, application='application-m2')
         measured_host(args, report, directory)
         loader = select_loader(args, report)
         example_cases(args, report, directory, output / 'qaplet-example.com', external / 'sdk/modules', loader)
@@ -660,7 +683,7 @@ def package_consume(args, report, directory):
         compile_aggregate_consumer(args, report, directory, tree, helpers, external / "sdk", external / "aggregate-build", output, faults=True)
     else:
         compile_example(args, report, directory, tree, helpers, external / "sdk", external / "build", output)
-        compile_example(args, report, directory, tree, helpers, external / "sdk", external / "m2-example-build", output, m2=True)
+        compile_example(args, report, directory, tree, helpers, external / "sdk", external / "m2-example-build", output, application="application-m2")
         compile_work_host(args, report, directory, tree, helpers, external / "sdk", external / "work-build", output)
         compile_timer_host(args, report, directory, tree, helpers, external / "sdk", external / "timer-build", output)
         compile_process_consumer(args, report, directory, tree, helpers, external / "sdk", external / "process-build", output)
@@ -816,7 +839,8 @@ def type_reference_closure(directory):
 def seal_package(report, output):
     distribution = output / "sdk"
     report["type_reference_closure"] = type_reference_closure(distribution / "types")
-    manifest = {"schema_version": 1, "name": "qaplet-embed-sdk", "version": "0.1.0", **M2_RUNTIME_METADATA,
+    manifest = {"schema_version": PACKAGE_SCHEMA_VERSION, "name": "qaplet-embed-sdk",
+        "version": PACKAGE_VERSION, **M2_RUNTIME_METADATA,
         "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
             "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
             "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"],
@@ -878,6 +902,11 @@ def check_package(producer, supplied, check_archive=True):
         if relative_identity(supplied / name, supplied) != item:
             raise BuildError("Extracted SDK package member differs from producer: " + name)
     manifest = read_json(supplied / "sdk/manifest.json")
+    schema = manifest.get("schema_version")
+    if type(schema) is not int or schema != PACKAGE_SCHEMA_VERSION:
+        raise BuildError("SDK package has an unsupported schema version")
+    if manifest.get("version") != PACKAGE_VERSION:
+        raise BuildError("SDK package has an unsupported SDK version")
     if {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]:
         raise BuildError("SDK manifest ABI/capabilities/defaults/recipe mismatch")
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
@@ -1040,9 +1069,10 @@ def compile_process_consumer(args, report, directory, tree, helpers, sdk, work, 
     report["process_child"] = identity(output / "sdk/process-child.exe")
 
 
-def compile_example(args, report, directory, tree, helpers, sdk, work, output, m2=False):
-    name = "qaplet-m2-example" if m2 else "qaplet-example"
-    source = "application-m2.c" if m2 else "application.c"
+def compile_example(args, report, directory, tree, helpers, sdk, work, output, application="application"):
+    suffix = application.removeprefix("application")
+    name = "qaplet" + suffix + "-example"
+    source = application + ".c"
     (work / "tmp").mkdir(parents=True)
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / (name + ".build-commands.log")))
@@ -1184,6 +1214,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
+    shutil.copyfile(ROOT / "examples/application-node.c", distribution / "application-node.c")
     shutil.copyfile(ROOT / "tests/fixtures/sdk/m2-example-input.bin", distribution / "m2-example-input.bin")
     shutil.copyfile(ROOT / "examples/SDK-README.md", distribution / "README.md")
     for source_name, delivered, _, _ in HOST_UNITS:
@@ -1301,7 +1332,7 @@ def build(args, report, directory):
     cli_artifact["build_commands"] = identity(output / "qaplet.build-commands.log")
     report["artifacts"].append(cli_artifact)
     compile_example(args, report, directory, tree, helpers, distribution, work / "example", output)
-    compile_example(args, report, directory, tree, helpers, distribution, work / "m2-example", output, m2=True)
+    compile_example(args, report, directory, tree, helpers, distribution, work / "m2-example", output, application="application-m2")
     seal_package(report, output)
     report["sdk"] = {"abi_version": 1, "recipe_id": report["sdk_recipe"]["sha256"],
         "components": [{"file": path.relative_to(output).as_posix(), **identity(path)}

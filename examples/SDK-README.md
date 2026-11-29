@@ -24,19 +24,19 @@ once accepted, resolution/loading failures consume that startup too. All eval
 variants refuse Node mode after normal argument, owner, reentry and lifecycle
 checks. Multiple pump/run_once/run calls advance the same application. DONE,
 IDLE and root settlement remain separate from application final completion.
-This bootstrap remains partial: natural completion/hooks, most Node builtins, package
-formats, Stream/TTY objects and their methods arrive in their own tickets. No
-placeholder Node methods are exported. Active execution pauses across Host gaps
-and native waits; legacy mode retains its absolute execution deadline.
+Node mode implements natural completion, the supported builtins and file/package
+formats, and the selected Stream/TTY APIs in the shipped capability matrix.
+Active execution pauses across Host gaps and native waits. Legacy mode retains its
+absolute execution deadline.
 
 `qaplet capabilities --json` and `qaplet_get_capabilities` expose the same static
 capability matrix; `qaplet_get_instance_capabilities` separately copies current
 configuration, actual attached native routes and cleanup facts. Both C queries
 use caller-owned `qaplet_result` buffers, report the required length without a
 partial copy, and are thread-safe through CLOSED while the handle remains alive.
-The shipped `compat/matrix.json` and `types/node-module.d.ts` describe the partial
-Node surface: `module`/`node:module` share real named `builtinModules`/`isBuiltin`
-exports; the default Module constructor and future methods remain absent.
+The shipped `compat/matrix.json` and `types/*.d.ts` describe the partial Node
+surface, including builtin registration, selected exports and methods, and their
+platform scope.
 Registration is independent of lazy initialization, stream attachment and Node
 Stream API support. Oracle target metadata is separate from Qaplet/QuickJS identity.
 
@@ -71,6 +71,46 @@ for x86_64 and aarch64, source modules, the CLI, and audited portable C Hosts.
 The hidden `lib/.aarch64/libqaplet.a` is required by cosmocc; preserve it when
 copying or archiving. `manifest.json` records the finite defaults, capabilities,
 target components, selected inputs, recipe and the supplied executable identities.
+
+`application-node.c` and `modules/application-node.mjs` compose a Node-mode
+Runtime with a copied Host Module and Event. The Host explicitly attaches or
+ignores each standard stream. The JavaScript application reads the attached
+regular file or receives EOF from ignored input. It writes to both output routes
+and publishes exit code 17 independently of the execution result. The Host records
+the copied capabilities and lifecycle as JSON, closes the Runtime, waits for
+native quiescence, destroys the handle, and reuses the original Host files.
+
+Build from the extracted ZIP on Ubuntu using the pinned cosmocc toolchain and
+both supplied archive slices. Keep the SDK directory and the application working
+directory separate. For example, from the extraction directory:
+
+```sh
+SDK="$PWD/sdk"
+"$TOOLCHAIN/bin/cosmocc" -Os -D_GNU_SOURCE -I "$SDK/include" \
+  "$SDK/application-node.c" "$SDK/lib/libqaplet.a" -lm -lpthread -o application-node.com
+HOST="$PWD/application-node.com"
+mkdir 'application data'
+cd 'application data'
+printf 'input\000\377\n' > input.bin
+"$TOOLCHAIN/bin/ape-x86_64.elf" "$HOST" "$SDK/modules/application-node.mjs" stdout \
+  < input.bin > output.bin 2> errors.bin
+```
+
+The `stderr` scenario attaches stderr and ignores stdin and stdout. `stop`
+records the first cause before the accepted Event is delivered. The `abi`,
+`unset`, and `unsafe` scenarios exercise factory refusals and fresh creation.
+`unsafe` uses an actual unsupported stdout pipe as supplied by the replay tool.
+The Host records each barrier in `host.jsonl`. Run each scenario from a fresh
+working directory with binary regular-file redirection for the other cases.
+If a quiescence wait fails, retain the control handle and callback userdata and
+retry quiescence before destroying the Runtime.
+
+The verified `sdk.py node-example-consume` operation extracts the sealed SDK and
+builds, audits, and runs the external Host on Ubuntu. `sdk_node_example.py` replays
+those same Ubuntu-built Host and CLI bytes from a new external directory. On
+Windows the replay launches the supplied APE directly via the PE entry point.
+Product execution uses an empty PATH and bundled Node builtin providers. Third-party
+applications supply their original files and `node_modules` separately from the SDK.
 
 `application-m2.c` is the M2 composition example. In one Runtime it registers a
 bounded named file reader, receives a copied producer event through a Host-owned
