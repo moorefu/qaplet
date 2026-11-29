@@ -42,7 +42,8 @@ class NativeConsoleGate(unittest.TestCase):
             directory = Path(temporary)
             producer = directory / 'producer.json'
             producer.write_text(json.dumps({'status': 'pass', 'scope': 'node-tty-consume',
-                                            'artifacts': [{}], 'terminal_consumer': {'fixture': {}}}))
+                                            'artifacts': [{}], 'terminal_consumer': {'fixture': {}}}),
+                                encoding='utf-8')
             command = ['node_tty_console.py', '--case', 'host', '--report', str(directory / 'report.json'),
                        '--producer', str(producer), '--', 'host.com', 'fixture.mjs']
             with patch.object(sys, 'argv', command), patch.object(node_tty_console, 'conpty') as launch:
@@ -55,7 +56,8 @@ class NativeConsoleGate(unittest.TestCase):
             routes = ('natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits',
                       'console-records', 'console-resize')
             rows = [dict(route=route, before=[503, 7, 7], raw=[504, 7, 7], after=[503, 7, 7]) for route in routes]
-            (directory / 'tty-sdk-modes.ndjson').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            (directory / 'tty-sdk-modes.ndjson').write_text(''.join(json.dumps(row) + '\n' for row in rows),
+                                                            encoding='utf-8')
             return (dict(error=None, timed_out=False, exit_code=0, cleanup={'process_reaped': True}),
                     'tty:sdk:restored\ntty:text=中e\u0301🙂\ntty:resized 100x33\n'.encode())
 
@@ -64,7 +66,7 @@ class NativeConsoleGate(unittest.TestCase):
             command = ['node_tty_console.py', '--case', 'host', '--report', str(report), '--', 'host.com']
             with patch.object(sys, 'argv', command), patch.object(node_tty_console, 'conpty', launch):
                 self.assertTrue(node_tty_console.main())
-            self.assertEqual(json.loads(report.read_text())['status'], 'fail')
+            self.assertEqual(json.loads(report.read_text(encoding='utf-8'))['status'], 'fail')
 
 
 if __name__ == '__main__':
