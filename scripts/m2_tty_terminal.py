@@ -106,7 +106,7 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=N
         deadline = time.monotonic() + timeout
         input_written = node_input is None
         while kernel.WaitForSingleObject(process.process, 10) == 258 and time.monotonic() < deadline:
-            if not input_written and b'tty:ready' in b''.join(output):
+            if not input_written and ((directory / "node-input.ready").is_file() or b'tty:ready' in b''.join(output)):
                 for payload in node_input:
                     chunk, count = ctypes.create_string_buffer(payload), W.DWORD()
                     check(kernel.WriteFile(pin_write, chunk, len(payload), ctypes.byref(count), None), "WriteFile(Node ConPTY input)")

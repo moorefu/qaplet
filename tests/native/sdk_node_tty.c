@@ -224,7 +224,8 @@ static int refused_registration(void) {
 }
 
 int main(int argc, char **argv) {
-  int transport = argc == 3 && !strcmp(argv[2], "console-transport") && IsWindows();
+  int transport = argc == 3 && IsWindows() &&
+                  (!strcmp(argv[2], "console-transport") || !strcmp(argv[2], "console-raw"));
   if (argc != 2 && !transport) return 2;
   int64_t original[3] = {0}, input = 0, output = 0;
   if (IsWindows()) {
@@ -236,7 +237,7 @@ int main(int argc, char **argv) {
   }
   int result;
   if (transport) {
-    result = run(argv[1], "console-transport", QAPLET_OK, QAPLET_APP_REASON_NATURAL);
+    result = run(argv[1], argv[2], QAPLET_OK, QAPLET_APP_REASON_NATURAL);
   } else {
     result = refused_registration() ||
       run(argv[1], "natural", QAPLET_OK, QAPLET_APP_REASON_NATURAL) ||

@@ -26,8 +26,10 @@ if (route === 'limits') {
   if (bytes !== 'ERR_QAPLET_LIMIT' || objects !== 'ERR_QAPLET_LIMIT')
     throw new Error('TTY limits ' + bytes + ' ' + objects);
 }
-if (route === 'console-records' || route === 'console-transport') {
-  const expected = '中e\u0301🙂\x1b[A' + (route === 'console-records' ? '\x1b[A' : '') + '\x03';
+if (route === 'console-records' || route === 'console-transport' || route === 'console-raw') {
+  const rawOnly = route === 'console-raw';
+  const expected = rawOnly ? '\x03' : '中e\u0301🙂\x1b[A' + (route === 'console-records' ? '\x1b[A' : '') + '\x03';
+  const deadline = setTimeout(() => { throw new Error('Console input deadline'); }, 3000);
   stdin.setEncoding('utf8');
   let received = '';
   stdin.on('data', text => {
@@ -35,10 +37,14 @@ if (route === 'console-records' || route === 'console-transport') {
     if (!expected.startsWith(received)) throw new Error('Console input ' + JSON.stringify(received));
     if (received === expected) {
       stdin.pause();
-      process.stdout.write('tty:text=中e\u0301🙂\n');
+      clearTimeout(deadline);
+      process.stdout.write(rawOnly ? 'tty:received\n' : 'tty:text=中e\u0301🙂\n');
     }
   });
-  if (route === 'console-transport') process.stdout.write('tty:ready\n');
+  if (route !== 'console-records') {
+    process.stdout.write('tty:ready\n');
+    writeFileSync('node-input.ready', '');
+  }
 }
 if (route === 'console-resize') {
   const out = process.stdout;

@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'host'), default='raw')
+    parser.add_argument('--unicode-chunks', choices=('bytes', 'scalars'), default='bytes')
     parser.add_argument('--producer', type=Path)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -30,6 +31,8 @@ def main():
     directory = args.report.resolve().with_suffix('')
     directory.mkdir(parents=True, exist_ok=False)
     unicode_payload = tuple(bytes([byte]) for byte in '中e\u0301🙂\x1b[A\x03'.encode())
+    if args.unicode_chunks == 'scalars':
+        unicode_payload = tuple(chunk.encode() for chunk in ('中', 'e\u0301', '🙂', '\x1b[A', '\x03'))
     payload = {'raw': (b'\x03',), 'unicode': unicode_payload}.get(args.case)
     record, output = conpty(command, directory, 15, node_input=payload)
     marker = {'raw': b'tty:received', 'resize': b'tty:resized 100x33',
@@ -48,6 +51,7 @@ def main():
     if args.producer:
         record.update(producer=identity(args.producer), artifact=identity(command[0]), fixture=identity(command[1]))
     record.update(status='pass' if passed else 'fail', case=args.case,
+                  unicode_chunks=args.unicode_chunks if args.case == 'unicode' else None,
                   profile={'backend': 'Windows system ConPTY', 'columns': 80, 'rows': 24},
                   display_marker=marker.decode(), display_observed=marker in output)
     write_json(args.report, record)
