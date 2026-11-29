@@ -54,6 +54,48 @@ async function main() {
   await onlyReadableSide;
   trace.push(['unused side observed end', excluded.readableEnded, listeners(excluded)]);
 
+  for (const buffered of [false, true]) {
+    const input = new Readable({ autoDestroy: false, read() {} });
+    if (buffered) input.push('held');
+    input.push(null);
+    const settlements = [];
+    const cleanup = finished(input, function (...args) {
+      settlements.push(['callback', args.length, this === input]);
+    });
+    const waited = promises.finished(input).then(() => settlements.push(['promise']));
+    await new Promise(resolve => setImmediate(resolve));
+    trace.push(['finished paused EOF', buffered, input.readableEnded, listeners(input), settlements.slice()]);
+    input.resume();
+    await waited;
+    await new Promise(resolve => setImmediate(resolve));
+    cleanup();
+    trace.push(['finished paused EOF cleanup', buffered, input.readableEnded, listeners(input), settlements]);
+  }
+
+  for (const [mode, end] of [['callback', true], ['promise', true], ['promise', false]]) {
+    const output = new PassThrough();
+    let data = '';
+    output.on('data', chunk => { data += chunk.toString(); });
+    if (mode === 'callback') {
+      await new Promise((resolve, reject) => pipeline(source(), output, error => {
+        if (error) reject(error);
+        else resolve();
+      }));
+    } else {
+      await promises.pipeline(source(), output, { end });
+    }
+    const late = new Error('late');
+    let lateError;
+    try { output.emit('error', late); }
+    catch (error) { lateError = error; }
+    trace.push(['readable pipeline destination', mode, end, data, output.writableFinished, listeners(output),
+      lateError === late]);
+    if (!end) {
+      output.end();
+      await promises.finished(output, { cleanup: true });
+    }
+  }
+
   const keptOpen = sink(trace);
   trace.push(['promises identity', stream.promises === promises, promises === require('node:stream/promises')]);
   const value = await promises.pipeline(source(), keptOpen, { end: false });

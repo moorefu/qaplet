@@ -1254,7 +1254,8 @@
     const signal = options?.signal;
     validateSignal(signal);
 
-    let readEnded = source?.finished, writeEnded = destination?.finished;
+    let readEnded = source?.finished || (source?.drained && !state.errored);
+    let writeEnded = destination?.finished;
     let onAbort, watchingClose;
     let expectClose = (destination ?? source).closes && reading === !!source && writing === !!destination;
     const subscribed = {__proto__: null};
@@ -1278,10 +1279,11 @@
       pipelineError = undefined;
       detachClose();
     };
-    const cleanup = () => {
+    const cleanup = (keepClose = false) => {
       silence();
       let error;
       for (const event of ['finish', 'end', 'error', 'close']) {
+        if (keepClose && event === 'close') continue;
         const listener = subscribed[event];
         if (!listener) continue;
         subscribed[event] = undefined;
@@ -1365,8 +1367,10 @@
     if (options != null && (typeof options !== 'object' || isArray(options)))
       throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid finished options');
     if (typeof callback !== 'function') throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid callback');
-    try { return watchFinished(stream, options, callback).cleanup; }
-    catch (error) {
+    try {
+      const watch = watchFinished(stream, options, callback);
+      return () => watch.cleanup();
+    } catch (error) {
       if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
       defer(() => {
         if (callback) apply(callback, stream, [error]);
@@ -1406,7 +1410,11 @@
       apply(push, stages, [{stream, state, reading, writing, keepOpen: !reading && !end}]);
     }
 
-    const destination = stages[length - 1].stream;
+    const lastStage = stages[length - 1];
+    const destination = lastStage.stream;
+    const readableDestination = !!readStatus(destination) && destination.readable;
+    let checkDestinationClose;
+    const onDestinationClose = () => checkDestinationClose?.();
     let pending = length - (end ? 0 : 1);
     let preparing = true, done = false, tearingDown = false, firstError, listening = false;
     const abortPipeline = () => fail(abortError(signal.reason));
@@ -1421,6 +1429,9 @@
       done = true;
       detachSignal();
       for (const stage of stages) stage.watch.silence();
+      checkDestinationClose = undefined;
+      // Node leaves close guards but releases the other observers on a successful readable destination.
+      if (!firstError && readableDestination) lastStage.watch.cleanup(end);
       defer(() => {
         const notify = callback;
         callback = undefined;
@@ -1458,6 +1469,13 @@
           else finish();
         }, fail);
       }
+      if (readableDestination) {
+        const upstream = stages[length - 2].stream;
+        checkDestinationClose = () => {
+          if (!end || !readStatus(upstream).finished) fail(prematureClose());
+        };
+        destination.on('close', onDestinationClose);
+      }
       if (signal && !signal.aborted) {
         listening = true;
         listen(signal, abortPipeline, true);
@@ -1475,6 +1493,11 @@
       if (signal?.aborted) defer(abortPipeline);
     } catch (error) {
       done = true;
+      if (checkDestinationClose) {
+        checkDestinationClose = undefined;
+        try { destination.removeListener('close', onDestinationClose); }
+        catch { /* Preserve the startup error. */ }
+      }
       for (const connection of connected) {
         try { connection.rollback(); }
         catch { /* Preserve the startup error. */ }
