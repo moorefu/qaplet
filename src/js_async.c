@@ -369,8 +369,10 @@ static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *
   qaplet_string *args=NULL,*env=NULL,file={0},directory={0};
   qaplet_process_context *view=NULL;
   qaplet_code code=string(r,argv[0],&file);
+  if(!code && file.length>r->node.limits.path_bytes)code=QAPLET_RESOURCE_LIMIT;
   if(!code)code=strings(r,argv[1],&args,&options.argc,r->m2_limits.process_arguments);
   if(!code && !JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2]))code=string(r,argv[2],&directory);
+  if(!code && directory.length>r->node.limits.path_bytes)code=QAPLET_RESOURCE_LIMIT;
   if(!code && !JS_IsUndefined(argv[3]))code=environment(r,argv[3],&env,&options.env_count);
   for(int i=0;i<3 && !code;++i){
     JSValue mode=JS_GetPropertyUint32(c,argv[4],i);
@@ -394,9 +396,14 @@ static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *
     else {options.env=view->env;options.env_count=view->env_count;}
     search=search_path(options.env,options.env_count);
     if(IsWindows()){
-      if(!search)search=search_path(view->env,view->env_count);
-      if(windows_lookup(view,cwd,file.data,search,resolved,capacity))options.path=(qaplet_string){resolved,strlen(resolved)};
-      else {code=QAPLET_PROCESS_ERROR;failure.error_domain=QAPLET_ERROR_DOMAIN_WIN32;failure.error=2;}
+      /* Executable resolution can fail before native submission. Check the
+       * caller's input first; native admission checks the resolved path too. */
+      code=qaplet_process_preflight_node(r,&options);
+      if(!code){
+        if(!search)search=search_path(view->env,view->env_count);
+        if(windows_lookup(view,cwd,file.data,search,resolved,capacity))options.path=(qaplet_string){resolved,strlen(resolved)};
+        else {code=QAPLET_PROCESS_ERROR;failure.error_domain=QAPLET_ERROR_DOMAIN_WIN32;failure.error=2;}
+      }
     }else if(strchr(file.data,'/'))search=NULL;
     else if(!search)search="/usr/bin:/bin";
   }

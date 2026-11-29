@@ -529,14 +529,8 @@ static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char
   for (int i=0;i<3;++i) { pthread_mutex_lock(&r->mutex); closed_handle_locked(r,&handles[i]); pthread_mutex_unlock(&r->mutex); closed_fd(r,&nulls[i]); }
   qaplet_native_free(r,wide,storage); return error;
 }
-static qaplet_code spawn_process(qaplet_runtime *r,const qaplet_process_options *o,int node,const char *search,qaplet_process *out,qaplet_process_status *status,qaplet_diagnostic *diagnostic) {
-  qaplet_code code=qaplet_check_diagnostic(diagnostic);
-  if (!code) code=qaplet_check_structure(o,sizeof(*o));
-  if (!code) code=qaplet_check_structure(out,sizeof(*out));
-  if (!code) code=qaplet_check_structure(status,sizeof(*status));
-  if (!code) code=qaplet_resource_owner(r);
-  if (code) return qaplet_report(diagnostic,code);
-  qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
+static qaplet_code process_input_size(qaplet_runtime *r,const qaplet_process_options *o,int node,size_t *size) {
+  qaplet_code code=QAPLET_OK;
   if (!r->m2_enabled) code=QAPLET_UNSUPPORTED;
   else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else if (o->flags&~(uint64_t)QAPLET_PROCESS_REPLACE_ENV || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
@@ -570,6 +564,25 @@ static qaplet_code spawn_process(qaplet_runtime *r,const qaplet_process_options 
     size_t encoded=bytes;
     if (!add_size(&encoded,r->process_pool->environment_data_bytes,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
   }
+  *size=bytes;
+  return code;
+}
+
+qaplet_code qaplet_process_preflight_node(qaplet_runtime *r,const qaplet_process_options *o) {
+  size_t bytes;
+  return process_input_size(r,o,1,&bytes);
+}
+
+static qaplet_code spawn_process(qaplet_runtime *r,const qaplet_process_options *o,int node,const char *search,qaplet_process *out,qaplet_process_status *status,qaplet_diagnostic *diagnostic) {
+  qaplet_code code=qaplet_check_diagnostic(diagnostic);
+  if (!code) code=qaplet_check_structure(o,sizeof(*o));
+  if (!code) code=qaplet_check_structure(out,sizeof(*out));
+  if (!code) code=qaplet_check_structure(status,sizeof(*status));
+  if (!code) code=qaplet_resource_owner(r);
+  if (code) return qaplet_report(diagnostic,code);
+  qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
+  size_t bytes,argc=o->argc ? o->argc : 1,envc=(o->flags&QAPLET_PROCESS_REPLACE_ENV) ? o->env_count : 0;
+  code=process_input_size(r,o,node,&bytes);
   int inherited_fd[3]={-1,-1,-1};int64_t inherited_handle[3]={0,0,0};
   for (int i=0;i<3 && !code;++i) if (o->stdio[i]==QAPLET_PROCESS_INHERIT) {
     if(node){

@@ -191,6 +191,7 @@ JSValue qaplet_node_child_process_value(qaplet_runtime *);
 JSModuleDef *qaplet_node_child_process_load(qaplet_runtime *);
 qaplet_code qaplet_node_child_process_init(qaplet_runtime *);
 int64_t qaplet_process_pid(qaplet_runtime *,const qaplet_process *);
+qaplet_code qaplet_process_preflight_node(qaplet_runtime *,const qaplet_process_options *);
 qaplet_code qaplet_process_spawn_node(qaplet_runtime *,const qaplet_process_options *,const char *,qaplet_process *,qaplet_process_status *);
 qaplet_code qaplet_process_signal(qaplet_runtime *,const qaplet_process *,int,qaplet_process_status *);
 int qaplet_process_node_signal(qaplet_runtime *,const qaplet_process *);
