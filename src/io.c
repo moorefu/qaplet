@@ -16,6 +16,7 @@
 #include "libc/dce.h"
 #include "pipe_write.h"
 #include "libc/nt/console.h"
+#include "libc/nt/enum/vk.h"
 #include "libc/nt/events.h"
 #include "libc/nt/ipc.h"
 #include "libc/nt/runtime.h"
@@ -47,7 +48,7 @@ typedef struct io_endpoint {
   struct io_endpoint *lease_next;
   struct io_endpoint *lease_owner,*group_previous,*group_last;
   unsigned char input_utf8[4];
-  unsigned input_length,input_offset,high_surrogate;
+  unsigned input_length,input_offset,input_repeats,high_surrogate,high_repeats;
 } io_endpoint;
 /* Intrusive records belong to each Runtime's budgeted endpoint table. The
  * process registry allocates nothing and excludes aliases across SDK Runtimes.
@@ -172,7 +173,7 @@ static int restore_terminal_locked(qaplet_runtime *r,io_endpoint *e) {
   }
   for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->tty_status.error=error;p->tty_status.error_domain=error ? (IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) : 0;}
   if(error){cleanup_locked(r,error,e->tty_status.error_domain);return 0;}
-  terminal_retire(e);for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->lease_active=0;p->restored=1;p->tty_status.active=0;p->tty_status.restored=1;}return 1;
+  terminal_retire(e);for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->lease_active=0;p->node_raw=0;p->restored=1;p->tty_status.active=0;p->tty_status.restored=1;}return 1;
 }
 static io_endpoint *terminal_output(io_endpoint *e) {
   if(e->writing && e->handle)return e;
@@ -243,7 +244,18 @@ static void close_endpoint_locked(qaplet_runtime *r,io_endpoint *e) {
     if(!pthread_equal(r->owner,pthread_self()))return;
     io_endpoint *root=e->lease_owner ? e->lease_owner : e;
     if(root->lease_active){
-      for(io_endpoint *p=root->group_last;p;p=p->group_previous)if(!p->ended || p->terminal_helpers || (p->pending && p->pending->physical))return;
+      for(io_endpoint *p=root->group_last;p;p=p->group_previous)
+        if(!p->ended || p->terminal_helpers || (p->pending && p->pending->physical)){
+          /* Node may close stdin while stdout continues. Its worker must join
+           * and its raw mode must end before JS sees close. The group still
+           * retains all borrowed duplicates and shared flag ownership. */
+          if(e->node_raw && !e->terminal_helpers){
+            int error=input_mode(e,0);
+            if(!error)e->node_raw=0;
+            else cleanup_locked(r,error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO);
+          }
+          return;
+        }
       if(!restore_terminal_locked(r,root))return;
       io_endpoint *p=root->group_last;
       while(p){io_endpoint *previous=p->group_previous;if(IsWindows())handle_closed_locked(r,&p->handle);else fd_closed_locked(r,&p->fd);p->lease_owner=p->group_previous=p->group_last=NULL;p=previous;}
@@ -386,6 +398,35 @@ static void *file_operation(void *opaque) {
  * budget. UTF-8 was validated before acceptance; decoder state crosses native
  * chunks, and length advances only once the full scalar reached WriteConsoleW.
  * Input waits on an owned cancellation event before touching shared input. */
+static const char *console_edit_key(unsigned key) {
+  switch(key){
+    case kNtVkUp:return "\033[A";
+    case kNtVkDown:return "\033[B";
+    case kNtVkRight:return "\033[C";
+    case kNtVkLeft:return "\033[D";
+    case kNtVkHome:return "\033[H";
+    case kNtVkEnd:return "\033[F";
+    case kNtVkInsert:return "\033[2~";
+    case kNtVkDelete:return "\033[3~";
+    case kNtVkPrior:return "\033[5~";
+    case kNtVkNext:return "\033[6~";
+    default:return NULL;
+  }
+}
+static size_t console_copy_input(io_endpoint *e,unsigned char *data,size_t room) {
+  size_t count=0;
+  while(room && e->input_repeats){
+    size_t available=e->input_length-e->input_offset;
+    size_t n=available<room ? available : room;
+    memcpy(data+count,e->input_utf8+e->input_offset,n);
+    count+=n;room-=n;e->input_offset+=n;
+    if(e->input_offset==e->input_length){
+      e->input_offset=0;
+      --e->input_repeats;
+    }
+  }
+  return count;
+}
 static void *console_operation(void *opaque) {
   io_operation *o=opaque;qaplet_runtime *r=o->runtime;pthread_mutex_lock(&r->mutex);
   for(;;){
@@ -416,7 +457,7 @@ static void *console_operation(void *opaque) {
         }
       }
     }else{
-      if(e->input_offset<e->input_length){size_t available=e->input_length-e->input_offset;length=available<size ? available : size;memcpy(o->data,e->input_utf8+e->input_offset,length);e->input_offset+=length;}
+      if(e->input_repeats)length=console_copy_input(e,o->data,size);
       else while(!length && !error){
         int64_t handles[]={o->overlapped.hEvent,handle};uint32_t waited=WaitForMultipleObjects(2,handles,false,0xffffffffu);
         if(waited==0)break;
@@ -428,17 +469,36 @@ static void *console_operation(void *opaque) {
         if(!GetNumberOfConsoleInputEvents(handle,&available)){error=GetLastError();break;}
         if(!available)continue;
         if(!ReadConsoleInput(handle,&record,1,&got)){error=GetLastError();break;}
-        if(!got || record.EventType!=kNtKeyEvent || !record.Event.KeyEvent.bKeyDown || !record.Event.KeyEvent.uChar.UnicodeChar)continue;
-        unsigned scalar=record.Event.KeyEvent.uChar.UnicodeChar;
-        if(scalar>=0xd800 && scalar<=0xdbff){if(e->high_surrogate){error=1113;break;}e->high_surrogate=scalar;continue;}
-        if(scalar>=0xdc00 && scalar<=0xdfff){if(!e->high_surrogate){error=1113;break;}scalar=0x10000+((e->high_surrogate-0xd800)<<10)+(scalar-0xdc00);e->high_surrogate=0;}
+        if(!got || record.EventType!=kNtKeyEvent || !record.Event.KeyEvent.bKeyDown)continue;
+        const struct NtKeyEventRecord *key=&record.Event.KeyEvent;
+        unsigned scalar=key->uChar.UnicodeChar,repeats=1;
+        int node_raw=0;
+        if(o->standard==1 && r->node_enabled){
+          pthread_mutex_lock(&r->mutex);
+          node_raw=e->node_raw;
+          pthread_mutex_unlock(&r->mutex);
+          if(node_raw && key->wRepeatCount)repeats=key->wRepeatCount;
+        }
+        if(!scalar){
+          const char *sequence=node_raw ? console_edit_key(key->wVirtualKeyCode) : NULL;
+          if(!sequence)continue;
+          if(e->high_surrogate){error=1113;break;}
+          e->input_length=strlen(sequence);
+          memcpy(e->input_utf8,sequence,e->input_length);
+          e->input_repeats=repeats;
+          length=console_copy_input(e,o->data,size);
+          continue;
+        }
+        if(scalar>=0xd800 && scalar<=0xdbff){if(e->high_surrogate){error=1113;break;}e->high_surrogate=scalar;e->high_repeats=repeats;continue;}
+        if(scalar>=0xdc00 && scalar<=0xdfff){if(!e->high_surrogate || e->high_repeats!=repeats){error=1113;break;}scalar=0x10000+((e->high_surrogate-0xd800)<<10)+(scalar-0xdc00);e->high_surrogate=0;}
         else if(e->high_surrogate){error=1113;break;}
         unsigned n=0;
         if(scalar<128)e->input_utf8[n++]=scalar;
         else if(scalar<2048){e->input_utf8[n++]=0xc0|(scalar>>6);e->input_utf8[n++]=0x80|(scalar&63);}
         else if(scalar<65536){e->input_utf8[n++]=0xe0|(scalar>>12);e->input_utf8[n++]=0x80|((scalar>>6)&63);e->input_utf8[n++]=0x80|(scalar&63);}
         else{e->input_utf8[n++]=0xf0|(scalar>>18);e->input_utf8[n++]=0x80|((scalar>>12)&63);e->input_utf8[n++]=0x80|((scalar>>6)&63);e->input_utf8[n++]=0x80|(scalar&63);}
-        e->input_length=n;length=n<size ? n : size;e->input_offset=length;memcpy(o->data,e->input_utf8,length);
+        e->input_length=n;e->input_repeats=repeats;
+        length=console_copy_input(e,o->data,size);
       }
     }
     pthread_mutex_lock(&r->mutex);o->native_utf16_units+=native_units;o->partial_scalar|=partial_scalar;complete_locked(r,o,length,error,QAPLET_ERROR_DOMAIN_WIN32,0);
@@ -737,6 +797,13 @@ qaplet_code qaplet_io_node_raw(qaplet_runtime *r,const qaplet_io_endpoint *token
   }
   pthread_mutex_unlock(&r->mutex);
   return code;
+}
+int qaplet_io_node_terminal_pending(qaplet_runtime *r,const qaplet_io_endpoint *token) {
+  pthread_mutex_lock(&r->mutex);
+  io_endpoint *e=endpoint_locked(r,token);
+  int pending=e && (e->terminal_helpers || (e->pending && e->pending->physical) || e->node_raw);
+  pthread_mutex_unlock(&r->mutex);
+  return pending;
 }
 qaplet_code qaplet_tty_release(qaplet_runtime *r,const qaplet_io_endpoint *token,qaplet_tty_status *status,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;if(!code)code=qaplet_check_structure(token,sizeof(*token));if(!code)code=qaplet_check_structure(status,sizeof(*status));if(!code)code=qaplet_resource_owner(r);if(code)return qaplet_report(d,code);

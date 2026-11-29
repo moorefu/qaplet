@@ -14,8 +14,10 @@ from pathlib import Path
 
 from workflow_support import identity, write_json
 
+UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
+UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 
-def run(command, log, case):
+def run(command, log, case, cwd=None):
     master, slave = pty.openpty()
     child = None
     transcript = bytearray()
@@ -32,7 +34,7 @@ def run(command, log, case):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         before = termios.tcgetattr(slave)
         shared_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
-        child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
+        child = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
                                  preexec_fn=controlling_terminal, env={**os.environ, 'TERM': 'xterm-256color'})
         deadline = time.monotonic() + 10
         raw = None
@@ -46,7 +48,11 @@ def run(command, log, case):
                         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
                 else:
                     raw = termios.tcgetattr(slave)
-                    os.write(master, b'\x03')
+                    payload = UNICODE_PAYLOAD if case == 'unicode' else b'\x03'
+                    for byte in payload:
+                        os.write(master, bytes([byte]))
+                        if case == 'unicode':
+                            time.sleep(0.01)
             if child.poll() is not None:
                 while select.select([master], [], [], 0)[0]:
                     capture()
@@ -68,9 +74,12 @@ def run(command, log, case):
         }
         if case == 'resize':
             checks['resize_observed'] = b'tty:resized 100x33' in transcript
-        else:
+        elif case == 'stream-close':
+            checks['direction_closed'] = b'tty:input-closed' in transcript
+        elif case != 'host':
             checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
-            checks['ctrl_c_byte'] = b'tty:received' in transcript
+            checks['terminal_payload_observed'] = (
+                UNICODE_OUTPUT if case == 'unicode' else b'tty:received') in transcript
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
@@ -89,7 +98,7 @@ def run(command, log, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', required=True, type=Path)
-    parser.add_argument('--case', choices=('raw', 'resize'), default='raw')
+    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'stream-close', 'host'), default='raw')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     args.report.parent.mkdir(parents=True, exist_ok=True)

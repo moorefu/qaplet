@@ -1,0 +1,29 @@
+# Node 标准终端流
+
+Node 模式按宿主的 attach/ignore 选择建立标准流。真实 TTY 或 Console 上的
+`process.stdin` 为 `tty.ReadStream`，输出为 `tty.WriteStream`。命名导入和
+`process` 属性使用相同实例。首线 `isatty(fd)` 查询 Runtime 已授权的标准描述符
+0、1、2。终端类用于运行期类型判断，独立构造会拒绝。
+
+`stdin.setRawMode(true)` 和 `stdin.setRawMode('raw')` 在当前独占租约上启用 raw，
+`false` 恢复原输入模式。独占范围覆盖同一终端的标准流别名及同进程的其它 Runtime。
+`'io'` 返回 `ERR_QAPLET_UNSUPPORTED`。raw Ctrl+C 进入输入流。
+`tty.ReadStream` 的初始 HWM 为 0，Stream 与原生 I/O 硬限仍然生效。关闭输入方向时，
+先退役该方向的 I/O 和 raw 模式，输出可以继续使用；共享状态仍由终端租约负责恢复。
+
+输出对象建立时读回 `columns`、`rows`；`getWindowSize()` 返回当前观察到的尺寸。
+Runtime 活跃时由 owner 观察系统窗口尺寸，连续变化可合并。观察不保活，也不改变
+宿主信号处理器。旧 C 终端的显式 resize 通知独立运行。
+
+Linux PTY 输入是字节流。Windows Console 的 raw 适配器消费真实 KEY_EVENT，
+按 UTF-8 交付 Unicode 标量，并转换基础编辑键（方向、Home/End、Insert/Delete、
+Page Up/Down）。ConPTY 字节入口和直接 Console UTF-16 记录分别取证。
+Windows 输出使用系统 Console Unicode API，按固定 80×24 起始终端抓取输出。
+输出块包含完整 UTF-8 序列；显示依赖终端与字体。
+
+Ubuntu 用 `scripts/dev.py build-sdk` 固定源提交，随后执行
+`scripts/sdk.py node-tty-consume` 编译并运行包外 C 应用。
+`scripts/node_tty_pty.py` 捕获 Linux CLI 真 PTY 的模式、共享 flags 和原始记录。
+Windows `scripts/node_tty_console.py --case host --producer REPORT` 核对
+同一 Ubuntu 供应的 C 应用和脚本摘要，在系统 ConPTY 复跑并读取完整 Console mode。
+原始模式/flags 相等、原句柄仍可写和物理资源退役共同构成恢复证据。

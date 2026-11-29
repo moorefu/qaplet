@@ -57,6 +57,7 @@ CONSUMERS = {
     "node-readable-consume": ("sdk_node_readable", (), True),
     "node-duplex-consume": ("sdk_node_duplex", (), True),
     "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
+    "node-tty-consume": ("sdk_node_tty", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
     "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
@@ -83,6 +84,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
     ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
+    ("tests/native/sdk_node_tty.c", "host-node-tty.c", None, None),
     ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
     ("tests/native/sdk_node_cli_stdio_probe.c", "node-cli-stdio-probe.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
@@ -195,7 +197,10 @@ RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
            "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py",
            "types/node-stream.d.ts", "types/node-tty.d.ts", "scripts/node_tty_pty.py",
-           "tests/fixtures/node-oracle/tty-raw.mjs", "tests/fixtures/node-oracle/tty-resize.mjs")
+           "tests/fixtures/node-oracle/tty-raw.mjs", "tests/fixtures/node-oracle/tty-resize.mjs",
+           "tests/fixtures/node-oracle/tty-unicode.mjs", "tests/fixtures/node-oracle/tty-sdk.mjs",
+           "tests/fixtures/node-oracle/tty-stream-close.mjs",
+           "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "docs/development/node-tty.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)
@@ -1161,6 +1166,9 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
     shutil.copyfile(ROOT / "types/node-stream.d.ts",distribution / "types/node-stream.d.ts")
     shutil.copyfile(ROOT / "types/node-tty.d.ts",distribution / "types/node-tty.d.ts")
+    shutil.copyfile(ROOT / "docs/development/node-tty.md",distribution / "TTY-README.md")
+    (distribution / "node-tty").mkdir()
+    shutil.copyfile(ROOT / "tests/fixtures/node-oracle/tty-sdk.mjs", distribution / "node-tty/tty-sdk.mjs")
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")

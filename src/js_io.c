@@ -122,7 +122,10 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
     if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL)){e->control=0;continue;}
     e->referenced=status.referenced;
-    e->control=status.ended ? (!status.physical_pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
+    int pending=status.physical_pending;
+    if(status.ended && e->terminal && e->node_standard)
+      pending=qaplet_io_node_terminal_pending(r,&e->token);
+    e->control=status.ended ? (!pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
   /* A Readable can ask for its next block while consuming this block. The
    * previous record remains charged through checkpoint and physical join. */

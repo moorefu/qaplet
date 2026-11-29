@@ -2304,6 +2304,21 @@
       "id": "32-tty-resize",
       "source": "tests/fixtures/node-oracle/tty-resize.mjs",
       "seam": "Public CLI and fixed Node on a real terminal with coalesced native window-size changes"
+    },
+    {
+      "id": "32-tty-sdk-restoration",
+      "source": "tests/native/sdk_node_tty.c",
+      "seam": "Outside-source public C SDK on a real terminal; exact mode, borrowing, exclusivity, limits, lifecycle and native retirement"
+    },
+    {
+      "id": "32-tty-unicode",
+      "source": "tests/fixtures/node-oracle/tty-unicode.mjs",
+      "seam": "Real terminal input and output with split Unicode, raw Ctrl+C, editing keys and explicit unsupported mode"
+    },
+    {
+      "id": "32-tty-stream-close",
+      "source": "tests/fixtures/node-oracle/tty-stream-close.mjs",
+      "seam": "Public terminal input closes while borrowed terminal output remains usable"
     }
   ],
   "entries": [
@@ -15225,7 +15240,10 @@
       "callable": true,
       "declaration": "(mode: boolean | \"raw\") => this",
       "cases": [
-        "32-tty-raw"
+        "32-tty-raw",
+        "32-tty-sdk-restoration",
+        "32-tty-unicode",
+        "32-tty-stream-close"
       ],
       "difference": "The standard input lease supports booleans and raw. IO mode is unsupported.",
       "evidence": []
@@ -15328,6 +15346,31 @@
         "32-tty-resize"
       ],
       "difference": "Changes are coalesced while the owner is active; observation does not keep the application alive.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-io-mode",
+      "module": "node:tty",
+      "dimension": "option",
+      "path": "ReadStream.prototype.setRawMode:io",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "32-tty-unicode"
+      ],
+      "difference": "io is rejected as ERR_QAPLET_UNSUPPORTED before changing the lease.",
       "evidence": []
     }
   ],

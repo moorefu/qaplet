@@ -17,7 +17,8 @@ check([stdout, stderr].every(stream => stream instanceof WriteStream &&
 check([stdin, stdout, stderr].every((stream, fd) => stream.isTTY === true && isatty(fd)),
   'terminal classification');
 check(!isatty(-1) && !isatty(1.5), 'invalid terminal descriptor');
-check(stdin.readableHighWaterMark === 0 && new Readable().readableHighWaterMark > 0, 'TTY HWM');
+const generalHwm = process.platform === 'win32' ? 16384 : 65536;
+check(stdin.readableHighWaterMark === 0 && new Readable().readableHighWaterMark === generalHwm, 'TTY HWM');
 check(!stdin.isRaw && stdin.setRawMode(true) === stdin && stdin.isRaw, 'raw enable');
 
 stdin.on('data', chunk => {

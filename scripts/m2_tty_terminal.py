@@ -14,7 +14,7 @@ import time
 from foundation import now
 
 
-def conpty(argv, directory, timeout, *, resize_order_fixture=False):
+def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=None):
     """Bounded explicit CreateProcessW argv; close all handles and reap only our child."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     HANDLE = W.HANDLE
@@ -104,7 +104,16 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False):
         check(kernel.CreateProcessW(str(argv[0]), commandline, None, None, False, 0x80000, None, str(directory),
                                     ctypes.byref(startup), ctypes.byref(process)), "CreateProcessW(ConPTY fixture)")
         deadline = time.monotonic() + timeout
+        input_written = node_input is None
         while kernel.WaitForSingleObject(process.process, 10) == 258 and time.monotonic() < deadline:
+            if not input_written and b'tty:ready' in b''.join(output):
+                for payload in node_input:
+                    chunk, count = ctypes.create_string_buffer(payload), W.DWORD()
+                    check(kernel.WriteFile(pin_write, chunk, len(payload), ctypes.byref(count), None), "WriteFile(Node ConPTY input)")
+                    actions.append({"operation": "WriteFile", "bytes": payload.hex(), "written": count.value})
+                    if count.value != len(payload):
+                        raise OSError("Short Node ConPTY input write")
+                input_written = True
             if (directory / "resize.ready").is_file() and not (directory / "resize.done").exists():
                 for cols, rows in ((90, 31), (100, 33)):
                     hr = kernel.ResizePseudoConsole(pc, Coord(cols, rows))
