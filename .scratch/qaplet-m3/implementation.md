@@ -304,3 +304,7 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 ## 第 45 票和第 46 票验收
 
 2026-11-29，固定供应 `48b9423` 通过实际 ARM64 64 KiB 第 45 票与 Linux／Windows 本地 Full 第 46 票。两票执行状态为 `completed`，累计接收 01–42、45、46 共 44/48 票的声明范围。第 43、44 票保持 `in_progress`，三种原生宿主、适用专用路由和历史专项仍待验。第 47 票等待 43 和 44，第 48 票等待 47，正式 M3 尚未验收。[当前平台验收和独立复核](validation-48b9423-platform.md)
+
+## GitHub Actions 验收接入
+
+2026-11-30，独立 CI 候选通过本地两轴复审和固定 Ubuntu 合同。五个原生目标接入同一 Ubuntu 供应的启动、旧 SDK、Node 耐久和固定 Oracle 路线。第 43、44 票已补齐相关本地实现及独立复验，执行状态继续为 `in_progress`。本地接收累计 44/48，hosted 新供件实际验证和第 47、48 票仍待完成。[CI 接入和原件](validation-github-ci.md)

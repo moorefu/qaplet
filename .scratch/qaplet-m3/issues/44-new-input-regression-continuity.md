@@ -38,3 +38,5 @@
 2026-11-29：同一供应在锁定实际 ARM64 64 KiB 完整系统来宾通过 M0 探针 17 项、普通旧 SDK 229 项和额外混合 C 12 项。三个原生目标及历史专项的其余组仍待验证，原件摘要和剩余范围见[64 KiB 补验](../validation-44-continuity.md#实际-arm64-64-kib-补验)。
 
 2026-11-29，固定 `48b9423` 重跑普通旧模式目录、混合 C 和旧 C9。实际 ARM64 64 KiB 新增十项直接 CLI 信号回归全部通过。三个原生目标及旧故障、TTY、受控信号和 backend／ABI 的其余组待验证。执行状态为 `in_progress`。[当前供件和原件](../validation-48b9423-platform.md)
+
+2026-11-30，独立的 229 项旧 SDK 入口接入 CI。冻结 `48b9423` 在 Ubuntu 通过 229 项，Windows 定向补验后累计通过 228 项，一项可选 symlink 保留权限阻断。修复 stock Host 的 execFile 参数路由后，定向包外宿主通过三项 Ubuntu 和两项 Windows 实跑。正式新供件及其余原生／历史专项待验，执行状态为 `in_progress`。[CI 接入和原件](../validation-github-ci.md)

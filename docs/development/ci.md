@@ -107,6 +107,9 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
 路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
 
+独立分支推送执行原生矩阵。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
+[GitHub 手动运行条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
 Full 的 `seal-offline` 在实际 pair 成功后重新核对 recipe 与 helper 原字节，保留四个 helper 比较
 原件并生成 identical recipe receipt；这一步只准备 transport。`collect-actions` 只读取当前 run 的
 相同 commit 制品，下载原 ZIP 并核对 provider SHA-256，再复用 `ci_evidence.py fetch` 检查 CRC、
