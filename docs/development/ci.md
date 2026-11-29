@@ -88,6 +88,25 @@ Actions 提供的只读 token 与可读缓存，不依赖第三方 secret；固�
 也上传。完整 Core 的 manifest、原 ZIP transport、日志和 producer/consumer 身份仍由既有只读
 consumer 判定；startup Cross aggregate 不等于完整 Core。
 
+## M3 分支验收
+
+`m3-acceptance.yml` 在 `codex/m3-acceptance` 分支推送时运行。Ubuntu x64 为同一提交构建一份
+SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当前 run 输出的 artifact ID
+下载供应字节。脚本复核提交、recipe、SDK ZIP、APE 和所选加载器，恢复需要的执行权限，并按
+实际宿主 OS、CPU、执行架构和页大小签发每条路线的收据。
+
+| 路线 | 运行范围 |
+| --- | --- |
+| 公开兼容与历史 SDK | 五个目标实际执行 M0 startup 和旧模式 SDK 用例 |
+| Node 原生循环 | 五个目标分别执行 1,000 次生命周期与 100 次混合资源，再只读复核实际屏障与资源退休 |
+| 固定 Node 差分 | 五个目标执行当前映射的公共 CLI 用例，原版档案由 Ubuntu 用固定 release key 验签 |
+| 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
+
+首轮差分选择保留当前 process 用例，并在独立合同目录继续跟踪旧 process、CJS NUL、
+Promise constructor 和 Windows 慢管道 Console 的差异。真实终端、应用和专用 SDK 路线继续
+由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
+路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
+
 Full 的 `seal-offline` 在实际 pair 成功后重新核对 recipe 与 helper 原字节，保留四个 helper 比较
 原件并生成 identical recipe receipt；这一步只准备 transport。`collect-actions` 只读取当前 run 的
 相同 commit 制品，下载原 ZIP 并核对 provider SHA-256，再复用 `ci_evidence.py fetch` 检查 CRC、

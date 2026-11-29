@@ -1,0 +1,337 @@
+{
+  "name": "M3 acceptance evidence",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/m3-acceptance"
+      ]
+    },
+    "workflow_dispatch": {
+      "inputs": {
+        "workload": {
+          "description": "Also run the extended Linux and Windows workloads when selected",
+          "type": "choice",
+          "default": "native",
+          "options": [
+            "native",
+            "native-and-soak"
+          ]
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "env": {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.autocrlf",
+    "GIT_CONFIG_VALUE_0": "false"
+  },
+  "jobs": {
+    "supply": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      "outputs": {
+        "artifact-id": "${{ steps.upload-supply.outputs.artifact-id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Validate workflow and repository entry points",
+          "run": "python scripts/dev.py preflight --report out/m3-ci/preflight.json"
+        },
+        {
+          "name": "Check M3 workflow artifact and failure contracts",
+          "run": "python -B -m unittest discover -s tests/contracts -p test_workflow_m3.py"
+        },
+        {
+          "name": "Acquire the locked Nightly archive",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}"
+          },
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m3-ci/inputs/toolchain-acquisition.json"
+        },
+        {
+          "name": "Verify exact QuickJS and compiler inputs",
+          "run": "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m3-ci/inputs"
+        },
+        {
+          "name": "Acquire locked APE helper sources",
+          "run": "python scripts/ape_helpers.py fetch --report out/m3-ci/inputs/ape-helpers.json"
+        },
+        {
+          "name": "Build the Ubuntu probes",
+          "run": "make build-ape OUT=out/m3-ci/supply/startup"
+        },
+        {
+          "name": "Acquire the locked Ubuntu helper compiler",
+          "run": "python scripts/startup_loaders.py fetch --report out/m3-ci/inputs/zig.json"
+        },
+        {
+          "name": "Build the verified native loader bundle",
+          "run": "python scripts/startup_loaders.py build --producer-report out/m3-ci/supply/startup/build-info.json --output-dir out/m3-ci/supply/loaders --report out/m3-ci/supply/loaders/helpers.json"
+        },
+        {
+          "name": "Build the sealed SDK once",
+          "run": "python scripts/sdk.py build --output-dir out/m3-ci/supply/sdk/artifacts --report out/m3-ci/supply/sdk/build.json"
+        },
+        {
+          "name": "Bind the portable supply to the workflow commit",
+          "id": "seal",
+          "run": "python scripts/m3_ci.py seal --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external endurance Host",
+          "run": "python scripts/sdk_node_endurance.py build --handoff out/m3-ci/supply/lineage.json --supplier out/m3-ci/supply/sdk/build.json --archive out/m3-ci/supply/sdk/artifacts/qaplet-sdk.zip --output-dir out/m3-ci/supply/endurance"
+        },
+        {
+          "id": "upload-supply",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "if": "${{ failure() && steps.seal.outcome != 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/",
+            "if-no-files-found": "warn",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        }
+      ]
+    },
+    "oracle-inputs": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 25,
+      "outputs": {
+        "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Verify the original fixed Node releases and their signing key",
+          "run": "python scripts/m3_ci.py oracle-inputs --cache .cache/node-oracle/v24.21.0 --output out/m3-ci/oracle --fetch"
+        },
+        {
+          "id": "upload-oracle",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/oracle/\n.cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "if": "${{ failure() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/oracle/",
+            "if-no-files-found": "warn",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "native": {
+      "needs": [
+        "supply",
+        "oracle-inputs"
+      ],
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 70,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "target": "linux-x64",
+              "runner": "ubuntu-24.04"
+            },
+            {
+              "target": "win-x64",
+              "runner": "windows-2022"
+            },
+            {
+              "target": "darwin-x64",
+              "runner": "macos-15-intel"
+            },
+            {
+              "target": "darwin-arm64",
+              "runner": "macos-15"
+            },
+            {
+              "target": "linux-arm64",
+              "runner": "ubuntu-24.04-arm"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "download-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "name": "Run startup",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane startup --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/startup"
+        },
+        {
+          "name": "Run legacy",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane legacy --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/legacy"
+        },
+        {
+          "name": "Run lifecycle",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane lifecycle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/lifecycle"
+        },
+        {
+          "name": "Run mixed",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane mixed --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/mixed"
+        },
+        {
+          "id": "download-oracle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.artifact-id }}",
+            "path": "."
+          },
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.artifact-id != '' }}"
+        },
+        {
+          "name": "Run oracle",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "extended-endurance": {
+      "needs": "supply",
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak' }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 145,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "target": "linux-x64",
+              "runner": "ubuntu-24.04"
+            },
+            {
+              "target": "win-x64",
+              "runner": "windows-2022"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "download-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "name": "Run full-mixed",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane full-mixed --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/full-mixed"
+        },
+        {
+          "name": "Run soak",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane soak --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/soak"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-soak-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    }
+  }
+}
