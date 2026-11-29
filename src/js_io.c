@@ -68,6 +68,17 @@ static JSValue node_error_value(JSContext *c,qaplet_code code,uint32_t domain,in
   }
   return value;
 }
+static JSValue node_terminal_error(JSContext *c,qaplet_code code,const qaplet_tty_status *status,const char *operation) {
+  JSValue error=node_error_value(c,code,status->error_domain,status->error,0);
+  if(JS_IsException(error))return error;
+  if(status->error && (JS_SetPropertyStr(c,error,"syscall",JS_NewString(c,operation))<0 ||
+      JS_DefinePropertyValueStr(c,error,"error",JS_NewInt32(c,status->error),JS_PROP_C_W_E)<0 ||
+      JS_DefinePropertyValueStr(c,error,"errorDomain",JS_NewUint32(c,status->error_domain),JS_PROP_C_W_E)<0)){
+    JS_FreeValue(c,error);
+    return JS_EXCEPTION;
+  }
+  return error;
+}
 static JSValue copied_bytes(JSContext *c,const unsigned char *data,size_t length) {
   JSValue backing=JS_NewArrayBufferCopy(c,data,length),args[]={backing,JS_UNDEFINED,JS_UNDEFINED};
   JSValue bytes=JS_IsException(backing) ? JS_EXCEPTION : JS_NewTypedArray(c,3,args,JS_TYPED_ARRAY_UINT8);JS_FreeValue(c,backing);return bytes;
@@ -88,6 +99,11 @@ static int promise_property(JSContext *c,JSValue object,const char *name,JSValue
   if(internal && JS_DefinePropertyValueStr(c,promise,"constructor",JS_UNDEFINED,0)<0){JS_FreeValue(c,promise);return -1;}
   return JS_DefinePropertyValueStr(c,object,name,promise,JS_PROP_ENUMERABLE);
 }
+static int endpoint_physical_pending(qaplet_runtime *r,js_endpoint *e,const qaplet_io_endpoint_status *status) {
+  if(status->ended && e->terminal && e->node_standard)
+    return qaplet_io_node_terminal_pending(r,&e->token);
+  return status->physical_pending;
+}
 static void refresh_closed(qaplet_runtime *r,js_endpoint *e) {
   if(e->closed)return;qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
   unsigned delivered=0;
@@ -95,7 +111,8 @@ static void refresh_closed(qaplet_runtime *r,js_endpoint *e) {
   /* Delivered tasks retain their native handoff until the surrounding jobs
    * checkpoint. finish() invoked by one of those jobs can settle closure in
    * that same execution, without creating user work during reclamation. */
-  if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL) || !status.ended || status.physical_pending || status.pending_handoffs>delivered)return;
+  if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL) || !status.ended ||
+     endpoint_physical_pending(r,e,&status) || status.pending_handoffs>delivered)return;
   e->closed=1;e->checkpoint=1;settle(r,e->resolve,JS_UNDEFINED);
   if(r->io_js_closed)r->io_js_closed(r,&e->token);
 }
@@ -122,7 +139,8 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
     if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL)){e->control=0;continue;}
     e->referenced=status.referenced;
-    e->control=status.ended ? (!status.physical_pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
+    int pending=endpoint_physical_pending(r,e,&status);
+    e->control=status.ended ? (!pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
   /* A Readable can ask for its next block while consuming this block. The
    * previous record remains charged through checkpoint and physical join. */
@@ -166,17 +184,44 @@ static JSValue tty_value(JSContext *c,const qaplet_tty_status *s) {
      JS_DefinePropertyValueStr(c,value,"restored",JS_NewBool(c,s->restored),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return value;
 }
-static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,const qaplet_tty_status *status) {
+static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,const qaplet_tty_status *status,int node) {
   js_endpoint *e=r->js_io_endpoints;
-  for(;e;e=e->next)if(e->token.slot==token->slot && e->token.generation==token->generation && !JS_IsUndefined(e->resize_callback))break;
+  for(;e;e=e->next)
+    if(e->token.slot==token->slot && e->token.generation==token->generation &&
+       e->node_standard==node && !JS_IsUndefined(e->resize_callback))break;
   if(!e)return 0;
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(r,NULL,&budget);if(!code)code=qaplet_execution_begin(r,&budget);if(!code)r->module_execution=0;}
   if(code || qaplet_execution_dispatch(r))return -1;
   qaplet_node_checkpoint_delivery(r);
   JSValue function=JS_DupValue(r->context,e->resize_callback);
-  settle(r,function,status->error ? error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0) : tty_value(r->context,status));
+  JSValue value;
+  if(!status->error)value=tty_value(r->context,status);
+  else if(node)value=node_terminal_error(r->context,QAPLET_IO_ERROR,status,"getWindowSize");
+  else value=error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0);
+  settle(r,function,value);
   JS_FreeValue(r->context,function);return 1;
+}
+static JSValue endpoint_observe_resize(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  js_endpoint *e=JS_GetOpaque(self,endpoint_class);
+  if(!e || !e->node_standard || !e->terminal || !e->writing)return fail(c,QAPLET_INVALID_HANDLE);
+  if(argc!=1 || !JS_IsFunction(c,argv[0]))return fail(c,QAPLET_INVALID_ARGUMENT);
+  qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
+  qaplet_code code=qaplet_io_node_observe_resize(JS_GetContextOpaque(c),&e->token,&status);
+  if(code)return fail(c,code);
+  JS_FreeValue(c,e->resize_callback);
+  e->resize_callback=JS_DupValue(c,argv[0]);
+  return status.error ? JS_UNDEFINED : tty_value(c,&status);
+}
+static JSValue endpoint_raw(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  js_endpoint *e=JS_GetOpaque(self,endpoint_class);
+  if(!e || !e->node_standard || !e->terminal || e->writing)return fail(c,QAPLET_INVALID_HANDLE);
+  int raw=0;
+  qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
+  qaplet_code code=qaplet_io_node_raw(JS_GetContextOpaque(c),&e->token,argc ? JS_ToBool(c,argv[0]) : -1,&raw,&status);
+  if(!code)return argc ? JS_UNDEFINED : JS_NewBool(c,raw);
+  JSValue error=node_terminal_error(c,code,&status,"setRawMode");
+  return JS_IsException(error) ? error : JS_Throw(c,error);
 }
 static JSValue endpoint_terminal(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int action) {
   qaplet_runtime *r=JS_GetContextOpaque(c);js_endpoint *e=JS_GetOpaque(self,endpoint_class);if(!e)return fail(c,QAPLET_INVALID_HANDLE);
@@ -337,6 +382,14 @@ static JSValue new_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,in
   qaplet_tty_status terminal=QAPLET_TTY_STATUS_INIT;e->terminal=qaplet_get_tty_status(r,token,&terminal,NULL)==QAPLET_OK;
   if(promise_property(c,object,"closed",&e->resolve,&e->reject,node_standard)<0){JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;}
   if(node_standard && writing && JS_DefinePropertyValueStr(c,object,"prepare",JS_NewCFunctionMagic(c,endpoint_operation,"",1,JS_CFUNC_generic_magic,2),0)<0){
+    JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
+  }
+  if(node_standard && e->terminal && !writing &&
+     JS_DefinePropertyValueStr(c,object,"raw",JS_NewCFunction(c,endpoint_raw,"",1),0)<0){
+    JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
+  }
+  if(node_standard && e->terminal && writing &&
+     JS_DefinePropertyValueStr(c,object,"observeResize",JS_NewCFunction(c,endpoint_observe_resize,"",1),0)<0){
     JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
   }
   ++e->refs;e->next=r->js_io_endpoints;r->js_io_endpoints=e;r->io_js_deliver=deliver_io;r->io_js_control_deliver=deliver_control;r->io_js_endpoint_retained=endpoint_retained;r->tty_js_deliver=deliver_resize;return object;

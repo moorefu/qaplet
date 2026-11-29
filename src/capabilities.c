@@ -50,10 +50,13 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
     const char *retained_backend=NULL;
     const char *backend=qaplet_io_standard_backend_locked(r,stream,&info,&physical,&helper,&retained_backend);
     uint32_t choice=r->node_enabled ? r->node.stdio[stream] : QAPLET_NODE_STDIO_UNSET;
-    count=snprintf(bytes+used,sizeof(bytes)-used,"%s{\"stream\":%u,\"configured\":\"%s\",\"attached\":%s,\"kind\":%u,\"route_supported\":%s,\"backend\":\"%s\",\"retained_backend\":\"%s\",\"physical_operation\":%s,\"helper_retained\":%s,\"node_stream_api\":%s}",
+    const char *tty_class=r->node_enabled && backend &&
+      (info.kind==QAPLET_STDIO_TTY || info.kind==QAPLET_STDIO_CONSOLE) ?
+      (stream ? "\"WriteStream\"" : "\"ReadStream\"") : "null";
+    count=snprintf(bytes+used,sizeof(bytes)-used,"%s{\"stream\":%u,\"configured\":\"%s\",\"attached\":%s,\"kind\":%u,\"route_supported\":%s,\"backend\":\"%s\",\"retained_backend\":\"%s\",\"physical_operation\":%s,\"helper_retained\":%s,\"node_stream_api\":%s,\"node_tty_class\":%s}",
         stream ? "," : "",stream,choice==QAPLET_NODE_STDIO_ATTACH ? "attach" : choice==QAPLET_NODE_STDIO_IGNORE ? "ignore" : "unset",
         backend ? "true" : "false",info.kind,info.supported ? "true" : "false",backend ? backend : "none",retained_backend ? retained_backend : "none",physical ? "true" : "false",helper ? "true" : "false",
-        r->node_enabled && r->snapshot.lifecycle==QAPLET_OPEN ? "true" : "false");
+        r->node_enabled && r->snapshot.lifecycle==QAPLET_OPEN ? "true" : "false",tty_class);
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   if(!code){
@@ -138,7 +141,7 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_value(r,name);
   if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_value(r);
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_value(r,name);
-  if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises"))return qaplet_node_stream_value(r,name);
+  if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises") || !strcmp(name,"node:tty"))return qaplet_node_stream_value(r,name);
   if(!strcmp(name,"node:readline") || !strcmp(name,"node:readline/promises"))return qaplet_node_readline_value(r,name);
   if(!strcmp(name,"node:child_process"))return qaplet_node_child_process_value(r);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_value(r,name);
@@ -178,7 +181,7 @@ JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_load(r,name);
   if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_load(r,name);
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_load(r,name);
-  if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises"))return qaplet_node_stream_load(r,name);
+  if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises") || !strcmp(name,"node:tty"))return qaplet_node_stream_load(r,name);
   if(!strcmp(name,"node:readline") || !strcmp(name,"node:readline/promises"))return qaplet_node_readline_load(r,name);
   if(!strcmp(name,"node:child_process"))return qaplet_node_child_process_load(r);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_load(r,name);

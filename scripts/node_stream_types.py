@@ -1,5 +1,47 @@
 # SPDX-License-Identifier: MIT
 """Declarations for the registered Stream subset."""
+TTY_IMPLEMENTED = {
+    'default': ('object', 'TTY'),
+    'isatty': ('function', '(fd: number) => boolean'),
+    'ReadStream': ('function', 'abstract new (...args: never[]) => ReadStream'),
+    'WriteStream': ('function', 'abstract new (...args: never[]) => WriteStream'),
+    'ReadStream.prototype.isTTY': ('boolean', 'true'),
+    'ReadStream.prototype.isRaw': ('boolean', 'boolean'),
+    'ReadStream.prototype.setRawMode': ('function', '(mode: boolean | "raw") => this'),
+    'WriteStream.prototype.isTTY': ('boolean', 'true'),
+    'WriteStream.prototype.columns': ('number', 'number | undefined'),
+    'WriteStream.prototype.rows': ('number', 'number | undefined'),
+    'WriteStream.prototype.getWindowSize': ('function', '() => [number | undefined, number | undefined]'),
+}
+
+
+def tty_declarations(matrix):
+    entries = {entry['path']: entry['declaration'] for entry in matrix['entries']
+               if entry['module'] == 'node:tty' and entry['declaration']}
+    lines = ['/// <reference path="./node-stream.d.ts" />',
+             '// Generated from compat/matrix.json; attached terminal streams.',
+             'declare module "node:tty" {',
+             '  import type {Readable, Writable} from "node:stream";']
+    for name, parent in (('ReadStream', 'Readable'), ('WriteStream', 'Writable')):
+        lines.append(f'  export interface {name} extends {parent} {{')
+        prefix = name + '.prototype.'
+        for path, declaration in entries.items():
+            if path.startswith(prefix):
+                member = path[len(prefix):]
+                readonly = '' if declaration.startswith('(') else 'readonly '
+                lines.append(f'    {readonly}{member}: {declaration};')
+        lines.append('  }')
+    lines.append('  export interface TTY {')
+    for name in ('isatty', 'ReadStream', 'WriteStream'):
+        lines.append(f'    {name}: {entries[name]};')
+    lines.append('  }')
+    for name in ('isatty', 'ReadStream', 'WriteStream'):
+        lines.append(f'  export const {name}: {entries[name]};')
+    lines += [f"  const tty: {entries['default']};", '  export default tty;', '}',
+              'declare module "tty" { export * from "node:tty"; export {default} from "node:tty"; }']
+    return '\n'.join(lines) + '\n'
+
+
 METHODS = {
     'write': '(chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean',
     'end': '(chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this',

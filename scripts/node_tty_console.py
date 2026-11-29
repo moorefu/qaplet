@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run a public Node terminal fixture on the native Windows pseudoconsole."""
+import argparse
+import json
+from pathlib import Path
+
+from m2_tty_terminal import conpty
+from workflow_support import identity, write_json
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'host'), default='raw')
+    parser.add_argument('--unicode-chunks', choices=('bytes', 'scalars'), default='bytes')
+    parser.add_argument('--producer', type=Path)
+    parser.add_argument('command', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    requires_handle_limit = False
+    if args.producer:
+        producer = json.loads(args.producer.read_text())
+        if producer['status'] != 'pass' or producer['scope'] != 'node-tty-consume':
+            raise ValueError('Successful Ubuntu Node TTY consumer is required')
+        binary = producer['artifacts'][0]
+        fixture = producer['terminal_consumer']['fixture']
+        requires_handle_limit = 'native_handle_limit_readback' in producer['terminal_consumer']
+        for supplied, expected in ((command[0], binary), (command[1], fixture)):
+            actual = identity(supplied)
+            if any(actual[key] != expected[key] for key in ('size_bytes', 'sha256')):
+                raise ValueError('Windows consumer inputs differ from the Ubuntu producer')
+    directory = args.report.resolve().with_suffix('')
+    directory.mkdir(parents=True, exist_ok=False)
+    unicode_payload = tuple(bytes([byte]) for byte in '中e\u0301🙂\x1b[A\x03'.encode())
+    if args.unicode_chunks == 'scalars':
+        unicode_payload = tuple(chunk.encode() for chunk in ('中', 'e\u0301', '🙂', '\x1b[A', '\x03'))
+    payload = {'raw': (b'\x03',), 'unicode': unicode_payload}.get(args.case)
+    record, output = conpty(command, directory, 15, node_input=payload)
+    marker = {'raw': b'tty:received', 'resize': b'tty:resized 100x33',
+              'unicode': 'tty:text=中e\u0301🙂'.encode(), 'host': b'tty:sdk:restored'}[args.case]
+    passed = (not record['error'] and not record['timed_out'] and record['exit_code'] == 0 and
+              marker in output and all(record['cleanup'].values()))
+    if args.case == 'host':
+        mode_log = directory / 'tty-sdk-modes.ndjson'
+        modes = [json.loads(line) for line in mode_log.read_text().splitlines()] if mode_log.is_file() else []
+        handle_log = directory / 'tty-sdk-native-handle-limit.json'
+        handles = json.loads(handle_log.read_text()) if handle_log.is_file() else None
+        routes = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits',
+                  'console-records', 'console-resize'}
+        passed = (passed and len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
+                  and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)
+                  and 'tty:text=中e\u0301🙂'.encode() in output and b'tty:resized 100x33' in output)
+        passed = passed and (not requires_handle_limit or handles is not None)
+        record.update(modes=modes, mode_log=identity(mode_log) if mode_log.is_file() else None,
+                      native_handle_limit=handles,
+                      native_handle_limit_readback=identity(handle_log) if handles is not None else None)
+    if args.producer:
+        record.update(producer=identity(args.producer), artifact=identity(command[0]), fixture=identity(command[1]))
+    record.update(status='pass' if passed else 'fail', case=args.case,
+                  unicode_chunks=args.unicode_chunks if args.case == 'unicode' else None,
+                  profile={'backend': 'Windows system ConPTY', 'columns': 80, 'rows': 24},
+                  display_marker=marker.decode(), display_observed=marker in output)
+    write_json(args.report, record)
+    return not passed
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

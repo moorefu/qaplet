@@ -187,13 +187,16 @@ void qaplet_node_stream_release(qaplet_runtime *r) {
 }
 
 JSValue qaplet_node_stream_value(qaplet_runtime *r, const char *name) {
-  return JS_GetPropertyStr(r->context, r->node_stream_value,
-                          !strcmp(name, "node:stream/promises") ? "promises" : "stream");
+  const char *property = "stream";
+  if (!strcmp(name, "node:stream/promises")) property = "promises";
+  if (!strcmp(name, "node:tty")) property = "tty";
+  return JS_GetPropertyStr(r->context, r->node_stream_value, property);
 }
 
 static const char *const names[] = {"Writable", "Duplex", "Transform", "PassThrough", "Readable",
   "Stream", "pipeline", "finished", "promises", NULL};
 static const char *const promise_names[] = {"pipeline", "finished", NULL};
+static const char *const tty_names[] = {"isatty", "ReadStream", "WriteStream", NULL};
 
 static int initialize_exports(JSContext *context, JSModuleDef *module,
                               const char *name, const char *const *exports) {
@@ -216,10 +219,16 @@ static int initialize_promises(JSContext *context, JSModuleDef *module) {
   return initialize_exports(context, module, "node:stream/promises", promise_names);
 }
 
+static int initialize_tty(JSContext *context, JSModuleDef *module) {
+  return initialize_exports(context, module, "node:tty", tty_names);
+}
+
 JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r, const char *name) {
   int promises = !strcmp(name, "node:stream/promises");
-  const char *const *exports = promises ? promise_names : names;
-  JSModuleDef *module = JS_NewCModule(r->context, name, promises ? initialize_promises : initialize);
+  int terminal = !strcmp(name, "node:tty");
+  const char *const *exports = terminal ? tty_names : promises ? promise_names : names;
+  JSModuleDef *module = JS_NewCModule(r->context, name,
+                                     terminal ? initialize_tty : promises ? initialize_promises : initialize);
   if (!module || JS_AddModuleExport(r->context, module, "default") < 0) return NULL;
   for (size_t i = 0; exports[i]; ++i)
     if (JS_AddModuleExport(r->context, module, exports[i]) < 0) return NULL;

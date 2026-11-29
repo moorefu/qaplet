@@ -201,6 +201,11 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
         expected_error=b"qaplet: code=7 " if mode=="error" else b"qaplet: code=18 DISPATCH_LIMIT" if mode=="budget" else None
         passed=passed and (expected_error in raw if expected_error else b"qaplet: code=" not in raw)
         passed=passed and b"native cleanup incomplete" not in raw and b"standard stream restoration incomplete" not in raw
+        startup_path=work/"cli-startup-codepages.json"
+        startup_codepages=json.loads(startup_path.read_text()) if windows and startup_path.is_file() else None
+        if windows:
+            passed=passed and bool(startup_codepages and startup_codepages["input_before"]==startup_codepages["input_after"] and
+                                   startup_codepages["output_before"]==startup_codepages["output_after"])
         record=work/"cli-terminal.ndjson";rows=[json.loads(line) for line in record.read_text().splitlines()] if record.is_file() else []
         groups={stage:[{k:v for k,v in row.items() if k!="stage"} for row in rows if row["stage"]==stage] for stage in ("before","modified","restored")}
         restored=len(rows)==9 and groups["before"]==groups["restored"] and groups["before"]!=groups["modified"]
@@ -218,7 +223,8 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
             "commands":[command],"terminal_readback":identity(record) if record.is_file() else None,"rows":rows,
             "full_modes_and_flags_restored":restored,"codepage":codepage,"child_status":json.loads(status.read_text()) if status.is_file() else None,
             "startup_observations":identity(work/"cli-startup.ndjson") if (work/"cli-startup.ndjson").is_file() else None,
-            "startup_scope":"Pinned PE CRT changes WINDOW_INPUT/UTF-8 before main; explicit same-CLI help warmup freezes actual-entry baseline. Pre-CRT restoration is not claimed" if windows else None,
+            "startup_scope":"Native inherited Console readback across --version, before any SDK Runtime" if windows else None,
+            "startup_codepages":startup_codepages,
             "native_cleanup_complete":bool(passed),"scope":"Initial C prelease; first JS snapshot; released/restored old group; independent raw/VT facades; true CLI child exit; native readback; no signal claim"})
     if before!=[identity(path) for path in (host,cli)]:raise BuildError("Supplied CLI/Host bytes changed")
     if windows:

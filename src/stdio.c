@@ -108,6 +108,19 @@ JSValue qaplet_js_terminal_acquire(JSContext *c,const qaplet_io_endpoint *joinin
 static JSValue acquire_terminal(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){(void)self;return qaplet_js_terminal_acquire(c,NULL,argc,argv);}
 static const char *const standard_names[]={"stdin","stdout","stderr"};
 
+static JSValue node_isatty(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)self;
+  double stream;
+  if(!argc || !JS_IsNumber(argv[0]) || JS_ToFloat64(c,&stream,argv[0]) ||
+     !(stream>=0 && stream<=2) || floor(stream)!=stream)return JS_FALSE;
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;
+  pthread_mutex_lock(&r->mutex);
+  int attached=qaplet_io_standard_locked(r,(uint32_t)stream,NULL,&info);
+  pthread_mutex_unlock(&r->mutex);
+  return JS_NewBool(c,attached && (info.kind==QAPLET_STDIO_TTY || info.kind==QAPLET_STDIO_CONSOLE));
+}
+
 static JSValue node_standard_endpoint(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int stream) {
   (void)self;(void)argc;(void)argv;
   qaplet_runtime *r=JS_GetContextOpaque(c);
@@ -158,7 +171,7 @@ JSValue qaplet_node_stdio_install(JSContext *c,JSValueConst self,int argc,JSValu
   JS_FreeValue(c,cache);
   if(!installed)return JS_EXCEPTION;
   r->node_stream_stdio=JS_DupValue(c,argv[0]);
-  return JS_UNDEFINED;
+  return JS_NewCFunction(c,node_isatty,"isatty",1);
 }
 
 static int initialize_stdio(JSContext *context,JSModuleDef *module) {

@@ -41,6 +41,7 @@ WINDOWS=(
 )
 FAULT=(
  ("--restore","controlled TTY restore: syscall failure is IO_ERROR; lease and duplicate remain charged and exclude aliases across CLOSED; quiesce pending and destroy BUSY; actual retry restores all state before retirement; original error retained: pass\n"),
+ ("--node-raw-rollback","controlled Node raw rollback: readback mismatch, rollback blocked, stdin close waits for restoration, exact mode and resources recovered: pass\n"),
 )
 POSIX_FAULT=(("--io-error","controlled TTY POSIX IO error: real EBADF preserves errno; group cancels unissued output without bytes; full mode/flags restore while Runtime OPEN; retained results released and native cleanup complete: pass\n"),)
 WINDOWS_FAULT=(

@@ -1780,8 +1780,77 @@
 
   const then = Promise.prototype.then;
   const minimum = Math.min;
+  const processTerminal = Symbol();
+
+  class StandardInput extends Readable {
+    #endpoint;
+
+    constructor(options, endpoint) {
+      super(options);
+      this.#endpoint = endpoint;
+    }
+
+    pause() { this.#endpoint()?.unref(); return super.pause(); }
+    resume() { this.#endpoint()?.ref(); return super.resume(); }
+  }
+
+  class ReadStream extends StandardInput {
+    #endpoint;
+
+    constructor(key, options, endpoint) {
+      if (key !== processTerminal)
+        throw failure('ERR_QAPLET_UNSUPPORTED', 'Independent terminal construction is unsupported');
+      super(options, endpoint);
+      this.#endpoint = endpoint;
+    }
+
+    get isTTY() { return true; }
+    get isRaw() { return this.#endpoint().raw(); }
+
+    setRawMode(mode) {
+      if (mode === 'io') throw failure('ERR_QAPLET_UNSUPPORTED', 'Raw IO mode is unsupported');
+      if (mode !== 'raw' && typeof mode !== 'boolean')
+        throw invalid('ERR_INVALID_ARG_TYPE', 'Expected a boolean or raw mode');
+      this.#endpoint().raw(mode === 'raw' || mode);
+      return this;
+    }
+  }
+
+  let observeTerminalSize;
+  class WriteStream extends Writable {
+    #columns;
+    #rows;
+
+    static {
+      observeTerminalSize = (stream, endpoint) => {
+        const size = endpoint.observeResize(result => {
+          if (stream.destroyed) return;
+          if (result instanceof ErrorType) { stream.emit('error', result); return; }
+          if (result.columns === stream.#columns && result.rows === stream.#rows) return;
+          stream.#columns = result.columns;
+          stream.#rows = result.rows;
+          stream.emit('resize');
+        });
+        stream.#columns = size?.columns;
+        stream.#rows = size?.rows;
+      };
+    }
+
+    constructor(key, options, prepareWrite) {
+      if (key !== processTerminal)
+        throw failure('ERR_QAPLET_UNSUPPORTED', 'Independent terminal construction is unsupported');
+      super(options, standardOutput, undefined, undefined, prepareWrite);
+    }
+
+    get isTTY() { return true; }
+    get columns() { return this.#columns; }
+    get rows() { return this.#rows; }
+    getWindowSize() { return [this.#columns, this.#rows]; }
+  }
+
   function nodeStdio(stream, open, terminal, child) {
     let endpoint;
+    const getEndpoint = () => endpoint;
     const settle = (task, done, failed) => apply(then, task.promise, [
       result => defer(() => done(result)), error => defer(() => failed(error))
     ]);
@@ -1793,7 +1862,7 @@
     };
     const input = {
       __proto__: null,
-      highWaterMark: minimum(byteHighWaterMark, ioBlock),
+      highWaterMark: terminal ? 0 : minimum(byteHighWaterMark, ioBlock),
       read(size) {
         if (!endpoint) { this.push(null); return; }
         try {
@@ -1807,10 +1876,6 @@
       },
       destroy
     };
-    class StandardInput extends Readable {
-      pause() { endpoint?.unref(); return super.pause(); }
-      resume() { endpoint?.ref(); return super.resume(); }
-    }
     const prepareWrite = (chunk, bytes) => {
       if (!endpoint || !bytes) return null;
       const operation = endpoint.prepare(chunk);
@@ -1820,24 +1885,29 @@
       return operation;
     };
     const output = {__proto__: null, destroy};
-    if (child) output.final = done => {
-      if (!endpoint) { done(); return; }
-      try {
-        endpoint.finish();
-        apply(then, endpoint.closed, [() => defer(done)]);
-      } catch (error) { done(error); }
-    };
-    const value = (child ? stream !== 0 : stream === 0) ?
-      (child ? new Readable(input) : new StandardInput(input)) :
-      new Writable(output, standardOutput, undefined, undefined, prepareWrite);
-    if (child) return [value, attached => { endpoint = attached; }];
+    if (child) {
+      output.final = done => {
+        if (!endpoint) { done(); return; }
+        try {
+          endpoint.finish();
+          apply(then, endpoint.closed, [() => defer(done)]);
+        } catch (error) { done(error); }
+      };
+      const value = stream !== 0 ? new Readable(input) :
+        new Writable(output, standardOutput, undefined, undefined, prepareWrite);
+      return [value, attached => { endpoint = attached; }];
+    }
+    const value = stream === 0 ?
+      (terminal ? new ReadStream(processTerminal, input, getEndpoint) : new StandardInput(input, getEndpoint)) :
+      (terminal ? new WriteStream(processTerminal, output, prepareWrite) :
+        new Writable(output, standardOutput, undefined, undefined, prepareWrite));
     endpoint = open && open();
-    if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
+    if (terminal && stream !== 0) observeTerminalSize(value, endpoint);
     return value;
   }
-  installStdio(nodeStdio);
+  const isatty = installStdio(nodeStdio);
   defineProperty(Stream, 'finished', {value: finished, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'pipeline', {value: pipeline, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'promises', {get: () => promises, configurable: true, enumerable: true});
-  return {stream: Stream, promises};
+  return {stream: Stream, promises, tty: {isatty, ReadStream, WriteStream}};
 })

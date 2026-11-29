@@ -36,6 +36,9 @@ int qaplet_utf8_valid(const char *,size_t);
 #include "libc/str/str.h"
 #include "libc/runtime/runtime.h"
 #include "libc/nt/memory.h"
+#if defined(__x86_64__) && defined(QAPLET_CLI_CONSOLE_BOOTSTRAP)
+#include "cli_console.h"
+#endif
 extern uint32_t GetFileType(int64_t);
 extern bool32 GetOverlappedResult(int64_t,struct NtOverlapped *,uint32_t *,bool32);
 extern bool32 CancelIoEx(int64_t,struct NtOverlapped *);
@@ -386,7 +389,15 @@ static int finish(int status) {
     if(!status)status=1;
   }
   fflush(NULL);
-  if (IsWindows()) ExitProcess(status);
+  if (IsWindows()) {
+#if defined(__x86_64__) && defined(QAPLET_CLI_CONSOLE_BOOTSTRAP)
+    if (!restore_console_bootstrap()) {
+      report_error("qaplet: standard stream restoration incomplete (Windows Console bootstrap)\n");
+      if (!status) status = 1;
+    }
+#endif
+    ExitProcess(status);
+  }
   return status;
 }
 
