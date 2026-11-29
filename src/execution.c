@@ -597,7 +597,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
       qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);
       if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;
     }else{pthread_mutex_lock(&runtime->mutex);runtime->snapshot.phase=QAPLET_PHASE_RUNNING;pthread_mutex_unlock(&runtime->mutex);}
-    unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
+    unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed,NULL);
     deliveries+=claimed;progressed|=claimed;
     if(runtime->node_exit_requested)return qaplet_execution_checkpoint(runtime,progress,progressed);
     if(!code)code=qaplet_node_warnings_checkpoint(runtime);
@@ -657,7 +657,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }
     if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){
       if(!runtime->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;}
-      unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed);
+      unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed,&io_budget);
       deliveries+=claimed;progressed|=claimed;
       if(code){runtime->execution_code=code;code=qaplet_execution_checkpoint(runtime,progress,progressed);break;}
       if(claimed)continue;
