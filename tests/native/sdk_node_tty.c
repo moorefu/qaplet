@@ -345,6 +345,7 @@ int main(int argc, char **argv) {
     result = run(argv[1], argv[2], QAPLET_OK, QAPLET_APP_REASON_NATURAL);
   } else if (readline) {
     result = run_case(argv[1], "natural", QAPLET_OK, QAPLET_APP_REASON_NATURAL, 1) ||
+      run_case(argv[1], "raw-rollback", QAPLET_OK, QAPLET_APP_REASON_NATURAL, 1) ||
       run_case(argv[1], "exception", QAPLET_JS_EXCEPTION, QAPLET_APP_REASON_EXCEPTION, 1) ||
       run_case(argv[1], "exit", QAPLET_OK, QAPLET_APP_REASON_EXIT, 1) ||
       run_case(argv[1], "stop", QAPLET_EXECUTION_STOPPED, QAPLET_APP_REASON_STOP, 1) ||

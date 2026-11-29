@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 import {createInterface, emitKeypressEvents} from 'node:readline';
 import {createInterface as createPrompt} from 'node:readline/promises';
-import {PassThrough} from 'node:stream';
+import {PassThrough, Writable} from 'node:stream';
 import {observe} from 'host:readline';
 
 const failure = (operation, code = 'ERR_QAPLET_LIMIT') => {
@@ -22,6 +22,7 @@ const names = ['data', 'keypress', 'end', 'close', 'newListener', 'removeListene
 const listeners = input => names.map(name => input.listenerCount(name)).join(',');
 const detached = (input) => check(listeners(input) === '0,0,0,0,0,0,0', 'input listeners after cleanup: ' + listeners(input));
 const limitEvent = rl => new Promise(resolve => rl.once('error', error => resolve([error.name, error.code])));
+const flush = () => new Promise(resolve => setImmediate(resolve));
 
 observe(0);
 {
@@ -153,6 +154,9 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
   const keypress = new Promise(resolve => input.once('keypress', (_, key) => resolve(key.name)));
   await send(input, '\x1b');
   check(await keypress === 'escape' && input.isPaused(), 'standalone keypress-owned flow retired');
+  check(!input.listenerCount('data'), 'inactive parser released its data subscription');
+  input.destroy();
+  await flush();
   detached(input);
 }
 {
@@ -172,6 +176,99 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
   check(await keypress === 'x' && input.listenerCount('existing') === reserved - 1,
     'keypress retry preserves existing listeners');
   input.removeAllListeners('existing');
+  input.destroy();
+  await flush();
+  detached(input);
+}
+{
+  const input = new PassThrough();
+  const keys = [];
+  const listener = text => keys.push(text);
+  emitKeypressEvents(input);
+  input.on('keypress', listener);
+  await send(input, 'a');
+  input.removeListener('keypress', listener);
+  check(!input.listenerCount('data') && input.isPaused(), 'idle keypress registration');
+  input.resume();
+  await send(input, 'gap');
+  input.on('keypress', listener);
+  await send(input, 'b');
+  check(String(keys) === 'a,b', 'keypress registration survives an idle interval');
+  input.removeListener('keypress', listener);
+  input.end();
+  await flush();
+  detached(input);
+}
+{
+  const input = new PassThrough();
+  const refusal = new Error('refused outer data attachment');
+  const keys = [];
+  let nested = false;
+  const onKey = value => keys.push(value);
+  const onNew = name => {
+    if (name === 'data' && !nested) {
+      nested = true;
+      input.on('keypress', onKey);
+      throw refusal;
+    }
+  };
+  emitKeypressEvents(input);
+  input.on('newListener', onNew);
+  let raised;
+  try { input.on('keypress', () => {}); } catch (error) { raised = error; }
+  check(raised === refusal && input.listenerCount('keypress') === 1 &&
+    input.listenerCount('data') === 1, 'nested keypress admission survived the outer refusal');
+  await send(input, 'x');
+  check(String(keys) === 'x', 'nested listener receives input from its parser');
+  input.removeListener('newListener', onNew);
+  input.removeListener('keypress', onKey);
+  input.destroy();
+  await flush();
+  detached(input);
+}
+{
+  let hold = false, release;
+  const output = new Writable({write(_bytes, _encoding, done) {
+    if (hold) release = done;
+    else done();
+  }});
+  const {input, rl} = terminal({output, historySize: 0});
+  rl.write('a');
+  await flush();
+  hold = true;
+  output.write(Buffer.alloc(1024 * 1024));
+  rl.pause();
+  failure(() => rl.write('b'));
+  check(rl.line === 'a' && rl.cursor === 1 && rl.paused, 'redraw rejection leaves the editor unchanged');
+  failure(() => rl.write('b\nc'));
+  check(rl.line === 'a' && rl.cursor === 1 && rl.paused, 'batch redraw rejection leaves the editor unchanged');
+  hold = false;
+  release();
+  await flush();
+  rl.write('b');
+  check(rl.line === 'ab' && rl.cursor === 2 && !rl.paused, 'redraw retry');
+  rl.close();
+  detached(input);
+  output.end();
+}
+{
+  const {input, rl} = terminal({historySize: 0});
+  let submitted;
+  rl.once('line', text => { submitted = text; });
+  rl.line = '中a';
+  rl.cursor = 2;
+  failure(() => { rl.line = '中ab'; });
+  check(rl.line === '中a' && rl.cursor === 2, 'assigned UTF-8 line bound');
+  rl.write(null, {name: 'return'});
+  check(submitted === '中a', 'submission of the admitted assignment');
+  let nested;
+  rl.once('line', () => {
+    try { rl.write('1234'); } catch (error) { nested = error; }
+  });
+  rl.write('a\nb');
+  check(nested instanceof RangeError && nested.code === 'ERR_QAPLET_LIMIT' &&
+    rl.line === 'b' && rl.cursor === 1, 'reentrant write sees the accepted outer tail');
+  rl.close();
   detached(input);
 }
 observe(2);

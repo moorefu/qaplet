@@ -1,10 +1,25 @@
 /* SPDX-License-Identifier: MIT */
 import {checkRaw, route} from 'host:tty';
 import {createInterface} from 'node:readline';
+import {Writable} from 'node:stream';
 
 const {stdin, stdout} = process;
-const rl = createInterface({input: stdin, terminal: true, escapeCodeTimeout: 500});
+if (route === 'raw-rollback') stdin.setRawMode(true);
+const rl = route === 'raw-rollback' ? undefined :
+  createInterface({input: stdin, terminal: true, escapeCodeTimeout: 500});
 checkRaw();
+if (route === 'raw-rollback') {
+  const output = new Writable({write(_chunk, _encoding, done) { done(); }});
+  const refusal = new Error('refused output attachment');
+  output.on('newListener', name => { if (name === 'resize') throw refusal; });
+  let raised;
+  try { createInterface({input: stdin, output, terminal: true}); }
+  catch (error) { raised = error; }
+  if (raised !== refusal || !stdin.isRaw || stdin.listenerCount('keypress') || stdin.listenerCount('data'))
+    throw new Error('Interface setup changed the borrowed raw input');
+  stdin.setRawMode(false);
+  output.end();
+}
 if (route === 'exception') throw new Error('readline terminal fixture exception');
 if (route === 'exit') process.exit(17);
 if (route === 'failed') {

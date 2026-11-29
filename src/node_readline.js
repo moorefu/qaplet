@@ -5,7 +5,7 @@
 
   const {apply, construct} = Reflect;
   const {on: addListener} = EventEmitter.prototype;
-  const {assign, setPrototypeOf} = Object;
+  const {assign, defineProperty, setPrototypeOf} = Object;
   const {charCodeAt, slice, codePointAt} = String.prototype;
   const {measureText, decodeUtf8Chunk} = buffer;
   const {isView} = ArrayBuffer;
@@ -155,10 +155,11 @@
     #pasteBytes = 0;
     #marker = '';
     #utf8;
-    #active = false;
-    #hasListeners = false;
+    #dataListener;
     #ownsFlow = false;
+    #pausedForKeypress = false;
     users = 0;
+    persistent = false;
 
     constructor(source, timeout) {
       this.#source = source;
@@ -174,24 +175,36 @@
     }
 
     #activate() {
-      if (this.#active) return;
-      this.#active = true;
-      this.#ownsFlow = this.#source.readableFlowing === null;
+      if (this.#dataListener) return;
+      const listener = chunk => this.#data(chunk, listener);
       try {
         // Reserve and attach through EventEmitter. Starting readable flow is
         // deferred until the public keypress subscription has committed.
-        apply(addListener, this.#source, ['data', this.#data]);
+        apply(addListener, this.#source, ['data', listener]);
+        // A public newListener callback can have installed another keypress
+        // subscriber while this data subscription was being admitted.
+        if (this.#dataListener || keySources.get(this.#source) !== this) {
+          this.#source.removeListener('data', listener);
+          return;
+        }
+        this.#dataListener = listener;
+        const flowing = this.#source.readableFlowing;
+        this.#ownsFlow = flowing === null || (flowing === false && this.#pausedForKeypress);
+        this.#pausedForKeypress = false;
         if (this.#ownsFlow) defer(() => {
-          if (this.#active && this.#ownsFlow && this.#source.readableFlowing === null)
+          if (this.#dataListener === listener && this.#ownsFlow && this.#source.readableFlowing === flowing)
             this.#source.resume();
         });
       }
       catch (error) {
-        try { this.#deactivate(); } catch {}
+        if (this.#dataListener === listener) {
+          try { this.#deactivate(); } catch {}
+        }
         throw error;
       }
-      this.#hasListeners = true;
-      return this.#deactivate;
+      return () => {
+        if (this.#dataListener === listener && !this.#source.listenerCount('keypress')) this.#deactivate();
+      };
     }
 
     #prepareListener = name => name === 'keypress' ? this.#activate() : undefined;
@@ -200,8 +213,10 @@
       if (name === 'keypress' && !this.#source.listenerCount('keypress')) this.release();
     };
 
-    release(owner = false) {
-      if (!this.users && (owner || this.#hasListeners) && !this.#source.listenerCount('keypress')) this.#dispose();
+    release() {
+      if (this.users || this.#source.listenerCount('keypress')) return;
+      if (this.persistent) this.#deactivate();
+      else this.#dispose();
     }
 
     #cancelTimer() {
@@ -217,16 +232,23 @@
     }
 
     #deactivate = () => {
-      this.#active = false;
+      const listener = this.#dataListener;
+      this.#dataListener = undefined;
       let failure;
       try { this.#reset(); } catch (error) { failure = error; }
-      try { this.#source.removeListener('data', this.#data); }
-      catch (error) { failure ??= error; }
-      if (this.#ownsFlow) {
-        this.#ownsFlow = false;
+      const ownedFlow = this.#ownsFlow;
+      this.#ownsFlow = false;
+      if (listener) {
+        try { this.#source.removeListener('data', listener); }
+        catch (error) { failure ??= error; }
+      }
+      if (ownedFlow && !this.#dataListener) {
         try {
           if (this.#source.readableFlowing && !this.#source.listenerCount('data') &&
-              !this.#source.listenerCount('readable')) this.#source.pause();
+              !this.#source.listenerCount('readable')) {
+            this.#pausedForKeypress = true;
+            this.#source.pause();
+          }
         } catch (error) { failure ??= error; }
       }
       if (failure) throw failure;
@@ -312,8 +334,8 @@
       return parseKey(sequence);
     }
 
-    #data = chunk => {
-      if (!this.#active || !this.#source.listenerCount('keypress')) return;
+    #data(chunk, listener) {
+      if (this.#dataListener !== listener || !this.#source.listenerCount('keypress')) return;
       const {text, pending} = decodeInput(chunk, this.#utf8);
       this.#utf8 = pending;
       if (!text) return;
@@ -327,7 +349,7 @@
           return;
         }
         if (key) this.#source.emit('keypress', ...key);
-        if (!this.#active) return;
+        if (this.#dataListener !== listener) return;
       }
       if (this.#escape) {
         try { this.#timer = setTimeout(this.#expire, this.#timeout); }
@@ -336,7 +358,7 @@
           this.#source.emit('error', error);
         }
       }
-    };
+    }
   }
 
   function getKeypressSource(input, timeout, owner) {
@@ -348,6 +370,7 @@
       keySources.set(input, parser);
     }
     if (owner) parser.users++;
+    else parser.persistent = true;
     try { if (fresh) parser.install(); }
     catch (error) {
       try { parser.rollback(); } catch {}
@@ -423,8 +446,8 @@
     #terminal;
     #parser;
     #rawOwner = false;
+    #line = '';
     #lineBytes = 0;
-    #accountedLine = '';
     #screenPosition;
     #terminalCR;
     #pendingUtf8;
@@ -506,8 +529,15 @@
       this.#output = this.output = output;
       this.completer = completer;
       this.#terminal = this.terminal = Boolean(terminal);
-      this.line = '';
-      if (this.#terminal) this.cursor = 0;
+      if (this.#terminal) {
+        // Public assignments and input edits share one bounded draft.
+        defineProperty(this, 'line', {enumerable: true, get: () => this.#line, set: line => {
+          if (typeof line !== 'string') throw invalid('ERR_INVALID_ARG_TYPE', 'Expected line text');
+          this.#lineBytes = this.#measureLine(line);
+          this.#line = line;
+        }});
+        this.cursor = 0;
+      } else this.line = '';
       this.#removeHistoryDuplicates = Boolean(removeHistoryDuplicates);
       this.tabSize = tabSize ?? 8;
       this.escapeCodeTimeout = escapeCodeTimeout ?? 500;
@@ -524,9 +554,13 @@
         if (this.#terminal) {
           input.on('keypress', this.#onKeypress);
           if (typeof input.setRawMode === 'function') {
-            const owners = rawOwners.get(input) || 0;
-            if (!owners) input.setRawMode(true);
-            rawOwners.set(input, owners + 1);
+            let owners = rawOwners.get(input);
+            if (!owners) {
+              owners = {count: 0, inherited: input.isRaw === true};
+              input.setRawMode(true);
+              rawOwners.set(input, owners);
+            }
+            owners.count++;
             this.#rawOwner = true;
           }
           output?.on?.('resize', this.#onResize);
@@ -537,13 +571,13 @@
         input.resume();
         if (preaborted) defer(() => this.close());
       } catch (error) {
-        try { this.#detachInput(); } catch {}
+        try { this.#detachInput(true); } catch {}
         try { this.#detachSignals(); } catch {}
         throw error;
       }
     }
 
-    #detachInput() {
+    #detachInput(constructionFailed = false) {
       let failure;
       for (const [event, listener] of [
         ['error', this.#onError], ['data', this.#onData], ['end', this.#onEnd],
@@ -554,7 +588,7 @@
       }
       if (this.#parser) {
         this.#parser.users--;
-        try { this.#parser.release(true); }
+        try { this.#parser.release(); }
         catch (error) { failure ??= error; }
         this.#parser = undefined;
       }
@@ -568,12 +602,12 @@
       }
       if (this.#rawOwner) {
         this.#rawOwner = false;
-        const owners = rawOwners.get(this.#source) - 1;
-        if (owners) rawOwners.set(this.#source, owners);
-        else {
+        const owners = rawOwners.get(this.#source);
+        if (!--owners.count) {
           rawOwners.delete(this.#source);
           try {
-            if (!this.#source.destroyed || this.#source.isRaw !== false) this.#source.setRawMode(false);
+            if (!this.#source.destroyed || this.#source.isRaw !== false)
+              this.#source.setRawMode(constructionFailed && owners.inherited);
           }
           catch (error) { failure ??= error; }
         }
@@ -721,59 +755,71 @@
       return isInteger(columns) && columns > 0 ? columns : Infinity;
     }
 
-    #refresh() {
-      if (this.output == null) return;
-      const columns = this.#columns();
+    #redraw(line, cursorIndex, screen, columns) {
       const prompt = this.#prompt;
-      const text = prompt + this.line;
+      const text = prompt + line;
       const end = displayPosition(text.replace(ansi, ''), columns, this.tabSize);
-      const cursor = this.cursor === this.line.length ? end :
-        displayPosition((prompt + this.line.slice(0, this.cursor)).replace(ansi, ''), columns, this.tabSize);
-      const previousRow = this.#screenPosition?.row || 0;
+      const cursor = cursorIndex === line.length ? end :
+        displayPosition((prompt + line.slice(0, cursorIndex)).replace(ansi, ''), columns, this.tabSize);
+      const previousRow = screen?.row || 0;
       const up = previousRow ? CSI + previousRow + 'A' : '';
       const toColumn = CSI + (cursor.cell + 1) + 'G';
       const back = end.row > cursor.row ? CSI + (end.row - cursor.row) + 'A' : '';
-      this.#writeOutput(up + CSI + '1G' + CSI + '0J' + text + (end.cell ? '' : ' ') + back + toColumn);
-      this.#screenPosition = cursor;
+      return {text: up + CSI + '1G' + CSI + '0J' + text + (end.cell ? '' : ' ') + back + toColumn, cursor};
     }
 
-    #lineTextBytes() {
-      if (this.#accountedLine !== this.line) {
-        this.#accountedLine = this.line;
-        this.#lineBytes = measureText(this.line, 'utf8');
+    #refresh(cursor = this.cursor) {
+      if (this.output == null) return;
+      const frame = this.#redraw(this.line, cursor, this.#screenPosition, this.#columns());
+      this.#writeOutput(frame.text);
+      this.#screenPosition = frame.cursor;
+    }
+
+    #measureLine(line) {
+      if (line.length > lineLimit) limit();
+      const bytes = measureText(line, 'utf8');
+      if (bytes > lineLimit) limit();
+      return bytes;
+    }
+
+    #editedLine(line, bytes, cursor) {
+      this.#line = line;
+      this.#lineBytes = bytes;
+      this.cursor = cursor;
+    }
+
+    #renderEdit(line, cursor, text, append, screen, columns) {
+      if (append && screen && !/[\x00-\x1f\x7f]/.test(text)) {
+        const next = displayPosition(text, columns, this.tabSize, {...screen});
+        if (next.row === screen.row && next.cell) return {text, cursor: next};
       }
-      return this.#lineBytes;
+      return this.#redraw(line, cursor, screen, columns);
     }
 
     #splice(start, end, text) {
       if (text.length > lineLimit) limit();
-      const bytes = utf8SpliceBytes(this.line, this.#lineTextBytes(), start, end, text);
+      start = min(this.line.length, max(0, floor(start) || 0));
+      end = min(this.line.length, max(start, floor(end) || 0));
+      const bytes = utf8SpliceBytes(this.line, this.#lineBytes, start, end, text);
       if (bytes > lineLimit) limit();
       const append = start === this.line.length && this.cursor === start;
-      this.#accountedLine = this.line = this.line.slice(0, start) + text + this.line.slice(end);
-      this.#lineBytes = bytes;
-      this.cursor = start + text.length;
-      if (this.output == null) return;
-      if (!append || !this.#screenPosition || /[\x00-\x1f\x7f]/.test(text)) {
-        this.#refresh();
-        return;
+      const line = this.line.slice(0, start) + text + this.line.slice(end);
+      const cursor = start + text.length;
+      if (this.output != null) {
+        const frame = this.#renderEdit(line, cursor, text, append, this.#screenPosition, this.#columns());
+        this.#writeOutput(frame.text);
+        this.#screenPosition = frame.cursor;
       }
-      const next = displayPosition(text, this.#columns(), this.tabSize, {...this.#screenPosition});
-      if (next.row !== this.#screenPosition.row || !next.cell) this.#refresh();
-      else {
-        this.#writeOutput(text);
-        this.#screenPosition = next;
-      }
+      this.#editedLine(line, bytes, cursor);
     }
 
     #move(cursor) {
       if (this.cursor === cursor) return;
+      this.#refresh(cursor);
       this.cursor = cursor;
-      this.#refresh();
     }
 
-    #historyPlan(line, entries, retained, question = this.#question !== undefined) {
-      const size = floor(this.#historySize);
+    #historyPlan(line, entries, retained, question, size = floor(this.#historySize)) {
       if (!size || !line.trim() || question || entries[0] === line) return;
       const bytes = measureText(line, 'utf8');
       const duplicate = this.#removeHistoryDuplicates ? entries.indexOf(line) : -1;
@@ -791,21 +837,23 @@
       const index = min(this.#history.length - 1, max(-1, this.#historyIndex + offset));
       if (index === this.#historyIndex) return;
       const line = index < 0 ? this.#originalLine : this.#history[index];
-      if (line.length > lineLimit || measureText(line, 'utf8') > lineLimit) limit();
-      if (this.#historyIndex < 0) this.#originalLine = this.line;
-      this.#historyIndex = index;
+      const original = this.line;
       this.#splice(0, this.line.length, line);
+      if (this.#historyIndex < 0) this.#originalLine = original;
+      this.#historyIndex = index;
     }
 
-    #submit(history = this.#historyPlan(this.line, this.#history, this.#historyBytes)) {
+    #submit(history, returnAt, direct) {
       const line = this.line;
+      this.clearLine();
       if (history) {
         this.#history = history.entries;
         this.#historyBytes = history.bytes;
       }
-      this.clearLine();
+      this.#terminalCR = returnAt;
       this.#historyIndex = -1;
       this.#originalLine = '';
+      if (direct && this.paused) this.resume();
       if (history) this.emit('history', this.history);
       this.#emitLine(line);
     }
@@ -858,9 +906,9 @@
         case 'n': this.#recall(-1); break;
         case 'l':
           if (this.output != null) {
-            this.#writeOutput(CSI + '1;1H' + CSI + '0J');
-            this.#screenPosition = undefined;
-            this.#refresh();
+            const frame = this.#redraw(this.line, this.cursor, undefined, this.#columns());
+            this.#writeOutput(CSI + '1;1H' + CSI + '0J' + frame.text);
+            this.#screenPosition = frame.cursor;
           }
           break;
       }
@@ -878,44 +926,78 @@
       }
     }
 
+    #scanTerminalText(text, initial, visit) {
+      let {line, cursor, entries, historyBytes, question, size} = initial;
+      let bytes = this.#lineBytes;
+      visitParts(text, 0, (from, to, delimited) => {
+        if (to - from > lineLimit) limit();
+        const part = text.slice(from, to);
+        const append = cursor === line.length;
+        line = line.slice(0, cursor) + part + line.slice(cursor);
+        bytes = this.#measureLine(line);
+        cursor += part.length;
+        const history = delimited ? this.#historyPlan(line, entries, historyBytes, question, size) : undefined;
+        if (visit(line, cursor, part, append, delimited, history) === false) return false;
+        if (delimited) {
+          if (history) {
+            entries = history.entries;
+            historyBytes = history.bytes;
+          }
+          question = false;
+          line = '';
+          cursor = bytes = 0;
+        }
+      });
+      return {line, cursor, bytes, entries, historyBytes};
+    }
+
     #terminalText(text, direct) {
       if (!text) {
         if (direct && this.paused) this.resume();
         return;
       }
-      const cursor = this.cursor;
       if (!/[\r\n\u2028\u2029]/.test(text)) {
-        if (direct) {
-          if (text.length > lineLimit ||
-              utf8SpliceBytes(this.line, this.#lineTextBytes(), cursor, cursor, text) > lineLimit) limit();
-          if (this.paused) this.resume();
-        }
+        this.#splice(this.cursor, this.cursor, text);
         this.#terminalCR = undefined;
-        if (!this.closed) this.#splice(this.cursor, this.cursor, text);
+        if (direct && this.paused && !this.closed) this.resume();
         return;
       }
-      // A write or bracketed paste is admitted as a whole before line or history delivery.
-      let line = this.line, position = cursor, entries = this.#history, bytes = this.#historyBytes;
-      let question = this.#question !== undefined;
-      visitParts(text, 0, (from, to, delimited) => {
-        if (to - from > lineLimit) limit();
-        const part = text.slice(from, to);
-        line = line.slice(0, position) + part + line.slice(position);
-        if (line.length > lineLimit || measureText(line, 'utf8') > lineLimit) limit();
-        if (delimited) {
-          const plan = this.#historyPlan(line, entries, bytes, question);
-          if (plan) ({entries, bytes} = plan);
-          question = false;
-          line = '';
-          position = 0;
+
+      const initial = {
+        line: this.line, cursor: min(this.line.length, max(0, floor(this.cursor) || 0)),
+        entries: this.#history, historyBytes: this.#historyBytes,
+        question: this.#question !== undefined, size: floor(this.#historySize)
+      };
+      const frames = this.output == null ? undefined : [];
+      const columns = this.#columns();
+      let screen = this.#screenPosition;
+      const accepted = this.#scanTerminalText(text, initial, (line, cursor, part, append, delimited) => {
+        if (frames && part) {
+          const frame = this.#renderEdit(line, cursor, part, append, screen, columns);
+          frames.push(frame.text);
+          screen = frame.cursor;
+        }
+        if (frames && delimited) {
+          frames.push(this.#clearFrame(line, screen, columns));
+          screen = undefined;
         }
       });
-      if (direct && this.paused) this.resume();
+      // Admit the complete redraw before consuming input or delivering a line.
+      if (frames) this.#writeOutput(frames.join(''));
+      this.#editedLine(accepted.line, accepted.bytes, accepted.cursor);
+      this.#history = accepted.entries;
+      this.#historyBytes = accepted.historyBytes;
+      this.#screenPosition = screen;
       this.#terminalCR = undefined;
-      visitParts(text, 0, (from, to, delimited) => {
+      this.#historyIndex = -1;
+      this.#originalLine = '';
+      if (direct && this.paused) this.resume();
+      // Replay the admitted lines against the entry snapshot. Reentrant user
+      // writes act on the committed tail and cannot revalidate this write.
+      this.#scanTerminalText(text, initial, (line, _cursor, _part, _append, delimited, history) => {
         if (this.closed) return false;
-        if (from !== to) this.#splice(this.cursor, this.cursor, text.slice(from, to));
-        if (delimited) this.#submit();
+        if (history) this.emit('history', apply(sliceArray, history.entries, []));
+        if (delimited) this.#emitLine(line);
         return !this.closed;
       });
     }
@@ -933,20 +1015,15 @@
       }
       const submit = !ctrl && !meta && (name === 'return' ||
         (name === 'enter' && (this.#terminalCR === undefined || now() - this.#terminalCR > this.crlfDelay)));
-      // Compute history admission before resuming a paused interface or advancing CR state.
-      const history = submit ? this.#historyPlan(this.line, this.#history, this.#historyBytes) : undefined;
-      if (direct && this.paused) this.resume();
-      if (this.closed) return;
+      if (submit) {
+        const history = this.#historyPlan(this.line, this.#history, this.#historyBytes, this.#question !== undefined);
+        this.#submit(history, name === 'return' ? now() : undefined, direct);
+        return;
+      }
       const cursor = this.cursor;
-      if (name !== 'enter') this.#terminalCR = undefined;
-      if (ctrl) { this.#control(key); return; }
-      if (meta) { this.#meta(name); return; }
-      switch (name) {
-        case 'return': this.#terminalCR = now(); this.#submit(history ?? null); break;
-        case 'enter':
-          if (submit) this.#submit(history ?? null);
-          this.#terminalCR = undefined;
-          break;
+      if (ctrl) this.#control(key);
+      else if (meta) this.#meta(name);
+      else switch (name) {
         case 'backspace': this.#splice(leftIndex(this.line, cursor), cursor, ''); break;
         case 'delete': this.#splice(cursor, rightIndex(this.line, cursor), ''); break;
         case 'left': this.#move(leftIndex(this.line, cursor)); break;
@@ -956,6 +1033,8 @@
         case 'up': this.#recall(1); break;
         case 'down': this.#recall(-1); break;
       }
+      this.#terminalCR = undefined;
+      if (direct && this.paused && !this.closed) this.resume();
     }
 
     close() {
@@ -973,7 +1052,7 @@
       this.#takeLine();
       this.#pendingUtf8 = undefined;
       this.#lineState.returnAt = undefined;
-      this.#accountedLine = this.#originalLine = '';
+      this.#originalLine = '';
       this.#screenPosition = this.#terminalCR = undefined;
       this.#closing = false;
       try { this.emit('close'); }
@@ -1001,7 +1080,7 @@
 
     write(data, key) {
       if (this.closed) throw afterClose();
-      if (this.terminal) {
+      if (this.terminal && this.#terminal) {
         if (data != null && typeof data !== 'string' && !isView(data))
           throw invalid('ERR_INVALID_ARG_TYPE', 'Expected input text or a byte view');
         const decoded = isView(data) ? this.#decodeInput(data) : undefined;
@@ -1041,25 +1120,34 @@
     }
 
     prompt(preserveCursor) {
-      if (this.paused) this.resume();
-      if (this.terminal) {
-        if (!preserveCursor) this.cursor = 0;
+      if (this.closed && this.paused) throw afterClose();
+      if (this.terminal && this.#terminal) {
         if (typeof this.#prompt !== 'string')
           throw invalid('ERR_INVALID_ARG_TYPE', 'Expected a string prompt');
-        this.#refresh();
-      } else this.#writeOutput(this.#prompt);
+        this.#refresh(preserveCursor ? this.cursor : 0);
+        if (!preserveCursor) this.cursor = 0;
+        if (this.paused && !this.closed) this.resume();
+      } else {
+        if (this.paused) this.resume();
+        this.#writeOutput(this.#prompt);
+      }
+    }
+
+    #clearFrame(line, screen, columns) {
+      if (screen) {
+        const end = displayPosition((this.#prompt + line).replace(ansi, ''), columns, this.tabSize);
+        if (end.row > screen.row) return CSI + (end.row - screen.row) + 'B\r\n';
+      }
+      return '\r\n';
     }
 
     clearLine() {
-      if (this.terminal && this.#screenPosition) {
-        const end = displayPosition((this.#prompt + this.line).replace(ansi, ''), this.#columns(), this.tabSize);
-        if (end.row > this.#screenPosition.row) moveCursor(this.output, 0, end.row - this.#screenPosition.row);
+      this.#writeOutput(this.#clearFrame(this.line, this.#screenPosition, this.#columns()));
+      if (this.#terminal) this.#editedLine('', 0, 0);
+      else {
+        this.line = '';
+        this.cursor = 0;
       }
-      this.#writeOutput('\r\n');
-      this.line = '';
-      this.cursor = 0;
-      this.#accountedLine = '';
-      this.#lineBytes = 0;
       this.#screenPosition = undefined;
     }
 

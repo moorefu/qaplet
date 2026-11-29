@@ -45,6 +45,13 @@ emitKeypressEvents(standalone);
 const escape = new Promise(resolve => standalone.once('keypress', (text, key) => resolve([text ?? null, key.name])));
 standalone.write(Buffer.from([27]));
 observed.push(await escape);
+standalone.resume();
+standalone.write('ignored');
+await new Promise(resolve => setImmediate(resolve));
+const rearmed = new Promise(resolve => standalone.once('keypress', text => resolve(text)));
+standalone.write('b');
+observed.push(await rearmed);
+standalone.end();
 
 const emitted = [
   rl instanceof Interface, rl instanceof EventEmitter, readline.Interface === Interface,
@@ -55,7 +62,7 @@ const expected = [
   [['中🙂', 3], [null, 'left', false, '中🙂', 1], ['e', 'e', false, '中e🙂', 2],
     ['\u0301', undefined, false, '中e\u0301🙂', 3], ['中e🙂', 2], [null, 'end', false, '中e🙂', 4],
     'interface SIGINT', ['\u0003', 'c', true, '中e🙂', 4], ['\u0003', 'c', true, '中e🙂', 4],
-    [null, 'escape']], ['\x1b[2D\x1b[1B', '\x1b[2K']
+    [null, 'escape'], 'b'], ['\x1b[2D\x1b[1B', '\x1b[2K']
 ];
 if (JSON.stringify(emitted) !== JSON.stringify(expected)) throw new Error(JSON.stringify(emitted));
 writeFileSync('result.json', JSON.stringify(emitted));
