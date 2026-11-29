@@ -3,10 +3,10 @@
   'use strict';
   const apply = Reflect.apply;
   const then = Promise.prototype.then;
-  const {emit, listenerCount} = EventEmitter.prototype;
+  const {emit, on, removeListener} = EventEmitter.prototype;
   const isArray = Array.isArray;
   const toString = String;
-  const {join, push} = Array.prototype;
+  const {join, pop, push} = Array.prototype;
   const {slice: sliceText, toUpperCase} = String.prototype;
   const assign = Object.assign;
   const {min, floor} = Math;
@@ -60,7 +60,7 @@
           defer(() => {
             child.exitCode = error.errno;
             for (const stream of streams) stream?.destroy();
-            try { deliverError(child, error, execution); }
+            try { apply(emit, child, ['error', error]); }
             finally { closed(); }
           });
           return;
@@ -81,18 +81,12 @@
           }),
           error => defer(() => {
             for (const stream of streams) stream?.destroy();
-            deliverError(child, error, execution);
+            apply(emit, child, ['error', error]);
           })
         ]);
         apply(then, native.closed, [() => defer(closed)]);
       };
     }
-  }
-
-  function deliverError(child, error, execution) {
-    execution?.failed(error);
-    // execFile consumes the ChildProcess error before later user listeners.
-    if (!execution || apply(listenerCount, child, ['error'])) apply(emit, child, ['error', error]);
   }
 
   function signalNumber(signal) {
@@ -182,24 +176,24 @@
     let remaining = 1, execution;
     const closed = () => {
       if (--remaining !== 0) return;
-      execution?.closed(child.exitCode, child.signalCode);
-      apply(emit, child, ['close', child.exitCode, child.signalCode]);
+      try { apply(emit, child, ['close', child.exitCode, child.signalCode]); }
+      finally { execution?.dispose(); }
     };
     let native;
     try {
       for (let i = 0; i < 3; ++i) {
         if (stdio[i] !== 0) continue;
-        pipes[i] = makeStream(i, null, false, closed);
+        pipes[i] = makeStream(i, null, false, closed, !!prepare);
         ++remaining;
       }
       child.stdin = pipes[0]?.[0] ?? null;
       child.stdout = pipes[1]?.[0] ?? null;
       child.stderr = pipes[2]?.[0] ?? null;
       child.stdio = [child.stdin, child.stdout, child.stderr];
-      if (prepare) execution = prepare(child, passed, pipes);
+      if (prepare) execution = prepare(child, passed);
       native = start(file, argv, cwd, environment, stdio);
     } catch (error) {
-      execution?.dispose();
+      try { execution?.dispose(); } catch { /* Keep the admission error. */ }
       for (let i = 0; i < pipes.length; ++i) pipes[i]?.[0].destroy();
       throw error;
     }
@@ -287,7 +281,8 @@
       invalid('ERR_INVALID_ARG_TYPE', 'execFile options must be an object');
     if (callback != null && typeof callback !== 'function')
       invalid('ERR_INVALID_ARG_TYPE', 'execFile callback must be a function');
-    const {timeout = 0, maxBuffer = 1048576, encoding = 'utf8', signal, killSignal, ...spawnOptions} = options ?? {};
+    const {timeout = 0, maxBuffer = 1048576, encoding, signal, killSignal, ...spawnOptions} =
+      {__proto__: null, encoding: 'utf8', ...options};
     if (timeout != null && !(isInteger(timeout) && timeout >= 0))
       throw assign(new Range('Invalid timeout'), {code: 'ERR_OUT_OF_RANGE'});
     if (maxBuffer != null && !(typeof maxBuffer === 'number' && maxBuffer >= 0))
@@ -301,9 +296,9 @@
     const termination = killSignal == null ? defaultSignal :
       signalNumber(typeof killSignal === 'string' ? apply(toUpperCase, killSignal, []) : killSignal);
     const decoder = isEncoding(encoding) ? encoding : undefined;
-    return launch(file, args, spawnOptions, (child, passed, pipes) => {
+    return launch(file, args, spawnOptions, (child, passed) => {
       const stdout = child.stdout, stderr = child.stderr;
-      const captureStdout = pipes[1]?.[2], captureStderr = pipes[2]?.[2];
+      const subscriptions = [];
       let out, err, cause, timer, listening, active, stopped, settled;
       let aborted = signal?.aborted;
 
@@ -317,18 +312,33 @@
         unschedule(timer);
         timer = undefined;
       }
-      function dispose() {
-        releaseSignal();
-        clearTimer();
-        captureStdout?.();
-        captureStderr?.();
+      function releaseCapture() {
         out = err = undefined;
+        try { releaseSignal(); }
+        finally { clearTimer(); }
+      }
+      function dispose() {
+        settled = true;
+        try { releaseCapture(); }
+        finally {
+          while (subscriptions.length) {
+            const [target, event, listener] = apply(pop, subscriptions, []);
+            try { apply(removeListener, target, [event, listener]); }
+            catch { /* A removal hook must not interrupt retirement of the other registrations. */ }
+          }
+        }
+      }
+      function subscribe(target, event, listener) {
+        if (!target) return;
+        apply(push, subscriptions, [[target, event, listener]]);
+        if (event === 'data') target.on(event, listener);
+        else apply(on, target, [event, listener]);
       }
       function settle(code, childSignal) {
         if (settled) return;
         settled = true;
         const capturedOut = callback && out.take(), capturedErr = callback && err.take();
-        dispose();
+        releaseCapture();
         if (!callback) return;
         if (!cause && code === 0 && childSignal === null) {
           callback(null, capturedOut, capturedErr);
@@ -347,7 +357,7 @@
       }
       function failed(error) {
         if (settled) return;
-        cause ??= error;
+        cause = error;
         closeOutput();
         settle();
       }
@@ -356,14 +366,13 @@
         stopped = true;
         cause = error;
         clearTimer();
-        releaseSignal();
         closeOutput();
         try { sendSignal(child, termination); }
-        catch (killError) { failed(killError); }
+        catch (killError) { failed(cause ?? killError); }
       }
       function onAbort() {
         aborted = true;
-        if (!active || settled || stopped) return;
+        if (!active || settled) return;
         let error;
         try {
           if (!sendSignal(child, defaultSignal)) return;
@@ -371,17 +380,21 @@
           error.name = 'AbortError';
           error.code = 'ABORT_ERR';
         } catch (killError) { error = killError; }
-        deliverError(child, error, execution);
+        apply(emit, child, ['error', error]);
       }
       const execution = {
-        dispose, failed, closed: settle, exited: releaseSignal,
+        dispose, exited: releaseSignal,
         activate() { active = true; if (aborted) defer(onAbort); }
       };
       try {
         out = captureOutput(stdout, 'stdout', limits[0], maxBuffer ?? 0, decoder, stop);
         err = captureOutput(stderr, 'stderr', limits[1], maxBuffer ?? 0, decoder, stop);
-        captureStdout?.({data: out.data, error: stop});
-        captureStderr?.({data: err.data, error: stop});
+        subscribe(child, 'close', settle);
+        subscribe(child, 'error', failed);
+        subscribe(stdout, 'data', chunk => { if (!settled && !stopped) out.data(chunk); });
+        subscribe(stderr, 'data', chunk => { if (!settled && !stopped) err.data(chunk); });
+        subscribe(stdout, 'error', stop);
+        subscribe(stderr, 'error', stop);
         if (signal && !aborted) {
           listening = true;
           abort.listen(signal, onAbort, true);
@@ -389,7 +402,7 @@
         }
         if (timeout > 0) timer = schedule(stop, timeout);
       } catch (error) {
-        dispose();
+        try { dispose(); } catch { /* Keep the admission error. */ }
         throw error;
       }
       return execution;
