@@ -3,7 +3,7 @@
   "repository": "https://github.com/bellard/quickjs.git",
   "ref": "refs/heads/master",
   "commit": "2833510432045f72915919cef680ba59e5153b16",
-  "fetched_at": "2026-11-27T10:37:12.654294+00:00",
+  "fetched_at": "2026-11-29T08:34:57.213057+00:00",
   "upstream": {
     "sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
     "files": [
@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "5f1561ebedd31b1ba83865e34c8fa75092266f0e246eea8760487432014ae11d",
+    "sha256": "5943d20b05d35588e8135f47a09484bd40caa888dfbd89ac0314ee688f304a1d",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2203399,
-        "sha256": "5e4fc840dbe19525d8ca3fd3457218414b6f575aa8b111503d337016c0d8f4e0"
+        "size": 2205518,
+        "sha256": "192cab54afe1f9ecbffde7e01067e704e2e682e9f9ade7012da2b2a40385102a"
       },
       {
         "path": "quickjs.h",
-        "size": 57373,
-        "sha256": "5d5bba31d206690191dd04319aec45205d692fc8c35af120887f82a0da55d2cc"
+        "size": 57427,
+        "sha256": "95f0fdcca14640b37a590c481d6f9375c94e5728d0ee7a0598b3c60198af0df8"
       },
       {
         "path": "readme-cosmo.txt",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075",
+  "patch_manifest_sha256": "62f4c6c1f7b43b867f0500f0dd2267985c9c085221e92be5ee93a130e6f7cd01",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1183,6 +1183,12 @@
       "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
       "origin": "Qaplet M3 ticket 21 rejection batch review repair",
       "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
+    },
+    {
+      "path": "patches/0013-node-error-stack-capture.patch",
+      "sha256": "62eeb9d1ba97de0158b477ddf5310d6a202522e0e376cffea1ad2c384bf8ba25",
+      "origin": "Qaplet M3 ticket 40 original CommanderError construction and fixed Node public stack-capture observations",
+      "reason": "Install opt-in Node-mode stack capture using the current QuickJS frames and function identity. Existing Error formatting and non-Node contexts keep their original behavior; stack storage uses the existing engine heap budget."
     }
   ],
   "license": {

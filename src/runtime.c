@@ -548,6 +548,8 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code) code = qaplet_process_init(runtime);
   if (!code) code = qaplet_timers_init(runtime);
   if (!code && node) code = qaplet_node_events_init(runtime);
+  if (!code && node && JS_AddIntrinsicErrorStackCapture(runtime->context) < 0)
+    code = QAPLET_MEMORY_LIMIT;
   if (!code && node) code = qaplet_node_init(runtime);
   if (!code && node) code = qaplet_node_process_init(runtime);
   if (!code && node) code = qaplet_node_checkpoints_init(runtime);
