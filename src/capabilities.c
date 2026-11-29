@@ -138,6 +138,7 @@ JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_value(r,name);
   if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises"))return qaplet_node_stream_value(r,name);
   if(!strcmp(name,"node:readline") || !strcmp(name,"node:readline/promises"))return qaplet_node_readline_value(r,name);
+  if(!strcmp(name,"node:child_process"))return qaplet_node_child_process_value(r);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_value(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_exports(r);
   JSContext *context=r->context;
@@ -176,6 +177,7 @@ JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_load(r,name);
   if(!strcmp(name,"node:stream") || !strcmp(name,"node:stream/promises"))return qaplet_node_stream_load(r,name);
   if(!strcmp(name,"node:readline") || !strcmp(name,"node:readline/promises"))return qaplet_node_readline_load(r,name);
+  if(!strcmp(name,"node:child_process"))return qaplet_node_child_process_load(r);
   if(!strncmp(name,"node:path",9) || !strcmp(name,"node:url"))return qaplet_node_path_url_load(r,name);
   if(!strcmp(name,"node:process") || !strcmp(name,"node:os"))return qaplet_node_process_load(r,name);
   if(!strcmp(name,"node:buffer"))return qaplet_node_buffer_load(r,name);

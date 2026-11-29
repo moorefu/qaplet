@@ -18,7 +18,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "libc/dce.h"
+#include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
+#include "libc/nt/synchronization.h"
 #include "libc/str/str.h"
 #include "libc/nt/struct/byhandlefileinformation.h"
 extern int64_t CreateFile(const char16_t *,uint32_t,uint32_t,void *,uint32_t,uint32_t,int64_t);
@@ -85,6 +87,164 @@ static int pipe_defaults(void) {
   CHECK(spawn_ok(r,&o,&p,&s,NULL)==QAPLET_OK);
   CHECK(!finish(r));
   puts("M2 process pipe defaults: three owned pipes; direct child; close/quiesce cleanup: pass");return 0;
+}
+typedef struct {
+  int pid, stop;
+  int64_t handle;
+} node_child_observation;
+
+static qaplet_code observe_node_child(qaplet_runtime *runtime, uint64_t call,
+                                     size_t count, const qaplet_value *values, void *context) {
+  (void)call;
+  node_child_observation *seen=context;
+  qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
+  if(count!=1 || values[0].type!=QAPLET_VALUE_DOUBLE || values[0].number<1 || values[0].number>INT_MAX ||
+     qaplet_get_process_snapshot(runtime,&processes,NULL) || processes.processes!=1 ||
+     processes.accepted!=1 || processes.retained_results!=1 || processes.referenced!=0)return QAPLET_HOST_ERROR;
+  seen->pid=(int)values[0].number;
+  if(IsWindows()){
+    seen->handle=OpenProcess(0x100000,false,seen->pid);
+    if(!seen->handle)return QAPLET_HOST_ERROR;
+  }else if(kill(seen->pid,0))return QAPLET_HOST_ERROR;
+  return seen->stop ? qaplet_request_stop(runtime,NULL) : QAPLET_OK;
+}
+
+static int node_child_retirement(void) {
+  static const char source[]=
+    "import {spawn} from 'node:child_process';\n"
+    "import {observe} from 'host:child';\n"
+    "const [file, route, ...args]=process.argv;\n"
+    "const child=spawn(file,args);child.unref();\n"
+    "let resource;try{spawn(file,args)}catch(e){resource=e}\n"
+    "if(!(resource instanceof RangeError)||resource.code!=='ERR_QAPLET_LIMIT')throw Error('held child slot');\n"
+    "let unsupported;try{child.kill('SIGUSR1')}catch(e){unsupported=e}\n"
+    "if(unsupported?.code!=='ERR_QAPLET_UNSUPPORTED')throw Error('unsupported signal');\n"
+    "observe(child.pid);\n"
+    "if(route==='exit')process.exit(17);\n"
+    "if(route==='failed'){const next=()=>process.nextTick(next);next()}\n";
+  char entry[PATH_MAX],entry_node[PATH_MAX],native_executable[PATH_MAX];
+  CHECK(snprintf(entry,sizeof(entry),"%s/node-child.mjs",cwd)<sizeof(entry));
+  int module=open(entry,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+  CHECK(module>=0 && write(module,source,sizeof(source)-1)==sizeof(source)-1 && !close(module));
+  if(IsWindows()){
+    CHECK(snprintf(entry_node,sizeof(entry_node),"%s\\node-child.mjs",native_cwd)<sizeof(entry_node));
+    CHECK(snprintf(native_executable,sizeof(native_executable),"%s\\子程序 空格.exe",native_cwd)<sizeof(native_executable));
+  }else{
+    strcpy(entry_node,entry);
+    strcpy(native_executable,executable);
+  }
+  const char *routes[]={"natural","exit","stop","failed","close"};
+  for(unsigned route=0;route<sizeof(routes)/sizeof(*routes);++route){
+    qaplet_process_options launch;
+    prepare(&launch,"--hang");
+    qaplet_string argv[17]={{native_executable,strlen(native_executable)},{routes[route],strlen(routes[route])}};
+    memcpy(argv+2,launch.argv+1,(launch.argc-1)*sizeof(*argv));
+    qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
+    config.base.argv=argv;config.base.argc=launch.argc+1;
+    config.native.limits.processes=1;
+    if(route==3)config.base.limits.execution_dispatches=32;
+    for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
+    qaplet_runtime *runtime=NULL;
+    CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+    node_child_observation seen={.stop=route==2};
+    qaplet_host_export event=QAPLET_HOST_EXPORT_INIT;
+    event.name="observe";event.name_length=7;event.kind=QAPLET_HOST_FUNCTION;event.function=observe_node_child;event.userdata=&seen;
+    qaplet_host_module host=QAPLET_HOST_MODULE_INIT;
+    host.name="host:child";host.name_length=10;host.exports=&event;host.export_count=1;
+    CHECK(qaplet_register_host_module(runtime,&host,NULL)==QAPLET_OK);
+    qaplet_progress progress=QAPLET_PROGRESS_INIT;
+    qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+    char message[256]={0};
+    qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+    diagnostic.message=message;diagnostic.capacity=sizeof(message);
+    qaplet_code code=qaplet_run_entry(runtime,entry_node,strlen(entry_node),&progress,&diagnostic);
+    if(!code && route!=1 && route!=4)code=qaplet_run(runtime,&drive,&diagnostic);
+    qaplet_code expected=route==2 ? QAPLET_EXECUTION_STOPPED : route==3 ? QAPLET_DISPATCH_LIMIT : QAPLET_OK;
+    if(code!=expected || !seen.pid)fprintf(stderr,"Node child route=%s code=%d pid=%d %s\n",routes[route],code,seen.pid,message);
+    CHECK(code==expected && seen.pid>0);
+    if(route!=4){
+      qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
+      CHECK(qaplet_get_process_snapshot(runtime,&processes,NULL)==QAPLET_OK && !processes.retained_results);
+    }
+    CHECK(!finish(runtime));
+    if(IsWindows()){
+      CHECK(WaitForSingleObject(seen.handle,0)==0 && CloseHandle(seen.handle));
+    }else{
+      int status;
+      CHECK(waitpid(seen.pid,&status,WNOHANG)<0 && errno==ECHILD);
+    }
+  }
+  CHECK(!unlink(entry));
+  puts("M3 child retirement: one held unref slot; natural, explicit exit, stop, FAILED and close reclaim actual child: pass");
+  return 0;
+}
+static qaplet_code observe_spawn_rejection(qaplet_runtime *runtime, uint64_t call,
+                                          size_t count, const qaplet_value *values, void *context) {
+  (void)call;(void)values;
+  qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
+  qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;
+  if(count || qaplet_get_process_snapshot(runtime,&processes,NULL) || qaplet_get_io_snapshot(runtime,&io,NULL) ||
+     processes.processes_peak || processes.helper_threads_peak || processes.accepted || processes.retained_results ||
+     io.endpoints || io.accepted || io.shared_operations_peak || io.shared_data_bytes_peak)return QAPLET_HOST_ERROR;
+  *(int *)context=1;
+  return QAPLET_OK;
+}
+static int node_child_limits(void) {
+  static const char source[]=
+    "import {spawn} from 'node:child_process';\n"
+    "import {observe} from 'host:child';\n"
+    "function limit(label, start) {\n"
+    "  let error; try { start().on('error', () => {}); } catch (e) { error = e; }\n"
+    "  if (!(error instanceof RangeError) || error.code !== 'ERR_QAPLET_LIMIT')\n"
+    "    throw Error(label + ': ' + (error?.code ?? 'returned a child'));\n"
+    "}\n"
+    "const missing = './missing-qaplet-child';\n"
+    "limit('combined encoded argv/env', () => spawn(missing, ['é'.repeat(300)], {env: {DATA: 'é'.repeat(300)}}));\n"
+    "limit('direct executable path', () => spawn('./' + 'é'.repeat(130)));\n"
+    "observe();\n"
+    "let enoent = false;\n"
+    "const missingChild = spawn(missing, {stdio: 'ignore'});\n"
+    "await new Promise((resolve) => {\n"
+    "  missingChild.once('error', (error) => { enoent = error.code === 'ENOENT'; });\n"
+    "  missingChild.once('close', resolve);\n"
+    "});\n"
+    "if (!enoent) throw Error('ordinary missing executable');\n";
+  char entry[PATH_MAX],entry_node[PATH_MAX];
+  CHECK(snprintf(entry,sizeof(entry),"%s/node-child-limits.mjs",cwd)<sizeof(entry));
+  int module=open(entry,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+  CHECK(module>=0 && write(module,source,sizeof(source)-1)==sizeof(source)-1 && !close(module));
+  if(IsWindows())CHECK(snprintf(entry_node,sizeof(entry_node),"%s\\node-child-limits.mjs",native_cwd)<sizeof(entry_node));
+  else strcpy(entry_node,entry);
+
+  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
+  config.base.cwd=cwd;
+  config.base.cwd_length=strlen(config.base.cwd);
+  config.native.limits.processes=1;
+  config.native.limits.process_data_bytes=1024;
+  config.limits.path_bytes=256;
+  for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
+  qaplet_runtime *runtime=NULL;
+  CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+  int refused=0;
+  qaplet_host_export event=QAPLET_HOST_EXPORT_INIT;
+  event.name="observe";event.name_length=7;event.kind=QAPLET_HOST_FUNCTION;event.function=observe_spawn_rejection;event.userdata=&refused;
+  qaplet_host_module host=QAPLET_HOST_MODULE_INIT;
+  host.name="host:child";host.name_length=10;host.exports=&event;host.export_count=1;
+  CHECK(qaplet_register_host_module(runtime,&host,NULL)==QAPLET_OK);
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  char message[256]={0};
+  qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message=message;diagnostic.capacity=sizeof(message);
+  qaplet_code code=qaplet_run_entry(runtime,entry_node,strlen(entry_node),&progress,&diagnostic);
+  if(!code)code=qaplet_run(runtime,&drive,&diagnostic);
+  int passed=!code && drive.phase==QAPLET_PHASE_DONE && refused;
+  if(!passed)fprintf(stderr,"Node child limits: code=%d phase=%u refused=%d %s\n",code,drive.phase,refused,message);
+  CHECK(!finish(runtime));
+  CHECK(!unlink(entry));
+  CHECK(passed);
+  puts("M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass");
+  return 0;
 }
 static int io_result(qaplet_runtime *r,qaplet_io_operation *o,qaplet_io_result *result) {
   double until=milliseconds()+5000;qaplet_io_status status=QAPLET_IO_STATUS_INIT;
@@ -1165,6 +1325,10 @@ static int child(int argc,char **argv) {
     return write(2,"D",1)==1 ? 37 : 98;
   }
   if(!strcmp(mode,"--closed-input")){CHECK(!close(0) && write(1,"R",1)==1);return 37;}
+  if(!strcmp(mode,"--broken-input")){
+    CHECK(!close(0) && write(1,"R",1)==1);
+    for(;;)pause();
+  }
   if(!strcmp(mode,"--partial-input")){
     unsigned char data[4096];size_t total=0;
     /* Bound this actual Linux producer/consumer fixture below the request.
@@ -1207,7 +1371,7 @@ static int child(int argc,char **argv) {
   for (int i=0;i<7;++i) if (strcmp(argv[i+3],special[i])) return 98;
   extern char **environ; size_t n=0; while(environ[n]) ++n;
   char actual[PATH_MAX]; char byte;
-  return n==2 && getenv("QAPLET_ONLY") && !strcmp(getenv("QAPLET_ONLY"),"完整 值") && getenv("QAPLET_CWD") && getcwd(actual,sizeof(actual)) && !strcmp(actual,getenv("QAPLET_CWD")) && read(0,&byte,1)==0 ? 37 : 98;
+  return (n==2 || !strcmp(mode,"--node-inputs")) && getenv("QAPLET_ONLY") && !strcmp(getenv("QAPLET_ONLY"),"完整 值") && getenv("QAPLET_CWD") && getcwd(actual,sizeof(actual)) && !strcmp(actual,getenv("QAPLET_CWD")) && read(0,&byte,1)==0 ? 37 : 98;
 }
 static int cli_io_result(qaplet_runtime *runtime,qaplet_io_operation *operation,qaplet_io_result *result) {
   /* A failing supplied CLI may use its complete five-second cleanup wait.
@@ -1288,6 +1452,8 @@ int sdk_process(int argc,char **argv) {
   if (IsWindows()) { strcpy(source,self); char *slash=strrchr(source,'/'); if (!slash) slash=strrchr(source,'\\'); CHECK(slash); strcpy(slash+1,"sdk/process-child.exe"); }
   else strcpy(source,launcher);
   CHECK(!copy_file(source,executable));
+  if (!strcmp(argv[1],"--m2-process-node-retirement")) {int result=node_child_retirement();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
+  if (!strcmp(argv[1],"--m2-process-node-limits")) {int result=node_child_limits();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
 #ifdef SDK_JS_START_FAULT
   if (!strcmp(argv[1],"--m2-process-js-reap-fault")) {int result=js_reap_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
   if (!strcmp(argv[1],"--m2-process-js-start-fault")) {int result=js_start_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}

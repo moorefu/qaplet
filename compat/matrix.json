@@ -132,8 +132,8 @@
     {
       "id": "node:child_process",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "child_process"
     },
     {
       "id": "node:cluster",
@@ -2409,6 +2409,51 @@
       "id": "33-readline-failed",
       "source": "tests/native/sdk_node_readline.c",
       "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "36-spawn-missing",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public spawn error fields and close order for a missing native executable"
+    },
+    {
+      "id": "36-spawn-eof",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public output EOF before native exit and child close"
+    },
+    {
+      "id": "36-spawn-epipe",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public write callback, error event and actual native EPIPE for a live child"
+    },
+    {
+      "id": "36-sdk-retirement",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external public SDK, actual OS child still occupies configured slot after unref and retires on the owner lifecycle routes"
+    },
+    {
+      "id": "36-spawn-context",
+      "source": "tests/fixtures/node-oracle/child-process-context.mjs",
+      "seam": "Public CLI and fixed Node with native executable lookup, instance cwd/env and exact argv"
+    },
+    {
+      "id": "36-spawn-inherit",
+      "source": "tests/fixtures/node-oracle/child-process-stdio.mjs",
+      "seam": "Public CLI and fixed Node with attached native regular-file stdio"
+    },
+    {
+      "id": "36-spawn-pipe",
+      "source": "tests/fixtures/node-oracle/child-process-stdio.mjs",
+      "seam": "Public CLI and fixed Node with binary child stdin, stdout, stderr and EOF"
+    },
+    {
+      "id": "36-spawn-signal",
+      "source": "tests/fixtures/node-oracle/child-process-signal.mjs",
+      "seam": "Public CLI and fixed Node, native POSIX signal or Win32 process termination"
+    },
+    {
+      "id": "36-spawn-flood",
+      "source": "tests/fixtures/node-oracle/child-process-flood.mjs",
+      "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
     }
   ],
   "entries": [
@@ -17081,6 +17126,113 @@
         "33-readline-failed"
       ],
       "difference": "UTF-8 line and retained history limits. Terminal paste and escape parsers are unprovided in this profile.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-kill",
+      "module": "node:child_process",
+      "dimension": "method",
+      "path": "ChildProcess.prototype.kill",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(signal?: ChildSignal) => boolean",
+      "cases": [
+        "36-spawn-signal"
+      ],
+      "difference": "POSIX uses the actual SIGTERM and SIGKILL. Windows SIGKILL requests forceful termination with Win32 TerminateProcess and SIGTERM is unsupported. Final Runtime cancellation uses independent native cleanup.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-childprocess",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "ChildProcess",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "new () => ChildProcess",
+      "cases": [
+        "36-spawn-flood"
+      ],
+      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-spawn",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "spawn",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess",
+      "cases": [
+        "36-spawn-flood",
+        "36-spawn-context",
+        "36-spawn-inherit",
+        "36-spawn-pipe",
+        "36-spawn-missing",
+        "36-spawn-eof",
+        "36-spawn-epipe",
+        "36-sdk-retirement"
+      ],
+      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-default",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }",
+      "cases": [
+        "36-spawn-flood"
+      ],
+      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
     }
   ],
