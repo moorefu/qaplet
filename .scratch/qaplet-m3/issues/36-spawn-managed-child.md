@@ -5,7 +5,7 @@
 **Blocked by:** [30 Node 标准流与真实重定向](30-stdio-redirection.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q13、Q27、Q40
 **User stories:** US-113、US-114、US-115、US-116、US-117、US-118
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] Node spawn使用当前实例PATH/env/cwd和提交快照，shell=false；Unicode/空格/特殊字符argv和实际路径搜索以同平台Oracle验证。
-- [ ] 三路pipe/inherit/ignore及声明缺省可用，inherit仅实例授权映射；不能继承的Host流拒绝，不回退宿主全局stdio或泄漏内部句柄。
-- [ ] stdout/stderr独立保序并发消费，短写/EPIPE、exit/error/close、各路EOF、owner交接与最终reap分别观测，避免内部继承延迟EOF。
-- [ ] ChildProcess.kill仅真实验证SIGTERM/SIGKILL，其他信号unsupported；Windows不虚构POSIX效果，最终强取消不能冒称温和信号。
-- [ ] 所有直接子进程托管，unref仅改变保活；自然/显式/stop/FAILED/close终止时取消/reap，不提供detached/fork/IPC/整树/shell=true或任意PID process.kill。
-- [ ] child32、argv256/合计argv+env+path1MiB、native句柄256和共享I/O/Stream总额接受前检查，未物理退出继续占额；部分创建失败无泄漏。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] Node spawn使用当前实例PATH/env/cwd和提交快照，shell=false；Unicode/空格/特殊字符argv和实际路径搜索以同平台Oracle验证。
+- [x] 三路pipe/inherit/ignore及声明缺省可用，inherit仅实例授权映射；不能继承的Host流拒绝，不回退宿主全局stdio或泄漏内部句柄。
+- [x] stdout/stderr独立保序并发消费，短写/EPIPE、exit/error/close、各路EOF、owner交接与最终reap分别观测，避免内部继承延迟EOF。
+- [x] ChildProcess.kill仅真实验证SIGTERM/SIGKILL，其他信号unsupported；Windows不虚构POSIX效果，最终强取消不能冒称温和信号。
+- [x] 所有直接子进程托管，unref仅改变保活；自然/显式/stop/FAILED/close终止时取消/reap，不提供detached/fork/IPC/整树/shell=true或任意PID process.kill。
+- [x] child32、argv256/合计argv+env+path1MiB、native句柄256和共享I/O/Stream总额接受前检查，未物理退出继续占额；部分创建失败无泄漏。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -36,3 +36,5 @@
 2026-11-29，第 30 票完成本地验收，从集成基线 `f2033ff` 在独立工作树领取。
 
 2026-11-29，产品固定提交 `7e02d56` 的 Ubuntu SDK 供应通过，Linux 与真实 Windows 各执行 8 项固定 Oracle 比较，Ubuntu 包外 C 全部 107 项通过，Windows 同字节包外进程回收通过。详见 [36 实施验证](../validation-36-managed-child.md)。
+
+2026-11-29，以 `f2443af` 合入并完成声明本地验收。固定供应 `ef332b1` 在两端各匹配 8 项 Oracle 比较。Ubuntu 包外 C 常规 109 项、受控 25 项全部通过，Windows 同字节包外 Host 通过 admission、retirement 与 limits 三项，监督器清理前保留进程均为零。见[合入验收](../validation-31-36-merge.md)与[定向修复](../validation-36-admission-repair.md)。
