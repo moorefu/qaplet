@@ -1,10 +1,22 @@
-import { Readable, Writable, finished, pipeline, promises } from 'node:stream';
+import { PassThrough, Readable, Writable, finished, pipeline, promises } from 'node:stream';
 import { sample } from 'host:composition';
 
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 const limited = error => error instanceof RangeError && error.code === 'ERR_QAPLET_LIMIT';
 const turn = () => new Promise(resolve => setImmediate(resolve));
 sample(0);
+
+const completed = new Readable({ read() { this.push(null); } });
+completed.resume();
+await promises.finished(completed, { cleanup: true });
+const readableDestination = new PassThrough();
+readableDestination.resume();
+await promises.pipeline(completed, readableDestination);
+await turn();
+sample(11);
+for (const listener of completed.listeners('error')) completed.removeListener('error', listener);
+for (const listener of readableDestination.listeners('close')) readableDestination.removeListener('close', listener);
+sample(12);
 
 let reads = 0;
 const source = new Readable({ read() { reads++; } });
