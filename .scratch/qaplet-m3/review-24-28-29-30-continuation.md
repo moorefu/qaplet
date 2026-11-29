@@ -32,3 +32,17 @@
 两端的普通 CLI 各通过 14 项文件差分、1 项 Abort 和 5 项 Duplex 差分。Ubuntu 包外 C 通过 6 项文件用例和 1 项 Duplex 用例。Windows 消费同一普通文件 C APE。真实链接元数据、递归列表和删除在两端通过 Linux symlink／Windows junction 验证。Ubuntu 另外通过受控 held-stop、分配拒绝和中途删除 Abort。12 项能力合同、能力目录和 Stream／FS 嵌入检查均通过。无 npm 输入。
 
 重放原件位于 `out/qaplet-m3/frontier-sdk-dab87e0-replay/`，按宿主分别记录 CLI／C 与额外链接和受控检查。其他原生宿主、实际 64 KiB、耐久和严格证据仍待正式验收。
+
+## 30 组合验证
+
+固定组合 `e27035ac61a44fcd25e1c932e12dbaeb93820ecd` 由 Ubuntu 构建，以同一树 `53c6fd2` 合入。CLI APE SHA-256 为 `159ddcd8679b2d9daad71a68cb6eb3f91deddf5114b80d1eb336882bad11dffd`，SDK 配方为 `b6a4b58f43bf24ac0ce1a5856c2e3619dc2271357b3526ddacb68f4ae5676718`，SDK ZIP 为 `e50f14d4a33a37a6f073044ae10e75a32cfbe504c9dda0e9e435f26f2b99af36`。
+
+Ubuntu 与 Windows x86_64 各通过真实文件、输入 pipe、慢输出 pipe、断管四项固定 Node v24.21.0 差分。两端分别重放显式退出及 Readable 三项、Writable 43 项。Windows 使用 Ubuntu 链接的相同包外 C 字节。两端验证借用 pipe 的数据、句柄和 flags，反向接入拒绝后完成回收，Windows 另验证无效句柄。
+
+两端受控 CLI 只完成一次 close／quiesce，分别在应用退出码 0 与 17 下观察到清理超时，OS 返回 1。两种退出码下仍保留一个操作、20 字节及一个辅助线程，未确认 destroy。只执行退出钩子，未进入写回调。Windows 的同步管道 ReadFile 在真实取消后返回 995，门闩释放前仍保留 16,384 字节及辅助线程。放行后计量归零并完成 destroy。
+
+| 收据（均位于 `out/qaplet-m3/`） | SHA-256 |
+| --- | --- |
+| `frontier-sdk-e27035a/sdk-build.json` | `670d8ed71c29152e6e6366e8870ab9245f71943f5dca01077d3b438eb0ce9402` |
+| `frontier-sdk-e27035a-stdio-c-v2/report.json` | `91ae979e1a936cdf7f5fb7d326f203f550422a1b603af92023feb26873c8b840` |
+| `frontier-sdk-e27035a-stdio-c-windows/report.json` | `b22361c9da2605c1f70c3464c2142d455126faa36349eaf713c12dd140569ea2` |
