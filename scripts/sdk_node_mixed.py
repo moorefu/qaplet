@@ -35,7 +35,7 @@ def require_identity(path, expected):
     return observed
 
 
-def compile_host(supply, archive, directory, report):
+def compile_host(supply, archive, directory, report, *, host=HOST, source_path=SOURCE, fixture=FIXTURE):
     if platform.system() != 'Linux' or platform.freedesktop_os_release().get('ID') != 'ubuntu':
         raise ValueError('The external Host must be built on Ubuntu')
     tree = Path(supply['native_toolchain']['tree'])
@@ -52,31 +52,31 @@ def compile_host(supply, archive, directory, report):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(sealed.read(name))
             report['external_inputs'].append({'member': name, **require_identity(path, members[name])})
-        source = work / SOURCE.name
-        shutil.copyfile(SOURCE, source)
-        report['host_source'] = require_identity(source, identity(SOURCE))
+        source = work / source_path.name
+        shutil.copyfile(source_path, source)
+        report['host_source'] = require_identity(source, identity(source_path))
         temporary = work / 'tmp'
         temporary.mkdir()
         env = dict(os.environ, TMPDIR=str(temporary), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
                    BUILDLOG=str(directory / 'build-commands.log'))
-        run(report, directory, HOST + '-compile',
+        run(report, directory, host + '-compile',
             [tree / 'bin/cosmocc', '-Os', '-Wall', '-Wextra', '-Wno-missing-field-initializers', '-I' + str(work / 'sdk/include'),
              '-c', source, '-o', work / 'host.o'], options.compile_timeout, work, env)
-        binary = work / (HOST + '.com')
-        link_portable(options, report, directory, tree, helpers, HOST, [work / 'host.o', work / MEMBERS[1]], binary, work, env)
+        binary = work / (host + '.com')
+        link_portable(options, report, directory, tree, helpers, host, [work / 'host.o', work / MEMBERS[1]], binary, work, env)
         for arch, suffix in (('x86_64', '.com.dbg.map'), ('aarch64', '.aarch64.elf.map')):
             paths = list(temporary.glob('*' + suffix))
             if len(paths) != 1:
                 raise ValueError(f'Expected a single {arch} link map')
-            shutil.move(paths[0], work / (HOST + '.' + arch + '.map'))
-        checked = audit(options, report, directory, tree, HOST, work)
+            shutil.move(paths[0], work / (host + '.' + arch + '.map'))
+        checked = audit(options, report, directory, tree, host, work)
         delivered = directory / binary.name
         shutil.copyfile(binary, delivered)
         delivered.chmod(0o755)
         report['host_artifact'] = {**checked, **require_identity(delivered, checked)}
     report['external_directory_removed'] = not work.exists()
-    shutil.copyfile(FIXTURE, directory / FIXTURE.name)
-    report['fixture'] = require_identity(directory / FIXTURE.name, identity(FIXTURE))
+    shutil.copyfile(fixture, directory / fixture.name)
+    report['fixture'] = require_identity(directory / fixture.name, identity(fixture))
 
 
 def replay(directory, host, fixture, loader, case):

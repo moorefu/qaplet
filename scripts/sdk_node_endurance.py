@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build and verify a package-external Node lifecycle and OPEN endurance Host."""
+import argparse
+import json
+import os
+from pathlib import Path
+
+from build_ape import identity
+from foundation import host_facts
+from sdk_m2_soak import observe_command, sample_summary, validate_duration
+from sdk_node_mixed import compile_host, require_identity
+from workflow_support import write_json
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / 'tests/native/sdk_node_endurance.c'
+FIXTURE = ROOT / 'tests/native/node-endurance.mjs'
+HOST = 'qaplet-node-endurance'
+DATA = b'node soak\0bytes\n'
+MODE_LIMITS = {'lifecycle': 1000, 'mixed': 10000, 'soak': 3600}
+PLATFORM_LIMITS = {'lifecycle': 1000, 'mixed': 100}
+
+
+def check_open_identity(expected, actual):
+    keys = ('application_id', 'process_id', 'owner_thread_id')
+    if any(actual[key] != expected[key] for key in keys):
+        raise ValueError('The measured application identity changed')
+    keys = ('lifecycle', 'application', 'application_reason', 'root_settled', 'tokens', 'started', 'ledger')
+    if tuple(actual[key] for key in keys) != (0, 1, 0, 0, 1, 1, 1):
+        raise ValueError('Expected one OPEN, running application with an active ledger and unsettled root')
+
+
+
+def build(args):
+    directory = args.output_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    handoff = json.loads(args.handoff.read_bytes())
+    require_identity(args.supplier, handoff['supplier'])
+    supply = json.loads(args.supplier.read_bytes())
+    status = (handoff['status'], supply['status'], supply['host']['os'], supply['sdk_recipe']['working_tree_dirty'])
+    if status != ('pass', 'pass', 'Linux', False):
+        raise ValueError('Expected the passing frozen Ubuntu #42 supplier')
+    archive = require_identity(args.archive, handoff['archive'])
+    require_identity(args.archive, supply['package'])
+    if supply['sdk_recipe']['git_commit'] != handoff['source'] or supply['sdk_recipe']['sha256'] != handoff['recipe']:
+        raise ValueError('Supplier source or recipe differs from #42')
+    report = dict(schema='qaplet-node-endurance-build.v1', host=host_facts(), status='fail',
+                  handoff=identity(args.handoff), supplier=identity(args.supplier), archive=archive,
+                  source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
+                  cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
+                  commands=[])
+    try:
+        compile_host(supply, Path(archive['path']), directory, report, host=HOST, source_path=SOURCE, fixture=FIXTURE)
+        source_copy = directory / SOURCE.name
+        source_copy.write_bytes(SOURCE.read_bytes())
+        report['host_source'] = require_identity(source_copy, report['host_source'])
+        report['status'] = 'pass'
+    finally:
+        write_json(directory / 'report.json', report)
+    print(report['status'], directory / 'report.json')
+    return report['status'] != 'pass'
+
+
+QUIET = (
+    'uncertain', 'timers', 'referenced_timers', 'operations', 'data', 'io_operations', 'io_data',
+    'io_results', 'io_handoffs', 'work_operations', 'work_queued', 'work_running', 'work_results',
+    'work_handoffs', 'work_data', 'processes', 'process_refs', 'process_results', 'process_helpers',
+    'stream_bytes', 'stream_items', 'queue', 'dropped', 'primary', 'cleanup',
+)
+PERSISTENT = ('handles', 'reactor', 'endpoints', 'workers', 'worker_stack', 'helpers', 'helper_stack')
+PROCESS = ('process_id', 'owner_thread_id')
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def values(row, keys):
+    return tuple(row[key] for key in keys)
+
+
+def unique_pairs(entries):
+    row = {}
+    for key, value in entries:
+        require(key not in row, f'Duplicate JSON field: {key}')
+        row[key] = value
+    return row
+
+
+def read_json(path):
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_pairs)
+
+
+def ndjson(path):
+    data = path.read_bytes()
+    require(not data or data.endswith(b'\n'), f'Incomplete raw line: {path}')
+    return [json.loads(row, object_pairs_hook=unique_pairs) for row in data.splitlines()]
+
+
+class Barriers:
+    def __init__(self, rows, identity):
+        self.rows = iter(rows)
+        self.next = next(self.rows, None)
+        self.identity = identity
+        self.time = 0
+
+    def peek(self):
+        return self.next or {}
+
+    def take(self, kind, application=None):
+        row = self.peek()
+        self.next = next(self.rows, None)
+        require(row.get('type') == kind, f'Missing or misordered {kind} barrier')
+        if application is not None:
+            require(values(row, PROCESS) == values(self.identity, PROCESS) and row['application_id'] == application,
+                    f'{kind} barrier changed application identity')
+        if 'at_ms' in row:
+            require(row['at_ms'] >= self.time, 'Barrier clocks regressed')
+            self.time = row['at_ms']
+        return row
+
+    def end(self):
+        require(self.next is None, 'Unexpected extra barrier')
+
+
+def open_state(row, tokens=0, baseline=None):
+    if tokens:
+        check_open_identity(baseline or row, row)
+    else:
+        keys = ('lifecycle', 'application', 'application_reason', 'root_settled', 'tokens', 'started', 'ledger')
+        require(values(row, keys) == (0, 1, 0, 0, 0, 1, 1), 'Cycle lacked OPEN Node execution')
+    require(values(row, ('active_ms', 'dispatch_limit', 'total_timeout_ms')) == (120000, 500000, 0),
+            'Unexpected application execution budget')
+    require(0 < row['dispatches'] < row['dispatch_limit'], 'No observed active dispatch budget')
+    require(not any(values(row, QUIET)) and row['accepted'] == row['consumed'],
+            'OPEN barrier contains outstanding resources or unconsumed events')
+    if baseline:
+        require(values(row, PERSISTENT) == values(baseline, PERSISTENT), 'OPEN resource baseline drift')
+
+
+def verify_batch(raw, app, phase, index, tokens=0, baseline=None):
+    if phase == 'cancel':
+        retained = raw.take('retained', app)
+        keys = ('phase', 'batch', 'work_code', 'physical_pending', 'pending_handoff',
+                'charged_operations', 'charged_bytes', 'competing_code')
+        require(values(retained, keys) == ('cancel', index, 28, 1, 1, 1, 65537, 24),
+                'Cancellation lacked real physical retention or finite admission refusal')
+    row = raw.take('batch', app)
+    expected = row['phase'] in ('load', 'error') if phase == 'load-or-error' else row['phase'] == phase
+    require(expected and row['batch'] == index, 'Wrong mixed outcome or duplicated batch')
+    keys = ('previous_events', 'accepted', 'consumed', 'rejected', 'marks', 'bounded_queue',
+            'reliable_handoff', 'child_retired')
+    require(values(row, keys) == ((index - 1) * 8, index * 8, index * 8, 1 + index * 2, 31, 8, 1, 1),
+            'Missing copied FIFO, completion, refusal, async output or native child retirement')
+    open_state(row, tokens, baseline)
+    return row
+
+
+def verify_finished(raw, app, expected_events):
+    row = raw.take('finished', app)
+    require(values(row, ('lifecycle', 'application', 'application_reason', 'exit_code', 'root_settled',
+                        'tokens', 'started', 'ledger', 'accepted', 'consumed', 'hooks')) ==
+            (0, 2, 6, 0, 1, 0, 1, 0, expected_events, expected_events, ['beforeExit', 'exit']) and
+            not any(values(row, QUIET)), 'Expected natural application completion with ordered exit hooks')
+    row = raw.take('quiescent', app)
+    require(values(row, ('lifecycle', 'native_state', 'application', 'application_reason',
+                        'exit_code', 'started', 'ledger', 'accepted', 'consumed')) ==
+            (4, 2, 2, 6, 0, 1, 0, expected_events, expected_events) and
+            not any(values(row, QUIET + PERSISTENT + ('tokens', 'engine', 'stream_objects', 'backing_bytes'))),
+            'Native quiescence or closed engine/resource retirement missing')
+
+
+def verify_cycle(raw, app, index, phase, outcome, baseline=None):
+    if outcome != 3:
+        mixed = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
+    else:
+        mixed = None
+    verify_finished(raw, app, 1 if outcome == 3 else 9)
+    row = raw.take('cycle', app)
+    require(values(row, ('phase', 'index', 'outcome')) == (phase, index, outcome),
+            'Cycle order or result changed')
+    if baseline:
+        verify_os_baseline(baseline, row)
+    return row, mixed
+
+
+def verify_os_baseline(baseline, row):
+    for key in ('handles', 'threads'):
+        require(0 < row[key] <= baseline[key], f'Post-destroy native {key} exceeds the fixed warm baseline')
+
+
+def verify_wait(raw, app, baseline, round_no, phase_ms):
+    row = raw.take('wait', app)
+    open_state(row, 1, baseline)
+    require(values(row, ('phase', 'round', 'requested_ms', 'drive_reason', 'drive_progressed', 'drive_code')) ==
+            ('idle', round_no, phase_ms, 2, 0, 0), 'Idle window did not enter a genuine native wait')
+    require(row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['waits'] > row['waits_before'],
+            'Idle window returned early or lacked the runtime wait')
+    return row
+
+
+def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
+    app = 4
+    batches = [verify_batch(raw, app, phase, i, 1) for i, phase in enumerate(('load', 'cancel', 'error'), 1)]
+    baseline = raw.take('open', app)
+    open_state(baseline, 1)
+    require(values(baseline, ('phase_ms', 'warmup_batches')) == (phase_ms, 3), 'Invalid fixed OPEN warmup')
+    require(values(baseline, PERSISTENT) == values(batches[-1], PERSISTENT), 'OPEN warmup baseline drift')
+    require(len(start_rows) == final['completed'] * 3, 'Missing or extra OPEN phase starts')
+    waits = []
+    start = baseline['start_ms']
+    previous_end = start
+    dispatches = baseline['dispatches']
+    for round_no in range(1, final['completed'] + 1):
+        for phase_number, phase in enumerate(('idle', 'load', 'cancel')):
+            label = start_rows[(round_no - 1) * 3 + phase_number]
+            require(values(label, PROCESS) == values(baseline, PROCESS) and
+                    values(label, ('type', 'application_id', 'phase', 'completed')) ==
+                    ('progress', app, phase, round_no), 'Phase start reused an application or changed order')
+            before_count = len(batches)
+            if phase == 'idle':
+                waits.append(verify_wait(raw, app, baseline, round_no, phase_ms))
+            else:
+                # Each productive phase has a first batch; additional batches are bounded and individually verified.
+                expected = 'cancel' if phase == 'cancel' else 'load-or-error'
+                while True:
+                    batches.append(verify_batch(raw, app, expected, len(batches) + 1, 1, baseline))
+                    if raw.peek()['type'] == 'phase':
+                        break
+            row = raw.take('phase', app)
+            open_state(row, 1, baseline)
+            require(values(row, ('round', 'phase', 'batches')) == (round_no, phase, len(batches) - before_count),
+                    'Wrong phase order or batch total')
+            require(previous_end <= row['start_ms'] <= label['at_ms'] <= row['end_ms'] and
+                    row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['dispatches'] >= dispatches,
+                    'OPEN phase clocks or active ledger regressed')
+            if phase == 'idle':
+                wait = waits[-1]
+                require(row['start_ms'] <= wait['start_ms'] < wait['end_ms'] <= row['end_ms'] and
+                        row['dispatches'] == dispatches, 'Idle window dispatched work or fell outside the recorded phase')
+            else:
+                require(row['dispatches'] > dispatches and
+                        all(row['start_ms'] <= batch['at_ms'] <= row['end_ms'] for batch in batches[before_count:]),
+                        'Mixed work did not run inside its phase')
+            dispatches, previous_end = row['dispatches'], row['end_ms']
+    end = raw.take('open-end', app)
+    open_state(end, 1, baseline)
+    elapsed = end['end_ms'] - start
+    require(elapsed >= count * 1000 and elapsed == final['elapsed_ms'] and
+            end['end_ms'] >= previous_end and values(end, ('rounds', 'batches', 'dispatches')) ==
+            (final['completed'], len(batches), dispatches), 'Measured single OPEN span differs from the requested run')
+    row = raw.take('root-settled', app)
+    require(values(row, ('lifecycle', 'application', 'root_settled', 'tokens', 'accepted', 'consumed')) ==
+            (0, 1, 1, 1, 8 * len(batches) + 1, 8 * len(batches) + 1), 'Root did not settle while token was retained')
+    verify_finished(raw, app, 8 * len(batches) + 1)
+    destroyed = raw.take('destroyed', app)
+    verify_os_baseline(os_baseline, destroyed)
+    return waits, batches, elapsed
+
+
+
+def run_host(args):
+    selection = args.producer.resolve(strict=True)
+    producer = json.loads(selection.read_bytes())
+    if (producer['schema'], producer['status'], producer['host']['os'],
+            producer['host_artifact']['audit']['status']) != ('qaplet-node-endurance-build.v1', 'pass', 'Linux', 'pass'):
+        raise ValueError('A successful Ubuntu portable Host build is required')
+    host = require_identity(selection.parent / (HOST + '.com'), producer['host_artifact'])
+    fixture = require_identity(selection.parent / FIXTURE.name, producer['fixture'])
+    source = require_identity(selection.parent / SOURCE.name, producer['host_source'])
+    loader = identity(args.loader.resolve(strict=True)) if args.loader else None
+    phase_ms = args.phase_ms if args.mode == 'soak' else 0
+    count = args.count
+    scope = 'sensitivity' if args.short else 'platform' if args.platform else 'local'
+    minimum = PLATFORM_LIMITS if args.platform else MODE_LIMITS
+    require(args.mode in minimum and not (args.platform and args.short), 'Invalid workload scope and mode')
+    if count <= 0 or (not args.short and
+                      (count < minimum[args.mode] or (args.mode == 'soak' and phase_ms != 10000))):
+        raise ValueError('The workload is below the selected minimum, use --short for sensitivity runs')
+    directory = args.output_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    seed = directory / 'input.bin'
+    seed.write_bytes(DATA)
+    argv = [*([loader['path']] if loader else []), host['path'], 'path=' + fixture['path'], 'path=' + host['path'],
+            loader['path'] if loader else '-', args.mode, str(count), str(phase_ms)]
+    report = dict(schema='qaplet-node-endurance-run.v1', status='running', scope=scope,
+                  supplier=producer['supplier'], handoff=producer['handoff'], archive=producer['archive'],
+                  source=producer['source'], recipe=producer['recipe'], sdk=producer['sdk'], cli=producer['cli'],
+                  producer=identity(selection), host_artifact=host, host_source=source, fixture=fixture, loader=loader,
+                  driver=identity(Path(__file__)), host=host_facts(), mode=args.mode, requested=count, phase_ms=phase_ms,
+                  argv=argv, input=identity(seed), cwd=str(directory))
+    write_json(directory / 'started.json', report)
+    try:
+        report['command'] = observe_command(argv, directory, directory / 'command', args.timeout, args.interval,
+                                            target_progress=directory / 'progress.ndjson')
+        for item in (report['producer'], host, source, fixture, loader, report['input']):
+            if item:
+                require_identity(Path(item['path']), item)
+        report['raw'] = {name: identity(path) if path.is_file() else None
+                         for name, path in (('barriers', directory / 'barriers.ndjson'),
+                                            ('progress', directory / 'progress.ndjson'),
+                                            ('stdout', Path(report['command']['stdout_log'])),
+                                            ('stderr', Path(report['command']['stderr_log'])),
+                                            ('samples', Path(report['command']['samples_log'])),
+                                            ('native_samples', directory / 'command/windows-native-samples.ndjson'),
+                                            ('output', directory / 'output.bin'))}
+        report['status'] = 'observed' if report['command']['exit_code'] == 0 and not report['command']['timed_out'] else 'fail'
+    finally:
+        write_json(directory / 'report.json', report)
+    print(report['status'], directory / 'report.json')
+    return report['status'] != 'observed'
+
+
+
+def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms, native_os):
+    """Replay the same Host protocol from native or sealed full-system guest originals."""
+    progress = ndjson(progress_path)
+    require(len(progress) >= 2 and values(progress[0], ('type', 'phase', 'application_id', 'completed')) ==
+            ('ready', mode, 0, 0), 'Missing Host ready observation')
+    ready, final = progress[0], progress[-1]
+    require(values(final, ('type', 'phase', 'application_id')) ==
+            ('final', 'complete', 4 if mode == 'soak' else 0), 'Missing Host final observation')
+    require(all(values(row, PROCESS) == values(ready, PROCESS) and row['requested'] == count for row in progress),
+            'Host process, owner, or requested count changed')
+    clocks = [row['at_ms'] for row in progress]
+    require(clocks == sorted(clocks), 'Progress clocks regressed')
+    raw = Barriers(ndjson(barriers_path), ready)
+    batches = []
+    for i in range(3):
+        _, row = verify_cycle(raw, i + 1, i + 1, 'warmup', 3 if mode == 'lifecycle' else i)
+        if row:
+            batches.append(row)
+    baseline = raw.take('os-baseline')
+    source = {'Linux': '/proc/self/fd+/proc/self/task', 'Windows': 'GetProcessHandleCount+Toolhelp32Threads'}
+    require(baseline['source'] == source.get(native_os) and min(baseline['handles'], baseline['threads']) > 0,
+            'Missing native post-warmup resource baseline')
+    waits, measured, measured_ms = [], [], final['elapsed_ms']
+    if mode == 'soak':
+        waits, open_batches, measured_ms = verify_open(raw, final, phase_ms, count, progress[1:-1], baseline)
+        batches.extend(open_batches)
+        measured = open_batches[3:]
+    else:
+        require(final['completed'] == count, 'Incorrect number of actual destroyed applications')
+        expected_progress = list(range(100, count + 1, 100))
+        require([row['completed'] for row in progress[1:-1]] == expected_progress and
+                all(values(row, ('type', 'phase', 'application_id')) == ('progress', mode, 0)
+                    for row in progress[1:-1]), 'Missing or extra measured cycle progress')
+        for i in range(count):
+            cycle, row = verify_cycle(raw, i + 4, i + 1, 'measured', 3 if mode == 'lifecycle' else i % 3, baseline)
+            if row:
+                batches.append(row)
+            measured.append(cycle)
+    raw.end()
+    require(stdout_path.read_bytes() == b'stdio\n' * len(batches), 'STDOUT differs from acknowledged native writes')
+    return dict(mode=mode, count=len(measured), measured_ms=measured_ms, batches=len(batches),
+                workloads={phase: sum(row['phase'] == phase for row in batches) for phase in ('load', 'cancel', 'error')},
+                latency_ms={stat: function(row['elapsed_ms'] for row in measured)
+                            for stat, function in (('minimum', min), ('maximum', max))},
+                resource_baseline=baseline, idle_waits=waits, ready=ready, final=final)
+
+
+def inspect_idle_samples(command, waits, ready, allow_short):
+    sampled = ndjson(Path(command['samples_log']))
+    if command['native_samples_log']:
+        native = ndjson(Path(command['native_samples_log']))
+        require([dict((k, v) for k, v in row.items() if k != 'progress') for row in sampled] == native,
+                'Windows observations differ from the collected native originals')
+    active = [row for row in sampled if 'resources' in row]
+    # The first sample after native ready provides an upper bound on ready
+    # relative to the Python observer start. A sample inside both possible
+    # ends of a wait interval remains inside under any alignment in that range.
+    upper_ready_seconds = active[0]['elapsed_seconds']
+    matches = []
+    for wait in waits:
+        lower = (wait['start_ms'] - ready['at_ms']) / 1000 + upper_ready_seconds + .050
+        upper = (wait['end_ms'] - ready['at_ms']) / 1000 - .050
+        inside = [row for row in active if lower < row['elapsed_seconds'] < upper]
+        evidence = []
+        for row in inside:
+            for thread in row['resources']['thread_waits']:
+                if thread['tid'] != ready['owner_thread_id'] or thread['state'] not in ('Wait', 'S', 'D'):
+                    continue
+                reason = thread.get('wait_reason') or thread.get('wchan')
+                if reason and reason != '0':
+                    evidence.append(dict(elapsed_seconds=row['elapsed_seconds'], reason=reason))
+        matches.append(dict(round=wait['round'], samples=evidence))
+    if not allow_short:
+        require(all(row['samples'] for row in matches), 'A full idle window lacked an independent native owner wait sample')
+    return matches
+
+
+def path_resolver(maps):
+    prefixes = []
+    for argument in maps:
+        old, separator, new = argument.partition('=')
+        require(separator and old and new, 'Expected --path-map RECORDED=LOCAL')
+        prefixes.append((old.replace('\\', '/').rstrip('/'), Path(new)))
+    prefixes.sort(key=lambda row: len(row[0]), reverse=True)
+
+    def resolve(name):
+        normalized = name.replace('\\', '/')
+        for prefix, target in prefixes:
+            if normalized == prefix or normalized.startswith(prefix + '/'):
+                return target / normalized[len(prefix):].lstrip('/')
+        return Path(name)
+
+    return resolve
+
+
+def selected_file(record, resolve):
+    path = resolve(record['path'])
+    require_identity(path, record)
+    return path
+
+
+def verify_run(args):
+    resolve = path_resolver(args.path_map)
+    require(not args.report.exists(), 'Verification report path already exists')
+    receipt = read_json(args.run)
+    require(values(receipt, ('schema', 'status')) == ('qaplet-node-endurance-run.v1', 'observed'),
+            'Incomplete or failed workload')
+    short = receipt['scope'] == 'sensitivity'
+    require(receipt['scope'] in ('sensitivity', 'local', 'platform') and (not short or args.allow_short),
+            'Sensitivity does not qualify as a full workload')
+    mode, count, phase_ms = values(receipt, ('mode', 'requested', 'phase_ms'))
+    minimum = PLATFORM_LIMITS if receipt['scope'] == 'platform' else MODE_LIMITS
+    require(mode in minimum and count > 0 and
+            (short or (count >= minimum[mode] and (mode != 'soak' or phase_ms == 10000))),
+            'Workload is below the selected minimum')
+    command = receipt['command'].copy()
+    require(values(command, ('exit_code', 'timed_out', 'supervisor_terminated', 'sampler_exit_code')) ==
+            (0, False, False, 0) and command['argv'] == receipt['argv'] and command['cwd'] == receipt['cwd'],
+            'Workload launch failed or required supervisor intervention')
+    producer = read_json(selected_file(receipt['producer'], resolve))
+    handoff = read_json(selected_file(receipt['handoff'], resolve))
+    supplier = read_json(selected_file(receipt['supplier'], resolve))
+    for label in ('source', 'recipe', 'sdk'):
+        require(receipt[label] == producer[label] == handoff[label], f'Mismatched supplied {label} identity')
+    require(supplier['sdk_recipe']['git_commit'] == receipt['source'] and
+            supplier['sdk_recipe']['sha256'] == receipt['recipe'], 'Supplier recipe mismatch')
+    expected = ('qaplet-node-endurance-build.v1', 'pass', 'Linux', 'pass')
+    require((producer['schema'], producer['status'], producer['host']['os'],
+             producer['host_artifact']['audit']['status']) == expected and handoff['status'] == 'pass',
+            'Missing audited Ubuntu supply')
+    for label, expected_input in (('archive', handoff['archive']), ('cli', producer['cli']),
+                                  ('host_artifact', producer['host_artifact']), ('host_source', producer['host_source']),
+                                  ('fixture', producer['fixture']), ('supplier', handoff['supplier'])):
+        actual = receipt[label]
+        require(values(actual, ('sha256', 'size_bytes')) == values(expected_input, ('sha256', 'size_bytes')),
+                f'{label} differs from the selected supply')
+        selected_file(actual, resolve)
+    if args.expect_source:
+        require(receipt['source'] == args.expect_source, 'Receipt differs from the selected product source')
+    if args.expect_handoff:
+        require(receipt['handoff']['sha256'] == args.expect_handoff, 'Receipt differs from the selected #42 handoff')
+    if receipt['loader']:
+        selected_file(receipt['loader'], resolve)
+    require(selected_file(receipt['input'], resolve).read_bytes() == DATA, 'Wrong fixed binary seed')
+    records = receipt['raw']
+    raw = {name: selected_file(record, resolve) if record else None for name, record in records.items()}
+    for field, name in (('stdout_log', 'stdout'), ('stderr_log', 'stderr'), ('samples_log', 'samples'),
+                        ('native_samples_log', 'native_samples'), ('progress_log', 'progress')):
+        require(command[field] == (records[name]['path'] if records[name] else None), f'Mismatched raw {name} path')
+        command[field] = str(raw[name]) if raw[name] else None
+    require(raw['stderr'].read_bytes() == b'', 'Unexpected product stderr')
+    if mode != 'lifecycle':
+        expected_output = b'' if mode == 'mixed' and count % 3 == 0 else DATA
+        require(raw['output'] and raw['output'].read_bytes() == expected_output,
+                'Final output differs from the final file workload')
+    result = verify_logs(raw['barriers'], raw['progress'], raw['stdout'], mode, count, phase_ms, receipt['host']['os'])
+    require(result['ready']['process_id'] == command['pid'] == command['target_pid'],
+            'The sampled process identity differs from the actual native Host')
+    if mode == 'soak':
+        validate_duration(command, result['final'], count)
+        result['native_observations'] = sample_summary(command)
+        result['native_idle_samples'] = inspect_idle_samples(command, result['idle_waits'], result['ready'], short)
+    elif not short and mode == 'mixed':
+        result['native_observations'] = sample_summary(command)
+    result.update(status='pass', scope=receipt['scope'], source=receipt['source'], recipe=receipt['recipe'],
+                  sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], run=identity(args.run))
+    write_json(args.report, result)
+    print(result['status'], args.report)
+    return 0
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    producer = sub.add_parser('build')
+    for name in ('handoff', 'supplier', 'archive', 'output-dir'):
+        producer.add_argument('--' + name, type=Path, required=True)
+    consumer = sub.add_parser('run')
+    consumer.add_argument('--producer', type=Path, required=True)
+    consumer.add_argument('--loader', type=Path)
+    consumer.add_argument('--output-dir', type=Path, required=True)
+    consumer.add_argument('--mode', choices=MODE_LIMITS, required=True)
+    consumer.add_argument('--count', type=int, required=True, help='Measured cycles, or minimum OPEN seconds')
+    consumer.add_argument('--phase-ms', type=int, default=10000)
+    consumer.add_argument('--short', action='store_true')
+    consumer.add_argument('--platform', action='store_true', help='Apply the per-native-target lifecycle or mixed minimum')
+    consumer.add_argument('--timeout', type=float, default=4800)
+    consumer.add_argument('--interval', type=float, default=1.0)
+    evaluator = sub.add_parser('verify-run')
+    evaluator.add_argument('--run', type=Path, required=True)
+    evaluator.add_argument('--report', type=Path, required=True)
+    evaluator.add_argument('--allow-short', action='store_true')
+    evaluator.add_argument('--expect-source')
+    evaluator.add_argument('--expect-handoff')
+    evaluator.add_argument('--path-map', action='append', default=[])
+    args = parser.parse_args()
+    return {'build': build, 'run': run_host, 'verify-run': verify_run}[args.command](args)
+
+
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
