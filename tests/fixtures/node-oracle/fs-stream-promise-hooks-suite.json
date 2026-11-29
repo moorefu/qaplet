@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {
+      "id": "29-guest-promise-constructor-and-file-close",
+      "api": "FileHandle.close",
+      "option": "Close with an attached ReadStream and a guest Promise constructor getter",
+      "fixture": "fs-stream-promise-hooks.cjs",
+      "stdio": "regular-files",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}
