@@ -60,6 +60,8 @@ declare module "node:stream" {
     pause: () => this;
     resume: () => this;
     isPaused: () => boolean;
+    pipe: <Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination;
+    unpipe: (destination?: Stream) => this;
     setEncoding: (encoding?: string | null) => Readable<Input, string>;
     destroy: (error?: Error | null) => this;
     iterator: (options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>;
@@ -108,15 +110,159 @@ declare module "node:stream" {
     (options?: ReadableOptions<ReadableByteChunk, ReadableByteOutput, false, never> | null): Readable;
     readonly prototype: Readable;
   }
+  export interface PipeOptions {
+    end?: boolean;
+  }
+  export interface Duplex<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
+    extends Readable<Input, Output>,
+    Omit<Writable<Chunk>, keyof Stream | 'destroy' | '_destroy' | 'destroyed' | 'closed' | 'errored'
+      | 'end' | 'setDefaultEncoding'> {
+    allowHalfOpen: boolean;
+    end: (chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this;
+    setDefaultEncoding: (encoding: string) => this;
+    setEncoding: (encoding?: string | null) => Duplex<Input, string, Chunk>;
+  }
+  export interface DuplexOptions<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
+    extends Omit<ReadableOptions<Input, Output>, 'read' | 'construct' | 'destroy'>,
+    Omit<WritableOptions<Chunk>, 'construct' | 'write' | 'writev' | 'final' | 'destroy'> {
+    readableObjectMode?: boolean;
+    writableObjectMode?: boolean;
+    readableHighWaterMark?: number;
+    writableHighWaterMark?: number;
+    allowHalfOpen?: boolean;
+    read?: (this: Duplex<Input, Output, Chunk>, size: number) => void;
+    construct?: (this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void;
+    write?: (this: Duplex<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void;
+    writev?: (this: Duplex<Input, Output, Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void;
+    final?: (this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void;
+    destroy?: (this: Duplex<Input, Output, Chunk>, error: Error | null, callback: StreamCallback) => void;
+  }
+  export type TransformCallback<Input> = (error?: Error | null, output?: Input | null) => void;
+  export interface Transform<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
+    extends Duplex<Input, Output, Chunk> {
+    _transform: (chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void;
+  }
+  export interface TransformOptions<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
+    extends DuplexOptions<Input, Output, Chunk> {
+    transform?: (this: Transform<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void;
+    flush?: (this: Transform<Input, Output, Chunk>, callback: TransformCallback<Input>) => void;
+  }
+  export interface PassThrough<Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>
+    extends Transform<Input, Output, Chunk> {}
+  export interface DuplexConstructor {
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: DuplexOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): Duplex<Item, Item, Item>;
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: DuplexOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): Duplex<Item, Item, WritableByteChunk>;
+    new <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: DuplexOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): Duplex<ReadableByteChunk, ReadableByteOutput, Item>;
+    new (options: DuplexOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      Duplex<ReadableByteChunk, string, WritableByteChunk>;
+    new <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: DuplexOptions<Input, Output, Chunk> | null
+    ): Duplex<Input, Output, Chunk>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: DuplexOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): Duplex<Item, Item, Item>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: DuplexOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): Duplex<Item, Item, WritableByteChunk>;
+    <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: DuplexOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): Duplex<ReadableByteChunk, ReadableByteOutput, Item>;
+    (options: DuplexOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      Duplex<ReadableByteChunk, string, WritableByteChunk>;
+    <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: DuplexOptions<Input, Output, Chunk> | null
+    ): Duplex<Input, Output, Chunk>;
+    readonly prototype: Duplex;
+  }
+  export interface TransformConstructor {
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): Transform<Item, Item, Item>;
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): Transform<Item, Item, WritableByteChunk>;
+    new <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: TransformOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): Transform<ReadableByteChunk, ReadableByteOutput, Item>;
+    new (options: TransformOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      Transform<ReadableByteChunk, string, WritableByteChunk>;
+    new <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: TransformOptions<Input, Output, Chunk> | null
+    ): Transform<Input, Output, Chunk>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): Transform<Item, Item, Item>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): Transform<Item, Item, WritableByteChunk>;
+    <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: TransformOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): Transform<ReadableByteChunk, ReadableByteOutput, Item>;
+    (options: TransformOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      Transform<ReadableByteChunk, string, WritableByteChunk>;
+    <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: TransformOptions<Input, Output, Chunk> | null
+    ): Transform<Input, Output, Chunk>;
+    readonly prototype: Transform;
+  }
+  export interface PassThroughConstructor {
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): PassThrough<Item, Item, Item>;
+    new <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): PassThrough<Item, Item, WritableByteChunk>;
+    new <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: TransformOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): PassThrough<ReadableByteChunk, ReadableByteOutput, Item>;
+    new (options: TransformOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      PassThrough<ReadableByteChunk, string, WritableByteChunk>;
+    new <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: TransformOptions<Input, Output, Chunk> | null
+    ): PassThrough<Input, Output, Chunk>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, Item> & ({objectMode: true} |
+        {readableObjectMode: true; writableObjectMode: true})
+    ): PassThrough<Item, Item, Item>;
+    <Item extends ReadableObjectChunk = ReadableObjectChunk>(
+      options: TransformOptions<Item, Item, WritableByteChunk> & {readableObjectMode: true}
+    ): PassThrough<Item, Item, WritableByteChunk>;
+    <Item extends WritableObjectChunk = WritableObjectChunk>(
+      options: TransformOptions<ReadableByteChunk, ReadableByteOutput, Item> & {writableObjectMode: true}
+    ): PassThrough<ReadableByteChunk, ReadableByteOutput, Item>;
+    (options: TransformOptions<ReadableByteChunk, string, WritableByteChunk> & {encoding: string}):
+      PassThrough<ReadableByteChunk, string, WritableByteChunk>;
+    <Input = ReadableByteChunk, Output = ReadableByteOutput, Chunk = WritableByteChunk>(
+      options?: TransformOptions<Input, Output, Chunk> | null
+    ): PassThrough<Input, Output, Chunk>;
+    readonly prototype: PassThrough;
+  }
   export interface StreamConstructor {
     new (): Stream;
     Stream: StreamConstructor;
     Writable: WritableConstructor;
     Readable: ReadableConstructor;
+    Duplex: DuplexConstructor;
+    Transform: TransformConstructor;
+    PassThrough: PassThroughConstructor;
   }
   export const Stream: StreamConstructor;
   export const Writable: WritableConstructor;
   export const Readable: ReadableConstructor;
+  export const Duplex: DuplexConstructor;
+  export const Transform: TransformConstructor;
+  export const PassThrough: PassThroughConstructor;
   const stream: StreamConstructor;
   export default stream;
 }

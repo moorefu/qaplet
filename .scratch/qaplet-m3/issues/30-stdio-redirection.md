@@ -5,7 +5,7 @@
 **Blocked by:** [20 自然完成、退出钩子与应用结果](20-natural-finish-app-result.md)、[22 Writable 背压与有限队列](22-writable-backpressure.md)、[23 Readable 消费、解码与迭代](23-readable-decoding-iterator.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q15、Q26、Q41
 **User stories:** US-083、US-102、US-103、US-104、US-105、US-106、US-107、US-108、US-109
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-28，第 20、22、23 票已完成声明本地验收。本票首份公开对照保存在 `out/qaplet-m3/30-stdio-tracer/`。同一 fixture 在实际文件重定向、空 stdin 和有界监督下运行。固定 Node v24.21.0 在 Ubuntu 和 Windows x86_64 均输出预期的二进制 stdout、stderr，包含 NUL 和 UTF-8 字节。当前供应 `3d6d076` 在标准流实例身份检查失败。
+
+2026-11-29，已复核 `6a1ed56` 的双宿主原件。正在补齐独立审查发现的 SDK pipe 映射与 CLI 清理期限验收，见[续审记录](../review-24-28-29-30-continuation.md)。

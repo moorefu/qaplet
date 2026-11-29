@@ -55,6 +55,7 @@ CONSUMERS = {
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-writable-consume": ("sdk_node_writable", (), True),
     "node-readable-consume": ("sdk_node_readable", (), True),
+    "node-duplex-consume": ("sdk_node_duplex", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
     "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
@@ -79,6 +80,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_writable.c", "host-node-writable.c", None, None),
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
+    ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
     ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
@@ -177,7 +179,7 @@ RECIPE += ("scripts/node_finish_acceptance.py", "scripts/sdk_node_finish.py")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-finish").rglob("*")) if path.is_file())
 RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
-RECIPE += ("src/node_files.c", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
+RECIPE += ("src/node_files.c", "src/node_file_metadata.inc", "src/node_file_metadata_work.inc", "src/node_file_directory.inc", "src/node_file_realpath.inc", "src/node_file_remove.inc", "src/node_file_remove_windows.inc", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-fs").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += ("src/node_resources.c", "src/node_resources.h", "src/node_buffer.c", "src/node_buffer.h", "src/node_buffer.js", "src/node_buffer_js.h", "scripts/node_buffer_source.py")
 RECIPE += ("src/cjs_lexer_js.h", "scripts/embed_cjs_lexer.py",
@@ -190,6 +192,8 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
            "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py", "types/node-stream.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
+RECIPE += ("scripts/sdk_node_duplex.py",)
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-duplex").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_readable.py", "scripts/node_readable_acceptance.py")
 RECIPE += ("tests/fixtures/node-oracle/writable-default-hard-limits.mjs", "tests/fixtures/node-oracle/writable-types.ts",
            "scripts/node_writable_acceptance.py")
@@ -1140,6 +1144,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
     shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
+    shutil.copytree(ROOT / "tests/fixtures/node-duplex", distribution / "node-duplex")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
                     distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
