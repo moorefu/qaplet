@@ -582,6 +582,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }
     qaplet_process_collect(runtime);
     if(runtime->m2_enabled)qaplet_js_io_poll(runtime);
+    if(runtime->node_enabled)qaplet_node_files_issue_closes(runtime);
     pthread_mutex_lock(&runtime->mutex);
     int timer_eligible = mode == QAPLET_PUMP_MANUAL || qaplet_loop_referenced_locked(runtime);
     int work_ready = timer_eligible && qaplet_work_ready_locked(runtime);

@@ -2,6 +2,7 @@
 #include "runtime_internal.h"
 #include "node_checkpoints.h"
 #include "node_abort.h"
+#include "node_files.h"
 #include "node_timers.h"
 #include "node_warnings.h"
 #include "io_internal.h"
@@ -499,7 +500,8 @@ static qaplet_code drive_preflight(qaplet_runtime *runtime, uint64_t wait,
 
 int qaplet_loop_referenced_locked(qaplet_runtime *runtime) {
   return runtime->keepalive_tokens || runtime->snapshot.queue_depth ||
-      qaplet_work_referenced_locked(runtime) || qaplet_process_referenced_locked(runtime) ||
+      qaplet_work_referenced_locked(runtime) || qaplet_node_files_waiting_closes(runtime) ||
+      qaplet_process_referenced_locked(runtime) ||
       qaplet_timers_ref_locked(runtime) || qaplet_io_referenced_locked(runtime) ||
       qaplet_node_warnings_pending(runtime);
 }

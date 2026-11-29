@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "29-file-stream-read",
+      "api": "node:fs file streams",
+      "option": "Public CLI and fixed Node read stream highWaterMark, event order, byte range, logical cursor and ownership",
+      "fixture": "fs-stream-read.mjs",
+      "files": [
+        "input.txt"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "29-file-stream-write",
+      "api": "node:fs file streams",
+      "option": "Public CLI and fixed Node positioned write, backpressure and write/end/finish/close partial order",
+      "fixture": "fs-stream-write.mjs",
+      "files": [
+        "output.txt"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "29-file-stream-handle",
+      "api": "node:fs file streams",
+      "option": "Public CLI and fixed Node FileHandle factories, incremental encoding, suppressed close events and close following accepted I/O",
+      "fixture": "fs-stream-handle.mjs",
+      "files": [
+        "input.txt",
+        "output.txt"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "29-file-stream-close",
+      "api": "node:fs file streams",
+      "option": "Public CLI and fixed Node explicit close and Abort event/callback order",
+      "fixture": "fs-stream-close.mjs",
+      "files": [
+        "input.txt",
+        "output.txt"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "29-file-stream-path-errors",
+      "api": "node:fs file streams",
+      "option": "File URLs, constructors, FileHandle write factory, flags/mode/encoding and actual OS error fields",
+      "fixture": "fs-stream-path-errors.mjs",
+      "files": ["mode.txt", "error.txt"],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

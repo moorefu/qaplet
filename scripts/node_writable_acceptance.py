@@ -313,11 +313,17 @@ def replay(args, report):
         matrix = load(execution['stdout_log'])
         expected = {**load(matrix_path), 'matrix_sha256': identity(matrix_path)['sha256']}
         module = next(item for item in matrix['builtins'] if item['id'] == 'node:stream')
+        promises = next(item for item in matrix['builtins'] if item['id'] == 'node:stream/promises')
         exports = {entry['path'] for entry in matrix['entries']
                    if entry['module'] == 'node:stream' and entry['dimension'] == 'export'}
+        promise_exports = {entry['path'] for entry in matrix['entries']
+                           if entry['module'] == 'node:stream/promises' and entry['dimension'] == 'export'}
         passed = (matrix == expected and module['registered'] and module['bare'] and module['provider'] == 'stream'
-                  and {'default', 'Stream', 'Writable'} <= exports
-                  and not any(item['registered'] for item in matrix['builtins'] if item['id'].startswith('node:stream/')))
+                  and {'default', 'Stream', 'Writable', 'pipeline', 'finished', 'promises'} <= exports
+                  and promises['registered'] and promises['bare'] and promises['provider'] == 'stream'
+                  and {'default', 'pipeline', 'finished'} <= promise_exports
+                  and not any(item['registered'] for item in matrix['builtins']
+                              if item['id'] in ('node:stream/consumers', 'node:stream/web')))
     report['cases'].append({'case_id': '22-static-capability-shape', 'status': 'pass' if passed else 'fail',
                             'execution': execution})
 

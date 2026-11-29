@@ -248,6 +248,25 @@ declare module "node:stream" {
     ): PassThrough<Input, Output, Chunk>;
     readonly prototype: PassThrough;
   }
+  export type ReadableSide = Readable<any, any>;
+  export type WritableSide = Writable<any, any>;
+  export type PipelineStreams<Destination extends WritableSide> =
+    [ReadableSide, ...Duplex<any, any, any>[], Destination];
+  export interface Pipeline {
+    <Destination extends WritableSide>(...streams: [...PipelineStreams<Destination>, StreamCallback]): Destination;
+    <Destination extends WritableSide>(streams: Readonly<PipelineStreams<Destination>>, callback: StreamCallback): Destination;
+  }
+  export interface FinishedOptions {
+    readable?: boolean;
+    writable?: boolean;
+    error?: boolean;
+    signal?: AbortSignal;
+  }
+  export interface Finished {
+    (stream: ReadableSide | WritableSide, callback: StreamCallback): () => void;
+    (stream: ReadableSide | WritableSide, options: FinishedOptions | null | undefined,
+      callback: StreamCallback): () => void;
+  }
   export interface StreamConstructor {
     new (): Stream;
     Stream: StreamConstructor;
@@ -256,6 +275,9 @@ declare module "node:stream" {
     Duplex: DuplexConstructor;
     Transform: TransformConstructor;
     PassThrough: PassThroughConstructor;
+    pipeline: Pipeline;
+    finished: Finished;
+    readonly promises: import("node:stream/promises").StreamPromises;
   }
   export const Stream: StreamConstructor;
   export const Writable: WritableConstructor;
@@ -263,7 +285,39 @@ declare module "node:stream" {
   export const Duplex: DuplexConstructor;
   export const Transform: TransformConstructor;
   export const PassThrough: PassThroughConstructor;
+  export const pipeline: Pipeline;
+  export const finished: Finished;
+  export const promises: import("node:stream/promises").StreamPromises;
   const stream: StreamConstructor;
   export default stream;
 }
 declare module "stream" { export * from "node:stream"; export {default} from "node:stream"; }
+declare module "node:stream/promises" {
+  import type {FinishedOptions, PipelineStreams, ReadableSide, WritableSide} from "node:stream";
+  export interface PipelineOptions {
+    signal?: AbortSignal;
+    end?: boolean;
+  }
+  export interface PromiseFinishedOptions extends FinishedOptions {
+    cleanup?: boolean;
+  }
+  export interface PromisePipeline {
+    <Destination extends WritableSide>(...streams: PipelineStreams<Destination> |
+      [...PipelineStreams<Destination>, PipelineOptions]): Promise<void>;
+    <Destination extends WritableSide>(streams: Readonly<PipelineStreams<Destination>>,
+      options?: PipelineOptions): Promise<void>;
+  }
+  export type PromiseFinished = (stream: ReadableSide | WritableSide,
+    options?: PromiseFinishedOptions | null) => Promise<void>;
+  export interface StreamPromises {
+    pipeline: PromisePipeline;
+    finished: PromiseFinished;
+  }
+  export const pipeline: PromisePipeline;
+  export const finished: PromiseFinished;
+  const promises: StreamPromises;
+  export default promises;
+}
+declare module "stream/promises" {
+  export * from "node:stream/promises"; export {default} from "node:stream/promises";
+}

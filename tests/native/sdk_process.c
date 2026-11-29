@@ -155,7 +155,7 @@ static int node_child_retirement(void) {
     qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
     diagnostic.message=message;diagnostic.capacity=sizeof(message);
     qaplet_code code=qaplet_run_entry(runtime,entry,strlen(entry),&progress,&diagnostic);
-    if(!code && route!=4)code=qaplet_run(runtime,&drive,&diagnostic);
+    if(!code && route!=1 && route!=4)code=qaplet_run(runtime,&drive,&diagnostic);
     qaplet_code expected=route==2 ? QAPLET_EXECUTION_STOPPED : route==3 ? QAPLET_DISPATCH_LIMIT : QAPLET_OK;
     if(code!=expected || !seen.pid)fprintf(stderr,"Node child route=%s code=%d pid=%d %s\n",routes[route],code,seen.pid,message);
     CHECK(code==expected && seen.pid>0);
