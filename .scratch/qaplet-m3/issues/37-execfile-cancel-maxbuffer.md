@@ -36,3 +36,5 @@
 2026-11-29，第 36 票完成本地验收，从集成基线 `6a30d22` 在 `codex/qaplet-m3-37` 独立工作树领取。
 
 2026-11-29，第 36 票完成声明本地验收，本票可从集成分支领取。见[第 31、36 票合入验收](../validation-31-36-merge.md)。
+
+2026-11-29，已在 `codex/qaplet-m3-37` 实现托管 `execFile`。Linux 和 Windows x86_64 的固定 CLI 对照、包外 C 额度与退役验证，以及后续 Buffer 重载修正见[第 37 票验证](../validation-37-execfile.md)。等待独立审查与合入。
