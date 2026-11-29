@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, limit, unsupported, lineLimit) {
+(function (EventEmitter, buffer, abort, defer, limit, unsupported, lineLimit) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -11,16 +11,31 @@
   const {isView} = ArrayBuffer;
   const {max} = Math;
   const {now} = Date;
-  const ErrorType = Error, TypeErrorType = TypeError;
+  const {listen, remove, rollback} = abort;
+  const SignalSet = Set;
+  const {add: setAdd, delete: setDelete, forEach: setEach} = Set.prototype;
+  const ErrorType = Error, TypeErrorType = TypeError, PromiseType = Promise;
   const invalid = (code, message) => assign(new TypeErrorType(message), {code});
   const afterClose = () => assign(new ErrorType('Readline was closed'), {code: 'ERR_USE_AFTER_CLOSE'});
   const streamDecode = {__proto__: null, stream: true};
+  const ignore = () => {};
+  const aborted = signal => assign(new ErrorType('The operation was aborted', {cause: signal.reason}),
+    {name: 'AbortError', code: 'ABORT_ERR'});
+
+  function checkSignal(signal) {
+    if (typeof signal !== 'object' || !('aborted' in signal))
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Expected an AbortSignal');
+  }
 
   class LineInterface extends EventEmitter {
     #decoder = new Decoder('utf-8', {__proto__: null, ignoreBOM: true});
     #tail = '';
     #bytes = 0;
     #returnAt;
+    #prompt = '> ';
+    #question;
+    #subscriptions = new SignalSet();
+    #closing = false;
     #onData = chunk => {
       if (this.closed) return;
       this.#consume(chunk, error => {
@@ -40,9 +55,9 @@
 
     constructor(input, output, completer, terminal) {
       super();
-      let delay;
+      let delay, prompt, signal;
       if (input?.input) {
-        ({output, completer, terminal, crlfDelay: delay} = input);
+        ({output, completer, terminal, crlfDelay: delay, prompt, signal} = input);
         input = input.input;
       }
       if (terminal === undefined) terminal = output?.isTTY;
@@ -55,21 +70,84 @@
       this.completer = completer;
       this.terminal = false;
       this.line = '';
+      if (prompt !== undefined) this.setPrompt(prompt);
+      if (signal) checkSignal(signal);
       this.crlfDelay = delay ? max(100, delay) : 100;
       try {
         input.on('error', this.#onError);
         input.on('data', this.#onData);
         input.on('end', this.#onEnd);
+        if (signal) {
+          if (signal.aborted) defer(() => this.close());
+          else this.#subscribe(signal, () => this.close());
+        }
         input.resume();
       } catch (error) {
-        this.#detach();
+        try { this.#detachInput(); } catch {}
+        try { this.#detachSignals(); } catch {}
         throw error;
       }
     }
 
-    #detach() {
-      for (const [event, listener] of [['error', this.#onError], ['data', this.#onData], ['end', this.#onEnd]])
-        this.input.removeListener(event, listener);
+    #detachInput() {
+      let failure;
+      for (const [event, listener] of [['error', this.#onError], ['data', this.#onData], ['end', this.#onEnd]]) {
+        try { this.input.removeListener(event, listener); }
+        catch (error) { failure ??= error; }
+      }
+      if (failure) throw failure;
+    }
+
+    #subscribe(signal, action) {
+      const subscription = {
+        signal,
+        listener: () => {
+          this.#unsubscribe(subscription);
+          if (!this.closed) action();
+        }
+      };
+      apply(setAdd, this.#subscriptions, [subscription]);
+      try { listen(signal, subscription.listener); }
+      catch (error) {
+        apply(setDelete, this.#subscriptions, [subscription]);
+        rollback(signal, subscription.listener);
+        throw error;
+      }
+      return subscription;
+    }
+
+    #unsubscribe(subscription) {
+      if (!subscription || !apply(setDelete, this.#subscriptions, [subscription])) return;
+      const {signal, listener} = subscription;
+      try { remove(signal, listener); }
+      finally { rollback(signal, listener); }
+    }
+
+    #detachSignals() {
+      let failure;
+      apply(setEach, this.#subscriptions, [subscription => {
+        try { this.#unsubscribe(subscription); }
+        catch (error) { failure ??= error; }
+      }]);
+      if (failure) throw failure;
+    }
+
+    #takeQuestion() {
+      const question = this.#question;
+      if (question) {
+        this.#question = undefined;
+        this.#prompt = question.previousPrompt;
+      }
+      return question;
+    }
+
+    #emitLine(line) {
+      const question = this.#takeQuestion();
+      if (question) {
+        this.#unsubscribe(question.subscription);
+        const {answer} = question;
+        answer(line);
+      } else this.emit('line', line);
     }
 
     #takeLine() {
@@ -115,19 +193,30 @@
           else if (index + 1 === text.length) this.#returnAt = now();
         }
         start = index + 1;
-        this.emit('line', this.#takeLine());
+        this.#emitLine(this.#takeLine());
         if (this.closed) break;
       }
     }
 
     close() {
-      if (this.closed) return;
-      this.pause();
+      if (this.closed || this.#closing) return;
+      this.#closing = true;
+      let failure;
+      try { this.pause(); }
+      catch (error) { failure = error; }
       this.closed = true;
-      this.#detach();
+      try { this.#detachInput(); }
+      catch (error) { failure ??= error; }
+      try { this.#detachSignals(); }
+      catch (error) { failure ??= error; }
+      this.#takeQuestion();
       this.#takeLine();
       this.#decoder = undefined;
-      this.emit('close');
+      this.#returnAt = undefined;
+      this.#closing = false;
+      try { this.emit('close'); }
+      catch (error) { failure ??= error; }
+      if (failure) throw failure;
     }
 
     pause() {
@@ -153,18 +242,87 @@
       if (this.paused) this.resume();
       this.#consume(data, error => { throw error; });
     }
+
+    setPrompt(prompt) { this.#prompt = prompt; }
+
+    getPrompt() { return this.#prompt; }
+
+    #writeOutput(text) {
+      if (typeof text !== 'string') throw invalid('ERR_INVALID_ARG_TYPE', 'Expected a string prompt');
+      this.output?.write(text);
+    }
+
+    prompt() {
+      if (this.paused) this.resume();
+      this.#writeOutput(this.#prompt);
+    }
+
+    clearLine() {
+      this.#writeOutput('\r\n');
+      this.line = '';
+      this.cursor = 0;
+    }
+
+    static startQuestion(receiver, query, signal, answer, reject) {
+      if (signal) {
+        checkSignal(signal);
+        if (signal.aborted) {
+          if (reject) reject(aborted(signal));
+          return;
+        }
+      }
+      if (receiver.closed) throw afterClose();
+      let subscription, question;
+      try {
+        if (signal) subscription = receiver.#subscribe(signal, () => {
+          try { if (receiver.#takeQuestion()) receiver.clearLine(); }
+          finally { if (reject) reject(aborted(signal)); }
+        });
+        if (!receiver.#question) {
+          question = {answer, subscription, previousPrompt: receiver.#prompt};
+          receiver.#question = question;
+          receiver.#prompt = query;
+        }
+        receiver.prompt();
+      } catch (error) {
+        if (question && receiver.#question === question) receiver.#takeQuestion();
+        receiver.#unsubscribe(subscription);
+        throw error;
+      }
+    }
+  }
+
+  class CallbackInterface extends LineInterface {
+    question(query, options, callback) {
+      if (typeof options === 'function') callback = options;
+      const signal = options !== null && typeof options === 'object' && options.signal;
+      if (typeof callback === 'function' || signal)
+        startQuestion(this, query, signal, typeof callback === 'function' ? callback : ignore);
+    }
   }
 
   function Interface(input, output, completer, terminal) {
-    return construct(LineInterface, [input, output, completer, terminal], new.target || Interface);
+    return construct(CallbackInterface, [input, output, completer, terminal], new.target || Interface);
   }
   setPrototypeOf(Interface, LineInterface);
-  Interface.prototype = LineInterface.prototype;
+  Interface.prototype = CallbackInterface.prototype;
   Interface.prototype.constructor = Interface;
 
   function createInterface(input, output, completer, terminal) {
     return new Interface(input, output, completer, terminal);
   }
 
-  return {readline: {Interface, createInterface}};
+  const {startQuestion} = LineInterface;
+  delete LineInterface.startQuestion;
+  const PromiseInterface = class Interface extends LineInterface {
+    question(query, options = undefined) {
+      return new PromiseType((resolve, reject) => startQuestion(this, query, options?.signal, resolve, reject));
+    }
+  };
+  const promises = {Interface: PromiseInterface,
+    createInterface(input, output, completer, terminal) {
+      return new PromiseInterface(input, output, completer, terminal);
+    }
+  };
+  return {readline: {Interface, createInterface, promises}, promises};
 })

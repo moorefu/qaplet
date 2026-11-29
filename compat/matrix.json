@@ -306,8 +306,8 @@
     {
       "id": "node:readline/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "readline"
     },
     {
       "id": "node:repl",
@@ -2363,7 +2363,12 @@
     {
       "id": "33-readline-redirected-eof",
       "source": "tests/fixtures/node-readline/redirected.cjs",
-      "seam": "CLI Node mode real piped stdin"
+      "seam": "Public Node CLI and configured input/output streams"
+    },
+    {
+      "id": "33-readline-questions",
+      "source": "tests/fixtures/node-readline/question.mjs",
+      "seam": "Public Node CLI and configured input/output streams"
     }
   ],
   "entries": [
@@ -16075,7 +16080,32 @@
       "cases": [
         "33-readline-redirected-eof"
       ],
-      "difference": "Non-terminal line parsing and EOF. Terminal editing is outside this profile.",
+      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-module",
+      "module": "node:readline/promises",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
       "evidence": []
     },
     {
@@ -16098,7 +16128,7 @@
       "callable": false,
       "declaration": "ReadlineModule",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
@@ -16173,7 +16203,7 @@
       "callable": true,
       "declaration": "() => void",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
@@ -16198,7 +16228,7 @@
       "callable": true,
       "declaration": "() => this | undefined",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
@@ -16223,7 +16253,7 @@
       "callable": true,
       "declaration": "() => this | undefined",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
@@ -16248,7 +16278,132 @@
       "callable": true,
       "declaration": "(data?: string | Uint8Array) => void",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.getPrompt",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.getPrompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.setPrompt",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.setPrompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(prompt: string) => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.prompt",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.prompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.clearLine",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.clearLine",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.question",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.question",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CallbackQuestion",
+      "cases": [
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
@@ -16269,13 +16424,13 @@
       ],
       "status": "partial",
       "execution": "not_run",
-      "shape": "object",
+      "shape": "boolean",
       "callable": false,
       "declaration": "false",
       "cases": [
         "33-readline-redirected-eof"
       ],
-      "difference": "Terminal editing is not provided.",
+      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
       "evidence": []
     },
     {
@@ -16299,6 +16454,381 @@
       "declaration": "number",
       "cases": [
         "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.prompt",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.prompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "string",
+      "callable": false,
+      "declaration": "string",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.signal",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "promises",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:readline/promises\").ReadlineModule",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-default",
+      "module": "node:readline/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "ReadlineModule",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface",
+      "module": "node:readline/promises",
+      "dimension": "export",
+      "path": "Interface",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "InterfaceConstructor",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-createInterface",
+      "module": "node:readline/promises",
+      "dimension": "export",
+      "path": "createInterface",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CreateInterface",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.close",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.pause",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.pause",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this | undefined",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.resume",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.resume",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this | undefined",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.write",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(data?: string | Uint8Array) => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.getPrompt",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.getPrompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => string",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.setPrompt",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.setPrompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(prompt: string) => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.prompt",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.prompt",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.clearLine",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.clearLine",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-questions"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-Interface.prototype.question",
+      "module": "node:readline/promises",
+      "dimension": "method",
+      "path": "Interface.prototype.question",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(query: string, options?: QuestionOptions) => Promise<string>",
+      "cases": [
+        "33-readline-questions"
       ],
       "difference": "",
       "evidence": []
