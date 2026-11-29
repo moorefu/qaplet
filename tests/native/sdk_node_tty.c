@@ -18,6 +18,7 @@ typedef struct {
   struct termios posix;
   int flags[3];
   uint32_t console[3];
+  uint32_t input_cp, output_cp;
 } terminal_mode;
 
 typedef struct {
@@ -29,6 +30,9 @@ static int read_mode(terminal_mode *mode) {
   if (IsWindows()) {
     for (int i = 0; i < 3; ++i)
       if (!GetConsoleMode(GetStdHandle(-10-i), &mode->console[i])) return 0;
+    mode->input_cp = GetConsoleCP();
+    mode->output_cp = GetConsoleOutputCP();
+    if (!mode->input_cp || !mode->output_cp) return 0;
   } else {
     if (tcgetattr(0, &mode->posix)) return 0;
     for (int i = 0; i < 3; ++i)
@@ -38,7 +42,8 @@ static int read_mode(terminal_mode *mode) {
 }
 
 static int same_mode(const terminal_mode *before, const terminal_mode *after) {
-  if (IsWindows()) return !memcmp(before->console, after->console, sizeof(before->console));
+  if (IsWindows()) return !memcmp(before->console, after->console, sizeof(before->console)) &&
+    before->input_cp == after->input_cp && before->output_cp == after->output_cp;
   const struct termios *a = &before->posix, *b = &after->posix;
   return a->c_iflag == b->c_iflag && a->c_oflag == b->c_oflag && a->c_cflag == b->c_cflag &&
          a->c_lflag == b->c_lflag && !memcmp(a->c_cc, b->c_cc, sizeof(a->c_cc)) &&
@@ -48,7 +53,8 @@ static int same_mode(const terminal_mode *before, const terminal_mode *after) {
 
 static void write_mode(FILE *file, const terminal_mode *mode) {
   if (IsWindows()) {
-    fprintf(file, "[%u,%u,%u]", mode->console[0], mode->console[1], mode->console[2]);
+    fprintf(file, "{\"console\":[%u,%u,%u],\"codepages\":[%u,%u]}",
+            mode->console[0], mode->console[1], mode->console[2], mode->input_cp, mode->output_cp);
   } else {
     const struct termios *t = &mode->posix;
     fprintf(file, "{\"flags\":[%d,%d,%d],\"termios\":[%u,%u,%u,%u,%u,%u",
@@ -223,6 +229,76 @@ static int refused_registration(void) {
   return 0;
 }
 
+static int measure_handle_quota(qaplet_runtime *runtime, unsigned streams, qaplet_m2_snapshot *live) {
+  for (unsigned i = 0; i < streams; ++i) {
+    qaplet_io_endpoint endpoint = QAPLET_IO_ENDPOINT_INIT;
+    qaplet_stdio_info info = QAPLET_STDIO_INFO_INIT;
+    CHECK(qaplet_stdio_get(runtime, i, &endpoint, &info, NULL) == QAPLET_OK && endpoint.generation &&
+          info.attached && info.kind == (IsWindows() ? QAPLET_STDIO_CONSOLE : QAPLET_STDIO_TTY));
+  }
+  CHECK(qaplet_get_m2_snapshot(runtime, live, NULL) == QAPLET_OK);
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  qaplet_m2_snapshot closed = QAPLET_M2_SNAPSHOT_INIT;
+  qaplet_resource_snapshot resources = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_close(runtime, NULL) == QAPLET_OK &&
+        qaplet_quiesce(runtime, 5000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT &&
+        qaplet_get_m2_snapshot(runtime, &closed, NULL) == QAPLET_OK &&
+        !closed.native_handles && !closed.reactor_registrations && !closed.native_uncertain_handles &&
+        qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK &&
+        !resources.io_endpoints && !resources.operations && !resources.helper_threads &&
+        qaplet_destroy(runtime, NULL) == QAPLET_OK);
+  return 0;
+}
+
+static int refused_native_handle(void) {
+  terminal_mode inherited = {0}, before = {0}, after_refusal = {0}, after_retry = {0};
+  CHECK(read_mode(&inherited));
+  if (IsWindows()) CHECK(SetConsoleCP(437) && SetConsoleOutputCP(1252));
+  CHECK(read_mode(&before));
+  if (IsWindows()) CHECK(before.input_cp == 437 && before.output_cp == 1252);
+  qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
+  config.stdio[0] = config.stdio[1] = QAPLET_NODE_STDIO_ATTACH;
+  config.stdio[2] = QAPLET_NODE_STDIO_IGNORE;
+  config.native.limits.reactor_registrations = 16;
+  qaplet_runtime *runtime = NULL;
+  qaplet_m2_snapshot two = QAPLET_M2_SNAPSHOT_INIT, three = QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK && !measure_handle_quota(runtime, 2, &two));
+  CHECK(read_mode(&after_refusal) && same_mode(&before, &after_refusal));
+
+  config.stdio[2] = QAPLET_NODE_STDIO_ATTACH;
+  config.native.limits.native_handles = two.native_handles;
+  qaplet_m2_diagnostic detail = QAPLET_M2_DIAGNOSTIC_INIT;
+  CHECK(qaplet_create_m3_with_diagnostic(&config, &runtime, &detail, NULL) == QAPLET_RESOURCE_LIMIT &&
+        !runtime && detail.primary_reason == QAPLET_RESOURCE_LIMIT &&
+        detail.creation_rollback == QAPLET_ROLLBACK_COMPLETE && detail.native_state == QAPLET_NATIVE_QUIESCENT &&
+        !detail.cleanup_reason && !detail.native_uncertain_handles);
+  CHECK(read_mode(&after_refusal) && same_mode(&before, &after_refusal));
+
+  ++config.native.limits.native_handles;
+  CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK && !measure_handle_quota(runtime, 3, &three));
+  CHECK(three.native_handles == two.native_handles + 1 && three.reactor_registrations == two.reactor_registrations + 1 &&
+        three.reactor_registrations < config.native.limits.reactor_registrations);
+  CHECK(read_mode(&after_retry) && same_mode(&before, &after_retry));
+
+  FILE *file = fopen("tty-sdk-native-handle-limit.json", "wb");
+  CHECK(file);
+  fprintf(file, "{\"native_handle_limit\":%llu,\"retry_handles\":%llu,\"registration_limit\":%llu,"
+                "\"retry_registrations\":%llu,\"refusal\":%u,\"rollback\":%u,\"before\":",
+          (unsigned long long)two.native_handles, (unsigned long long)three.native_handles,
+          (unsigned long long)config.native.limits.reactor_registrations,
+          (unsigned long long)three.reactor_registrations, detail.primary_reason, detail.creation_rollback);
+  write_mode(file, &before);
+  fputs(",\"after_refusal\":", file);
+  write_mode(file, &after_refusal);
+  fputs(",\"after_retry\":", file);
+  write_mode(file, &after_retry);
+  fputs("}\n", file);
+  CHECK(!fclose(file));
+  if (IsWindows()) CHECK(SetConsoleCP(inherited.input_cp) && SetConsoleOutputCP(inherited.output_cp));
+  CHECK(read_mode(&after_retry) && same_mode(&inherited, &after_retry));
+  return 0;
+}
+
 int main(int argc, char **argv) {
   int transport = argc == 3 && IsWindows() &&
                   (!strcmp(argv[2], "console-transport") || !strcmp(argv[2], "console-raw"));
@@ -239,7 +315,7 @@ int main(int argc, char **argv) {
   if (transport) {
     result = run(argv[1], argv[2], QAPLET_OK, QAPLET_APP_REASON_NATURAL);
   } else {
-    result = refused_registration() ||
+    result = refused_registration() || refused_native_handle() ||
       run(argv[1], "natural", QAPLET_OK, QAPLET_APP_REASON_NATURAL) ||
       run(argv[1], "exception", QAPLET_JS_EXCEPTION, QAPLET_APP_REASON_EXCEPTION) ||
       run(argv[1], "exit", QAPLET_OK, QAPLET_APP_REASON_EXIT) ||

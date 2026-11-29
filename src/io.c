@@ -39,6 +39,7 @@ typedef struct io_endpoint {
   io_operation *pending;
   qaplet_stdio_info standard_info;
   int terminal,lease_active,restored,original_flags,terminal_helpers,resize_watch,resize_pending,node_raw;
+  int node_input_restore_pending;
   int node_resize_watch,node_resize_pending;
   struct termios original_mode;
   uint32_t console_mode;
@@ -173,7 +174,7 @@ static int restore_terminal_locked(qaplet_runtime *r,io_endpoint *e) {
   }
   for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->tty_status.error=error;p->tty_status.error_domain=error ? (IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) : 0;}
   if(error){cleanup_locked(r,error,e->tty_status.error_domain);return 0;}
-  terminal_retire(e);for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->lease_active=0;p->node_raw=0;p->restored=1;p->tty_status.active=0;p->tty_status.restored=1;}return 1;
+  terminal_retire(e);for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->lease_active=0;p->node_raw=0;p->node_input_restore_pending=0;p->restored=1;p->tty_status.active=0;p->tty_status.restored=1;}return 1;
 }
 static io_endpoint *terminal_output(io_endpoint *e) {
   if(e->writing && e->handle)return e;
@@ -249,9 +250,9 @@ static void close_endpoint_locked(qaplet_runtime *r,io_endpoint *e) {
           /* Node may close stdin while stdout continues. Its worker must join
            * and its raw mode must end before JS sees close. The group still
            * retains all borrowed duplicates and shared flag ownership. */
-          if(e->node_raw && !e->terminal_helpers){
+          if(e->node_input_restore_pending && !e->terminal_helpers){
             int error=input_mode(e,0);
-            if(!error)e->node_raw=0;
+            if(!error)e->node_raw=e->node_input_restore_pending=0;
             else{
               cleanup_locked(r,error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO);
               /* A live application's close barrier cannot complete after a
@@ -792,13 +793,16 @@ qaplet_code qaplet_io_node_raw(qaplet_runtime *r,const qaplet_io_endpoint *token
           r->snapshot.termination_reason || r->node_exit_requested)code=QAPLET_BAD_STATE;
   else if(mode!=e->node_raw){
     int error=input_mode(e,mode);
-    if(!error)e->node_raw=mode;
+    if(!error)e->node_raw=e->node_input_restore_pending=mode;
     else{
       status->error=error;
       status->error_domain=IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO;
       code=QAPLET_IO_ERROR;
       int rollback=input_mode(e,e->node_raw);
       if(rollback){
+        /* The failed change may have reached the terminal. Keep input's
+         * close barrier until a native readback confirms restoration. */
+        e->node_input_restore_pending=1;
         cleanup_locked(r,rollback,status->error_domain);
         close_terminal_group_locked(r,e);
       }
@@ -810,7 +814,7 @@ qaplet_code qaplet_io_node_raw(qaplet_runtime *r,const qaplet_io_endpoint *token
 int qaplet_io_node_terminal_pending(qaplet_runtime *r,const qaplet_io_endpoint *token) {
   pthread_mutex_lock(&r->mutex);
   io_endpoint *e=endpoint_locked(r,token);
-  int pending=e && (e->terminal_helpers || (e->pending && e->pending->physical) || e->node_raw);
+  int pending=e && (e->terminal_helpers || (e->pending && e->pending->physical) || e->node_input_restore_pending);
   pthread_mutex_unlock(&r->mutex);
   return pending;
 }

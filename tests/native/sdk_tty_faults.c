@@ -8,6 +8,7 @@
 #undef QAPLET_TTY_STANDALONE
 #endif
 #include "host-tty.c"
+#include "libc/str/str.h"
 extern int __real_tcsetattr(int,int,const struct termios *);
 extern bool32 __real_SetConsoleMode(int64_t,uint32_t);
 extern bool32 __real_WriteConsole(int64_t,const void *,uint32_t,uint32_t *,void *);
@@ -16,6 +17,7 @@ extern int __real_poll(struct pollfd *,nfds_t,int);
 extern ssize_t __real_read(int,void *,size_t);
 extern int __real_pthread_create(pthread_t *,const pthread_attr_t *,void *(*)(void *),void *);
 static _Atomic int fail_restore,partial_kind,partial_seen;
+static int raw_fault_armed,raw_fault_applied,raw_restore_refusals;
 static pthread_mutex_t fault_mutex=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t fault_condition=PTHREAD_COND_INITIALIZER;
 static int native_entered,native_release;
@@ -39,8 +41,21 @@ int __wrap_poll(struct pollfd *fds,nfds_t n,int timeout){
   if(observe){pthread_mutex_lock(&fault_mutex);wait_entered=1;pthread_cond_broadcast(&fault_condition);pthread_mutex_unlock(&fault_mutex);}
   int result=__real_poll(fds,n,timeout);if(observe)wait_result=result;return result;
 }
-int __wrap_tcsetattr(int fd,int action,const struct termios *mode){if(atomic_load(&fail_restore)){errno=EIO;return -1;}return __real_tcsetattr(fd,action,mode);}
-bool32 __wrap_SetConsoleMode(int64_t handle,uint32_t mode){if(atomic_load(&fail_restore)){SetLastError(5);return false;}return __real_SetConsoleMode(handle,mode);}
+int __wrap_tcsetattr(int fd,int action,const struct termios *mode){
+  if(atomic_load(&fail_restore)){if(raw_fault_applied)++raw_restore_refusals;errno=EIO;return -1;}
+  if(!raw_fault_armed)return __real_tcsetattr(fd,action,mode);
+  struct termios changed=*mode;changed.c_iflag^=IXOFF;
+  int result=__real_tcsetattr(fd,action,&changed);
+  if(!result){raw_fault_armed=0;raw_fault_applied=1;atomic_store(&fail_restore,1);}
+  return result;
+}
+bool32 __wrap_SetConsoleMode(int64_t handle,uint32_t mode){
+  if(atomic_load(&fail_restore)){if(raw_fault_applied)++raw_restore_refusals;SetLastError(5);return false;}
+  if(!raw_fault_armed)return __real_SetConsoleMode(handle,mode);
+  bool32 result=__real_SetConsoleMode(handle,mode^16u);
+  if(result){raw_fault_armed=0;raw_fault_applied=1;atomic_store(&fail_restore,1);}
+  return result;
+}
 bool32 __wrap_WriteConsole(int64_t handle,const void *text,uint32_t n,uint32_t *written,void *reserved){
   if(atomic_load(&exit_gate))pthread_setspecific(exit_key,(void *)1);
   int kind=atomic_load(&partial_kind);
@@ -75,6 +90,109 @@ static int restore_failure(void){
   if(IsWindows())CHECK(GetConsoleMode(console,&checked) && checked==mode && GetConsoleMode(output,&checked) && checked==output_mode && SetStdHandle(-10,original) && SetStdHandle(-11,original_output) && CloseHandle(console) && CloseHandle(output));
   else CHECK(!tcgetattr(slave,&after) && same(&before,&after) && !(fcntl(slave,F_GETFL)&O_NONBLOCK) && dup2(saved,0)==0 && dup2(saved_output,1)==1 && !close(saved) && !close(saved_output) && !close(slave) && !close(master));
   puts("controlled TTY restore: syscall failure is IO_ERROR; lease and duplicate remain charged and exclude aliases across CLOSED; quiesce pending and destroy BUSY; actual retry restores all state before retirement; original error retained: pass");return 0;
+}
+typedef struct {
+  int refused,closed,closed_while_held,close_restored,input;
+  int64_t console;
+  uint32_t console_mode;
+  struct termios mode;
+} raw_rollback_trace;
+static qaplet_code arm_raw_fault(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *values,void *opaque){
+  (void)r;(void)call;(void)n;(void)values;(void)opaque;raw_fault_armed=1;return QAPLET_OK;
+}
+static qaplet_code raw_refused(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *values,void *opaque){
+  (void)r;(void)call;(void)n;(void)values;raw_rollback_trace *trace=opaque;++trace->refused;return QAPLET_OK;
+}
+static qaplet_code raw_closed(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *values,void *opaque){
+  (void)r;(void)call;(void)n;(void)values;raw_rollback_trace *trace=opaque;
+  ++trace->closed;
+  if(atomic_load(&fail_restore))++trace->closed_while_held;
+  if(IsWindows()){
+    uint32_t mode=0;trace->close_restored=GetConsoleMode(trace->console,&mode) && mode==trace->console_mode;
+  }else{
+    struct termios mode;trace->close_restored=!tcgetattr(trace->input,&mode) && same(&mode,&trace->mode);
+  }
+  return QAPLET_OK;
+}
+static int node_raw_rollback(void){
+  int master=-1,slave=-1,saved[2];int64_t original[2]={0},console[2]={0};uint32_t before[2]={0},checked;
+  struct termios original_mode={0},mode;int original_flags=-1;
+  if(IsWindows()){
+    console[0]=CreateFile(u"CONIN$",0xc0000000u,3,NULL,3,0,0);
+    console[1]=CreateFile(u"CONOUT$",0xc0000000u,3,NULL,3,0,0);
+    for(int i=0;i<2;++i){original[i]=GetStdHandle(-10-i);CHECK(console[i]!=-1 && GetConsoleMode(console[i],&before[i]) && SetStdHandle(-10-i,console[i]));}
+  }else{
+    CHECK(!private_pty(&master,&slave) && !tcgetattr(slave,&original_mode) && (original_flags=fcntl(slave,F_GETFL))>=0);
+    for(int i=0;i<2;++i){saved[i]=dup(i);CHECK(saved[i]>=0 && dup2(slave,i)==i);}
+  }
+  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;config.stdio[0]=config.stdio[1]=QAPLET_NODE_STDIO_ATTACH;
+  config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
+  qaplet_runtime *r=NULL;CHECK(qaplet_create_m3(&config,&r,NULL)==QAPLET_OK);
+  qaplet_keepalive keep=QAPLET_KEEPALIVE_INIT;CHECK(qaplet_keepalive_create(r,&keep,NULL)==QAPLET_OK);
+  raw_rollback_trace trace={.input=slave,.console=console[0],.console_mode=before[0],.mode=original_mode};
+  qaplet_host_export exports[]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  const char *names[]={"arm","refused","closed"};
+  exports[0].function=arm_raw_fault;exports[1].function=raw_refused;exports[2].function=raw_closed;
+  for(int i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].userdata=&trace;}
+  qaplet_host_module host=QAPLET_HOST_MODULE_INIT;host.name="host:raw-fault";host.name_length=strlen(host.name);host.exports=exports;host.export_count=3;
+  CHECK(qaplet_register_host_module(r,&host,NULL)==QAPLET_OK);
+  const char *name="tty-raw-rollback.mjs";
+  FILE *entry=fopen(name,"wb");CHECK(entry);
+  CHECK(fprintf(entry,"import {arm,refused,closed} from 'host:raw-fault';\n"
+    "const {stdin,stdout}=process;stdout.on('resize',()=>{});stdin.once('close',closed);\n"
+    "if(stdin.isRaw)throw Error('initially raw');arm();let failure;\n"
+    "try{stdin.setRawMode(true)}catch(error){failure=error}\n"
+    "if(failure?.syscall!=='setRawMode'||failure.errorDomain!==%u||failure.error!==%d||stdin.isRaw)throw Error('raw refusal');\n"
+    "refused();stdin.destroy();\n",IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO,IsWindows() ? 13 : EIO)>0 && !fclose(entry));
+  const char *path=name;
+  char native_path[4096];
+  if(IsWindows()){
+    extern uint32_t GetCurrentDirectory(uint32_t,char16_t *);
+    char16_t cwd[1024];char native_cwd[4096];
+    uint32_t size=GetCurrentDirectory(sizeof(cwd)/sizeof(*cwd),cwd);CHECK(size && size<sizeof(cwd)/sizeof(*cwd));
+    tprecode16to8(native_cwd,sizeof(native_cwd),cwd);
+    int count=snprintf(native_path,sizeof(native_path),"%s\\%s",native_cwd,name);
+    CHECK(count>0 && (size_t)count<sizeof(native_path));path=native_path;
+  }
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  char message[256];qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message=message;diagnostic.capacity=sizeof(message);
+  qaplet_code launched=qaplet_run_entry(r,path,strlen(path),&progress,&diagnostic);
+  if(launched)fprintf(stderr,"Node raw rollback entry code %d: %s\n",launched,message);
+  CHECK(launched==QAPLET_OK);
+  for(int i=0;i<8;++i)CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_OK);
+  CHECK(trace.refused==1 && raw_fault_applied && raw_restore_refusals>=2);
+  if(IsWindows())CHECK(GetConsoleMode(console[0],&checked) && checked!=before[0] && !(checked&7u));
+  else CHECK(!tcgetattr(slave,&mode) && !same(&mode,&original_mode) && !(mode.c_lflag&(ECHO|ICANON|ISIG)));
+  qaplet_m2_diagnostic detail=QAPLET_M2_DIAGNOSTIC_INIT;
+  CHECK(qaplet_get_m2_diagnostic(r,&detail,NULL)==QAPLET_OK && detail.cleanup_reason==QAPLET_IO_ERROR &&
+    detail.cleanup_error_domain==(IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) &&
+    detail.cleanup_error==(IsWindows() ? 5 : EIO));
+  atomic_store(&fail_restore,0);
+  for(int i=0;i<8 && !trace.closed;++i)CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_OK);
+  CHECK(qaplet_keepalive_release(r,&keep,NULL)==QAPLET_OK && qaplet_close(r,NULL)==QAPLET_IO_ERROR);
+  struct timespec start,now;CHECK(!clock_gettime(CLOCK_MONOTONIC,&start));
+  do{
+    CHECK(qaplet_quiesce(r,0,&drive,NULL)==QAPLET_IO_ERROR);
+    if(drive.reason==QAPLET_DRIVE_QUIESCENT)break;
+    sched_yield();CHECK(!clock_gettime(CLOCK_MONOTONIC,&now) && now.tv_sec-start.tv_sec<5);
+  }while(1);
+  qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m2_snapshot(r,&native,NULL)==QAPLET_OK && !native.native_handles && !native.reactor_registrations &&
+    !native.native_uncertain_handles && qaplet_destroy(r,NULL)==QAPLET_OK);
+  if(IsWindows()){
+    for(int i=0;i<2;++i)CHECK(GetConsoleMode(console[i],&checked) && checked==before[i] &&
+      SetStdHandle(-10-i,original[i]) && CloseHandle(console[i]));
+  }else{
+    CHECK(!tcgetattr(slave,&mode) && same(&mode,&original_mode) && fcntl(slave,F_GETFL)==original_flags);
+    for(int i=0;i<2;++i)CHECK(dup2(saved[i],i)==i && !close(saved[i]));
+    CHECK(!close(slave) && !close(master));
+  }
+  if(trace.closed!=1 || trace.closed_while_held || !trace.close_restored)
+    fprintf(stderr,"Node raw rollback: close=%d while held=%d restored at delivery=%d\n",trace.closed,trace.closed_while_held,trace.close_restored);
+  CHECK(trace.closed==1 && !trace.closed_while_held && trace.close_restored);
+  puts("controlled Node raw rollback: readback mismatch, rollback blocked, stdin close waits for restoration, exact mode and resources recovered: pass");
+  return 0;
 }
 static int partial(int kind){
   CHECK(IsWindows());int64_t original=GetStdHandle(-11),console=CreateFile(u"CONOUT$",0xc0000000u,3,NULL,3,0,0);uint32_t mode,checked;
@@ -176,4 +294,4 @@ static int io_error(void){
   qaplet_snapshot state=QAPLET_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&state,NULL)==QAPLET_OK && state.lifecycle==QAPLET_OPEN && !state.termination_reason && qaplet_io_release(r,&in,NULL)==QAPLET_OK && qaplet_io_release(r,&out,NULL)==QAPLET_OK && !finish_tty(r));
   CHECK(dup2(saved[0],0)==0 && dup2(saved[1],1)==1 && !close(saved[0]) && !close(saved[1]) && !close(slave) && !close(master));puts("controlled TTY POSIX IO error: real EBADF preserves errno; group cancels unissued output without bytes; full mode/flags restore while Runtime OPEN; retained results released and native cleanup complete: pass");return 0;
 }
-int main(int argc,char **argv){if(argc!=2)return 2;if(!strcmp(argv[1],"--io-error"))return io_error();if(!strcmp(argv[1],"--control-start"))return control_lifetime(1);if(!strcmp(argv[1],"--control-exit"))return control_lifetime(0);if(!strcmp(argv[1],"--exit-wake"))return exit_wake();if(!strcmp(argv[1],"--restore"))return restore_failure();if(!strcmp(argv[1],"--partial"))return partial(1);if(!strcmp(argv[1],"--partial-error"))return partial(2);if(!strcmp(argv[1],"--partial-cancel"))return partial(3);if(!strcmp(argv[1],"--partial-close"))return partial(4);if(!strcmp(argv[1],"--js-partial"))return js_partial();return 2;}
+int main(int argc,char **argv){if(argc!=2)return 2;if(!strcmp(argv[1],"--io-error"))return io_error();if(!strcmp(argv[1],"--control-start"))return control_lifetime(1);if(!strcmp(argv[1],"--control-exit"))return control_lifetime(0);if(!strcmp(argv[1],"--exit-wake"))return exit_wake();if(!strcmp(argv[1],"--restore"))return restore_failure();if(!strcmp(argv[1],"--node-raw-rollback"))return node_raw_rollback();if(!strcmp(argv[1],"--partial"))return partial(1);if(!strcmp(argv[1],"--partial-error"))return partial(2);if(!strcmp(argv[1],"--partial-cancel"))return partial(3);if(!strcmp(argv[1],"--partial-close"))return partial(4);if(!strcmp(argv[1],"--js-partial"))return js_partial();return 2;}

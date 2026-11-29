@@ -12,6 +12,7 @@ from sdk_link import link_portable
 
 NAME = 'qaplet-node-tty'
 FIXTURE = 'tty-sdk.mjs'
+HANDLE_READBACK = 'tty-sdk-native-handle-limit.json'
 ROUTES = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits'}
 
 
@@ -32,7 +33,8 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     report['artifacts'].append(audit(args, report, directory, tree, NAME, output))
     shutil.copyfile(sdk / 'node-tty' / FIXTURE, output / FIXTURE)
     report['terminal_consumer'] = {'source': identity(source), 'archive': identity(archive),
-                                   'fixture': identity(output / FIXTURE), 'private_headers': False}
+                                   'fixture': identity(output / FIXTURE), 'private_headers': False,
+                                   'native_handle_limit_readback': HANDLE_READBACK}
 
 
 def run_supplied(args, report, directory, output, loader):
@@ -43,10 +45,15 @@ def run_supplied(args, report, directory, output, loader):
     observed = run_pty(list(map(str, [*loader, artifact, fixture])), work / 'terminal.log', 'host', cwd=work)
     path = work / 'tty-sdk-modes.ndjson'
     modes = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    handle_path = work / HANDLE_READBACK
+    handles = json.loads(handle_path.read_text()) if handle_path.is_file() else None
     passed = (observed['status'] == 'pass' and len(modes) == len(ROUTES)
               and {mode['route'] for mode in modes} == ROUTES
-              and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes))
+              and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)
+              and handles is not None)
     report['cases'].append({'case_id': '32-tty-sdk-restoration', 'required': True,
                             'status': 'pass' if passed else 'fail', 'terminal': observed,
                             'modes': modes, 'mode_log': identity(path) if path.is_file() else None,
+                            'native_handle_limit': handles,
+                            'native_handle_limit_readback': identity(handle_path) if handles is not None else None,
                             'artifact': identity(artifact), 'fixture': identity(fixture)})
