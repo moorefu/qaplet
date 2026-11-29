@@ -5,7 +5,7 @@
 **Blocked by:** [10 Buffer 数值读写](10-buffer-numeric.md)、[13 包解析、条件与配置缓存](13-package-resolver-cache.md)、[14 ESM/CJS 双向互操作](14-esm-cjs-interop.md)、[15 JSON 模块与缓存桥接](15-json-module-cache.md)、[28 目录、元数据与文件变更](28-directory-metadata-mutation.md)、[31 util 与 console 实用闭环](31-util-console.md)、[34 readline 交互编辑与 keypress](34-readline-editing-keypress.md)、[38 混合资源终止与两阶段关闭](38-mixed-termination-close.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q20、Q29、Q44、Q45、Q46
 **User stories:** US-013、US-039、US-069、US-070、US-131、US-132、US-133、US-134
@@ -33,3 +33,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 38 票完成本地验收。本票已从 `e408546` 在 `codex/qaplet-m3-39` 独立领取。封存声明已复现 `QapletBuffer` 的严格类型检查问题，预算与能力一致性验证同步推进。
