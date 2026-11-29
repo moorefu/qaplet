@@ -8,8 +8,10 @@ from pathlib import Path
 
 from build_ape import identity
 from foundation import host_facts
+from input_lock import check_portable_helper, consume_identity
 from sdk_m2_soak import observe_command, sample_summary, validate_duration
 from sdk_node_mixed import compile_host, require_identity
+from sdk_node_stdio import run_cli_cleanup
 from workflow_support import write_json
 
 
@@ -143,6 +145,8 @@ def open_state(row, tokens=0, baseline=None):
 def verify_batch(raw, app, phase, index, tokens=0, baseline=None):
     if phase == 'cancel':
         retained = raw.take('retained', app)
+        # Only the operation-specific fields of this row are observations.
+        # The common snapshot slots are reserved until the following batch barrier.
         keys = ('phase', 'batch', 'work_code', 'physical_pending', 'pending_handoff',
                 'charged_operations', 'charged_bytes', 'competing_code')
         require(values(retained, keys) == ('cancel', index, 28, 1, 1, 1, 65537, 24),
@@ -291,6 +295,9 @@ def run_host(args):
                   producer=identity(selection), host_artifact=host, host_source=source, fixture=fixture, loader=loader,
                   driver=identity(Path(__file__)), host=host_facts(), mode=args.mode, requested=count, phase_ms=phase_ms,
                   argv=argv, input=identity(seed), cwd=str(directory))
+    driver_copy = directory / 'run-driver.py'
+    driver_copy.write_bytes(Path(__file__).read_bytes())
+    report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
     write_json(directory / 'started.json', report)
     try:
         report['command'] = observe_command(argv, directory, directory / 'command', args.timeout, args.interval,
@@ -415,14 +422,40 @@ def selected_file(record, resolve):
     return path
 
 
-def verify_run(args):
-    resolve = path_resolver(args.path_map)
-    require(not args.report.exists(), 'Verification report path already exists')
-    receipt = read_json(args.run)
+def loader_route(receipt, supplier, resolve):
+    host = receipt['host']
+    system, arch, page = values(host, ('os', 'execution_arch', 'page_size'))
+    require(host['execution_mode'] == 'native' and host['kernel'] and type(page) is int and
+            page > 0 and page & (page - 1) == 0, 'Missing native OS, kernel, architecture or page facts')
+    require(system in ('Linux', 'Windows') and arch in ('x86_64', 'aarch64'),
+            'Host is outside the supported native evidence scope')
+    locked = consume_identity(supplier, {}, 'build')
+    if system == 'Windows':
+        require(arch == 'x86_64' and receipt['loader'] is None, 'Windows x64 must launch the supplied PE directly')
+        return [], 'Windows PE CreateProcess'
+    require(receipt['loader'] is not None, 'The native Linux loader must be selected explicitly')
+    loader = receipt['loader']
+    selected_file(loader, resolve)
+    name = f'ape-{arch}.elf'
+    official = next(entry for entry in locked.component('cosmocc')['files'] if entry['path'] == 'bin/' + name)
+    if arch == 'aarch64' and page == 65536:
+        portable = supplier['portable_helpers']
+        check_portable_helper(portable, locked)
+        expected, origin = portable['loader'], 'pinned SDK 64 KiB compatible loader'
+    else:
+        expected, origin = official, 'pinned official Nightly loader'
+    require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
+            'Native loader differs from its lock')
+    return [loader['path']], origin
+
+
+
+def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expected_handoff=None):
+    receipt = read_json(run_path)
     require(values(receipt, ('schema', 'status')) == ('qaplet-node-endurance-run.v1', 'observed'),
             'Incomplete or failed workload')
     short = receipt['scope'] == 'sensitivity'
-    require(receipt['scope'] in ('sensitivity', 'local', 'platform') and (not short or args.allow_short),
+    require(receipt['scope'] in ('sensitivity', 'local', 'platform') and (not short or allow_short),
             'Sensitivity does not qualify as a full workload')
     mode, count, phase_ms = values(receipt, ('mode', 'requested', 'phase_ms'))
     minimum = PLATFORM_LIMITS if receipt['scope'] == 'platform' else MODE_LIMITS
@@ -433,7 +466,11 @@ def verify_run(args):
     require(values(command, ('exit_code', 'timed_out', 'supervisor_terminated', 'sampler_exit_code')) ==
             (0, False, False, 0) and command['argv'] == receipt['argv'] and command['cwd'] == receipt['cwd'],
             'Workload launch failed or required supervisor intervention')
-    producer = read_json(selected_file(receipt['producer'], resolve))
+    producer_path = selected_file(receipt['producer'], resolve)
+    producer = read_json(producer_path)
+    driver = receipt.get('driver_snapshot')
+    driver_path = selected_file(driver, resolve) if driver else producer_path.parent / 'run-driver.py'
+    require_identity(driver_path, receipt['driver'])
     handoff = read_json(selected_file(receipt['handoff'], resolve))
     supplier = read_json(selected_file(receipt['supplier'], resolve))
     for label in ('source', 'recipe', 'sdk'):
@@ -451,12 +488,15 @@ def verify_run(args):
         require(values(actual, ('sha256', 'size_bytes')) == values(expected_input, ('sha256', 'size_bytes')),
                 f'{label} differs from the selected supply')
         selected_file(actual, resolve)
-    if args.expect_source:
-        require(receipt['source'] == args.expect_source, 'Receipt differs from the selected product source')
-    if args.expect_handoff:
-        require(receipt['handoff']['sha256'] == args.expect_handoff, 'Receipt differs from the selected #42 handoff')
-    if receipt['loader']:
-        selected_file(receipt['loader'], resolve)
+    if expected_source:
+        require(receipt['source'] == expected_source, 'Receipt differs from the selected product source')
+    if expected_handoff:
+        require(receipt['handoff']['sha256'] == expected_handoff, 'Receipt differs from the selected #42 handoff')
+    launcher, route = loader_route(receipt, supplier, resolve)
+    artifact, fixture = (receipt[key]['path'] for key in ('host_artifact', 'fixture'))
+    expected_argv = [*launcher, artifact, 'path=' + fixture, 'path=' + artifact,
+                     launcher[0] if launcher else '-', mode, str(count), str(phase_ms)]
+    require(command['argv'] == expected_argv, 'Native command does not match the selected loader and Host bytes')
     require(selected_file(receipt['input'], resolve).read_bytes() == DATA, 'Wrong fixed binary seed')
     records = receipt['raw']
     raw = {name: selected_file(record, resolve) if record else None for name, record in records.items()}
@@ -479,10 +519,81 @@ def verify_run(args):
     elif not short and mode == 'mixed':
         result['native_observations'] = sample_summary(command)
     result.update(status='pass', scope=receipt['scope'], source=receipt['source'], recipe=receipt['recipe'],
-                  sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], run=identity(args.run))
+                  sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], loader_route=route,
+                  run=identity(run_path))
+    return result
+
+
+def verify_run(args):
+    require(not args.report.exists(), 'Verification report path already exists')
+    result = inspect_run(args.run, path_resolver(args.path_map), args.allow_short,
+                         args.expect_source, args.expect_handoff)
     write_json(args.report, result)
     print(result['status'], args.report)
     return 0
+
+
+def verify_local_full(args):
+    require(not args.report.exists(), 'Verification report path already exists')
+    require(len(args.run) == 4 and len({path.resolve() for path in args.run}) == 4,
+            'Select four independent original workloads')
+    resolve = path_resolver(args.path_map)
+    workloads = [inspect_run(path, resolve, False, args.expect_source, args.expect_handoff) for path in args.run]
+    expected = {(system, mode) for system in ('Linux', 'Windows') for mode in ('mixed', 'soak')}
+    require({(row['host']['os'], row['mode']) for row in workloads} == expected and
+            all(row['scope'] == 'local' and row['host']['execution_arch'] == 'x86_64'
+                and row['host']['execution_mode'] == 'native' for row in workloads),
+            'Select native Linux and Windows x64 mixed and OPEN receipts')
+    require(len({row['producer']['sha256'] for row in workloads}) == 1,
+            'The four workloads consumed different Ubuntu Host supplies')
+    write_json(args.report, {'status': 'pass', 'scope': 'local Linux and Windows Full workloads',
+                             'source': args.expect_source, 'handoff_sha256': args.expect_handoff,
+                             'formal_ci': None, 'workloads': workloads})
+    print('pass', args.report)
+    return 0
+
+
+
+def run_cleanup_boundaries(args):
+    """Compare the stock CLI and a separately audited retained-native probe."""
+    handoff = read_json(args.handoff)
+    build_receipt = read_json(args.controlled_build)
+    supplier = read_json(args.supplier)
+    require_identity(args.supplier, handoff['supplier'])
+    require(handoff['status'] == 'pass' and build_receipt['sdk_recipe']['git_commit'] == handoff['source'] and
+            build_receipt['sdk_recipe']['sha256'] == handoff['recipe'] and build_receipt['sdk'] == supplier['sdk'],
+            'The controlled CLI must use the selected product and sealed SDK')
+    require_identity(args.cli, next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')))
+    audited = next(row for row in build_receipt['artifacts'] if row['path'].endswith('qaplet-node-cli-stdio-probe.com'))
+    require(audited['audit']['status'] == 'pass', 'Controlled CLI is missing its portable audit')
+    require_identity(args.probe, audited)
+    fixture_member = next(row for row in supplier['package']['members'] if row['file'] == 'sdk/node-stdio/cleanup.mjs')
+    require_identity(args.fixture, fixture_member)
+    measured = host_facts()
+    loader = identity(args.loader.resolve(strict=True)) if args.loader else None
+    launcher, route = loader_route({'host': measured, 'loader': loader}, supplier, Path)
+    directory = args.output_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    report = dict(schema='qaplet-node-endurance-cleanup.v1', status='running', host=measured,
+                  source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
+                  handoff=identity(args.handoff), controlled_build=identity(args.controlled_build),
+                  supplier=identity(args.supplier), loader=loader, route=route,
+                  original_cli=identity(args.cli), controlled_cli=identity(args.probe),
+                  fixture=identity(args.fixture), cases=[])
+    write_json(directory / 'started.json', report)
+    try:
+        for code in (0, 17):
+            for mode, binary in (('ordinary', args.cli), ('budget', args.probe)):
+                report['cases'].append(run_cli_cleanup(directory / f'{mode}-{code}', binary.resolve(),
+                                                       args.fixture.resolve(), launcher, mode, code, args.timeout))
+        if measured['os'] == 'Windows':
+            report['cases'].append(run_cli_cleanup(directory / 'sync-pipe-17', args.probe.resolve(),
+                                                   args.fixture.resolve(), launcher, 'sync-pipe', 17, args.timeout))
+        report['status'] = 'pass' if all(row['status'] == 'pass' for row in report['cases']) else 'fail'
+    finally:
+        write_json(directory / 'report.json', report)
+    print(report['status'], directory / 'report.json')
+    return report['status'] != 'pass'
 
 
 
@@ -510,9 +621,20 @@ def main():
     evaluator.add_argument('--expect-source')
     evaluator.add_argument('--expect-handoff')
     evaluator.add_argument('--path-map', action='append', default=[])
+    local = sub.add_parser('verify-local-full')
+    local.add_argument('--run', type=Path, action='append', required=True)
+    local.add_argument('--report', type=Path, required=True)
+    local.add_argument('--expect-source', required=True)
+    local.add_argument('--expect-handoff', required=True)
+    local.add_argument('--path-map', action='append', default=[])
+    cleanup = sub.add_parser('run-cleanup-boundaries')
+    for name in ('handoff', 'supplier', 'controlled-build', 'cli', 'probe', 'fixture', 'output-dir'):
+        cleanup.add_argument('--' + name, type=Path, required=True)
+    cleanup.add_argument('--loader', type=Path)
+    cleanup.add_argument('--timeout', type=float, default=45)
     args = parser.parse_args()
-    return {'build': build, 'run': run_host, 'verify-run': verify_run}[args.command](args)
-
+    return {'build': build, 'run': run_host, 'verify-run': verify_run,
+            'verify-local-full': verify_local_full, 'run-cleanup-boundaries': run_cleanup_boundaries}[args.command](args)
 
 
 
