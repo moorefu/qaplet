@@ -41,6 +41,31 @@ and host survival. Linux and Windows consumed identical exploratory Host bytes
 with SHA-256 `726d2ed622b8bbe83062f24c9ac341d5bc9db2d53a9d77c4ceca99b7aad00df9`.
 Raw observations are in `host-overlay-linux/` and `host-overlay-win/`.
 
+## Composed exploratory checks
+
+The `2ebdb4f` SDK substrate includes the current readline, signals and execFile
+candidate. The stack-capture method name, arity, static descriptor and
+construction rejection agree with the pinned Node. On a target, Node exposes
+an accessor and QuickJS eagerly defines non-enumerable writable data. The
+initial descriptor observation also found that Node rejects a non-extensible
+target with an existing stack. The red test preserves that observation, and
+the corrected patch rejects the target before replacing the existing stack.
+The Bellard original remains byte-identical and the corrected patchset starts
+`b9157ad166409d89`.
+
+The expanded stack fixture passes on both hosts in
+`stack-extensibility-green-{linux,win}/report.json`. The public legacy CLI
+checks confirm the intrinsic is absent from legacy `Error`. The composed
+Commander application repeats all 12 cases with empty product `PATH` in
+`composed-overlay-{linux,win}/report.json`. The updated C Host repeats missing,
+file limit and stop in `host-overlay-v3-{linux,win}/report.json`.
+
+Separate controlled resource runs in `host-stack-v3-{linux,win}/report.json`
+retain captured stacks under an 8 MiB engine heap ceiling. The smaller workload
+finishes normally. The larger workload enters `QAPLET_MEMORY_LIMIT` and a later
+stop preserves the first cause. Both close and destroy with zero retained
+engine bytes and native operations/handles.
+
 The exploratory relink and C Host establish local behavior before the fixed
 Ubuntu SDK supply. Fixed supply and exact package-external C consumption remain
 pending. Other native targets, actual 64 KiB, endurance and formal M3 gates

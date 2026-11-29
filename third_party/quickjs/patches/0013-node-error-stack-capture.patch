@@ -113,7 +113,7 @@ diff --git a/quickjs.c b/quickjs.c
      dbuf_putc(&dbuf, '\0');
      if (dbuf_error(&dbuf))
          str = JS_NULL;
-@@ -7833,6 +7841,55 @@
+@@ -7833,6 +7841,61 @@
      }
   done:
      JS_FreeValue(ctx, error_obj);
@@ -128,9 +128,15 @@ diff --git a/quickjs.c b/quickjs.c
 +    JSStackFrame *sf = ctx->rt->current_stack_frame->prev_frame;
 +    DynBuf dbuf;
 +    JSValue stack;
++    int extensible;
 +
 +    if (!JS_IsObject(target))
 +        return JS_ThrowTypeError(ctx, "stack trace target must be an object");
++    extensible = JS_IsExtensible(ctx, target);
++    if (extensible < 0)
++        return JS_EXCEPTION;
++    if (!extensible)
++        return JS_ThrowTypeError(ctx, "stack trace target must be extensible");
 +    if (JS_IsFunction(ctx, cutoff)) {
 +        while (sf && !(sf->js_mode & JS_MODE_BACKTRACE_BARRIER)) {
 +            if (js_same_value(ctx, sf->cur_func, cutoff))

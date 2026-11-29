@@ -111,3 +111,7 @@ package-external C consumer. Build it against the supplied `include/` and
 `lib/libqaplet.a` on Ubuntu, then run `missing`, `budget`, and `stop` from clean
 application directories with the original package input. The latter two cases
 use an `input.txt` larger than eight bytes.
+
+The same C consumer accepts `stack-fit` and `stack-heap` with the
+`tests/fixtures/node-commander/stack-budget.mjs` entry to exercise the engine heap
+boundary separately from file conversion.

@@ -4,7 +4,8 @@ const check = (condition, message) => {
 
 const target = {};
 const descriptor = Object.getOwnPropertyDescriptor(Error, 'captureStackTrace');
-check(typeof descriptor.value === 'function' && descriptor.value.length === 2 &&
+check(typeof descriptor.value === 'function' && descriptor.value.name === 'captureStackTrace' &&
+  descriptor.value.length === 2 &&
   descriptor.writable && descriptor.configurable && !descriptor.enumerable,
   'captureStackTrace has a non-enumerable static method descriptor');
 
@@ -40,9 +41,18 @@ check((target.stack.match(/\bat duplicate\b/g) ?? []).length === 1,
 Error.captureStackTrace(target, function absent() {});
 check(!target.stack.includes('    at '), 'an absent cutoff leaves no frames');
 
-for (const invalid of [null, 1, 'target', Object.freeze({})]) {
+const nonExtensible = Object.preventExtensions({ stack: 'original' });
+const nonConfigurable = Object.defineProperty({}, 'stack', { value: 'original', writable: true });
+for (const invalid of [undefined, null, 1, 'target', Object.freeze({}), nonExtensible, nonConfigurable]) {
   let rejected = false;
   try { Error.captureStackTrace(invalid); }
   catch (error) { rejected = error instanceof TypeError; }
   check(rejected, 'the target must accept the captured stack');
 }
+check(nonExtensible.stack === 'original' && nonConfigurable.stack === 'original',
+  'refused capture preserves the original stack');
+
+let rejectedConstructor = false;
+try { Reflect.construct(Error.captureStackTrace, [target]); }
+catch (error) { rejectedConstructor = error instanceof TypeError; }
+check(rejectedConstructor, 'captureStackTrace is not a constructor');

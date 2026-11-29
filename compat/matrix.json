@@ -2679,6 +2679,16 @@
       "id": "40-commander-host",
       "source": "tests/native/sdk_node_commander.c",
       "seam": "Package-external C host with original application, read errors, finite file budget, stop and native retirement"
+    },
+    {
+      "id": "40-error-stack-heap",
+      "source": "tests/fixtures/node-commander/stack-budget.mjs",
+      "seam": "Controlled package-external C engine heap admission and irrecoverable first-cause precedence"
+    },
+    {
+      "id": "40-error-stack-legacy",
+      "source": "tests/fixtures/node-commander/stack-legacy.mjs",
+      "seam": "Public legacy CLI absence of the opt-in Node intrinsic"
     }
   ],
   "entries": [
@@ -3149,7 +3159,8 @@
       "callable": true,
       "declaration": "EventEmitterConstructor",
       "cases": [
-        "05-order"
+        "05-order",
+        "40-commander-original-imports"
       ],
       "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
       "evidence": []
@@ -4160,7 +4171,8 @@
       "declaration": "string",
       "cases": [
         "07-identity",
-        "07-shape"
+        "07-shape",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -4213,7 +4225,8 @@
       "declaration": "{name: string}",
       "cases": [
         "07-identity",
-        "07-shape"
+        "07-shape",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -13971,7 +13984,11 @@
       "declaration": "(chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean",
       "cases": [
         "22-writable-oracle",
-        "22-writable-budget"
+        "22-writable-budget",
+        "40-commander-transform",
+        "40-commander-help-version",
+        "40-commander-parse-errors",
+        "40-commander-file-errors"
       ],
       "difference": "Independent bounded admission throws synchronous RangeError/ERR_QAPLET_LIMIT before queue mutation.",
       "evidence": []
@@ -17426,7 +17443,8 @@
       "callable": true,
       "declaration": "new () => ChildProcess",
       "cases": [
-        "36-spawn-flood"
+        "36-spawn-flood",
+        "40-commander-original-imports"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
@@ -17459,7 +17477,8 @@
         "36-spawn-missing",
         "36-spawn-eof",
         "36-spawn-epipe",
-        "36-sdk-retirement"
+        "36-sdk-retirement",
+        "40-commander-original-imports"
       ],
       "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. POSIX pipes temporarily switched to nonblocking by the CLI cannot be inherited. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
       "evidence": []
@@ -17756,7 +17775,8 @@
       "callable": true,
       "declaration": "(text: string) => string",
       "cases": [
-        "31-util-format-and-console-routes"
+        "31-util-format-and-console-routes",
+        "40-commander-original-imports"
       ],
       "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
       "evidence": []
@@ -18976,9 +18996,11 @@
       "cases": [
         "40-error-stack-capture",
         "40-commander-help-version",
-        "40-commander-parse-errors"
+        "40-commander-parse-errors",
+        "40-error-stack-heap",
+        "40-error-stack-legacy"
       ],
-      "difference": "QuickJS-formatted frames are captured eagerly as an own writable non-enumerable string. V8 formatting, stackTraceLimit and prepareStackTrace are outside the supported subset.",
+      "difference": "For extensible targets, QuickJS-formatted frames are captured eagerly as an own writable non-enumerable string; Node exposes an accessor. V8 formatting, stackTraceLimit and prepareStackTrace are outside the supported subset.",
       "evidence": []
     }
   ],

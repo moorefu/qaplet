@@ -3,7 +3,7 @@
   "repository": "https://github.com/bellard/quickjs.git",
   "ref": "refs/heads/master",
   "commit": "2833510432045f72915919cef680ba59e5153b16",
-  "fetched_at": "2026-11-29T08:34:57.213057+00:00",
+  "fetched_at": "2026-11-29T09:01:21.409176+00:00",
   "upstream": {
     "sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
     "files": [
@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "5943d20b05d35588e8135f47a09484bd40caa888dfbd89ac0314ee688f304a1d",
+    "sha256": "42e1af81e081e92270ff49d6a7e35291c0b096ad8fdaf9dbb9277e2c3fe9a717",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,8 +869,8 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2205518,
-        "sha256": "192cab54afe1f9ecbffde7e01067e704e2e682e9f9ade7012da2b2a40385102a"
+        "size": 2205739,
+        "sha256": "a8b65fe5ace7d51eb4da700ee6b3a662966eecba71cbc56174f8a1601a9e92be"
       },
       {
         "path": "quickjs.h",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "62f4c6c1f7b43b867f0500f0dd2267985c9c085221e92be5ee93a130e6f7cd01",
+  "patch_manifest_sha256": "b9157ad166409d89bf0924ae0ac5712a586c0b82f09211660169ff395cb50c5c",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1186,7 +1186,7 @@
     },
     {
       "path": "patches/0013-node-error-stack-capture.patch",
-      "sha256": "62eeb9d1ba97de0158b477ddf5310d6a202522e0e376cffea1ad2c384bf8ba25",
+      "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
       "origin": "Qaplet M3 ticket 40 original CommanderError construction and fixed Node public stack-capture observations",
       "reason": "Install opt-in Node-mode stack capture using the current QuickJS frames and function identity. Existing Error formatting and non-Node contexts keep their original behavior; stack storage uses the existing engine heap budget."
     }
