@@ -5,7 +5,7 @@
 **Blocked by:** [18 活跃账本、总期限与 performance](18-active-budget-performance.md)、[21 普通异常与拒绝事件](21-exception-rejection-events.md)、[25 pipeline 与 finished 终结责任](25-pipeline-finished.md)、[29 文件 Stream 与 fd 所有权](29-file-stream-ownership.md)、[35 保留信号身份的 CLI/SDK 路由](35-signal-routing.md)、[37 execFile 超时、取消与输出上限](37-execfile-cancel-maxbuffer.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q18、Q29、Q41、Q42、Q44、Q51
 **User stories:** US-014、US-055、US-069、US-070、US-083、US-084、US-104、US-109、US-110、US-112
@@ -34,3 +34,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 37 票完成本地验收。本票已从 `ae441b2` 在 `codex/qaplet-m3-38` 独立领取，开始混合资源与两阶段关闭验证。
