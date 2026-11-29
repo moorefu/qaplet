@@ -1234,7 +1234,19 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)],"node-util.d.ts"):
+    for index, path in enumerate([
+        ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c",
+        ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c",
+        ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_util.c",
+        ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c",
+        ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c",
+        ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c",
+        ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c",
+        ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c",
+        ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c",
+        ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c",
+        ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES),
+    ]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
