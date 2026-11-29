@@ -390,7 +390,8 @@ qaplet_code qaplet_create_m3(const qaplet_m3_config *,qaplet_runtime **,qaplet_d
  * Thread-safe while the Runtime is alive, NOT async-signal-safe. A Host must
  * transfer the signal to an ordinary thread before calling this function and
  * retire its publishers before destroy. An unknown signal or legacy Runtime
- * returns UNSUPPORTED. A stopped, finishing or closed Runtime returns BAD_STATE. */
+ * returns UNSUPPORTED. A stopped, finishing or closed Runtime returns
+ * BAD_STATE. HostNotify reentry returns BUSY. */
 qaplet_code qaplet_post_signal(qaplet_runtime *,qaplet_signal,qaplet_diagnostic *);
 /* Reuses the existing independent diagnostic POD without changing its layout.
  * Includes primary native error and complete/incomplete factory rollback. */

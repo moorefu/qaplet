@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "qaplet.h"
+#include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "signal SDK line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
@@ -14,7 +16,7 @@ typedef struct {
   pthread_mutex_t mutex;
   pthread_cond_t condition;
   int hold_notify, notified, release;
-  qaplet_code posted;
+  qaplet_code posted, reentered;
 } trace;
 
 static volatile sig_atomic_t host_signal;
@@ -34,6 +36,7 @@ static qaplet_code mark(qaplet_runtime *runtime, uint64_t call, size_t argc,
 static void notify(void *userdata) {
   trace *t = userdata;
   if (pthread_equal(pthread_self(), t->owner)) return;
+  t->reentered = qaplet_post_signal(t->runtime, QAPLET_SIGNAL_SIGINT, NULL);
   pthread_mutex_lock(&t->mutex);
   t->notified = 1;
   pthread_cond_signal(&t->condition);
@@ -112,7 +115,41 @@ static void *post_term(void *userdata) {
   return NULL;
 }
 
+#ifdef QAPLET_SIGNAL_WAKE_PROBE
+static int reject_wake;
+ssize_t __real_send(int, const void *, size_t, int);
+ssize_t __wrap_send(int fd, const void *bytes, size_t count, int flags) {
+  if (reject_wake && count == 1 && *(const char *)bytes == 'W') {
+    reject_wake = 0;
+    errno = EIO;
+    return -1;
+  }
+  return __real_send(fd, bytes, count, flags);
+}
+
+static int wake_fault(const char *fixture) {
+  trace fault = {0};
+  CHECK(!start(&fault, fixture, "listen"));
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(!qaplet_run_once(fault.runtime, 0, &drive, NULL) && drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT);
+  reject_wake = 1;
+  CHECK(!qaplet_post_signal(fault.runtime, QAPLET_SIGNAL_SIGINT, NULL) && !reject_wake);
+  CHECK(!qaplet_request_stop(fault.runtime, NULL));
+  CHECK(qaplet_run(fault.runtime, &drive, NULL) == QAPLET_CONTROL_FAILURE && !fault.count);
+  qaplet_m2_diagnostic detail = QAPLET_M2_DIAGNOSTIC_INIT;
+  CHECK(!qaplet_get_m2_diagnostic(fault.runtime, &detail, NULL));
+  CHECK(detail.primary_reason == QAPLET_CONTROL_FAILURE && detail.primary_error_domain == QAPLET_ERROR_DOMAIN_ERRNO &&
+        detail.primary_error == EIO && detail.control_error == EIO && !detail.cleanup_reason);
+  CHECK(!retire(fault.runtime));
+  puts("controlled wake failure: accepted signal, independent ERRNO/EIO core first cause, no late JS, native quiescent");
+  return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef QAPLET_SIGNAL_WAKE_PROBE
+  if (argc == 3 && !strcmp(argv[2], "--wake-fault")) return wake_fault(argv[1]);
+#endif
   CHECK(argc == 2);
   CHECK(signal(SIGINT, host_handler) != SIG_ERR && signal(SIGTERM, host_handler) != SIG_ERR);
   trace first = {0}, second = {0};
@@ -170,7 +207,7 @@ int main(int argc, char **argv) {
   closing.release = 1;
   pthread_cond_signal(&closing.condition);
   pthread_mutex_unlock(&closing.mutex);
-  CHECK(!pthread_join(worker, NULL) && !closing.posted && !closing.count);
+  CHECK(!pthread_join(worker, NULL) && !closing.posted && closing.reentered == QAPLET_BUSY && !closing.count);
   CHECK(!retire(closing.runtime));
   CHECK(!pthread_mutex_destroy(&closing.mutex) && !pthread_cond_destroy(&closing.condition));
   CHECK(!raise(SIGINT) && host_signal == SIGINT);
