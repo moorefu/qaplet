@@ -3,7 +3,7 @@
 """Supply and run the staged M3 Actions acceptance lanes."""
 import argparse
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from build_ape import BuildError
 from foundation import command, host_facts
 from input_lock import component, consume_identity
-from m3_native_matrix import SUITES, TARGETS
+from m3_native_matrix import SUITES, TARGETS, catalog
 from node_oracle import LOCK as ORACLE_LOCK, obtain
 from sdk import check_package
 from sdk_node_mixed import require_identity
@@ -90,6 +90,7 @@ def seal(args):
     record = {
         'schema': 'qaplet-m3-ci-supply.v1', 'status': 'pass', 'source': args.commit,
         'recipe': sdk['sdk_recipe']['sha256'], 'sdk': sdk['sdk']['sha256'],
+        'workspace': str(ROOT),
         'supplier': identity(supply / PRODUCER), 'archive': identity(supply / ARCHIVE),
         'primary_artifacts': [identity(supply / CLI)],
         'provider_zip': require_identity(provider, sdk['toolchain']['archive']),
@@ -143,8 +144,12 @@ def run(args):
     try:
         supply, lineage, loader = native_supply(args, report, output)
         launch = ['--loader', *loader] if loader else []
-        if report['host']['os'] == 'Darwin' or (args.target == 'linux-arm64' and report['host']['page_size'] == 65536):
-            launch += ['--loader-manifest', supply / LOADER_MANIFEST]
+        manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
+        oracle_launch = launch
+        if report['host']['os'] == 'Darwin':
+            launch = oracle_launch = [*launch, *manifest]
+        elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
+            oracle_launch = [*launch, *manifest]
         common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
                   '--runner-label', args.runner, '--loader-dir', str(supply / 'loaders')]
         child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,
@@ -152,7 +157,7 @@ def run(args):
                  'legacy': ['sdk_legacy.py', 'run', *common, '--build-report', supply / PRODUCER,
                             '--artifact', supply / 'sdk/artifacts/qaplet-host.com', '--report', output / 'legacy.json'],
                  'oracle': ['m3_native_matrix.py', 'oracle', '--target', args.target,
-                            '--handoff', supply / LINEAGE, '--cli', supply / CLI, *launch,
+                            '--handoff', supply / LINEAGE, '--cli', supply / CLI, *oracle_launch,
                             '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
                             '--output-dir', output / 'oracle',
                             *(arg for suite in ORACLE_SUITES for arg in ('--suite', suite))]}
@@ -168,6 +173,7 @@ def run(args):
                 receipt = read_json(result)
                 if args.lane == 'oracle':
                     require(receipt['suite_statuses'] == dict.fromkeys(ORACLE_SUITES, 'pass'), 'Oracle suite results incomplete')
+                    report['raw_replay'] = verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
                 else:
                     require(receipt['status'] == 'pass', 'Missing successful underlying lane receipt')
                 report.update(result=identity(result), status='pass')
@@ -208,6 +214,28 @@ def invoke(argv, report):
     status = subprocess.run(argv, check=False).returncode
     report['invocations'].append({'argv': argv, 'exit_code': status})
     return status
+
+
+def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
+    selection = output / 'selection.json'
+    verified = output / 'matrix.json'
+    write_json(selection, {'handoff': identity(supply / LINEAGE), 'oracle_acquisition': identity(args.oracle_receipt),
+                           'native': {args.target: {'oracle': identity(index)}}})
+    acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
+    roots = {lineage['workspace'], str(acquired_root)}
+    maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
+    status = invoke([sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', selection,
+                     '--report', verified, *maps], report)
+    result = read_json(verified)
+    require(status == 1 and result['status'] == 'incomplete' and result['scope'] == 'ci-partial' and 'error' not in result,
+            'Missing valid partial native matrix replay')
+    row, = [row for row in result['native'] if row['target'] == args.target]
+    expected = {case_id for case_id, case in catalog()['cases'].items()
+                if args.target in case['applicable'] and case['route'] and case['route']['suite'] in ORACLE_SUITES}
+    require(not row.get('oracle_error') and not row['oracle']['errors'] and not row['cases']['nonpassing'] and
+            expected and set(row['cases']['pass']) == expected,
+            'Native Oracle original replay did not reproduce all selected public contracts')
+    return identity(verified)
 
 
 def oracle_inputs(args):

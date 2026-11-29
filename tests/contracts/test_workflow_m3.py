@@ -59,6 +59,47 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertIs(report['formal_m3'], False)
             self.assertIn('startup.json', report['reason'])
 
+    def test_linux_64k_endurance_uses_explicit_loader_without_darwin_bundle_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            area = Path(directory)
+            args = SimpleNamespace(output=area / 'result', lane='lifecycle', target='linux-arm64',
+                                   runner='ubuntu-24.04-arm', commit='a' * 40, oracle_cache=None, oracle_receipt=None)
+
+            def seal_native(_, report, __):
+                report['host'].update(os='Linux', execution_arch='aarch64', page_size=65536)
+                report['lineage'] = {'sha256': 'b' * 64}
+                return area, {'supplier': {'path': '/producer/sdk/build.json'}}, ['/supplied/ape-aarch64.elf']
+
+            with patch.object(m3_ci, 'native_supply', side_effect=seal_native), \
+                    patch.object(m3_ci, 'invoke', return_value=1) as invoke:
+                self.assertEqual(m3_ci.run(args), 1)
+            argv = invoke.call_args.args[0]
+            self.assertEqual(argv[argv.index('--loader') + 1], '/supplied/ape-aarch64.elf')
+            self.assertNotIn('--loader-manifest', argv)
+
+    def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'oracle'
+            output.mkdir()
+            for item in (root / 'acquisition.json', root / m3_ci.LINEAGE, root / 'index.json'):
+                item.write_text('{}', encoding='utf-8')
+            args = SimpleNamespace(target='linux-x64', oracle_receipt=root / 'acquisition.json')
+            acquired = {'lock': {'path': '/producer/toolchains/node-oracle.lock.json'}}
+            lineage = {'workspace': '/producer'}
+            suite = m3_ci.ORACLE_SUITES[0]
+            catalog = {'cases': {'required': {'applicable': ['linux-x64'], 'route': {'suite': suite}}}}
+            row = {'target': args.target, 'oracle': {'errors': {}}, 'cases': {'pass': [], 'nonpassing': {}}}
+            replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
+
+            def write_replay(argv, _):
+                Path(argv[argv.index('--report') + 1]).write_text(json.dumps(replay), encoding='utf-8')
+                return 1
+
+            with patch.object(m3_ci, 'invoke', side_effect=write_replay), patch.object(m3_ci, 'catalog', return_value=catalog):
+                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                    m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
+
 
 if __name__ == '__main__':
     unittest.main()
