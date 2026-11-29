@@ -5,7 +5,7 @@
 **Blocked by:** [36 Node spawn 与托管直接子进程](36-spawn-managed-child.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q25、Q40
 **User stories:** US-119
@@ -32,5 +32,7 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 36 票完成本地验收，从集成基线 `6a30d22` 在 `codex/qaplet-m3-37` 独立工作树领取。
 
 2026-11-29，第 36 票完成声明本地验收，本票可从集成分支领取。见[第 31、36 票合入验收](../validation-31-36-merge.md)。
