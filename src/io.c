@@ -1027,7 +1027,18 @@ static qaplet_code start_operation_helper_locked(qaplet_runtime *r,io_operation 
   peak(r->native_handles,&r->native_handles_peak);
   return QAPLET_OK;
 }
-static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,int writing,int owned,int prepared,qaplet_io_operation *output,qaplet_diagnostic *d) {
+typedef enum io_submission {
+  IO_SUBMIT_READ,
+  IO_SUBMIT_WRITE,
+  IO_SUBMIT_OWNED_WRITE,
+  IO_SUBMIT_HELD_OWNED_WRITE,
+  IO_SUBMIT_PREPARED_WRITE,
+} io_submission;
+static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,io_submission mode,qaplet_io_operation *output,qaplet_diagnostic *d) {
+  int writing=mode!=IO_SUBMIT_READ;
+  int owned=mode==IO_SUBMIT_OWNED_WRITE || mode==IO_SUBMIT_HELD_OWNED_WRITE;
+  int prepared=mode==IO_SUBMIT_PREPARED_WRITE;
+  int enabled=!prepared && mode!=IO_SUBMIT_HELD_OWNED_WRITE;
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!code)code=qaplet_check_structure(token,sizeof(*token));
   if(!code)code=qaplet_check_structure(output,sizeof(*output));
@@ -1059,30 +1070,37 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   int reserved=0;
   if(!code){code=qaplet_operation_reserve_locked(r,owned ? 0 : n);reserved=!code;}
   if(!code){
-    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
+    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.enabled=enabled,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
     if(!prepared)code=start_operation_helper_locked(r,o);
     if(!code){o->active=1;o->handoff=1;if(prepared)++e->prepared_writes;else e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
   }
   if(code && reserved)qaplet_operation_retire_locked(r,owned ? 0 : n);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);if(code && !owned)qaplet_native_free(r,data,n);return qaplet_report(d,code);
 }
-qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,0,0,0,o,d);}
-qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,1,0,0,o,d);}
-qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,1,0,o,NULL);}
-qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,1,0,1,o,NULL);}
-qaplet_code qaplet_io_start_standard_write(qaplet_runtime *r,const qaplet_io_operation *token) {
+qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,IO_SUBMIT_READ,o,d);}
+qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,IO_SUBMIT_WRITE,o,d);}
+qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,int enabled,qaplet_io_operation *o){
+  return submit(r,e,p,n,enabled ? IO_SUBMIT_OWNED_WRITE : IO_SUBMIT_HELD_OWNED_WRITE,o,NULL);
+}
+qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,IO_SUBMIT_PREPARED_WRITE,o,NULL);}
+static qaplet_code start_write(qaplet_runtime *r,const qaplet_io_operation *token,int prepared) {
   pthread_mutex_lock(&r->mutex);
   io_operation *o=operation_locked(r,token);
   qaplet_code code=QAPLET_OK;
-  if(!o || !o->prepared)code=QAPLET_INVALID_HANDLE;
+  if(!o || !o->writing || o->prepared!=prepared)code=QAPLET_INVALID_HANDLE;
   else if(o->state==QAPLET_IO_PENDING){o->enabled=1;qaplet_wake_locked(r);}
   pthread_mutex_unlock(&r->mutex);
   return code;
 }
+qaplet_code qaplet_io_start_owned_write(qaplet_runtime *r,const qaplet_io_operation *token){return start_write(r,token,0);}
+qaplet_code qaplet_io_start_standard_write(qaplet_runtime *r,const qaplet_io_operation *token){return start_write(r,token,1);}
 static int prepared_ready(qaplet_runtime *r,io_operation *o) {
   io_endpoint *e=o->endpoint;
-  return o->enabled && (!e->pending || e->pending==o) &&
+  return (!e->pending || e->pending==o) &&
     (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e) || !operation_helper_can_wait(r,e));
+}
+static int pending_issue(const io_operation *o) {
+  return o->active && o->enabled && o->state==QAPLET_IO_PENDING && !o->physical;
 }
 static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operation *only) {
   unsigned progressed=0;pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
@@ -1090,7 +1108,7 @@ static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operatio
   if(p && p->operations && r->snapshot.lifecycle==QAPLET_OPEN)for(uint64_t i=0;i<r->m2_limits.operations && *budget;++i){
     io_operation *o=&p->operations[(p->cursor+i)%r->m2_limits.operations];
     if(only && o!=operation_locked(r,only))continue;
-    if(!o->active || o->state!=QAPLET_IO_PENDING || o->physical)continue;
+    if(!pending_issue(o))continue;
     io_endpoint *e=o->endpoint;
     if(o->prepared){
       if(!prepared_ready(r,o))continue;
@@ -1126,11 +1144,14 @@ static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operatio
       if(got>0)*budget-=got;progressed=1;
     }
   }
-  if(p && r->m2_limits.operations)p->cursor=(p->cursor+1)%r->m2_limits.operations;
+  if(!only && p && r->m2_limits.operations)p->cursor=(p->cursor+1)%r->m2_limits.operations;
   qaplet_notification notification=progressed ? qaplet_notify_prepare_locked(r) : (qaplet_notification){0};
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);return progressed;
 }
 unsigned qaplet_io_pump(qaplet_runtime *r,uint64_t *budget){return pump(r,budget,NULL);}
+void qaplet_io_pump_owned_write(qaplet_runtime *r,const qaplet_io_operation *token,uint64_t *budget){
+  pump(r,budget,token);
+}
 qaplet_code qaplet_io_finish_owned_write(qaplet_runtime *r,const qaplet_io_operation *token){
   for(;;){
     qaplet_code code=qaplet_execution_check(r);if(code)return code;
@@ -1166,7 +1187,7 @@ struct pollfd *qaplet_io_poll_locked(qaplet_runtime *r,nfds_t *count) {
   qaplet_io_pool *p=r->io_pool;if(!p){*count=0;return NULL;}
   struct pollfd *fds=p->pollfds;*count=1;fds[0]=(struct pollfd){r->wake_fd[0],POLLIN,0};
   if(!IsWindows())for(uint64_t i=0;i<r->m2_limits.native_handles;++i){io_endpoint *e=&p->endpoints[i];
-    if(e->active && !e->regular && !e->ended && e->pending && e->pending->state==QAPLET_IO_PENDING)fds[(*count)++]=(struct pollfd){e->fd,e->writing ? POLLOUT : POLLIN,0};
+    if(e->active && !e->regular && !e->ended && e->pending && pending_issue(e->pending))fds[(*count)++]=(struct pollfd){e->fd,e->writing ? POLLOUT : POLLIN,0};
   }
   return fds;
 }
@@ -1179,7 +1200,7 @@ int qaplet_io_ready_locked(qaplet_runtime *r) {
 int qaplet_io_issuable_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];
-    if(o->active && o->state==QAPLET_IO_PENDING && !o->physical &&
+    if(pending_issue(o) &&
        (o->helper || (o->prepared && !o->endpoint->pending && prepared_ready(r,o))))return 1;
   }return 0;
 }
