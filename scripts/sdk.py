@@ -55,6 +55,7 @@ CONSUMERS = {
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-writable-consume": ("sdk_node_writable", (), True),
     "node-readable-consume": ("sdk_node_readable", (), True),
+    "node-readline-consume": ("sdk_node_readline", ("cli",), True),
     "node-duplex-consume": ("sdk_node_duplex", (), True),
     "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
     "node-files-consume": ("sdk_node_files", (), True),
@@ -81,6 +82,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_writable.c", "host-node-writable.c", None, None),
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
+    ("tests/native/sdk_node_readline.c", "host-node-readline.c", None, None),
     ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
     ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
@@ -195,7 +197,8 @@ RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
            "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py", "types/node-stream.d.ts")
 RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
-           "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "types/node-readline.d.ts")
+           "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
+           "types/node-readline.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)
@@ -1154,6 +1157,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
     shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
+    shutil.copytree(ROOT / "tests/fixtures/node-readline", distribution / "node-readline")
     shutil.copytree(ROOT / "tests/fixtures/node-duplex", distribution / "node-duplex")
     shutil.copytree(ROOT / "tests/fixtures/node-stdio", distribution / "node-stdio")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",

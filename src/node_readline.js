@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, limit, unsupported, lineLimit) {
+(function (EventEmitter, buffer, abort, defer, limit, unsupported, lineLimit, historyItems, historyBytes) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -9,13 +9,17 @@
   const Decoder = TextDecoder;
   const {measureText} = buffer;
   const {isView} = ArrayBuffer;
+  const {isArray} = Array;
+  const sliceArray = Array.prototype.slice;
+  const {isFinite, isInteger} = Number;
   const {max} = Math;
   const {now} = Date;
   const {listen, remove, rollback} = abort;
   const SignalSet = Set;
   const {add: setAdd, delete: setDelete, forEach: setEach} = Set.prototype;
-  const ErrorType = Error, TypeErrorType = TypeError, PromiseType = Promise;
+  const ErrorType = Error, TypeErrorType = TypeError, RangeErrorType = RangeError, PromiseType = Promise;
   const invalid = (code, message) => assign(new TypeErrorType(message), {code});
+  const outOfRange = name => assign(new RangeErrorType('Invalid ' + name), {code: 'ERR_OUT_OF_RANGE'});
   const afterClose = () => assign(new ErrorType('Readline was closed'), {code: 'ERR_USE_AFTER_CLOSE'});
   const streamDecode = {__proto__: null, stream: true};
   const ignore = () => {};
@@ -28,6 +32,7 @@
   }
 
   class LineInterface extends EventEmitter {
+    #source;
     #decoder = new Decoder('utf-8', {__proto__: null, ignoreBOM: true});
     #tail = '';
     #bytes = 0;
@@ -36,16 +41,23 @@
     #question;
     #subscriptions = new SignalSet();
     #closing = false;
+    #history = [];
+    #historySize = 30;
     #onData = chunk => {
       if (this.closed) return;
       this.#consume(chunk, error => {
-        try { this.emit('error', error); }
+        const question = this.#takeQuestion();
+        try {
+          if (question?.reject) question.reject(error);
+          else this.emit('error', error);
+        }
         finally { this.close(); }
       });
     };
     #onError = error => {
       if (!this.closed) this.emit('error', error);
     };
+    #onClose = () => this.close();
     #onEnd = () => {
       if (this.closed) return;
       const tail = this.#takeLine();
@@ -55,32 +67,46 @@
 
     constructor(input, output, completer, terminal) {
       super();
-      let delay, prompt, signal;
+      let delay, prompt, signal, tabSize, escapeCodeTimeout, history, historySize;
       if (input?.input) {
-        ({output, completer, terminal, crlfDelay: delay, prompt, signal} = input);
+        ({output, completer, terminal, crlfDelay: delay, prompt, signal,
+          tabSize, escapeCodeTimeout, history, historySize} = input);
         input = input.input;
       }
+      if (tabSize !== undefined) {
+        if (typeof tabSize !== 'number') throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid tabSize');
+        if (!isInteger(tabSize) || tabSize < 1 || tabSize > 4294967295) throw outOfRange('tabSize');
+      }
+      if (escapeCodeTimeout !== undefined && !isFinite(escapeCodeTimeout))
+        throw invalid('ERR_INVALID_ARG_VALUE', 'Invalid escapeCodeTimeout');
+      if (historySize !== undefined) this.historySize = historySize;
+      if (history !== undefined) this.history = history;
+      if (completer !== undefined && typeof completer !== 'function')
+        throw invalid('ERR_INVALID_ARG_VALUE', 'Invalid completer');
       if (terminal === undefined) terminal = output?.isTTY;
       if (terminal) unsupported();
       if (typeof input?.on !== 'function' || typeof input?.resume !== 'function' ||
           typeof input?.pause !== 'function' || typeof input?.removeListener !== 'function')
         throw invalid('ERR_INVALID_ARG_TYPE', 'Expected a readable input stream');
-      this.input = input;
+      this.#source = this.input = input;
       this.output = output;
       this.completer = completer;
       this.terminal = false;
       this.line = '';
+      this.tabSize = tabSize ?? 8;
+      this.escapeCodeTimeout = escapeCodeTimeout ?? 500;
       if (prompt !== undefined) this.setPrompt(prompt);
       if (signal) checkSignal(signal);
       this.crlfDelay = delay ? max(100, delay) : 100;
       try {
         input.on('error', this.#onError);
-        input.on('data', this.#onData);
+        input.on('close', this.#onClose);
         input.on('end', this.#onEnd);
         if (signal) {
           if (signal.aborted) defer(() => this.close());
           else this.#subscribe(signal, () => this.close());
         }
+        input.on('data', this.#onData);
         input.resume();
       } catch (error) {
         try { this.#detachInput(); } catch {}
@@ -91,11 +117,40 @@
 
     #detachInput() {
       let failure;
-      for (const [event, listener] of [['error', this.#onError], ['data', this.#onData], ['end', this.#onEnd]]) {
-        try { this.input.removeListener(event, listener); }
+      for (const [event, listener] of [
+        ['error', this.#onError], ['data', this.#onData], ['end', this.#onEnd], ['close', this.#onClose]
+      ]) {
+        try { this.#source.removeListener(event, listener); }
         catch (error) { failure ??= error; }
       }
       if (failure) throw failure;
+    }
+
+    get history() { return apply(sliceArray, this.#history, []); }
+
+    set history(entries) {
+      if (!isArray(entries)) throw invalid('ERR_INVALID_ARG_TYPE', 'Expected a history array');
+      const length = entries.length;
+      if (length > historyItems) limit();
+      const history = [];
+      let bytes = 0;
+      for (let index = 0; index < length; index++) {
+        const line = entries[index];
+        if (typeof line !== 'string') throw invalid('ERR_INVALID_ARG_TYPE', 'Expected history text');
+        if (line.length > historyBytes - bytes) limit();
+        bytes += measureText(line, 'utf8');
+        if (bytes > historyBytes) limit();
+        history[index] = line;
+      }
+      this.#history = history;
+    }
+
+    get historySize() { return this.#historySize; }
+
+    set historySize(size) {
+      if (typeof size !== 'number') throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid historySize');
+      if (!(size >= 0)) throw outOfRange('historySize');
+      this.#historySize = size;
     }
 
     #subscribe(signal, action) {
@@ -279,7 +334,7 @@
           finally { if (reject) reject(aborted(signal)); }
         });
         if (!receiver.#question) {
-          question = {answer, subscription, previousPrompt: receiver.#prompt};
+          question = {answer, reject, subscription, previousPrompt: receiver.#prompt};
           receiver.#question = question;
           receiver.#prompt = query;
         }

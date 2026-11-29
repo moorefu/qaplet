@@ -32,7 +32,9 @@ qaplet_code qaplet_node_readline_init(qaplet_runtime *runtime) {
     qaplet_node_events_value(runtime), JS_DupValue(context, runtime->node_buffer_stream),
     JS_DupValue(context, runtime->node_abort_service), qaplet_node_internal_defer(context),
     JS_NewCFunction(context, limit_error, "", 0), JS_NewCFunction(context, unsupported, "", 0),
-    JS_NewInt64(context, runtime->node_resource_limits.readline_line_bytes)
+    JS_NewInt64(context, runtime->node_resource_limits.readline_line_bytes),
+    JS_NewInt64(context, runtime->node_resource_limits.readline_history_items),
+    JS_NewInt64(context, runtime->node_resource_limits.readline_history_bytes)
   };
   int failed = 0;
   for (size_t i = 0; i < sizeof(args) / sizeof(*args); i++) failed |= JS_IsException(args[i]);

@@ -2369,6 +2369,46 @@
       "id": "33-readline-questions",
       "source": "tests/fixtures/node-readline/question.mjs",
       "seam": "Public Node CLI and configured input/output streams"
+    },
+    {
+      "id": "33-readline-options",
+      "source": "tests/fixtures/node-readline/options.mjs",
+      "seam": "Public Node CLI and configured input/output streams"
+    },
+    {
+      "id": "33-readline-regular-file",
+      "source": "tests/fixtures/node-readline/redirected.cjs",
+      "seam": "Public Node CLI and configured input/output streams"
+    },
+    {
+      "id": "33-readline-default-limits",
+      "source": "tests/fixtures/node-readline/limits.mjs",
+      "seam": "Public Node CLI default limits and error channels"
+    },
+    {
+      "id": "33-readline-flow",
+      "source": "tests/native/sdk_node_readline.c",
+      "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "33-readline-limits",
+      "source": "tests/native/sdk_node_readline.c",
+      "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "33-readline-stop",
+      "source": "tests/native/sdk_node_readline.c",
+      "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "33-readline-close",
+      "source": "tests/native/sdk_node_readline.c",
+      "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "33-readline-failed",
+      "source": "tests/native/sdk_node_readline.c",
+      "seam": "External SDK limits, resource ownership and physical retirement"
     }
   ],
   "entries": [
@@ -16428,7 +16468,7 @@
       "callable": false,
       "declaration": "false",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-options"
       ],
       "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
       "evidence": []
@@ -16453,7 +16493,7 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-options"
       ],
       "difference": "",
       "evidence": []
@@ -16503,7 +16543,157 @@
       "callable": false,
       "declaration": "AbortSignal",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-options"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.escapeCodeTimeout",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.escapeCodeTimeout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "33-readline-options"
+      ],
+      "difference": "Stores and validates the configured timeout for this profile; escape parsing is terminal-only.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.tabSize",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.tabSize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "33-readline-options"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.history",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.history",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "array",
+      "callable": false,
+      "declaration": "string[]",
+      "cases": [
+        "33-readline-options"
+      ],
+      "difference": "Seed or assign a string array within the immutable item and UTF-8 budgets. Retained history is a copy and non-terminal input never appends history.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.historySize",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.historySize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "33-readline-options"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.removeHistoryDuplicates",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.removeHistoryDuplicates",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "33-readline-options"
+      ],
+      "difference": "Non-terminal input does not append entries; terminal history navigation and deduplication are absent.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.completer",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.completer",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: any[]) => unknown",
+      "cases": [
+        "33-readline-options"
       ],
       "difference": "",
       "evidence": []
@@ -16831,6 +17021,66 @@
         "33-readline-questions"
       ],
       "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-non-terminal-limits",
+      "module": "node:readline",
+      "dimension": "profile",
+      "path": "non-terminal-limits",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "33-readline-default-limits",
+        "33-readline-limits",
+        "33-readline-flow",
+        "33-readline-close",
+        "33-readline-stop",
+        "33-readline-failed"
+      ],
+      "difference": "UTF-8 line and retained history limits. Terminal paste and escape parsers are unprovided in this profile.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-promises-non-terminal-limits",
+      "module": "node:readline/promises",
+      "dimension": "profile",
+      "path": "non-terminal-limits",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "33-readline-default-limits",
+        "33-readline-limits",
+        "33-readline-flow",
+        "33-readline-close",
+        "33-readline-stop",
+        "33-readline-failed"
+      ],
+      "difference": "UTF-8 line and retained history limits. Terminal paste and escape parsers are unprovided in this profile.",
       "evidence": []
     }
   ],

@@ -12,6 +12,12 @@ declare module "node:readline" {
     crlfDelay?: number;
     prompt?: string;
     signal?: AbortSignal;
+    escapeCodeTimeout?: number;
+    tabSize?: number;
+    history?: string[];
+    historySize?: number;
+    removeHistoryDuplicates?: boolean;
+    completer?: (...args: any[]) => unknown;
   }
   interface CallbackQuestion {
     (query: string, callback: (answer: string) => void): void;
@@ -26,6 +32,10 @@ declare module "node:readline" {
     closed?: boolean;
     paused?: boolean;
     crlfDelay: number;
+    escapeCodeTimeout: number;
+    tabSize: number;
+    history: string[];
+    historySize: number;
     close(): void;
     pause(): this | undefined;
     resume(): this | undefined;
@@ -38,11 +48,11 @@ declare module "node:readline" {
   }
   type CreateInterface = {
     (options: InterfaceOptions): Interface;
-    (input: Readable, output?: Writable | null, completer?: undefined, terminal?: false): Interface;
+    (input: Readable, output?: Writable | null, completer?: InterfaceOptions["completer"], terminal?: false): Interface;
   };
   interface InterfaceConstructor extends CreateInterface {
     new(options: InterfaceOptions): Interface;
-    new(input: Readable, output?: Writable | null, completer?: undefined, terminal?: false): Interface;
+    new(input: Readable, output?: Writable | null, completer?: InterfaceOptions["completer"], terminal?: false): Interface;
     readonly prototype: Interface;
   }
   export interface ReadlineModule {
@@ -71,6 +81,10 @@ declare module "node:readline/promises" {
     closed?: boolean;
     paused?: boolean;
     crlfDelay: number;
+    escapeCodeTimeout: number;
+    tabSize: number;
+    history: string[];
+    historySize: number;
     close(): void;
     pause(): this | undefined;
     resume(): this | undefined;
@@ -83,11 +97,11 @@ declare module "node:readline/promises" {
   }
   type CreateInterface = {
     (options: InterfaceOptions): Interface;
-    (input: Readable, output?: Writable | null, completer?: undefined, terminal?: false): Interface;
+    (input: Readable, output?: Writable | null, completer?: InterfaceOptions["completer"], terminal?: false): Interface;
   };
   interface InterfaceConstructor {
     new(options: InterfaceOptions): Interface;
-    new(input: Readable, output?: Writable | null, completer?: undefined, terminal?: false): Interface;
+    new(input: Readable, output?: Writable | null, completer?: InterfaceOptions["completer"], terminal?: false): Interface;
     readonly prototype: Interface;
   }
   export interface ReadlineModule {

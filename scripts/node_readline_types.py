@@ -24,6 +24,12 @@ SIGNATURES = {
     'InterfaceOptions.crlfDelay': ('number', 'number'),
     'InterfaceOptions.prompt': ('string', 'string'),
     'InterfaceOptions.signal': ('object', 'AbortSignal'),
+    'InterfaceOptions.escapeCodeTimeout': ('number', 'number'),
+    'InterfaceOptions.tabSize': ('number', 'number'),
+    'InterfaceOptions.history': ('array', 'string[]'),
+    'InterfaceOptions.historySize': ('number', 'number'),
+    'InterfaceOptions.removeHistoryDuplicates': ('boolean', 'boolean'),
+    'InterfaceOptions.completer': ('function', '(...args: any[]) => unknown'),
 }
 IMPLEMENTED = {(MODULE, key): value for key, value in SIGNATURES.items()}
 IMPLEMENTED[MODULE, 'promises'] = ('object', 'import("node:readline/promises").ReadlineModule')
@@ -76,6 +82,10 @@ def module_declaration(module, matrix):
         '    closed?: boolean;',
         '    paused?: boolean;',
         '    crlfDelay: number;',
+        '    escapeCodeTimeout: number;',
+        '    tabSize: number;',
+        '    history: string[];',
+        '    historySize: number;',
     ]
     for method in METHODS:
         args, result = entries['Interface.prototype.' + method].split(' => ', 1)
@@ -83,7 +93,7 @@ def module_declaration(module, matrix):
     lines.append(f'    question: {entries["Interface.prototype.question"]};')
     construct = [
         '(options: InterfaceOptions): Interface;',
-        '(input: Readable, output?: Writable | null, completer?: undefined, terminal?: false): Interface;',
+        '(input: Readable, output?: Writable | null, completer?: InterfaceOptions["completer"], terminal?: false): Interface;',
     ]
     lines += [
         '  }',
