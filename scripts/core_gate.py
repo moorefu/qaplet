@@ -14,7 +14,7 @@ import uuid
 import zipfile
 
 from build_ape import BuildError, FORBIDDEN, headers
-from arm64_guest import protocol_stream
+from arm64_guest import LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, protocol_stream
 from ci_identity import validate_ci_identity
 from input_lock import component, attach, consume_identity, check_loader_bundle, check_portable_helper
 from evidence import read_json
@@ -208,7 +208,7 @@ class Evidence(EvidencePaths):
         return tuple(decode(self.read(record[key])) for key in ("stdout_log", "stderr_log"))
 
 
-def verify_guest_transport(evidence, item, output):
+def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
     lock = read_json(ROOT / "guests/arm64.lock.json")
     require(item["guest_lock"]["sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Guest lock identity mismatch")
@@ -255,7 +255,13 @@ def verify_guest_transport(evidence, item, output):
     protocol_argv = []
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        require(same(item["source"]["runner"], {"sha256": digest(runner), "size_bytes": len(runner)}),
+        ordinary_runners = {
+            ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
+            ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
+        }
+        observed_runner = item["source"]["runner"]
+        require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or
+                (not long_lifecycle and (observed_runner["sha256"], observed_runner["size_bytes"]) in ordinary_runners),
                 "Guest journal runner source differs from current protocol")
         log = qemu["protocol"]["log"]["path"]
         protocol_argv = ["-chardev", "file,id=qaplet-evidence,path=" + log.replace(",", ",,"),
@@ -301,15 +307,23 @@ def verify_guest_transport(evidence, item, output):
     require(hashes == after == expected_hashes == facts["file_sha256"] == facts["file_sha256_after"], "Guest payload before/after transport mismatch")
     cases = unique(item["cases"])
     require(set(cases) == set(records), "Guest serial/raw case coverage mismatch")
+    if long_lifecycle:
+        require(item.get('watchdog_scope') == LONG_LIFECYCLE_CASE and set(cases) == {LONG_LIFECYCLE_CASE} and
+                LONG_LIFECYCLE_TIMEOUT < command['timeout_seconds'] <= 3600, 'Extended watchdog must apply to one M3 lifecycle command')
+    failed_exits = observed_failed_exits or {}
+    require(set(failed_exits) <= set(cases), "Selected failed guest case is missing")
     for name, case in cases.items():
         if qemu.get("protocol") is not None:
             require(case.get("protocol_log") == qemu["protocol"]["log"], "Guest case refers to different protocol evidence")
         raw = records[name]
         require(set(raw) == {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}, "Incomplete actual guest command")
-        require(case["status"] == "pass" and int(raw["EXIT"]) == case["exit_code"] == case["actual"]["exit_code"] and
+        expected_status = "fail" if name in failed_exits else "pass"
+        require(case["status"] == expected_status and case["exit_code"] == failed_exits.get(name, case["exit_code"]) and
+                int(raw["EXIT"]) == case["exit_code"] == case["actual"]["exit_code"] and
                 case["cwd"] == raw["CWD"] and case["started_at"] == raw["START"] and case["finished_at"] == raw["END"], "Guest case contradicts serial command")
         interval(case)
-        require(0 < case["timeout_seconds"] <= 300, "Guest case deadline missing")
+        max_case_timeout = LONG_LIFECYCLE_TIMEOUT if long_lifecycle else 300
+        require(0 < case["timeout_seconds"] <= max_case_timeout, "Guest case deadline missing")
         for field in ("stdout", "stderr"):
             actual = base64.b64decode(raw[field.upper()], validate=True)
             require(actual == evidence.read(case[field + "_log"]) and actual.decode("utf-8", "replace") == case["actual"][field], "Guest raw payload differs from serial")

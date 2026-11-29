@@ -34,6 +34,17 @@ class GuestCommandBudget(unittest.TestCase):
         self.assertIn('timeout -s KILL 300 /payload/probe', script)
         self.assertIn('timeout -s KILL 60 /payload/probe', script)
 
+    def test_explicit_m3_lifecycle_watchdog_does_not_extend_other_cases(self):
+        command = {'case_id': 'm3-lifecycle-1000', 'argv': ['/payload/probe'], 'timeout_seconds': 3400}
+        data = {'commands': [command], 'files': [], 'page_size': 65536}
+        script = arm64_guest.init_script(data, 'token', 60, long_lifecycle=True).decode()
+        self.assertIn('timeout -s KILL 3400 /payload/probe', script)
+        with self.assertRaisesRegex(Exception, 'timeout'):
+            arm64_guest.init_script(data, 'token', 60)
+        for invalid in (dict(command, case_id='ordinary'), dict(command, timeout_seconds=3401)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
+                arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, long_lifecycle=True)
+
     def test_authoritative_catalog_only_extends_the_1100_cycle_command(self):
         commands = sdk_guest.catalog(65536)
         explicit = {c['case_id']: c['timeout_seconds'] for c in commands if 'timeout_seconds' in c}
