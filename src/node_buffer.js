@@ -443,6 +443,11 @@
   const from = Buffer.from;
   stream.isEncoding = Buffer.isEncoding;
   stream.measureText = (value, enc) => encode(value, encoding(enc)).written;
+  stream.decodeUtf8Chunk = (value, pending) => {
+    const input = bytes(value);
+    const next = assign({__proto__: null}, pending);
+    return {text: utf8(input, 0, len(input), next, false), pending: next};
+  };
   stream.fromText = fromText;
   stream.checkInputSize = limit;
   const viewInfo = value => apply(tag,value,[])===undefined ?

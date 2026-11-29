@@ -244,3 +244,7 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 2026-11-29，`032c6b2` 固定组合经两轴复审、Ubuntu 供应和双宿主复验，以 `5285d54` 合入。已完成 01–30 共 30 票的声明本地范围。第 32、33、36 票并行实施，第 31 票已解锁。见[合入验收](validation-25-29-merge.md)。
 
 后续供应的临时验证工作树由 Ubuntu 注册在 Windows 临时目录的 `qaplet-m3-validation-20261129`。该工作树的 `out/context-c-checkout.json` 确认构建缓存为 `/mnt/d/Workspace/dairn/qaplet/.cache`。各票从固定提交构建，原件保留实际供应路径。为腾出 D 盘空间，已封存的调试制品与静态归档进行了无损压缩，每个文件的压缩前后摘要由 `out/qaplet-m3/reviews/continuation-20261129/retained-artifact-compression.json` 记录。
+
+## 33 本地接收
+
+2026-11-29，第 33 票以 `d71a177` 合入，合入树等于 Ubuntu 固定供应 `063ef2b`。两端各通过四项固定 Node 非 TTY 差分和 `rl.write()` 拒绝原子性回归。Ubuntu 链接的同一包外消费者在两端验证 Context 关闭后的真实文件读取、零等待超时、BUSY、额度退休及最终 destroy。已本地接收 31/48 票，即 01–30、33。第 34 票等待第 32 票完成。见[第 33 票合入验收](validation-33-merge.md)。

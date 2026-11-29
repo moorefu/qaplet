@@ -55,6 +55,7 @@ CONSUMERS = {
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-writable-consume": ("sdk_node_writable", (), True),
     "node-readable-consume": ("sdk_node_readable", (), True),
+    "node-readline-consume": ("sdk_node_readline", ("cli",), True),
     "node-duplex-consume": ("sdk_node_duplex", (), True),
     "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
     "node-tty-consume": ("sdk_node_tty", (), True),
@@ -82,6 +83,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
     ("tests/native/sdk_node_writable.c", "host-node-writable.c", None, None),
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
+    ("tests/native/sdk_node_readline.c", "host-node-readline.c", None, None),
     ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
     ("tests/native/sdk_node_tty.c", "host-node-tty.c", None, None),
@@ -201,6 +203,10 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
            "tests/fixtures/node-oracle/tty-unicode.mjs", "tests/fixtures/node-oracle/tty-sdk.mjs",
            "tests/fixtures/node-oracle/tty-stream-close.mjs",
            "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "docs/development/node-tty.md")
+RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
+           "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
+           "types/node-readline.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readline").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)
@@ -1159,6 +1165,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
     shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
     shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
+    shutil.copytree(ROOT / "tests/fixtures/node-readline", distribution / "node-readline")
     shutil.copytree(ROOT / "tests/fixtures/node-duplex", distribution / "node-duplex")
     shutil.copytree(ROOT / "tests/fixtures/node-stdio", distribution / "node-stdio")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
@@ -1169,6 +1176,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "docs/development/node-tty.md",distribution / "TTY-README.md")
     (distribution / "node-tty").mkdir()
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/tty-sdk.mjs", distribution / "node-tty/tty-sdk.mjs")
+    shutil.copyfile(ROOT / "types/node-readline.d.ts",distribution / "types/node-readline.d.ts")
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
@@ -1209,7 +1217,7 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_stream.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
