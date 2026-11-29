@@ -148,7 +148,7 @@ static const char qaplet_node_buffer_js[] =
   "  Buffer.concat=function(list,total) {if(!isArray(list))throw type('list');if(list.length===0)return fresh(0);let sum=0;\n"
   "    for(const v of list){if(!isU8(v))throw type('list item');sum+=len(v);}\n"
   "    const out=fresh(total===undefined ? limit(sum) : size(total));let cursor=0;\n"
-  "    for(const v of list){const count=min(len(v),len(out)-cursor);if(count<=0)break;apply(set,out,[new U8(backing(v),offset(v),count),cursor]);cursor+=count;}return out;};\n"
+  "    for(const v of list){if(cursor===len(out))break;const count=min(len(v),len(out)-cursor);if(!count)continue;apply(set,out,[new U8(backing(v),offset(v),count),cursor]);cursor+=count;}return out;};\n"
   "  Buffer.prototype.subarray=function(start,end) {const n=len(this),from=normalize(start,n),to=normalize(end===undefined ? n : end,n);return Buffer.from(backing(this),offset(this)+from,max(0,to-from));};\n"
   "  function normalize(i,n) {i=trunc(+i)||0;return i<0 ? max(n+i,0) : min(i,n);}\n"
   "  Buffer.prototype.slice=Buffer.prototype.subarray;\n"
