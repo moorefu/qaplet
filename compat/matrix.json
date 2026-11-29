@@ -1683,7 +1683,7 @@
     {
       "id": "29-file-stream-physical-retirement",
       "source": "tests/native/sdk_node_file_streams.c",
-      "seam": "Package-only C and real Ubuntu FIFO verify Abort and stop, user close under operation saturation, retained physical capacity and final retirement"
+      "seam": "Package-only C and real Ubuntu FIFO verify Abort, stream close under operation saturation, and file handle retirement after SDK stop, direct Runtime close, and dispatch-limit failure"
     },
     {
       "id": "29-file-stream-unsupported",
@@ -1709,6 +1709,11 @@
       "id": "29-file-stream-close",
       "source": "tests/fixtures/node-oracle/fs-stream-close.mjs",
       "seam": "Public CLI and fixed Node explicit close and Abort event/callback order"
+    },
+    {
+      "id": "29-guest-promise-constructor-and-file-close",
+      "source": "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs",
+      "seam": "Public Linux CLI and fixed Node with an attached ReadStream and a throwing Promise constructor getter"
     },
     {
       "id": "27-async-open",
@@ -10307,6 +10312,33 @@
       ],
       "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
       "evidence": []
+    },
+    {
+      "id": "29-filehandle-close-promise-hooks",
+      "module": "node:fs/promises",
+      "dimension": "profile",
+      "path": "FileHandle.prototype.close.promiseHooks",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64"
+      ],
+      "status": "partial",
+      "execution": "fail",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "29-guest-promise-constructor-and-file-close"
+      ],
+      "difference": "With an attached ReadStream and a throwing Promise.prototype.constructor getter, fixed Node v24.21.0 invokes the getter and rejects the close Promise. Qaplet uses the intrinsic species for private completion and fulfills the close Promise without invoking the getter. Both close the stream and retire the descriptor.",
+      "evidence": [
+        ".scratch/qaplet-m3/29-promise-hooks-evidence.json"
+      ]
     },
     {
       "id": "27-fs-readFile",
