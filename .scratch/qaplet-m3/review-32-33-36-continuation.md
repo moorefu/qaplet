@@ -31,3 +31,5 @@
 
 - 第 31 票的旧 `inspect.compact` 把数值 0、1、2 均作为 true。固定 Node 与上一供应的输出比较位于 `out/qaplet-m3/frontier-next-tracers/31-numeric-compact*`。
 - 第 36 票在共享事件监听器额度耗尽时先接受子进程，再抛出同步 `ERR_QAPLET_LIMIT`。POSIX 网关同时需核对继承受管 pipe 的共享非阻塞标志。终止路径的受控验证需要区分 Context close 前的原生活动与最终回收。
+
+固定供应 `ef332b1` 完成上述修复的组合复验。最终候选、修复材料以及两端实际执行的身份和结果见[第 31、36 票合入验收](validation-31-36-merge.md)。
