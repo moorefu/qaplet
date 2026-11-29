@@ -155,6 +155,25 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
   check(await keypress === 'escape' && input.isPaused(), 'standalone keypress-owned flow retired');
   detached(input);
 }
+{
+  const input = new PassThrough();
+  input.setMaxListeners(0);
+  emitKeypressEvents(input);
+  const existing = () => {};
+  const usage = input.eventNames().reduce((count, name) => count + input.listenerCount(name), 0);
+  const reserved = 15 - usage;
+  for (let index = 0; index < reserved; index++) input.on('existing', existing);
+  failure(() => input.on('keypress', () => {}));
+  check(input.listenerCount('existing') === reserved && !input.listenerCount('keypress') &&
+    !input.listenerCount('data') && input.readableFlowing === null, 'atomic keypress admission');
+  input.removeListener('existing', existing);
+  const keypress = new Promise(resolve => input.once('keypress', (_, key) => resolve(key.name)));
+  await send(input, 'x');
+  check(await keypress === 'x' && input.listenerCount('existing') === reserved - 1,
+    'keypress retry preserves existing listeners');
+  input.removeAllListeners('existing');
+  detached(input);
+}
 observe(2);
 observe(3);
 observe(4);

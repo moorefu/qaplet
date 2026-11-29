@@ -38,7 +38,7 @@ qaplet_code qaplet_node_readline_init(qaplet_runtime *runtime) {
     JS_NewInt64(context, runtime->node_resource_limits.readline_history_bytes),
     JS_NewInt64(context, runtime->node_resource_limits.readline_paste_bytes),
     JS_NewInt64(context, runtime->node_resource_limits.readline_escape_bytes),
-    qaplet_node_timers_value(runtime, "node:timers")
+    qaplet_node_timers_value(runtime, "node:timers"), qaplet_node_events_admission(runtime)
   };
   int failed = 0;
   for (size_t i = 0; i < sizeof(args) / sizeof(*args); i++) failed |= JS_IsException(args[i]);

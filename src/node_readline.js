@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 (function (EventEmitter, buffer, abort, defer, limit, unsupported, lineLimit, historyItems, historyBytes,
-           pasteLimit, escapeLimit, timers) {
+           pasteLimit, escapeLimit, timers, listenerAdmission) {
   'use strict';
 
   const {apply, construct} = Reflect;
+  const {on: addListener} = EventEmitter.prototype;
   const {assign, setPrototypeOf} = Object;
   const {charCodeAt, slice, codePointAt} = String.prototype;
   const {measureText, decodeUtf8Chunk} = buffer;
@@ -167,21 +168,33 @@
     install() {
       this.#source.on('end', this.#end);
       this.#source.on('close', this.#dispose);
-      this.#source.on('newListener', this.#added);
       this.#source.on('removeListener', this.#removed);
+      listenerAdmission(this.#source, this.#prepareListener);
       if (this.#source.listenerCount('keypress')) this.#activate();
     }
 
     #activate() {
       if (this.#active) return;
-      this.#hasListeners = this.#active = true;
+      this.#active = true;
       this.#ownsFlow = this.#source.readableFlowing === null;
-      this.#source.on('data', this.#data);
+      try {
+        // Reserve and attach through EventEmitter. Starting readable flow is
+        // deferred until the public keypress subscription has committed.
+        apply(addListener, this.#source, ['data', this.#data]);
+        if (this.#ownsFlow) defer(() => {
+          if (this.#active && this.#ownsFlow && this.#source.readableFlowing === null)
+            this.#source.resume();
+        });
+      }
+      catch (error) {
+        try { this.#deactivate(); } catch {}
+        throw error;
+      }
+      this.#hasListeners = true;
+      return this.#deactivate;
     }
 
-    #added = name => {
-      if (name === 'keypress') this.#activate();
-    };
+    #prepareListener = name => name === 'keypress' ? this.#activate() : undefined;
 
     #removed = name => {
       if (name === 'keypress' && !this.#source.listenerCount('keypress')) this.release();
@@ -203,22 +216,32 @@
       this.#escapeBytes = this.#pasteBytes = 0;
     }
 
-    #dispose = () => {
-      if (keySources.get(this.#source) === this) keySources.delete(this.#source);
+    #deactivate = () => {
       this.#active = false;
       let failure;
       try { this.#reset(); } catch (error) { failure = error; }
-      for (const [name, handler] of [['newListener', this.#added], ['removeListener', this.#removed],
-        ['data', this.#data], ['end', this.#end], ['close', this.#dispose]]) {
-        try { this.#source.removeListener(name, handler); }
-        catch (error) { failure ??= error; }
-      }
+      try { this.#source.removeListener('data', this.#data); }
+      catch (error) { failure ??= error; }
       if (this.#ownsFlow) {
         this.#ownsFlow = false;
         try {
           if (this.#source.readableFlowing && !this.#source.listenerCount('data') &&
               !this.#source.listenerCount('readable')) this.#source.pause();
         } catch (error) { failure ??= error; }
+      }
+      if (failure) throw failure;
+    };
+
+    #dispose = () => {
+      if (keySources.get(this.#source) !== this) return;
+      keySources.delete(this.#source);
+      let failure;
+      try { listenerAdmission(this.#source, undefined); } catch (error) { failure = error; }
+      try { this.#deactivate(); } catch (error) { failure ??= error; }
+      for (const [name, handler] of [['removeListener', this.#removed], ['end', this.#end],
+        ['close', this.#dispose]]) {
+        try { this.#source.removeListener(name, handler); }
+        catch (error) { failure ??= error; }
       }
       if (failure) throw failure;
     };
@@ -317,6 +340,7 @@
   }
 
   function getKeypressSource(input, timeout, owner) {
+    if (!(input instanceof EventEmitter)) throw invalid('ERR_INVALID_ARG_TYPE', 'Expected an EventEmitter input');
     let parser = keySources.get(input);
     const fresh = !parser;
     if (fresh) {

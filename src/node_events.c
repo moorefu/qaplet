@@ -139,7 +139,12 @@ end:
   if(JS_IsException(constructor))return QAPLET_MEMORY_LIMIT;
   r->node_events_value=constructor;return QAPLET_OK;
 }
-JSValue qaplet_node_events_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_events_value);}
+JSValue qaplet_node_events_value(qaplet_runtime *r){
+  return JS_GetPropertyStr(r->context,r->node_events_value,"EventEmitter");
+}
+JSValue qaplet_node_events_admission(qaplet_runtime *r){
+  return JS_GetPropertyStr(r->context,r->node_events_value,"listenerAdmission");
+}
 void qaplet_node_events_release(qaplet_runtime *r){
   JS_FreeValue(r->context,r->node_events_value);r->node_events_value=JS_UNDEFINED;
 }
