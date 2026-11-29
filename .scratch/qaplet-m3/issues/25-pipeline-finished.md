@@ -5,7 +5,7 @@
 **Blocked by:** [24 Duplex、Transform 与管道连接](24-duplex-transform-pipe.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q30、Q44
 **User stories:** US-079、US-080、US-081、US-082
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 24 票已完成声明本地验收，从集成基线 `71b1da4` 领取。固定 Node v24.21.0 与第 24 票供应的双宿主公开红线保存在 `out/qaplet-m3/25-pipeline-tracer/`，覆盖回调组合及显式 finished 清理。
