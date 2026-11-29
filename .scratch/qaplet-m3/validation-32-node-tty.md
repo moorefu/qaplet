@@ -63,7 +63,7 @@
 Console。输入设置 `old | 0x19`，输出取 `(old & ~8) | 5`，启动还调用
 输入、输出代码页设置。旧 mode 字保留在启动函数的局部栈，Qaplet SDK 的终端
 租约只能捕获进入运行时后的基线。Windows CLI 的真实读写与 resize 已执行，
-进程级完整模式恢复保持 partial。宿主 SDK 恢复按进入 SDK 前的实际模式验收。
+该制品的进程级完整模式恢复保持 partial。宿主 SDK 恢复按进入 SDK 前的实际模式验收。
 
 ## 分离的系统诊断
 
@@ -80,3 +80,59 @@ Console。输入设置 `old | 0x19`，输出取 `(old & ~8) | 5`，启动还调�
 
 macOS、原生 ARM64、实际 64 KiB 和耐久门禁继续保持未运行。本地证据按产物、
 宿主和运行范围使用。
+
+## Windows 独立 CLI 启动恢复补验
+
+修复提交 `4329386` 与集成文档 `7bbff4a` 合成后，从
+`a703fd019b50c45c1013ef995b92a841d801a0da` 独立冻结供给。Ubuntu x86_64
+执行固定输入供应，原件在同一 C 盘验证工作树的 `out/32-sdk-a703fd0/`。
+供应入口记录主仓库物理 `.cache/`，固定工具链前后核验通过。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| 供应收据 | `4e2f7764b6d60a1eac0799b20909bad69e3b7d172900a9ef4ac075e96f853e3a` |
+| SDK 构建报告 | `e87b80665589b44d5b249461e4bb1ebd013ba8525045066e20bbc9f6d7640da7` |
+| SDK 配方（1140 文件） | `f42208d3fc1230c9c4c7109640eeaa16fba8a840fb350c6403bdfec8e2fef14f` |
+| SDK 聚合 | `652d6a1f1d682954406bddef634c935252d455d5a53317baa2ca0fdb6b6d74ae` |
+| SDK ZIP | `f47f10a3d496f40978754d6c46d601dd27750317bce47d8716caeef3e4310234` |
+| CLI APE | `b9d3bf84adcd88a064f32ce610321bf150b312dd03741e7c759f4d877a9c44a9` |
+
+固定 PE 链接入口解析到私有 `__wrap_WinMain`。入口通过 Win32 导入项读取继承的
+控制台模式和两种代码页，保留 last-error 后移交原 `WinMain`。CLI 完成原有 Runtime、
+标准流及输出收尾后恢复这些值并逐项读回。启动状态恢复失败会报告诊断，已有的非零
+退出状态优先。两份 SDK 静态库与 `d8d765d` 供应逐字相同。
+
+真实 Windows x86_64 ConPTY 启动器分别把 input、stdout、stderr 以实际句柄交给
+子进程。父进程在启动前与退出后读回三路 mode 和两种 CP。证据在修复工作树的
+`out/m3-32-bootstrap-probe/`，并保留每项原始 Console 输出。这里 stdout 和 stderr
+借用同一屏幕缓冲区的不同继承句柄。
+
+- 同一启动器对旧 APE 的 `--version` 和 Node raw 都读到模式
+  `[503,15,15] → [511,7,7]`、CP `[437,1252] → [65001,65001]`，业务退出码为 0。
+  原件为 `console-v3-version-red/`、`console-v3-raw-red/`。
+- 封装的修复 APE 在 `--version`、raw Ctrl+C、真实 resize、Unicode 逐字节和分标量
+  输入、输入方向关闭、应用异常及显式退出均读回初始模式 `[503,15,15]` 和
+  CP `[437,1252]`。raw 测试由父进程独立读到活动 input mode 504 后发送
+  Ctrl+C。resize 到 100×33。异常和显式退出的 CLI 原生状态分别为 1 和 17。
+  记录 `sealed-*/report.json`，进程正常回收，无外部终止。
+- 方向关闭第一次按连续字节匹配输出标记失败。原始屏幕记录在标记的 `t` 与
+  `ty:input-closed` 之间含 ConPTY 的 OSC 标题及光标恢复序列；该次实际退出和
+  Console 恢复均成功。独立重放 `sealed-stream-close-display/` 保留原始字节，
+  同时按这一条确切展示序列解释标记。
+- M2 Windows CLI 真实终端 fixture 删除预热基线，在 `--version` 前设置三路
+  可读回模式和两种非 UTF-8 CP，旧制品触发回归，修复制品的 normal、error、
+  budget、Unicode 四项通过。Unicode 在 CP 437 下取得 `A中🙂Z` 的 UTF-8 屏幕记录。
+  原件为 `console-v3-m2-*/`，所用 CLI 字节与此封装完全相同。
+- Ubuntu 用封装 CLI 通过真实 PTY raw、resize、Unicode、输入方向关闭，完整
+  termios、借用 flags、原端点复用均读回。旧 CLI 的四项终端 fixture、
+  `--version`、eval 42 及实际双通道反压合同也通过。
+- Ubuntu 常规封装消费 `node-stdio-consume` 八项通过，包括受控 CLI 重链接与
+  清理额度失败，用同一消费者字节在原生 Windows 重放九项通过。Windows 同步管道
+  取消保持额外证据，两个宿主均核对现有清理失败状态。报告分别为 C 盘验证工作树
+  `out/32-a703fd0-consumers/node-stdio-linux.json` 和修复工作树
+  `out/m3-32-bootstrap-probe/sealed-sdk-stdio-win/report.json`。
+- 新封装的包外 C 终端消费者在 Ubuntu 链接和运行，Linux PTY 八条路由通过。
+  Windows 复用同一消费者及脚本字节，真实 Console 十条路由通过。消费者 APE
+  SHA-256 为 `82b41083eb3b27b6c3fda49cab6ae58468ddd3d1e1276770d49a9e9f4702fd00`。
+  原件为 C 盘验证工作树 `out/32-a703fd0-consumers/node-tty-linux.json` 和修复
+  工作树 `out/m3-32-bootstrap-probe/sealed-sdk-tty-win.json`。
