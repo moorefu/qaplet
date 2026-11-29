@@ -40,19 +40,22 @@ Windows 可选 symlink fixture 的原调用返回 `winerror=1314`，该行为留
 
 ## 实际 ARM64 64 KiB 补验
 
-八次独立完整系统执行使用锁定 Ubuntu `6.8.0-147-generic-64k`，探针报告 `aarch64`，两个页大小 API 均为 `65536`，`smaps` 为 64 KiB。QEMU 使用 TCG，所有执行自然结束，保留串口/协议、payload 传输前后摘要、实际命令和清理记录。生产源码、recipe、SDK ZIP 和两份包外混合消费者延用上面固定的供应。
+九次独立完整系统执行使用锁定 Ubuntu `6.8.0-147-generic-64k`，探针报告 `aarch64`，两个页大小 API 均为 `65536`，`smaps` 为 64 KiB。QEMU 使用 TCG，所有执行自然结束，保留串口/协议、payload 传输前后摘要、实际命令和清理记录。生产源码、recipe、SDK ZIP 和两份包外混合消费者沿用上面固定的供应。
 
 | 补验组 | 结果 | 回读收据 SHA-256 |
 | --- | --- | --- |
 | [M0 加载、QuickJS 和 jobs 独立探针](../../out/qaplet-m3/44-legacy-64k-e559ef4/m0-probes/verified.json) | 17/17 | `c98f9b669a77df33d361b72f02bad135064a8589b7528285da6ce998f643d4ad` |
 | [历史普通公开 SDK、CLI 和示例](../../out/qaplet-m3/44-legacy-64k-e559ef4/verified-legacy.json) | 229/229，含 1,000 次 SDK 生命周期、独立 1,000 次旧进程生命周期及 100 次旧进程混合 | `a6cc048352f08000414036a2a2fbc54055761f8cab89983f83e267e8f576bcde` |
 | [包外 C 混合、真实终端及受控故障](../../out/qaplet-m3/44-legacy-64k-e559ef4/verified-special-mixed.json) | 12/12，五组真实终端复原，四组按预期保留物理责任 | `d2712fad2f3b2e9b7c0e05884b53ebf43e93c0908596b742ff17fdd10035cf63` |
+| [独立旧 C9 公开 SDK 循环](../../out/qaplet-m3/44-legacy-64k-e559ef4/c9/verified.json) | 1,000 次生命周期与 100 次混合，实际用时 3.856 秒与 4.650 秒 | `fd7baa298d55e37b0119bc3137a67cef1f9760153d28ada2b2d69f6c8af804ea` |
 
 普通目录按原历史用例 ID 切成六批。每批的 SDK 文件与封存产品一致，读取器核对命令、退出码、原始 stdout/stderr、有限期限和 payload 文件。两个长用例沿用权威目录规定的 60 秒和 300 秒上限。首轮命令把 300 秒误传给全局开关，来宾入口在启动前拒绝。重跑由用例显式设置已有上限并保留全部断言。
 
 混合组沿用历史专项目录的 12 项命令。回读校验实际子进程 READY、存活/归属、三次 quiesce 等待、完整终端复原字段和预期退役结果。首次只读校验因归档 junction 导致路径拼写不同而拒绝。复核使用相同目标路径和字节摘要，原运行未更改。部分已关闭来宾的 initramfs 原件移至已授权归档路径，原 WSL 路径可直接读回同字节。
 
-其余历史专项中的独立故障、TTY、CLI 信号、backend、ABI 和 C9 组合循环尚未在当期产品的 64 KiB 全矩阵中覆盖。该补验与当前 Node 模式第 45 票独立，三种原生目标仍待执行。
+独立 C9 消费者由 Ubuntu 按旧夹具重新链接当期 SDK 的公开头和两个架构的归档。只读核验记录实际编译和链接输入、ARM Loader、两条命令及公开生命周期屏障，关闭与实测资源基线与普通目录循环分开记录。
+
+其余历史专项中的独立故障、TTY、CLI 信号、backend 和 ABI 尚未在当期产品的 64 KiB 全矩阵中覆盖。该补验与当前 Node 模式第 45 票独立，三种原生目标仍待执行。
 
 ## 历史验收及独立欠项
 
