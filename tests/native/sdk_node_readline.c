@@ -169,7 +169,7 @@ static int run(enum scenario scenario, const char *fixture) {
     limits.readline_history_items = 2;
     limits.readline_history_bytes = 4;
     limits.readline_escape_bytes = 6;
-    limits.listeners_per_object = 9;
+    limits.listeners_per_object = 16;
   }
   qaplet_node_execution_config execution = QAPLET_NODE_EXECUTION_CONFIG_INIT;
   if (scenario == FAILED) execution.total_timeout_ms = 1000;

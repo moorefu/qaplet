@@ -40,6 +40,7 @@ observe(0);
   rl.write('e');
   failure(() => rl.write(null, {name: 'return'}));
   check(String(rl.history) === 'cd,ab' && String(lines) === 'ab,cd' && rl.line === 'e', 'history count limit');
+  rl.removeAllListeners('line');
   rl.close();
   rl.close();
   detached(input);
@@ -71,6 +72,7 @@ observe(0);
   await send(input, '\x1b[200~abc\ndef');
   check(String(await error) === 'RangeError,ERR_QAPLET_LIMIT' && rl.closed &&
     String(lines) === 'ab' && rl.line === 'cd', 'paste overflow does not deliver its prefix');
+  rl.removeAllListeners('line');
   detached(input);
 }
 {
@@ -103,6 +105,7 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
   input.end(Buffer.from('tail'));
   await closed;
   check(String(events) === 'tail', 'ordinary EOF preserves terminal tail');
+  rl.removeAllListeners('line');
   detached(input);
 }
 {
@@ -127,10 +130,11 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
 }
 {
   const input = new PassThrough();
+  input.setMaxListeners(0);
   const onData = () => {};
-  for (let i = 0; i < 9; i++) input.on('error', onData);
+  for (let i = 0; i < 15; i++) input.on('error', onData);
   failure(() => createInterface({input, terminal: true}));
-  check(input.listenerCount('error') === 9 && !input.listenerCount('data') &&
+  check(input.listenerCount('error') === 15 && !input.listenerCount('data') &&
     !input.listenerCount('keypress'), 'constructor listener rollback');
   input.removeAllListeners('error');
   detached(input);
@@ -141,6 +145,14 @@ for (const [bytes, code] of [['\x1b[1', 'ERR_QAPLET_INCOMPLETE_ESCAPE'],
   const closed = new Promise(resolve => input.once('close', resolve));
   input.destroy();
   await closed;
+  detached(input);
+}
+{
+  const input = new PassThrough();
+  emitKeypressEvents(input, {escapeCodeTimeout: 50});
+  const keypress = new Promise(resolve => input.once('keypress', (_, key) => resolve(key.name)));
+  await send(input, '\x1b');
+  check(await keypress === 'escape' && input.isPaused(), 'standalone keypress-owned flow retired');
   detached(input);
 }
 observe(2);

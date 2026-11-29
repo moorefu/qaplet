@@ -156,6 +156,7 @@
     #utf8;
     #active = false;
     #hasListeners = false;
+    #ownsFlow = false;
     users = 0;
 
     constructor(source, timeout) {
@@ -174,6 +175,7 @@
     #activate() {
       if (this.#active) return;
       this.#hasListeners = this.#active = true;
+      this.#ownsFlow = this.#source.readableFlowing === null;
       this.#source.on('data', this.#data);
     }
 
@@ -210,6 +212,13 @@
         ['data', this.#data], ['end', this.#end], ['close', this.#dispose]]) {
         try { this.#source.removeListener(name, handler); }
         catch (error) { failure ??= error; }
+      }
+      if (this.#ownsFlow) {
+        this.#ownsFlow = false;
+        try {
+          if (this.#source.readableFlowing && !this.#source.listenerCount('data') &&
+              !this.#source.listenerCount('readable')) this.#source.pause();
+        } catch (error) { failure ??= error; }
       }
       if (failure) throw failure;
     };
@@ -739,9 +748,9 @@
       this.#refresh();
     }
 
-    #historyPlan(line, entries, retained) {
+    #historyPlan(line, entries, retained, question = this.#question !== undefined) {
       const size = floor(this.#historySize);
-      if (!size || !line.trim() || this.#question || entries[0] === line) return;
+      if (!size || !line.trim() || question || entries[0] === line) return;
       const bytes = measureText(line, 'utf8');
       const duplicate = this.#removeHistoryDuplicates ? entries.indexOf(line) : -1;
       const unique = duplicate < 0 ? entries : entries.filter((_, index) => index !== duplicate);
@@ -863,14 +872,16 @@
       }
       // A write or bracketed paste is admitted as a whole before line or history delivery.
       let line = this.line, position = cursor, entries = this.#history, bytes = this.#historyBytes;
+      let question = this.#question !== undefined;
       visitParts(text, 0, (from, to, delimited) => {
         if (to - from > lineLimit) limit();
         const part = text.slice(from, to);
         line = line.slice(0, position) + part + line.slice(position);
         if (line.length > lineLimit || measureText(line, 'utf8') > lineLimit) limit();
         if (delimited) {
-          const plan = this.#historyPlan(line, entries, bytes);
+          const plan = this.#historyPlan(line, entries, bytes, question);
           if (plan) ({entries, bytes} = plan);
+          question = false;
           line = '';
           position = 0;
         }

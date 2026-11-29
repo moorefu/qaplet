@@ -951,7 +951,7 @@
         if (!this.#resumeScheduled) {
           this.#resumeScheduled = true;
           defer(() => {
-            if (!this.#reading && !this.#state.destroyed) this.read(0);
+            if (!this.#reading && !this.#state.destroyed && !this.#paused) this.read(0);
             this.#resumeScheduled = false;
             if (this.#state.destroyed) return;
             this.emit('resume');

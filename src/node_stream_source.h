@@ -953,7 +953,7 @@ static const char node_stream_source[] =
   "        if (!this.#resumeScheduled) {\n"
   "          this.#resumeScheduled = true;\n"
   "          defer(() => {\n"
-  "            if (!this.#reading && !this.#state.destroyed) this.read(0);\n"
+  "            if (!this.#reading && !this.#state.destroyed && !this.#paused) this.read(0);\n"
   "            this.#resumeScheduled = false;\n"
   "            if (this.#state.destroyed) return;\n"
   "            this.emit('resume');\n"
