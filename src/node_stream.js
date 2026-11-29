@@ -1225,9 +1225,11 @@
     }
   }
 
+  class AbortError extends ErrorType {}
+
   function abortError(cause) {
-    const error = !arguments.length ? new ErrorType('The operation was aborted') :
-      new ErrorType('The operation was aborted', {cause});
+    const error = !arguments.length ? new AbortError('The operation was aborted') :
+      new AbortError('The operation was aborted', {cause});
     error.name = 'AbortError';
     error.code = 'ABORT_ERR';
     return error;

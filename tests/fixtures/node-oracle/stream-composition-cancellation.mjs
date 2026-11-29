@@ -19,7 +19,7 @@ function streams(label) {
 }
 
 function outcome(error, reason) {
-  return [error.name, error.code, error.cause === reason];
+  return [error.name, error.constructor.name, error instanceof Error, error.code, error.cause === reason];
 }
 
 const reason = { reason: 'cancel' };
