@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "id": "33-readline-redirected-eof",
+      "api": "readline.createInterface",
+      "option": "Real pipe input with CRLF, LF, CR, Unicode and a final unterminated line",
+      "fixture": "redirected.cjs",
+      "stdio": "fed-pipe",
+      "stdin_bytes": [65, 13, 10, 66, 10, 228, 184, 173, 230, 150, 135, 13, 116, 97, 105, 108],
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "33-readline-questions",
+      "api": "readline.Interface.question / readline/promises.Interface.question",
+      "option": "Configured output, cancellation and competing calls",
+      "fixture": "question.mjs",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "33-readline-options",
+      "api": "readline.createInterface",
+      "option": "Defaults, bounded options, cross-chunk delimiter and UTF-8",
+      "fixture": "options.mjs",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "33-readline-regular-file",
+      "api": "readline.createInterface",
+      "option": "Actual regular-file stdin and final unterminated line",
+      "fixture": "redirected.cjs",
+      "stdio": "regular-files",
+      "stdin_bytes": [65, 13, 10, 66, 10, 228, 184, 173, 230, 150, 135, 13, 116, 97, 105, 108],
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}
