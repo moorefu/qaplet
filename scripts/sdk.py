@@ -202,7 +202,8 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
            "tests/fixtures/node-oracle/tty-raw.mjs", "tests/fixtures/node-oracle/tty-resize.mjs",
            "tests/fixtures/node-oracle/tty-unicode.mjs", "tests/fixtures/node-oracle/tty-sdk.mjs",
            "tests/fixtures/node-oracle/tty-stream-close.mjs",
-           "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "docs/development/node-tty.md")
+           "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "scripts/node_tty_evidence.py",
+           "docs/development/node-tty.md")
 RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
            "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
            "types/node-readline.d.ts")
