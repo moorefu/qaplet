@@ -16,25 +16,27 @@ import zipfile
 import node_oracle
 import sdk_node_endurance
 from evidence import read_json
-from foundation import host_facts
+from input_lock import InputLock, check_loader_bundle, check_portable_helper
 from workflow_support import identity, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX = ROOT / "compat/matrix.json"
-TARGETS = {
-    "linux-x64": ("Linux", "x86_64"),
-    "win-x64": ("Windows", "x86_64"),
-    "darwin-x64": ("Darwin", "x86_64"),
-    "darwin-arm64": ("Darwin", "aarch64"),
-    "linux-arm64": ("Linux", "aarch64"),
-}
+TARGETS = node_oracle.TARGETS
+native_host = node_oracle.require_native_host
 WORKLOADS = {"lifecycle": 1000, "mixed": 100}
 # 67740cf captured the four historical #43 workloads for the e559ef4 handoff.
 HISTORICAL_DRIVER_SHA = "0e30da5858a5432ef9b988f5e6f9d83e748d67e33373dd6f7e64fe832c5ffc6f"
 HISTORICAL_SOURCE = "e559ef433e78275b27721786c6f25191239d3f6b"
 HISTORICAL_HANDOFF_SHA = "3508f82a089dc674586a5b30084b1f53035b0c229d11a80ea37e20c3399afc5c"
 HISTORICAL_PRODUCER_SHA = "65aef981a0c5fa114332a6b526409c23ebcf45548724ce00d3c0a8ffc48503ea"
+HISTORICAL_ORACLE_DRIVER_SHA = "47719ee014a8ca87a817df9bfbc76d48423d493f4b9155b1778d042412a60b35"
+HISTORICAL_ORACLE_HANDOFFS = {
+    "afc80e26acbf5db657cf43ac4f59bc20fc9e6e1e207265916d1854d9a4c036eb":
+        "48b9423453335ac6f687aa8d0cb4355dc42f77ce",
+    HISTORICAL_HANDOFF_SHA: HISTORICAL_SOURCE,
+}
+CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -143,33 +145,51 @@ def load_supply(path, cli):
     return handoff
 
 
-def native_host(host, target):
-    os_name, arch = TARGETS[target]
-    require((host["os"], host["cpu"], host["execution_arch"], host["execution_mode"])
-            == (os_name, arch, arch, "native"), f"{target}: native OS/CPU/execution identity required")
-    require(host["kernel"] and type(host["page_size"]) is int and host["page_size"] > 0,
-            f"{target}: actual kernel and OS page size required")
-    if os_name == "Darwin":
-        translation = host.get("translation", {})
-        translated = translation.get("sysctl.proc_translated", {})
-        arm_hardware = translation.get("hw.optional.arm64", {})
-        require(translated.get("stdout", "").strip() != "1" and
-                ((arm_hardware.get("exit_code") == 0 and arm_hardware.get("stdout", "").strip() == "1")
-                 if arch == "aarch64" else
-                 ("sysctl.proc_translated" in translation and "hw.optional.arm64" in translation
-                  and arm_hardware.get("stdout", "").strip() != "1")),
-                f"{target}: native Apple CPU and translation readback required")
+def validate_loader(originals, target, host, handoff, loader, manifest_ref):
+    require(bool(loader) == (target != "win-x64"), "Select the Windows PE route or provide the native POSIX APE loader")
+    if not loader:
+        require(manifest_ref is None, "Windows direct PE has no loader manifest")
+        return
+    originals.file(loader)
+    system, arch = TARGETS[target]
+    portable_arm = system == "Linux" and arch == "aarch64" and host["page_size"] == 65536
+    locked = InputLock()
+    if system == "Darwin" or portable_arm:
+        require(manifest_ref, "The selected native loader requires the audited Ubuntu loader manifest")
+    if manifest_ref:
+        if handoff.get("schema") == CI_SUPPLY:
+            require(same(manifest_ref, handoff["loaders"]), "Loader manifest differs from the Ubuntu supply")
+        bundle = originals.read(manifest_ref)
+        require(bundle["schema_version"] == 1 and bundle["report_kind"] == "ape-loaders"
+                and bundle["operation"] == "build" and bundle["host"]["os"] == "Linux"
+                and bundle["status"] == "pass" and bundle["input_lock"] == locked.identity(),
+                "Audited Ubuntu ape-loaders v1 manifest required")
+        portable = originals.read(handoff["supplier"])["portable_helpers"] if portable_arm else None
+        if portable:
+            check_portable_helper(portable, locked)
+        check_loader_bundle(bundle, locked, portable["loader"] if portable else None)
+    if system == "Darwin" or portable_arm:
+        expected, = [entry for entry in bundle["helpers"] if (entry["os"], entry["arch"]) == (system, arch)]
+        if portable_arm:
+            require(same(expected, portable["loader"]), "Linux ARM64 64 KiB loader differs from the selected SDK producer")
+    else:
+        expected, = [entry for entry in locked.component("cosmocc")["files"] if entry["path"] == f"bin/ape-{arch}.elf"]
+    require(same(loader, expected), "Selected native loader differs from the locked target route")
+    if target in handoff["replay"]:
+        require(same(loader, handoff["replay"][target]["loader"]), "Loader differs from the audited #42 native replay")
 
 
 def collect_oracle(args):
     handoff = load_supply(args.handoff, args.cli)
-    host = host_facts()
+    host = node_oracle.measured_host()
     native_host(host, args.target)
-    require(bool(args.loader) == (args.target != "win-x64"),
-            "Select the Windows PE route or provide the native POSIX APE loader")
-    if args.target in handoff["replay"] and args.loader:
-        require(same(identity(args.loader), handoff["replay"][args.target]["loader"]),
-                "Loader differs from the audited #42 native replay")
+    loader = identity(args.loader) if args.loader else None
+    loader_manifest = identity(args.loader_manifest) if args.loader_manifest else None
+    validate_loader(Originals([]), args.target, host, handoff, loader, loader_manifest)
+    acquisition = identity(args.acquisition) if args.acquisition else None
+    if "oracle" in handoff:
+        require(acquisition and same(acquisition, handoff["oracle"]["signed_acquisition"]),
+                "Oracle acquisition differs from the selected supply")
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=False)
     loader_prefix = [str(args.loader.resolve())] if args.loader else []
@@ -196,7 +216,7 @@ def collect_oracle(args):
         print(args.target, name, result["status"], flush=True)
     write_json(output_dir / "index.json", {"target": args.target, "host": host,
                "handoff": identity(args.handoff), "cli": identity(args.cli),
-               "loader": identity(args.loader) if args.loader else None, "suites": executions,
+               "loader": loader, "loader_manifest": loader_manifest, "acquisition": acquisition, "suites": executions,
                "suite_statuses": statuses})
     return int(any(status != "pass" for status in statuses.values()))
 
@@ -261,6 +281,11 @@ def check_command(originals, command, *, passed):
         originals.file(log)
     if command["stdin"]:
         originals.file(command["stdin"])
+    group = (command.get("supervisor_cleanup") or {}).get("darwin_group")
+    if group:
+        for phase in ("before", "after"):
+            for log in group[phase]["logs"].values():
+                originals.file(log)
     if passed:
         require(command["timed_out"] is False and command["supervisor_reason"] is None
                 and command["capture"]["truncated"] is False, "Execution timed out or required the supervisor")
@@ -288,7 +313,10 @@ def verify_suite_capture_uniqueness(originals, commands):
         stdin = (command.get("stdin") or {}).get("path")
         logs = command.get("logs", {})
         streams = [command.get(name + "_log") or logs.get(name, {}).get("path") for name in ("stdout", "stderr")]
-        for path in (stdin, *streams):
+        group = (command.get("supervisor_cleanup") or {}).get("darwin_group", {})
+        samples = [record["path"] for phase in ("before", "after")
+                   for record in group.get(phase, {}).get("logs", {}).values()]
+        for path in (stdin, *streams, *samples):
             if path:
                 try:
                     captures.append(originals.path(path))
@@ -345,6 +373,34 @@ def check_invocation(originals, command, case, target, cwd):
                 and cleanup["terminate_owned_job"] is True and cleanup["live_job_members_before_cleanup"] == []
                 and type(cleanup["active_processes"]) is int and cleanup["active_processes"] == 0,
                 "Complete Windows Job cleanup is required")
+    elif TARGETS[target][0] == "Darwin":
+        group = cleanup.get("darwin_group")
+        require(group and cleanup["scope"] == "owned POSIX process group"
+                and cleanup["group_sigkill_sent"] is False and cleanup["group_signal_errno"] is None
+                and cleanup["escaped_sessions_claimed"] is False and cleanup["descendants_reaped_by_runner"] is False
+                and type(group["runner_pid"]) is int and group["runner_pid"] > 0
+                and type(command["pid"]) is int and command["pid"] > 0
+                and type(cleanup["live_group_members_after"]) is int and cleanup["live_group_members_after"] == 0,
+                "Complete Darwin process-group cleanup with raw observations is required")
+        cwd_path = recorded_path(cwd)
+        capture = cwd_path.with_name(cwd_path.name + "-capture")
+        for phase in ("before", "after"):
+            observation = group[phase]
+            require(type(observation["exit_code"]) is int and observation["exit_code"] == 0
+                    and observation["argv"] == list(node_oracle.DARWIN_PS),
+                    "Darwin process-group observation failed")
+            data = {}
+            for stream in ("stdout", "stderr"):
+                original = observation["logs"][stream]
+                name = f"group-{phase}.{stream}.log"
+                path = originals.file(original)
+                require(recorded_path(original["path"]) == capture / name and
+                        same_actual_leaf(path, originals.path(str(capture)) / name),
+                        "Darwin process-group raw capture path differs")
+                data[stream] = path.read_bytes()
+            require(not data["stderr"] and node_oracle.darwin_group_state(
+                data["stdout"], command["pid"], group["runner_pid"]) == (True, 0),
+                "Darwin process-group raw observation did not establish retirement")
     else:
         require(cleanup["scope"] == "owned POSIX process group" and cleanup["group_sigkill_sent"] is True
                 and cleanup["escaped_sessions_claimed"] is False and cleanup["descendants_reaped_by_runner"] is False
@@ -457,7 +513,48 @@ def raw_side(originals, side, case, expected, original_fixture, launcher, suffix
     return output
 
 
-def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index):
+def verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target, historical):
+    acquisition = originals.read(acquisition_ref)
+    signature = acquisition["signature"]
+    require((acquisition["schema"], acquisition["action"], acquisition["status"], acquisition["version"])
+            == ("qaplet.node-oracle.v1", "acquire", "pass", lock["version"])
+            and same(acquisition["lock"], receipt["lock"])
+            and signature["obtained"] is True and signature["verification"] == "verified"
+            and signature == receipt["acquisition"]["signature"], "Signed Oracle acquisition required")
+    require(signature["signing_fingerprints"]
+            and set(signature["signing_fingerprints"]) <= set(lock["signature_primary_fingerprints"]),
+            "Oracle acquisition used an unpinned signing identity")
+    require(acquisition["checksums"]["source"] == lock["checksums_source"]
+            and signature["source"] == lock["source"] + "SHASUMS256.txt.sig",
+            "Oracle acquisition used different checksum/signature sources")
+    sums = originals.file(acquisition["checksums"])
+    originals.file(signature["original"])
+    archive = acquisition["targets"][target]
+    entry = lock["targets"][target]
+    require(archive["status"] == "verified" and archive["sha256"] == entry["sha256"]
+            and archive["source"] == lock["source"] + entry["archive"]
+            and node_oracle.checksum_records(sums).get(entry["archive"]) == entry["sha256"],
+            "Signed acquisition does not bind the selected target archive")
+    if not historical:
+        command = signature["command"]
+        require(command["exit_code"] == 0 and command["timed_out"] is False, "Oracle signature check did not complete")
+        keyring = signature["keyring"]
+        originals.file(keyring)
+        require(command["argv"] == ["gpgv", "--status-fd=1", "--keyring", keyring["path"],
+                                       signature["original"]["path"], acquisition["checksums"]["path"]],
+                "Oracle signature command differs from the selected originals")
+        actual = {}
+        for stream, log in command["logs"].items():
+            require(command[stream + "_log"] == log["path"], "Oracle signature log path differs")
+            actual[stream] = originals.file(log)
+        distinct_file_ids(actual.values())
+        require(set(actual) == {"stdout", "stderr"} and
+                node_oracle.signing_fingerprints(actual["stdout"].read_text(encoding="utf-8"))
+                == signature["signing_fingerprints"], "Oracle signature status differs from the raw output")
+    return archive
+
+
+def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition):
     receipt = originals.read(report_record)
     require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
             == ("qaplet.node-oracle.v1", "run", "public-cli-differential", target),
@@ -470,27 +567,32 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     require(same(receipt["suite"], identity(suite)), "Oracle suite differs from checked-in catalog")
     originals.file(receipt["suite"])
     lock_path = node_oracle.LOCK
-    require(same(receipt["lock"], identity(lock_path)) and same(receipt["lock"], handoff["oracle"]["lock"]),
-            "Oracle lock differs from the supply and catalog")
+    require(same(receipt["lock"], identity(lock_path)), "Oracle lock differs from the catalog")
+    if "oracle" in handoff:
+        require(same(receipt["lock"], handoff["oracle"]["lock"]), "Oracle lock differs from the supply")
     originals.file(receipt["lock"])
     lock = read(lock_path)
     require(receipt["flags"] == lock["flags"] and receipt["profile"] == lock["profile"], "Wrong Oracle profile")
     acquisition_ref = receipt["acquisition"]["report"]
-    require(same(acquisition_ref, handoff["oracle"]["signed_acquisition"]), "Wrong signature acquiring receipt")
-    acquisition = originals.read(acquisition_ref)
-    require(acquisition["status"] == "pass" and acquisition["signature"]["verification"] == "verified"
-            and acquisition["signature"] == receipt["acquisition"]["signature"], "Signed Oracle acquisition required")
-    originals.file(acquisition["checksums"])
-    originals.file(acquisition["signature"]["original"])
+    require(same(acquisition_ref, selected_acquisition), "Wrong signature acquiring receipt")
     supervisors = ["node_oracle.py"]
     if target == "win-x64":
         supervisors += ["oracle_windows_process.py", "svc_job_windows.py"]
     require(len(receipt["supervisor_inputs"]) == len(supervisors), "Exact supervisor inputs required")
+    historical = (target in ("linux-x64", "win-x64") and
+                  HISTORICAL_ORACLE_HANDOFFS.get(handoff_ref["sha256"]) == handoff["source"] and
+                  receipt["supervisor_inputs"][0]["sha256"] == HISTORICAL_ORACLE_DRIVER_SHA)
     for source, filename in zip(receipt["supervisor_inputs"], supervisors):
-        require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
+        if not (historical and filename == "node_oracle.py"):
+            require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
         originals.file(source)
+    if not historical:
+        supplier = originals.read(handoff["supplier"])
+        frozen, = [item for item in supplier["sdk_recipe"]["files"] if item["path"] == "scripts/node_oracle.py"]
+        require(same(frozen, receipt["supervisor_inputs"][0]), "Oracle supervisor differs from the supplied SDK recipe")
+    archive = verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target, historical)
     oracle = receipt["oracle"]
-    require(oracle["archive"]["sha256"] == lock["targets"][target]["sha256"], "Wrong fixed Node archive")
+    require(same(oracle["archive"], archive), "Wrong fixed Node archive")
     originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
     report_path = recorded_path(report_record["path"])
     raw = report_path.with_name(report_path.stem + "-raw")
@@ -601,11 +703,16 @@ def evaluate(args):
                     endurance_producer=producer_ref, reader=identity(__file__), endurance_reader=local_driver,
                     selected_collection_driver=driver, native=[])
     handoff = None
+    partial_ci = False
+    selected_acquisition = None
     try:
         if supply_ref:
             handoff = originals.read(supply_ref)
-            require(handoff["status"] == "pass", "Successful #42 handoff required")
-            for name in ("supplier", "archive", "provider_zip"):
+            partial_ci = handoff.get("schema") == CI_SUPPLY
+            if partial_ci:
+                evidence["scope"] = "ci-partial"
+            require(handoff["status"] == "pass", "Successful Ubuntu supply required")
+            for name in ("supplier", "archive"):
                 originals.file(handoff[name])
             require(same(identity(ROOT / "toolchains/qaplet.lock.json"), handoff["input_lock"]),
                     "Toolchain lock differs from selected supply")
@@ -618,9 +725,17 @@ def evaluate(args):
                                 if item["path"] == "compat/matrix.json"]
             require(same(supplied_matrix, inventory["matrix"]),
                     "Capability matrix differs from the supplied product source")
-            originals.file(handoff["npm"]["lock"])
-            for package in handoff["npm"]["archives"].values():
-                originals.file(package)
+            if partial_ci:
+                selected_acquisition = selection.get("oracle_acquisition")
+                if any(row.get("oracle") for row in selection["native"].values()):
+                    require(selected_acquisition, "Select the independent CI Oracle acquisition originals")
+                    originals.file(selected_acquisition)
+            else:
+                originals.file(handoff["provider_zip"])
+                originals.file(handoff["npm"]["lock"])
+                for package in handoff["npm"]["archives"].values():
+                    originals.file(package)
+                selected_acquisition = handoff["oracle"]["signed_acquisition"]
         require(handoff or not selection["native"], "Required #42 handoff reference missing")
     except (OSError, ValueError, KeyError, TypeError) as error:
         evidence["error"] = str(error)
@@ -647,34 +762,34 @@ def evaluate(args):
                 row["workloads"][mode] = {"status": "invalid", "reason": str(error), "receipt": record}
         if provided.get("oracle"):
             try:
-                replay_target_oracle(originals, provided["oracle"], target, supply_ref, handoff, inventory, row)
+                replay_target_oracle(originals, provided["oracle"], target, supply_ref, handoff, inventory, row,
+                                     selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         if not row["cases"]["not_run"] and not row["cases"]["nonpassing"] and all(
                 item["status"] == "pass" for item in row["workloads"].values()):
             row["status"] = "pass"
-    if all(row["status"] == "pass" for row in evidence["native"]):
+    if not partial_ci and all(row["status"] == "pass" for row in evidence["native"]):
         evidence["status"] = "pass"
     write_json(args.report, evidence)
     return evidence["status"] != "pass"
 
 
-def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row):
+def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition):
     index = originals.read(index_ref)
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
     native_host(index["host"], target)
     load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))
-    require(bool(index["loader"]) == (target != "win-x64"), "Oracle index used a different OS launch route")
-    if index["loader"]:
-        originals.file(index["loader"])
-        if target in handoff["replay"]:
-            require(same(index["loader"], handoff["replay"][target]["loader"]), "Oracle loader differs from supply")
+    validate_loader(originals, target, index["host"], handoff, index["loader"], index.get("loader_manifest"))
+    if handoff.get("schema") == CI_SUPPLY:
+        require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
     row["oracle"] = {"receipt": index_ref, "host": index["host"], "errors": {}, "extra_cases": {}}
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
-            suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index)
+            suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index,
+                                              selected_acquisition)
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
     required = row["cases"]
@@ -698,11 +813,12 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     inventory = sub.add_parser("catalog")
     inventory.add_argument("--report", required=True, type=Path)
-    oracle = sub.add_parser("oracle")
+    oracle = sub.add_parser("oracle", aliases=["run-oracle"])
     oracle.add_argument("--target", required=True, choices=TARGETS)
     for name in ("handoff", "cli", "cache", "acquisition", "output-dir"):
         oracle.add_argument("--" + name, required=True, type=Path)
     oracle.add_argument("--loader", type=Path)
+    oracle.add_argument("--loader-manifest", type=Path)
     oracle.add_argument("--suite", action="append", choices=SUITES)
     oracle.add_argument("--timeout", type=float, default=30)
     oracle.add_argument("--max-output-bytes", type=int, default=1024 * 1024)
