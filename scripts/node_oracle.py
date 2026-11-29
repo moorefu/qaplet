@@ -4,11 +4,13 @@
 import argparse
 import copy
 from contextlib import ExitStack
+import ctypes
+import errno
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import shutil
 import signal
@@ -27,6 +29,67 @@ from workflow_support import guard_evidence_outputs, identity, now, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "toolchains/node-oracle.lock.json"
+TARGETS = {
+    "linux-x64": ("Linux", "x86_64"),
+    "win-x64": ("Windows", "x86_64"),
+    "darwin-x64": ("Darwin", "x86_64"),
+    "darwin-arm64": ("Darwin", "aarch64"),
+    "linux-arm64": ("Linux", "aarch64"),
+}
+TRANSLATED, APPLE_SILICON = "sysctl.proc_translated", "hw.optional.arm64"
+DARWIN_PS = ("/bin/ps", "-Aww", "-o", "pid=", "-o", "pgid=", "-o", "state=")
+
+
+def darwin_sysctl(name):
+    # Translation is specific to the calling process. A separately launched
+    # sysctl executable could select a different slice of a universal binary.
+    sysctl = ctypes.CDLL(None, use_errno=True).sysctlbyname
+    sysctl.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                       ctypes.c_void_p, ctypes.c_size_t)
+    sysctl.restype = ctypes.c_int
+    value = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    ctypes.set_errno(0)
+    if sysctl(name.encode("ascii"), ctypes.byref(value), ctypes.byref(size), None, 0) != 0:
+        return {"errno": ctypes.get_errno(), "size_bytes": None, "value": None}
+    return {"errno": 0, "size_bytes": size.value, "value": value.value}
+
+
+def darwin_sysctl_value(record):
+    if not isinstance(record, dict):
+        return None
+    if (type(record.get("errno")) is int and record["errno"] == 0 and type(record.get("size_bytes")) is int
+            and record["size_bytes"] == 4 and type(record.get("value")) is int and record["value"] in (0, 1)):
+        return record["value"]
+    if record == {"errno": errno.ENOENT, "size_bytes": None, "value": None}:
+        return 0
+    return None
+
+
+def measured_host():
+    host = host_facts()
+    if host["os"] == "Darwin":
+        probes = {key: darwin_sysctl(key) for key in (TRANSLATED, APPLE_SILICON)}
+        translated = darwin_sysctl_value(probes[TRANSLATED])
+        arm = darwin_sysctl_value(probes[APPLE_SILICON])
+        host.update(translation=probes, cpu={1: "aarch64", 0: "x86_64"}.get(arm, "unknown"),
+                    execution_mode={1: "translated", 0: "native"}.get(translated, "unknown"))
+    return host
+
+
+def require_native_host(host, target):
+    system, arch = TARGETS[target]
+    if host["os"] != system or host["execution_arch"] != arch:
+        raise ValueError(f"{target}: requested Oracle target does not match execution host")
+    if system == "Darwin":
+        probes = host.get("translation", {})
+        if (not isinstance(probes, dict) or darwin_sysctl_value(probes.get(TRANSLATED)) != 0 or
+                darwin_sysctl_value(probes.get(APPLE_SILICON)) != int(arch == "aarch64")):
+            raise ValueError(f"{target}: native Apple CPU and translation readback required")
+    if host["cpu"] != arch or host["execution_mode"] != "native":
+        raise ValueError(f"{target}: native OS/CPU/execution identity required")
+    if not isinstance(host["kernel"], str) or not host["kernel"] or type(host["page_size"]) is not int or host["page_size"] <= 0:
+        raise ValueError(f"{target}: actual kernel and OS page size required")
 
 
 def load(path):
@@ -62,6 +125,20 @@ def checked(path, expected):
     return actual
 
 
+def checksum_records(path):
+    records = {}
+    for line in path.read_text(encoding="ascii").splitlines():
+        digest, name = line.split()
+        if name in records:
+            raise ValueError("Duplicate official checksum: " + name)
+        records[name] = digest
+    return records
+
+
+def signing_fingerprints(stdout):
+    return [line.split()[-1] for line in stdout.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+
+
 def acquire(args, report):
     lock = load(LOCK)
     args.cache.mkdir(parents=True, exist_ok=True)
@@ -76,12 +153,7 @@ def acquire(args, report):
     sums = args.cache / "SHASUMS256.txt"
     obtain(lock["checksums_source"], sums, args.fetch)
     report["checksums"] = dict(identity(sums), source=lock["checksums_source"])
-    records = {}
-    for line in sums.read_text(encoding="ascii").splitlines():
-        digest, name = line.split()
-        if name in records:
-            raise ValueError("Duplicate official checksum: " + name)
-        records[name] = digest
+    records = checksum_records(sums)
     for target in args.target:
         entry = lock["targets"][target]
         if records.get(entry["archive"]) != entry["sha256"]:
@@ -105,8 +177,9 @@ def acquire(args, report):
         raw = args.report.parent / (args.report.stem + "-raw")
         raw.mkdir()
         record, stdout, _ = command(cmd, raw, "signature", 30)
+        record["logs"] = {name: identity(record[name + "_log"]) for name in ("stdout", "stderr")}
         report["signature"]["command"] = record
-        valid = [line.split()[-1] for line in stdout.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+        valid = signing_fingerprints(stdout)
         trusted = bool(valid) and all(fingerprint in lock["signature_primary_fingerprints"] for fingerprint in valid)
         report["signature"].update(verification="verified" if record["exit_code"] == 0 and trusted else "failed",
                                     signing_fingerprints=valid)
@@ -157,7 +230,8 @@ def normalize(value, rules, observation):
         original = parent[key]
         if rule["kind"] == "cwd-root":
             root = observation["command"]["cwd"]
-            if not isinstance(original, str) or not (original == root or original.startswith(root + os.sep)):
+            separator = "\\" if PureWindowsPath(root).drive else "/"
+            if not isinstance(original, str) or not (original == root or original.startswith(root + separator)):
                 raise ValueError("Path does not belong to declared side root: " + rule["field"])
             parent[key] = "<CWD>" + original[len(root):]
         elif rule["kind"] == "pid":
@@ -189,6 +263,76 @@ def posix_group_live(group, proc_root=Path('/proc')):
     except (OSError,ValueError,IndexError):
         return None
     return count
+
+
+def darwin_group_state(stdout, group, runner_pid):
+    """Return (leader exited, live group members) from a complete Darwin ps table."""
+    processes = {}
+    try:
+        for line in stdout.decode("ascii").splitlines():
+            pid_text, group_text, state = line.split()
+            pid, pgid = int(pid_text), int(group_text)
+            if pid <= 0 or pgid < 0 or pid in processes:
+                return None, None
+            processes[pid] = (pgid, state[0])
+        runner_group, runner_state = processes[runner_pid]
+        leader_group, leader_state = processes[group]
+    except (KeyError, ValueError):
+        return None, None
+    if runner_group == group or runner_state == "Z" or leader_group != group:
+        return None, None
+    return leader_state == "Z", sum(pgid == group and state != "Z" for pgid, state in processes.values())
+
+
+def darwin_group_sample(group):
+    try:
+        sample = subprocess.run(DARWIN_PS, env={"LC_ALL": "C"}, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=1)
+        stdout, stderr, exit_code = sample.stdout, sample.stderr, sample.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout, stderr, exit_code = error.stdout or b"", error.stderr or b"", None
+    except OSError as error:
+        stdout, stderr, exit_code = b"", str(error).encode("utf-8"), None
+    state = darwin_group_state(stdout, group, os.getpid()) if exit_code == 0 and not stderr else (None, None)
+    return exit_code, stdout, stderr, state
+
+
+def save_darwin_group_sample(capture, phase, sample):
+    exit_code, stdout, stderr, _ = sample
+    logs = {}
+    for stream, data in (("stdout", stdout), ("stderr", stderr)):
+        path = capture / f"group-{phase}.{stream}.log"
+        path.write_bytes(data)
+        logs[stream] = identity(path)
+    return {"argv": list(DARWIN_PS), "exit_code": exit_code, "logs": logs}
+
+
+def retire_darwin_group(group, capture, before):
+    exited, retained = before[3]
+    sent = False
+    signal_error = None
+    if not exited or retained != 0:
+        try:
+            os.killpg(group, signal.SIGKILL)
+            sent = True
+        except OSError as error:
+            signal_error = error.errno
+    deadline = time.monotonic() + 3
+    after = darwin_group_sample(group)
+    while after[3][1] not in (0, None) and time.monotonic() < deadline:
+        time.sleep(.02)
+        after = darwin_group_sample(group)
+    live = after[3][1]
+    complete = None if retained is None or live is None else live == 0
+    if signal_error not in (None, errno.ESRCH, errno.EPERM):
+        complete = None
+    return {"scope": "owned POSIX process group", "group_sigkill_sent": sent,
+            "group_signal_errno": signal_error, "escaped_sessions_claimed": False,
+            "descendants_reaped_by_runner": False, "retained_processes_before_cleanup": retained,
+            "live_group_members_after": live, "complete": complete,
+            "darwin_group": {"runner_pid": os.getpid(),
+                             "before": save_darwin_group_sample(capture, "before", before),
+                             "after": save_darwin_group_sample(capture, "after", after)}}
 
 
 def retain_prefixes(pending, paths, budget):
@@ -267,6 +411,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     pending = {name: path.with_suffix('.pending') for name,path in paths.items()}
     proc = None
     readers = []
+    darwin = platform.system() == "Darwin"
+    darwin_sample = None
     try:
         with ExitStack() as opened:
             if fed:
@@ -293,7 +439,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 proc = OwnedProcess(argv, cwd, environment, input_stream, outputs)
                 done = proc.done
             else:
-                if not hasattr(os, 'WNOWAIT') or not hasattr(os, 'waitid'):
+                if not darwin and (not hasattr(os, 'WNOWAIT') or not hasattr(os, 'waitid')):
                     raise OSError('Safe unreaped process-group supervision unavailable')
                 proc = subprocess.Popen(argv,cwd=cwd,env=environment,stdin=input_stream,
                     stdout=outputs.get('stdout',subprocess.PIPE),stderr=outputs.get('stderr',subprocess.PIPE),start_new_session=True)
@@ -307,7 +453,15 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 reader.start()
             deadline = time.monotonic() + timeout
             while not limit.is_set():
-                if done():
+                if darwin:
+                    darwin_sample = darwin_group_sample(proc.pid)
+                    exited, live = darwin_sample[3]
+                    if live is None:
+                        record['supervisor_reason'] = 'descendant_observation_unavailable'
+                        break
+                    if exited and live == 0:
+                        break
+                elif done():
                     remaining_processes = proc.live_descendants() if os.name=='nt' else posix_group_live(proc.pid, proc_root)
                     if remaining_processes is None:
                         record['supervisor_reason'] = 'descendant_observation_unavailable'
@@ -320,7 +474,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 if time.monotonic() >= deadline:
                     record.update(timed_out=True, supervisor_reason="timeout")
                     break
-                limit.wait(.01)
+                limit.wait(.02 if darwin else .01)
             if limit.is_set():
                 record["supervisor_reason"] = "output_limit"
             if capture_files and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
@@ -332,6 +486,15 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 if not record['supervisor_cleanup']['complete']:
                     record['supervisor_reason'] = 'incomplete_supervisor_cleanup'
                 elif record['supervisor_cleanup']['retained_processes_before_cleanup'] and not record['supervisor_reason']:
+                    record['supervisor_reason'] = 'retained_output_process'
+            elif darwin:
+                cleanup = retire_darwin_group(proc.pid, capture, darwin_sample or darwin_group_sample(proc.pid))
+                record['supervisor_cleanup'] = cleanup
+                if cleanup['complete'] is None:
+                    record['supervisor_reason'] = record['supervisor_reason'] or 'descendant_observation_unavailable'
+                elif not cleanup['complete']:
+                    record['supervisor_reason'] = 'incomplete_supervisor_cleanup'
+                elif cleanup['retained_processes_before_cleanup'] and not record['supervisor_reason']:
                     record['supervisor_reason'] = 'retained_output_process'
             else:
                 retained = posix_group_live(proc.pid, proc_root)
@@ -374,10 +537,17 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                     proc.close()
             elif 'supervisor_cleanup' not in record:
                 try:
-                    os.killpg(proc.pid,signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=5)
+                    if darwin:
+                        record['supervisor_cleanup'] = retire_darwin_group(
+                            proc.pid, capture, darwin_sample or darwin_group_sample(proc.pid))
+                    else:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                except (OSError, subprocess.SubprocessError) as error:
+                    record['cleanup_error'] = str(error)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.SubprocessError as error:
+                    record['cleanup_error'] = str(error)
     try:
         observed = retain_prefixes(pending, paths, max_output_bytes)
         total = sum(observed.values())
@@ -547,13 +717,10 @@ def compare(case, left, right):
     return sorted(set(differences))
 
 
-def configured_oracle(cache, target, lock, directory, environment, evidence, *, executable_override=None):
+def configured_oracle(cache, target, lock, directory, environment, evidence, *, executable_override=None, host=None):
     """Verify the local archive and actual runtime profile before any fixture executes."""
     os_name, arch = target.split('-')
-    host = host_facts()
-    if host['os'] != {'linux': 'Linux', 'darwin': 'Darwin', 'win': 'Windows'}[os_name] or \
-            host['execution_arch'] != {'x64': 'x86_64', 'arm64': 'aarch64'}[arch]:
-        raise ValueError('not_run: requested Oracle target does not match execution host')
+    require_native_host(host if host is not None else measured_host(), target)
     oracle, archive, executable = oracle_binary(cache, target, lock)
     if executable_override is not None:
         oracle = executable_override.resolve()
@@ -584,8 +751,8 @@ def configured_oracle(cache, target, lock, directory, environment, evidence, *, 
 
 
 def differential(args, report):
-    if args.controlled_proc_root and (not args.controlled_probe or os.name == 'nt'):
-        raise ValueError('--controlled-proc-root requires a POSIX controlled runner probe')
+    if args.controlled_proc_root and (not args.controlled_probe or platform.system() != "Linux"):
+        raise ValueError('--controlled-proc-root requires a Linux controlled runner probe')
     proc_root = args.controlled_proc_root or Path('/proc')
     if args.controlled_proc_root:
         report['controlled_process_observation'] = {'proc_root':str(proc_root.resolve()),
@@ -597,7 +764,7 @@ def differential(args, report):
         raise ValueError("A nonempty suite with unique case IDs is required")
     if any(not case["id"].replace("-", "").replace("_", "").isalnum() for case in cases):
         raise ValueError("Case IDs must be simple names")
-    report.update(lock=identity(LOCK), suite=identity(args.suite), cases=[], host=host_facts(),
+    report.update(lock=identity(LOCK), suite=identity(args.suite), cases=[], host=measured_host(),
                   profile=lock["profile"], flags=lock["flags"], target=args.target,
                   scope="controlled-runner-probe" if args.controlled_probe else "public-cli-differential",
                   product_pagesize_claim="none; Oracle host facts do not establish product 64K coverage")
@@ -614,16 +781,27 @@ def differential(args, report):
     report["acquisition"] = {"signature_verification": "not_run"}
     if args.acquisition_report:
         receipt = load(args.acquisition_report)
-        if receipt["status"] != "pass" or receipt["lock"]["sha256"] != identity(LOCK)["sha256"]:
+        if (receipt["schema"] != "qaplet.node-oracle.v1" or receipt["action"] != "acquire" or
+                receipt["status"] != "pass" or receipt["lock"]["sha256"] != identity(LOCK)["sha256"]):
             raise ValueError("Acquisition receipt is not a verified receipt for this lock")
+        archive = receipt["targets"].get(args.target, {})
+        if archive.get("status") != "verified" or archive.get("sha256") != lock["targets"][args.target]["sha256"]:
+            raise ValueError("Acquisition receipt does not verify the selected Oracle target")
         report["acquisition"] = {"report": identity(args.acquisition_report), "signature": receipt["signature"]}
     raw = args.report.parent / (args.report.stem + "-raw")
     raw.mkdir()
     oracle, oracle_error = None, None
     report["oracle"] = {}
+    host_error = None
     try:
+        require_native_host(report["host"], args.target)
+    except ValueError as error:
+        host_error = str(error)
+    try:
+        if host_error:
+            raise ValueError(host_error)
         oracle = configured_oracle(args.cache, args.target, lock, raw / 'oracle-profile',
-                                   environment, report['oracle'])
+                                   environment, report['oracle'], host=report["host"])
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
         oracle, oracle_error = None, str(error)
         report["oracle"].update(status="not_run", error=oracle_error)
@@ -647,7 +825,11 @@ def differential(args, report):
         directory = raw / case["id"]
         directory.mkdir()
         entry["oracle"] = observe([str(oracle), *lock["flags"], "{fixture}"], fixture, case, directory / "oracle", args.timeout, environment, args.max_output_bytes, proc_root) if oracle else {"status": "not_run", "error": oracle_error}
-        entry["product"] = observe(product_command, fixture, case, directory / "product", args.timeout, environment, args.max_output_bytes, proc_root) if product_command else {"status": "not_run", "error": "No product command supplied"}
+        if product_command and (not host_error or args.controlled_probe):
+            entry["product"] = observe(product_command, fixture, case, directory / "product", args.timeout,
+                                       environment, args.max_output_bytes, proc_root)
+        else:
+            entry["product"] = {"status": "not_run", "error": host_error or "No product command supplied"}
         statuses = [entry[side]["status"] for side in ("oracle", "product")]
         if "not_run" in statuses:
             entry["status"] = "not_run"
@@ -684,7 +866,7 @@ def parser():
     run.add_argument("--timeout", type=float, default=30)
     run.add_argument("--max-output-bytes", type=int, default=8 * 1024 * 1024, help="Combined raw stdout/stderr budget per execution")
     run.add_argument("--controlled-probe", action="store_true", help="Separate runner-boundary probe, never product support evidence")
-    run.add_argument("--controlled-proc-root", type=Path, help="POSIX controlled probe only: substitute the process observation filesystem")
+    run.add_argument("--controlled-proc-root", type=Path, help="Linux controlled probe only: substitute the process observation filesystem")
     return result
 
 

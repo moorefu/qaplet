@@ -14,12 +14,44 @@ RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
-                              verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
+                              native_host, verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 from workflow_support import identity
 
 
 class OracleInvocationContract(unittest.TestCase):
+    def test_darwin_replay_derives_retirement_from_two_raw_process_tables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory) / "oracle"
+            capture = cwd.with_name("oracle-capture")
+            cwd.mkdir()
+            capture.mkdir()
+            for name in ("stdin.bin", "stdout.log", "stderr.log"):
+                (capture / name).touch()
+            argv = ["/bin/ps", "-Aww", "-o", "pid=", "-o", "pgid=", "-o", "state="]
+            group = {"runner_pid": 11}
+            for phase in ("before", "after"):
+                stdout = capture / f"group-{phase}.stdout.log"
+                stdout.write_bytes(b" 11 10 S\n 22 22 Zs\n")
+                stderr = capture / f"group-{phase}.stderr.log"
+                stderr.touch()
+                group[phase] = {"exit_code": 0, "argv": argv, "logs": {"stdout": identity(stdout),
+                                                                     "stderr": identity(stderr)}}
+            cleanup = {"scope": "owned POSIX process group", "complete": True,
+                       "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                       "group_sigkill_sent": False, "group_signal_errno": None,
+                       "escaped_sessions_claimed": False, "descendants_reaped_by_runner": False,
+                       "darwin_group": group}
+            command = {"cwd": str(cwd), "stdin": identity(capture / "stdin.bin"), "pid": 22,
+                       "supervisor_cleanup": cleanup, "stdout_log": str(capture / "stdout.log"),
+                       "stderr_log": str(capture / "stderr.log"),
+                       "stdio": dict(stdin="empty regular file", stdout="pipe", stderr="pipe")}
+            check_invocation(Originals([]), command, {}, "darwin-x64", cwd)
+            stdout.write_bytes(b" 11 10 S\n 22 22 Zs\n 389 22 R\n")
+            group["after"]["logs"]["stdout"] = identity(stdout)
+            with self.assertRaisesRegex(ValueError, "raw observation did not establish retirement"):
+                check_invocation(Originals([]), command, {}, "darwin-x64", cwd)
+
     def test_replay_binds_stdin_bytes_stdio_cwd_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -47,6 +79,8 @@ class OracleInvocationContract(unittest.TestCase):
                     case = {"stdin_bytes": [0, 255], "stdio": profile}
                     command["stdio"] = dict(zip(("stdin", "stdout", "stderr"), stdio))
                     check_invocation(Originals([]), command, case, "linux-x64", cwd)
+                    with self.assertRaisesRegex(ValueError, "Darwin process-group"):
+                        check_invocation(Originals([]), command, case, "darwin-arm64", cwd)
                     elsewhere = root / "stdout.log"
                     elsewhere.touch()
                     with self.assertRaisesRegex(ValueError, "stdout capture identity"):
@@ -200,6 +234,26 @@ class OracleInvocationContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "actual probe directory"):
                 verify_profile_probe(originals, oracle, [], "linux-x64", cwd)
 
+    def test_linux_arm64_collection_rejects_an_unbound_loader(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            handoff, cli, loader = root / "handoff.json", root / "qaplet.com", root / "ape-aarch64.elf"
+            cli.write_bytes(b"selected CLI")
+            loader.write_bytes(b"unbound loader")
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}),
+                               encoding="utf-8")
+            host = {"os": "Linux", "cpu": "aarch64", "execution_arch": "aarch64", "execution_mode": "native",
+                    "kernel": "6.8", "page_size": 4096}
+            args = SimpleNamespace(target="linux-arm64", handoff=handoff, cli=cli, loader=loader,
+                                   loader_manifest=None, output_dir=root / "out", suite=["bootstrap-suite.json"],
+                                   acquisition=None, cache=None, timeout=1, max_output_bytes=1)
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host):
+                with self.assertRaisesRegex(ValueError, "loader differs"):
+                    collect_oracle(args)
+            self.assertFalse(args.output_dir.exists())
+
     def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
         from types import SimpleNamespace
 
@@ -216,15 +270,31 @@ class OracleInvocationContract(unittest.TestCase):
 
             for status in ("run_failed", "mismatch", "not_run", "pass"):
                 args = SimpleNamespace(target="win-x64", handoff=handoff, cli=cli, loader=None,
+                                       loader_manifest=None,
                                        output_dir=root / status, suite=[status + "-suite.json"],
                                        acquisition=None, cache=None, timeout=1, max_output_bytes=1)
-                with patch("m3_native_matrix.host_facts", return_value=host), \
+                with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                         patch("m3_native_matrix.node_oracle.differential", side_effect=observe):
                     self.assertEqual(collect_oracle(args), int(status != "pass"))
                 self.assertTrue((args.output_dir / "index.json").is_file())
 
 
 class NativeM3MatrixContract(unittest.TestCase):
+    def test_darwin_replay_requires_observed_native_translation_and_hardware(self):
+        for target, arch, hardware in (("darwin-x64", "x86_64", None), ("darwin-arm64", "aarch64", 1)):
+            translation = {"sysctl.proc_translated": {"errno": 0, "size_bytes": 4, "value": 0},
+                           "hw.optional.arm64": {"errno": 2 if hardware is None else 0,
+                                                 "size_bytes": None if hardware is None else 4, "value": hardware}}
+            host = {"os": "Darwin", "cpu": arch, "execution_arch": arch, "execution_mode": "native",
+                    "kernel": "25.1.0", "page_size": 4096 if hardware is None else 16384,
+                    "translation": translation}
+            with self.subTest(target=target):
+                native_host(host, target)
+                for unusable in ({"errno": 0, "size_bytes": 4, "value": 1},
+                                 {"errno": 13, "size_bytes": None, "value": None}):
+                    with self.assertRaisesRegex(ValueError, "translation"):
+                        native_host(dict(host, translation={**translation, "sysctl.proc_translated": unusable}), target)
+
     def test_catalog_keeps_five_mandatory_native_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
