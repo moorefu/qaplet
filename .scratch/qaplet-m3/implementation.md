@@ -284,3 +284,7 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 ## 39 本地接收
 
 2026-11-29，以 `5e45ef0` 无快进合入第 39 票，合入树等于候选 `b81749a`。Linux／Windows x86_64 消费 Ubuntu 封存供应 `6dedcd9`，核对 10 MiB 拥有堆、Buffer 与 Stream 共享额度、严格声明和 21 项内建注册。Windows 受控用例保留 copy 与三条 recursive remove 路径的 NTSTATUS。最终独立 Ubuntu 合同执行 537 项，289 项通过、248 项跳过。累计接收 01–41 共 41/48 票，第 42 票已解锁。见[第 39 票合入验收](validation-39-merge.md)。
+
+## 42 本地接收
+
+2026-11-29，以 `3db73d3` 无快进合入第 42 票，合入树等于候选 `d46c74c`。Linux／Windows x86_64 复制同一 Ubuntu 封存供应 `e559ef4` 的 CLI 和包外 C Host，各通过九项重放。Linux 在隔离网络命名空间执行，Windows 的网络隔离保持 `not_run`。两端复验原版 Commander、原版 Clack 与 Buffer，另通过七项封存包负测和 21 份公开声明的六份严格类型夹具。固定 Ubuntu 合同执行 538 项，289 项通过、249 项跳过。累计本地接收 01–42 共 42/48 票，第 43–46 票解锁并消费这套固定供应。见[第 42 票合入验收](validation-42-merge.md)。
