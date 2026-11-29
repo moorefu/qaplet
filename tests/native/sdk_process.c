@@ -217,7 +217,7 @@ static int node_child_limits(void) {
   else strcpy(entry_node,entry);
 
   qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
-  config.base.cwd=IsWindows() ? native_cwd : cwd;
+  config.base.cwd=cwd;
   config.base.cwd_length=strlen(config.base.cwd);
   config.native.limits.processes=1;
   config.native.limits.process_data_bytes=1024;
