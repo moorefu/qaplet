@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark) {
+(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, installStdio, ioBlock) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -24,6 +24,7 @@
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
+  const standardOutput = Symbol();
   let closeObservers;
 
   function notifyClose(stream) {
@@ -63,6 +64,7 @@
   class Writable extends Stream {
     #state;
     #duplex;
+    #prepareWrite;
     #token;
     #queue = [];
     #active = null;
@@ -86,7 +88,7 @@
     #syncWrites = [];
     #endCallbacks = [];
 
-    constructor(options, key = undefined, target, duplex) {
+    constructor(options, key = undefined, target, duplex, prepareWrite) {
       if (key !== streamConstruction) target = duplex = undefined;
       const objectMode = !!options?.objectMode || !!(duplex && options?.writableObjectMode);
       const highWaterMark = options?.highWaterMark ?? (duplex ? options?.writableHighWaterMark : undefined) ??
@@ -117,6 +119,7 @@
         this.#decodeStrings = options?.decodeStrings !== false;
         this.#autoDestroy = options?.autoDestroy !== false;
         this.#emitClose = options?.emitClose !== false;
+        if (key === standardOutput) this.#prepareWrite = prepareWrite;
         for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
           const hook = options?.[name];
           if (typeof hook === 'function')
@@ -267,6 +270,7 @@
         entry.chunk = fromText(entry.chunk, entry.encoding);
         entry.encoding = 'buffer';
       } else if (entry.view) entry.chunk = asBuffer(entry.chunk);
+      if (this.#prepareWrite) entry.operation = this.#prepareWrite(entry.chunk, entry.bytes);
       native(ACCEPT, this.#token, WRITE_SIDE, entry.bytes, this.#objectMode);
       this.#length += entry.length;
       this.#pendingCallbacks++;
@@ -297,7 +301,7 @@
       this.#flushing = true;
       try {
         while (!this.#active && !this.#state.destroyed && !this.#state.errored && this.#queue.length) {
-          const vector = this.#queue.length > 1 && typeof this._writev === 'function';
+          const vector = !this.#prepareWrite && this.#queue.length > 1 && typeof this._writev === 'function';
           const entries = vector ? apply(splice, this.#queue, [0]) : [apply(shift, this.#queue, [])];
           this.#writeBatch(entries, vector);
         }
@@ -337,8 +341,13 @@
           for (const {chunk, encoding} of entries) apply(push, chunks, [{chunk, encoding}]);
           this._writev(chunks, done);
         } else {
-          const {chunk, encoding} = entries[0];
-          this._write(chunk, encoding, done);
+          const {chunk, encoding, operation} = entries[0];
+          if (this.#prepareWrite) {
+            if (operation) {
+              apply(then, operation.promise, [() => defer(done), error => defer(() => done(error))]);
+              operation.start();
+            } else done();
+          } else this._write(chunk, encoding, done);
         }
       } finally {
         synchronous = false;
@@ -1362,5 +1371,54 @@
   defineProperty(Stream, 'Duplex', {value: Duplex, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Transform', {value: Transform, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'PassThrough', {value: PassThrough, writable: true, configurable: true, enumerable: true});
+
+  const then = Promise.prototype.then;
+  const minimum = Math.min;
+  function nodeStdio(stream, open, terminal) {
+    let endpoint;
+    const settle = (task, done, failed) => apply(then, task.promise, [
+      result => defer(() => done(result)), error => defer(() => failed(error))
+    ]);
+    const destroy = (error, done) => {
+      if (!endpoint) { done(error); return; }
+      endpoint.ref();
+      endpoint.close();
+      apply(then, endpoint.closed, [() => defer(() => done(error))]);
+    };
+    const input = {
+      __proto__: null,
+      highWaterMark: minimum(byteHighWaterMark, ioBlock),
+      read(size) {
+        if (!endpoint) { this.push(null); return; }
+        try {
+          endpoint.ref();
+          settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
+            if (this.destroyed) return;
+            if (viewBytes(bytes)) this.push(bytes);
+            if (eof) this.push(null);
+          }, error => this.destroy(error));
+        } catch (error) { this.destroy(error); }
+      },
+      destroy
+    };
+    class StandardInput extends Readable {
+      pause() { endpoint?.unref(); return super.pause(); }
+      resume() { endpoint?.ref(); return super.resume(); }
+    }
+    const prepareWrite = (chunk, bytes) => {
+      if (!endpoint || !bytes) return null;
+      const operation = endpoint.prepare(chunk);
+      // Queued calls can be cancelled before their write hook is selected.
+      // Keep the rejection observed even when there is no active JS hook.
+      apply(then, operation.promise, [undefined, ignore]);
+      return operation;
+    };
+    const value = stream === 0 ? new StandardInput(input) :
+      new Writable({__proto__: null, destroy}, standardOutput, undefined, undefined, prepareWrite);
+    endpoint = open && open();
+    if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
+    return value;
+  }
+  installStdio(nodeStdio);
   return Stream;
 })

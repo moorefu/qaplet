@@ -124,6 +124,8 @@ def validate(matrix, root=ROOT):
         for name in ('default','pid','platform','arch','version','versions','release','env')}
     process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string'),'nextTick':('function','(callback: (...args: any[]) => void, ...args: any[]) => void')})
     process_implemented.update({'exit':('function','(code?: number | string | null) => never'),'exitCode':('number','number | undefined')})
+    process_implemented.update({name: ('object', f'import("node:stream").{kind} & {{readonly isTTY?: true}}')
+                                for name, kind in (('stdin', 'Readable'), ('stdout', 'Writable'), ('stderr', 'Writable'))})
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
@@ -316,7 +318,7 @@ interface ImportMeta {
                     lines.append('    get '+e['path']+'(): '+e['declaration']+';')
                     lines.append('    set '+e['path']+'(code: '+e['setter_declaration']+');')
                     continue
-                lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
+                lines.append('    '+('readonly ' if e['path'] in ('pid','platform','arch','version','versions','release','stdin','stdout','stderr') and module=='process' or e['path']=='EOL' and module=='os' else '')+e['path']+': '+e['declaration']+';')
             lines.append('  }')
             for e in entries:lines.append('  export const '+e['path']+': '+e['declaration']+';')
             lines+=['  const defaultExport: '+interface+';','  export default defaultExport;','}']
