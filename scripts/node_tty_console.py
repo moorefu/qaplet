@@ -19,14 +19,15 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
-    requires_handle_limit = False
     if args.producer:
         producer = json.loads(args.producer.read_text())
         if producer['status'] != 'pass' or producer['scope'] != 'node-tty-consume':
             raise ValueError('Successful Ubuntu Node TTY consumer is required')
         binary = producer['artifacts'][0]
         fixture = producer['terminal_consumer']['fixture']
-        requires_handle_limit = 'native_handle_limit_readback' in producer['terminal_consumer']
+        if (args.case == 'host' and producer['terminal_consumer'].get('native_handle_limit_readback') !=
+                'tty-sdk-native-handle-limit.json'):
+            raise ValueError('Ubuntu Node TTY producer must declare the native handle limit readback')
         for supplied, expected in ((command[0], binary), (command[1], fixture)):
             actual = identity(supplied)
             if any(actual[key] != expected[key] for key in ('size_bytes', 'sha256')):
@@ -52,8 +53,7 @@ def main():
         passed = (passed and len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
                   and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)
                   and 'tty:text=中e\u0301🙂'.encode() in output and b'tty:resized 100x33' in output)
-        if requires_handle_limit or handle_log.is_file():
-            passed = passed and native_handle_limit_proven(handles, windows=True)
+        passed = passed and native_handle_limit_proven(handles, windows=True)
         record.update(modes=modes, mode_log=identity(mode_log) if mode_log.is_file() else None,
                       native_handle_limit=handles,
                       native_handle_limit_readback=identity(handle_log) if handles is not None else None)
