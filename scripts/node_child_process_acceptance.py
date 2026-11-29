@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,33 @@ def supplied_artifact(report, name, path):
     return actual
 
 
+def run_inherit_pipe(out, command, inputs):
+    import fcntl
+
+    read_end, write_end = os.pipe()
+    with os.fdopen(read_end, "rb") as stdin, os.fdopen(write_end, "wb"):
+        before = fcntl.fcntl(stdin, fcntl.F_GETFL)
+        stdout_path = out / "stdout.raw"
+        stderr_path = out / "stderr.raw"
+        # Hold the empty pipe open throughout the run. A blocking child would
+        # wait for input, while a child given Qaplet's temporary mode sees EAGAIN.
+        with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+            try:
+                result = subprocess.run(command, stdin=stdin, stdout=stdout, stderr=stderr, timeout=5)
+                exit_code = result.returncode
+            except subprocess.TimeoutExpired:
+                exit_code = None
+        after = fcntl.fcntl(stdin, fcntl.F_GETFL)
+    passed = (exit_code == 0 and not (before & os.O_NONBLOCK) and before == after and
+              stdout_path.read_bytes() == b"spawn inherit: unsafe pipe refused\n" and not stderr_path.read_bytes())
+    report = {"id": "36-spawn-inherit-pipe-lease", "status": "pass" if passed else "fail",
+              "inputs": inputs, "command": command,
+              "exit_code": exit_code, "stdin_flags_before": before, "stdin_flags_after": after,
+              "stdout": identity(stdout_path), "stderr": identity(stderr_path)}
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0 if passed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-report", type=Path, required=True)
@@ -33,10 +61,12 @@ def main():
     parser.add_argument("--acquisition-report", type=Path)
     parser.add_argument("--target", choices=("linux-x64", "win-x64"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal", "edges"), default="flood")
+    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal", "edges", "inherit-pipe"), default="flood")
     args = parser.parse_args()
     if (args.target == "linux-x64") != bool(args.loader):
         parser.error("The Linux target requires the locked APE loader")
+    if args.case == "inherit-pipe" and args.target != "linux-x64":
+        parser.error("The inherited pipe lease regression requires a POSIX target")
 
     build_report = args.build_report.resolve()
     report = json.loads(build_report.read_text(encoding="utf-8"))
@@ -61,6 +91,12 @@ def main():
     out = args.output_dir.resolve()
     out.mkdir(parents=True)
     fixture = FIXTURES / f"child-process-{args.case}.mjs"
+    if args.case == "inherit-pipe":
+        command = [*prefix, str(cli), "run", "--compat=node", str(fixture), "--",
+                   *prefix, *child_prefix, "--pipe", "unused"]
+        return run_inherit_pipe(out, command, {"supplier": identity(build_report), "source": report["sdk_recipe"],
+                                "cli": supplied_artifact(report, "qaplet", cli), "child": child_source,
+                                "fixture": identity(fixture), "loader": identity(args.loader.resolve())})
     if args.case == "context":
         directory = out / "child cwd 子"
         executables = directory / "bin"

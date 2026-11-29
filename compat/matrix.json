@@ -2441,6 +2441,11 @@
       "seam": "Public CLI and fixed Node with attached native regular-file stdio"
     },
     {
+      "id": "36-spawn-inherit-pipe-lease",
+      "source": "tests/fixtures/node-oracle/child-process-inherit-pipe.mjs",
+      "seam": "Public CLI with an empty blocking POSIX pipe held open during spawn and Host flags checked after return"
+    },
+    {
       "id": "36-spawn-pipe",
       "source": "tests/fixtures/node-oracle/child-process-stdio.mjs",
       "seam": "Public CLI and fixed Node with binary child stdin, stdout, stderr and EOF"
@@ -17276,13 +17281,14 @@
         "36-spawn-flood",
         "36-spawn-context",
         "36-spawn-inherit",
+        "36-spawn-inherit-pipe-lease",
         "36-spawn-pipe",
         "36-spawn-missing",
         "36-spawn-eof",
         "36-spawn-epipe",
         "36-sdk-retirement"
       ],
-      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
+      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. POSIX pipes temporarily switched to nonblocking by the CLI cannot be inherited. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
       "evidence": []
     },
     {

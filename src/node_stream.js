@@ -28,6 +28,7 @@
   let closeObservers, readStatus, writeStatus, connectPipe;
   const abortErrors = new WeakSet();
   const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
+  const {add: addCloseObserver} = Set.prototype;
   let fileReadableError, fileReadablePush, drainFileWritable, consoleWriteError;
   const countListeners = EventEmitter.prototype.listenerCount;
 
@@ -1848,7 +1849,7 @@
     getWindowSize() { return [this.#columns, this.#rows]; }
   }
 
-  function nodeStdio(stream, open, terminal, child) {
+  function nodeStdio(stream, open, terminal, childClosed) {
     let endpoint;
     const getEndpoint = () => endpoint;
     const settle = (task, done, failed) => apply(then, task.promise, [
@@ -1856,7 +1857,7 @@
     ]);
     const destroy = (error, done) => {
       if (!endpoint) { done(error); return; }
-      if (!child) endpoint.ref();
+      if (!childClosed) endpoint.ref();
       endpoint.close();
       apply(then, endpoint.closed, [() => defer(() => done(error))]);
     };
@@ -1866,7 +1867,7 @@
       read(size) {
         if (!endpoint) { this.push(null); return; }
         try {
-          if (!child) endpoint.ref();
+          if (!childClosed) endpoint.ref();
           settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
             if (this.destroyed) return;
             if (viewBytes(bytes)) this.push(bytes);
@@ -1885,7 +1886,7 @@
       return operation;
     };
     const output = {__proto__: null, destroy};
-    if (child) {
+    if (childClosed) {
       output.final = done => {
         if (!endpoint) { done(); return; }
         try {
@@ -1895,6 +1896,9 @@
       };
       const value = stream !== 0 ? new Readable(input) :
         new Writable(output, standardOutput, undefined, undefined, prepareWrite);
+      // Each child pipe has one private observer, prepared before native spawn.
+      // Defer delivery so the Stream's public close has already run.
+      apply(addCloseObserver, closeObservers(value), [() => defer(childClosed)]);
       return [value, attached => { endpoint = attached; }];
     }
     const value = stream === 0 ?

@@ -633,6 +633,9 @@ int qaplet_io_inherit_standard_locked(qaplet_runtime *r,uint32_t stream,int *fd,
   /* Child stdio uses native synchronous handles on Windows. Sharing an
    * overlapped handle would require changing the child's I/O contract. */
   if(IsWindows() && e->standard_info.kind==QAPLET_STDIO_PIPE && !e->sync_pipe)return 0;
+  /* A POSIX dup shares status flags. Child I/O must not see a blocking pipe
+   * as nonblocking merely because the CLI leased it for its reactor. */
+  if(r->node_cli_stdio&(1u<<stream))return 0;
   *fd=e->fd;*handle=e->handle;
   return IsWindows() ? *handle>0 : *fd>=0;
 }

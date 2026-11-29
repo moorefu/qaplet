@@ -246,8 +246,8 @@ static qaplet_code node_text(qaplet_string s,uint64_t limit) {
   return qaplet_utf8_valid(s.data,s.length) ? QAPLET_OK : QAPLET_INVALID_UTF8;
 }
 static qaplet_code create_internal_m3(const qaplet_config *,const qaplet_m2_config *,const qaplet_m3_config *,
-                                     const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *,int);
-static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail,int cli_stdio) {
+                                     const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *,unsigned);
+static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail,unsigned cli_stdio) {
   if(out)*out=NULL;
   qaplet_code code=qaplet_check_diagnostic(d);
   if(code)return code;
@@ -296,7 +296,7 @@ static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resourc
   return create_internal_m3(&c->base,&c->native,c,&normalized,out,d,detail,cli_stdio);
 }
 qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,0);}
-qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,1);}
+qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,unsigned leased,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,QAPLET_NODE_CLI_STDIO|leased);}
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
   if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!detail)return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
@@ -410,7 +410,7 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
                                   const qaplet_m3_config *node,
                                   const qaplet_node_resource_limits *resources,
                                   qaplet_runtime **output, qaplet_diagnostic *diagnostic,
-                                  qaplet_m2_diagnostic *detail,int cli_stdio) {
+                                  qaplet_m2_diagnostic *detail,unsigned cli_stdio) {
   if (output) *output = NULL;
   qaplet_code code = qaplet_check_diagnostic(diagnostic);
   if (code) return code;

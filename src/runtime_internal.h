@@ -26,6 +26,7 @@ extern _Thread_local unsigned qaplet_in_notify;
 typedef struct {
   uint64_t started_ns, deadline_ns, dispatch_limit;
 } qaplet_execution_budget;
+enum { QAPLET_NODE_CLI_STDIO = 1u << 3 };
 struct qaplet_runtime {
   pthread_t owner;
   /* Central first-cause publication, read by the non-JS engine guard. Never reset.
@@ -80,7 +81,8 @@ struct qaplet_runtime {
   uint64_t node_files_current,node_files_peak;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
-  int node_cli_stdio;
+  /* CLI marker plus one bit per temporarily nonblocking standard stream. */
+  unsigned node_cli_stdio;
   qaplet_string *node_env;
   qaplet_string node_host, node_launcher;
   uint64_t node_pause_ns;

@@ -2,7 +2,6 @@
 (function (EventEmitter, makeStream, defer, start, windows, maximumArgs) {
   const apply = Reflect.apply;
   const then = Promise.prototype.then;
-  const once = EventEmitter.prototype.once;
   const emit = EventEmitter.prototype.emit;
   const isArray = Array.isArray;
   const toString = String;
@@ -34,20 +33,13 @@
     }
 
     static {
-      connect = (child, native, pipes, file, args) => {
+      connect = (child, native, pipes, file, args, closed) => {
         if (!native.startupError) child.#process = native;
         child.pid = native.pid;
         const endpoints = [native.stdin, native.stdout, native.stderr];
         const streams = [child.stdin, child.stdout, child.stderr];
-        let remaining = 1;
-        const closed = () => {
-          if (--remaining === 0) apply(emit, child, ['close', child.exitCode, child.signalCode]);
-        };
         for (let i = 0; i < streams.length; ++i) {
-          if (!pipes[i]) continue;
-          ++remaining;
-          pipes[i][1](endpoints[i]);
-          apply(once, streams[i], ['close', closed]);
+          pipes[i]?.[1](endpoints[i]);
         }
         if (native.startupError) {
           const error = native.startupError;
@@ -156,9 +148,17 @@
     }
     const child = new ChildProcess();
     const pipes = [];
+    let remaining = 1;
+    const closed = () => {
+      if (--remaining === 0) apply(emit, child, ['close', child.exitCode, child.signalCode]);
+    };
     let native;
     try {
-      for (let i = 0; i < 3; ++i) if (stdio[i] === 0) pipes[i] = makeStream(i, null, false, true);
+      for (let i = 0; i < 3; ++i) {
+        if (stdio[i] !== 0) continue;
+        pipes[i] = makeStream(i, null, false, closed);
+        ++remaining;
+      }
       native = start(file, argv, cwd, environment, stdio);
     } catch (error) {
       for (let i = 0; i < pipes.length; ++i) pipes[i]?.[0].destroy();
@@ -168,7 +168,7 @@
     child.stdout = pipes[1]?.[0] ?? null;
     child.stderr = pipes[2]?.[0] ?? null;
     child.stdio = [child.stdin, child.stdout, child.stderr];
-    connect(child, native, pipes, file, passed);
+    connect(child, native, pipes, file, passed, closed);
     return child;
   }
 
