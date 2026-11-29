@@ -175,6 +175,7 @@ def outcomes(output, config, case, exit_code):
         checks['prompt_observed'] = b'Config label' in output
     if case in ('success', 'long-wait'):
         checks.update(config=config.is_file() and config.read_bytes() == CONFIG,
+                      display_unicode='中é🙂'.encode() in output,
                       wizard_order=ordered(output, b'Config label', b'TRY-AGAIN', b'Store config',
                                            b'Pick format', b'Saving', b'Stored', b'CONFIG-COMPLETE'))
         if case == 'long-wait':
@@ -201,7 +202,9 @@ def run(command, directory, case, sdk=False):
     config = directory / 'config.json'
     if case == 'save-error':
         config = directory / 'missing' / config.name
-    command = [*command, str(config)]
+    # The C host owns its cwd and supplies application argv explicitly. Use a relative
+    # operand to keep the PE launcher’s native command conversion outside the JS case.
+    command = [*command, config.relative_to(directory).as_posix() if sdk else str(config)]
     if os.name == 'nt':
         from node_clack_console import WindowsTerminal
 

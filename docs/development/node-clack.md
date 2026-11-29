@@ -44,10 +44,15 @@ SIGINT and SIGTERM, and actual Windows `CTRL_C_EVENT` each have their own
 routes. The external C consumer also checks explicit SDK signal delivery,
 stop and close during a raw prompt, and spinner cleanup after a recoverable
 timer capacity error. Windows OS delivery of SIGTERM is marked `not_run`.
+The Windows C consumer starts on the UTF-8, window-input Console profile used
+by the APE startup routine. Its explicit application argv uses a relative
+configuration path in the case directory.
 
 The reports compare public outcomes and application side effects. They retain
 the actual launch commands, terminal actions, elapsed wait, screen or terminal
 logs, original input identities and configuration hash. Spinner frames and
-diagnostic output on independent streams can interleave. Validation enforces
-the relevant prompt/render order and exact config bytes without comparing
-entire transcripts or allocation counts.
+application outcomes share the same output stream. The app checks its active
+keypress, resize and process subscriptions on return. The SDK checks aggregate
+listener counts after stream close and engine retirement, including the
+persistent keypress observer Clack installs on the borrowed input. Validation
+checks selected prompt and render order and exact config bytes.

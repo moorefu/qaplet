@@ -39,7 +39,7 @@ export async function launch(observe = () => {}) {
     const result = await configure(process.argv[2]);
     console.log(result.status === 'stored' ? 'CONFIG-COMPLETE' : `CLACK-CANCEL ${result.cause}`);
   } catch (error) {
-    console.error(`CLACK-ERROR ${error.code} ${error.syscall} ${error.name}`);
+    console.log(`CLACK-ERROR ${error.code} ${error.syscall} ${error.name}`);
     process.exitCode = 1;
   } finally {
     stdout.off('resize', resize);
