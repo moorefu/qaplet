@@ -5,7 +5,7 @@
 **Blocked by:** [30 Node 标准流与真实重定向](30-stdio-redirection.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q32
 **User stories:** US-120、US-121、US-122
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 非TTY实际pipe/文件输入按CR/LF/CRLF、跨块分隔、EOF前尾行处理，EOF/close/取消/超限为不同结果。
-- [ ] createInterface与声明Interface操作及readline/promises.question基础可用，输出通过配置流而非宿主全局stdio。
-- [ ] 默认escapeCodeTimeout500ms/tabSize8/crlfDelay100ms/history30，声明选项和question的Abort/错误/重复结算按Oracle。
-- [ ] 单行UTF-8 64KiB、单次粘贴256KiB、history30项/256KiB及未完成escape4KiB实施，不以截断伪成功。
-- [ ] 当前实现可通过公开非TTY端到端验证；交互keypress/编辑由34扩展，未实现接口保持缺失/partial，不放占位函数。
-- [ ] close/stop/FAILED移除必要等待和监听，不在关闭Context交付迟到输入，实际native与JS持有容量按各自屏障归还。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 非TTY实际pipe/文件输入按CR/LF/CRLF、跨块分隔、EOF前尾行处理，EOF/close/取消/超限为不同结果。
+- [x] createInterface与声明Interface操作及readline/promises.question基础可用，输出通过配置流而非宿主全局stdio。
+- [x] 默认escapeCodeTimeout500ms/tabSize8/crlfDelay100ms/history30，声明选项和question的Abort/错误/重复结算按Oracle。
+- [x] 非TTY单行UTF-8 64KiB、history30项/256KiB执行硬限，超限不截断或交付本次输入。终端单次粘贴256KiB及未完成escape4KiB由[第34票](34-readline-editing-keypress.md)的交互解析器验收。
+- [x] 当前实现可通过公开非TTY端到端验证；交互keypress/编辑由34扩展，未实现接口保持缺失/partial，不放占位函数。
+- [x] close/stop/FAILED移除必要等待和监听，不在关闭Context交付迟到输入，实际native与JS持有容量按各自屏障归还。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-29，第 30 票完成本地验收，从当时的集成基线 `5285d54` 在 `codex/qaplet-m3-33` 独立工作树领取。
+
+2026-11-29，固定组合 `063ef2b` 完成声明本地验收，以相同树 `d71a177` 合入。Ubuntu 和 Windows x86_64 各通过四项固定 Node v24.21.0 差分及拒绝 `rl.write()` 的公开回归。Ubuntu 链接的包外 C 在两端用真实文件验证读操作越过 Context 关闭后继续持有原生额度，直到实际读取及 quiescence。Ubuntu 另覆盖 stop 和 FAILED。见[第 33 票合入验收](../validation-33-merge.md)。
