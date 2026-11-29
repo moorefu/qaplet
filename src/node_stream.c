@@ -164,7 +164,9 @@ qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
 
 void qaplet_node_stream_release(qaplet_runtime *r) {
   JS_FreeValue(r->context, r->node_stream_value);
+  JS_FreeValue(r->context, r->node_stream_stdio);
   r->node_stream_value = JS_UNDEFINED;
+  r->node_stream_stdio = JS_UNDEFINED;
 }
 
 JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->context, r->node_stream_value); }

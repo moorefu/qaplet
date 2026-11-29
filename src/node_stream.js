@@ -1374,14 +1374,14 @@
 
   const then = Promise.prototype.then;
   const minimum = Math.min;
-  function nodeStdio(stream, open, terminal) {
+  function nodeStdio(stream, open, terminal, child) {
     let endpoint;
     const settle = (task, done, failed) => apply(then, task.promise, [
       result => defer(() => done(result)), error => defer(() => failed(error))
     ]);
     const destroy = (error, done) => {
       if (!endpoint) { done(error); return; }
-      endpoint.ref();
+      if (!child) endpoint.ref();
       endpoint.close();
       apply(then, endpoint.closed, [() => defer(() => done(error))]);
     };
@@ -1391,7 +1391,7 @@
       read(size) {
         if (!endpoint) { this.push(null); return; }
         try {
-          endpoint.ref();
+          if (!child) endpoint.ref();
           settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
             if (this.destroyed) return;
             if (viewBytes(bytes)) this.push(bytes);
@@ -1413,8 +1413,10 @@
       apply(then, operation.promise, [undefined, ignore]);
       return operation;
     };
-    const value = stream === 0 ? new StandardInput(input) :
+    const value = (child ? stream !== 0 : stream === 0) ?
+      (child ? new Readable(input) : new StandardInput(input)) :
       new Writable({__proto__: null, destroy}, standardOutput, undefined, undefined, prepareWrite);
+    if (child) return [value, attached => { endpoint = attached; }];
     endpoint = open && open();
     if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
     return value;

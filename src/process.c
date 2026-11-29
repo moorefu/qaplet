@@ -663,6 +663,13 @@ qaplet_code qaplet_get_process_status(qaplet_runtime *r,const qaplet_process *to
   }
   pthread_mutex_unlock(&r->mutex); return qaplet_report(d,code);
 }
+int64_t qaplet_process_pid(qaplet_runtime *r,const qaplet_process *token) {
+  pthread_mutex_lock(&r->mutex);
+  process_slot *s=lookup_locked(r,token);
+  int64_t pid=s ? s->pid : 0;
+  pthread_mutex_unlock(&r->mutex);
+  return pid;
+}
 qaplet_code qaplet_process_set_ref(qaplet_runtime *r,const qaplet_process *token,uint32_t ref,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);
   if (!code) code=qaplet_check_structure(token,sizeof(*token));

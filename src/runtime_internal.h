@@ -70,7 +70,7 @@ struct qaplet_runtime {
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
   JSValue node_buffer_exports, node_buffer_arraybuffer, node_buffer_stream;
-  JSValue node_stream_value;
+  JSValue node_stream_value, node_stream_stdio, node_child_process_value;
   int node_buffer_initialized;
   void *node_files_state;
   JSValue node_files_value;
@@ -186,6 +186,9 @@ JSModuleDef *qaplet_process_load(qaplet_runtime *);
 JSModuleDef *qaplet_stdio_load(qaplet_runtime *);
 void qaplet_js_async_checkpoint(qaplet_runtime *);
 void qaplet_js_async_shutdown(qaplet_runtime *);
+JSValue qaplet_node_child_process_value(qaplet_runtime *);
+JSModuleDef *qaplet_node_child_process_load(qaplet_runtime *);
+int64_t qaplet_process_pid(qaplet_runtime *,const qaplet_process *);
 void qaplet_js_io_checkpoint(qaplet_runtime *);
 /* Owner-only POD observation through public IO status, never under mutex. */
 void qaplet_js_io_poll(qaplet_runtime *);

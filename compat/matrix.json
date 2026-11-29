@@ -132,8 +132,8 @@
     {
       "id": "node:child_process",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "child_process"
     },
     {
       "id": "node:cluster",
@@ -455,6 +455,11 @@
     }
   ],
   "cases": [
+    {
+      "id": "36-spawn-flood",
+      "source": "tests/fixtures/node-oracle/child-process-flood.mjs",
+      "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
+    },
     {
       "id": "30-redirected-stdio",
       "source": "tests/fixtures/node-oracle/stdio-suite.json",
@@ -2297,6 +2302,81 @@
     }
   ],
   "entries": [
+    {
+      "id": "node-child-process-childprocess",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "ChildProcess",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "new () => ChildProcess",
+      "cases": [
+        "36-spawn-flood"
+      ],
+      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-spawn",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "spawn",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(file: string, args?: readonly string[]) => ChildProcess",
+      "cases": [
+        "36-spawn-flood"
+      ],
+      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "evidence": []
+    },
+    {
+      "id": "node-child-process-default",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }",
+      "cases": [
+        "36-spawn-flood"
+      ],
+      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "evidence": []
+    },
     {
       "id": "node-module",
       "module": "node:module",

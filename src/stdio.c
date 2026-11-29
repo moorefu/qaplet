@@ -156,7 +156,9 @@ JSValue qaplet_node_stdio_install(JSContext *c,JSValueConst self,int argc,JSValu
     JS_FreeAtom(c,name);
   }
   JS_FreeValue(c,cache);
-  return installed ? JS_UNDEFINED : JS_EXCEPTION;
+  if(!installed)return JS_EXCEPTION;
+  r->node_stream_stdio=JS_DupValue(c,argv[0]);
+  return JS_UNDEFINED;
 }
 
 static int initialize_stdio(JSContext *context,JSModuleDef *module) {
