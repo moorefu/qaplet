@@ -18,10 +18,10 @@ static qaplet_code sample(qaplet_runtime *r, uint64_t call, size_t argc,
   if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE) return QAPLET_HOST_ERROR;
   double marker = argv[0].number;
   if (marker == 99) { trace->forbidden = 1; return QAPLET_HOST_ERROR; }
-  if (marker < 0 || marker > 10 || marker != (int)marker) return QAPLET_HOST_ERROR;
+  if (marker < 0 || marker > 12 || marker != (int)marker) return QAPLET_HOST_ERROR;
   unsigned step = (unsigned)marker;
-  static const uint64_t streams[] = {0, 2, 2, 0, 2, 1, 1, 0, 2, 1, 1};
-  static const uint64_t bytes[] = {0, 0, 0, 0, 4, 4, 4, 0, 0, 0, 0};
+  static const uint64_t streams[] = {0, 2, 2, 0, 2, 1, 1, 0, 2, 1, 1, 0, 0};
+  static const uint64_t bytes[] = {0, 0, 0, 0, 4, 4, 4, 0, 0, 0, 0, 0, 0};
   qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   if (qaplet_get_node_resource_snapshot(r, &state, NULL) != QAPLET_OK) return QAPLET_HOST_ERROR;
   if (step == 0) trace->baseline = state.listeners_current;
@@ -31,7 +31,8 @@ static qaplet_code sample(qaplet_runtime *r, uint64_t call, size_t argc,
       (step == 2 && state.listeners_current != trace->baseline + 4) ||
       (step == 8 && state.listeners_current <= trace->baseline) ||
       (step == 9 && state.listeners_current != trace->baseline + 1) ||
-      (step == 10 && state.listeners_current != trace->baseline)) {
+      ((step == 10 || step == 12) && state.listeners_current != trace->baseline) ||
+      (step == 11 && state.listeners_current != trace->baseline + 3)) {
     fprintf(stderr, "Composition sample %u: streams %llu, queue bytes %llu, listeners %llu\n", step,
       (unsigned long long)state.stream_objects_current, (unsigned long long)state.stream_queued_current_bytes,
       (unsigned long long)state.listeners_current);
@@ -76,7 +77,7 @@ static int run(const char *fixture, int held, qaplet_code cause) {
   diagnostic.message = message;
   diagnostic.capacity = sizeof(message);
   qaplet_code result = qaplet_run_entry(r, fixture, strlen(fixture), &progress, &diagnostic);
-  const unsigned mask = held ? (1u << 8) | 1u : (1u << 9) | (1u << 10) | 255u;
+  const unsigned mask = held ? (1u << 8) | 1u : ((1u << 13) - 1u) & ~(1u << 8);
   for (unsigned i = 0; result == QAPLET_OK && trace.seen != mask && i < 32; i++)
     result = qaplet_pump(r, &progress, &diagnostic);
   if (result != QAPLET_OK) fprintf(stderr, "Composition entry error %d: %s\n", result, message);
