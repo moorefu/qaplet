@@ -284,3 +284,15 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 ## 39 本地接收
 
 2026-11-29，以 `5e45ef0` 无快进合入第 39 票，合入树等于候选 `b81749a`。Linux／Windows x86_64 消费 Ubuntu 封存供应 `6dedcd9`，核对 10 MiB 拥有堆、Buffer 与 Stream 共享额度、严格声明和 21 项内建注册。Windows 受控用例保留 copy 与三条 recursive remove 路径的 NTSTATUS。最终独立 Ubuntu 合同执行 537 项，289 项通过、248 项跳过。累计接收 01–41 共 41/48 票，第 42 票已解锁。见[第 39 票合入验收](validation-39-merge.md)。
+
+## 42 本地接收
+
+2026-11-29，以 `3db73d3` 无快进合入第 42 票，合入树等于候选 `d46c74c`。Linux／Windows x86_64 复制同一 Ubuntu 封存供应 `e559ef4` 的 CLI 和包外 C Host，各通过九项重放。Linux 在隔离网络命名空间执行，Windows 的网络隔离保持 `not_run`。两端复验原版 Commander、原版 Clack 与 Buffer，另通过七项封存包负测和 21 份公开声明的六份严格类型夹具。固定 Ubuntu 合同执行 538 项，289 项通过、249 项跳过。累计本地接收 01–42 共 42/48 票，第 43–46 票解锁并消费这套固定供应。见[第 42 票合入验收](validation-42-merge.md)。
+
+## 44 本地回归进展
+
+2026-11-29，固定候选 `69b9af4` 的 Standards／Spec 材料复核通过，以 `2383f60` 无快进合入两份跟踪文档。合入复核核对了固定 `e559ef4` 的 SDK ZIP、四个 APE、报告摘要以及混合 C 原始终端、退役和有限等待记录。Ubuntu 和 Windows 的 M0 探针各通过 17 项。旧 SDK／CLI 用例在 Ubuntu 通过 229 项，Windows 通过 228 项，另有一项可选 symlink 受宿主权限阻断。Windows 补跑使用 ZIP 中同字节的 D 盘 fixture。C 盘原失败保留，三套新旧供应在共享目录交叉验证中均复现该目录相关差异。每端的包外 C 常规与受控场景各通过六项，四个预期保留物理责任的场景均如实记录。普通 SDK 总报告中的新增 M3 失败保留，`execFile` 参数路由失败未计为执行该功能用例。见[第 44 票本地验证](validation-44-continuity.md)。
+
+同日使用锁定实际 ARM64 64 KiB 来宾补验。固定 `e559ef4` 的旧 SDK 普通目录通过 229 项，另通过 M0 探针 17 项、包外混合 C 12 项、独立旧 C9 的 1,000 次生命周期和 100 次混合。混合组按原合同保留四例尚未完成的物理责任。报告绑定 `6.8.0-147-generic-64k`、实测页大小、公开命令、payload 前后摘要、原始串口和正常退出。各组摘要见[第 44 票 64 KiB 补验](validation-44-continuity.md#实际-arm64-64-kib-补验)。
+
+第 44 票执行状态为 `in_progress`。Linux ARM64、macOS x64／ARM64 原生和旧模式 64 KiB 专项的其余组为 `not_run`。累计接收 01–42 共 42/48 票，第 47 票继续等待 43–46。旧 M2 正式欠项保留各自的供件与验收范围。
