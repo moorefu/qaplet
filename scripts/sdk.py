@@ -279,6 +279,7 @@ HOST_CASES = (
     ("m2-process-js-bytes", ["--m2-process-js-bytes", "{self}", "{launcher}"], "M2 process JS bytes: default three pipes; copied binary write; concurrent stdout/stderr pull; BUSY; EOF; separate exit and close; automatic result retirement: pass\n"),
     ("m2-process-js-basic", ["--m2-process-js-basic", "{self}", "{launcher}"], "M2 process JS basic: explicit spawn; owner exit/reap Promise; managed closure; result and cleanup: pass\n"),
     ("m2-process-node-retirement", ["--m2-process-node-retirement", "{self}", "{launcher}"], "M3 child retirement: one held unref slot; natural, explicit exit, stop, FAILED and close reclaim actual child: pass\n"),
+    ("m2-process-node-limits", ["--m2-process-node-limits", "{self}", "{launcher}"], "M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass\n"),
     ("m2-stdio-c-close-js", ["--m2-stdio-c-close-js"], "M2 stdio C-close JS observation: no IO task; bounded completion/ref through full jobs; unref explicit pump; Runtime close suppresses pending user jobs; original handles and cleanup preserved: pass\n"),
     ("m2-stdio-js-errors", ["--m2-stdio-js-errors"], "M2 stdio ordinary JS error: callback code7 preserves OPEN and attached streams; later JS consumes EOF and returns42; terminal cleanup remains explicit: pass\n"),
     ("m2-stdio-classify", ["--m2-stdio-classify"], "M2 stdio inspect: default untouched; real stdin pipe/file/invalid classification; separate attach support: pass\n"),
