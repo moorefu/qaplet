@@ -23,8 +23,8 @@ WINDOWS_JOB_BUDGET = 55
 HELD_TIMEOUT = 'held-timeout'
 
 
-def wait_for(terminal, marker, deadline):
-    deadline = min(deadline, time.monotonic() + 8)
+def wait_for(terminal, marker, deadline, marker_timeout=8):
+    deadline = min(deadline, time.monotonic() + marker_timeout)
     while time.monotonic() < deadline:
         terminal.capture()
         if marker in terminal.output:
@@ -34,10 +34,10 @@ def wait_for(terminal, marker, deadline):
     raise RuntimeError(f'Child did not display {marker!r}')
 
 
-def dialog(terminal, case, deadline):
+def dialog(terminal, case, deadline, marker_timeout=8):
     if case in HOST_INTERRUPTS:
         return
-    wait_for(terminal, b'Config label', deadline)
+    wait_for(terminal, b'Config label', deadline, marker_timeout)
     if case == 'eof':
         return
     terminal.observe_raw()
@@ -56,19 +56,19 @@ def dialog(terminal, case, deadline):
                 raise RuntimeError('Child exited while waiting for terminal input')
         terminal.actions.append({'operation': 'await input', 'seconds': time.monotonic() - started})
         terminal.resize(100, 33)
-        wait_for(terminal, b'CLACK-RESIZE 100x33', deadline)
+        wait_for(terminal, b'CLACK-RESIZE 100x33', deadline, marker_timeout)
     terminal.send('\r')
-    wait_for(terminal, b'TRY-AGAIN', deadline)
+    wait_for(terminal, b'TRY-AGAIN', deadline, marker_timeout)
     for chunk in ('\x1b[200~', '中', 'e', '\u0301', '🙂', '\x1b[201~', '\r'):
         terminal.send(chunk)
-    wait_for(terminal, b'Store config', deadline)
+    wait_for(terminal, b'Store config', deadline, marker_timeout)
     terminal.send('n\r' if case == 'decline' else '\r')
     if case == 'decline':
         return
-    wait_for(terminal, b'Pick format', deadline)
+    wait_for(terminal, b'Pick format', deadline, marker_timeout)
     terminal.send('\x1b[B\r')
     if case in ('sigint', 'sigterm'):
-        wait_for(terminal, b'Saving', deadline)
+        wait_for(terminal, b'Saving', deadline, marker_timeout)
         terminal.signal(case)
 
 
@@ -253,7 +253,7 @@ def outcomes(output, config, case, exit_code):
     return checks
 
 
-def run(command, directory, case, sdk=False):
+def run(command, directory, case, sdk=False, *, terminal_budget=TERMINAL_BUDGET, marker_timeout=8):
     config = directory / 'config.json'
     if case == 'save-error':
         config = directory / 'missing' / config.name
@@ -268,8 +268,8 @@ def run(command, directory, case, sdk=False):
         terminal = PosixTerminal(command, directory, case == 'eof')
     error = None
     try:
-        deadline = time.monotonic() + (3 if case == HELD_TIMEOUT else TERMINAL_BUDGET)
-        dialog(terminal, case, deadline)
+        deadline = time.monotonic() + (3 if case == HELD_TIMEOUT else terminal_budget)
+        dialog(terminal, case, deadline, marker_timeout)
         if case == HELD_TIMEOUT:
             write_json(directory / 'held-ready.json', {'pid': terminal.child.pid, 'raw': terminal.raw})
             if os.name == 'nt':

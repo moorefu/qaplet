@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Replay real POSIX and pinned npm Node cases in the full-system ARM64 guest."""
+
+import argparse
+import base64
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tarfile
+import uuid
+
+from build_ape import BuildError
+from commander_acceptance import selected_cases
+from core_gate import require, same
+from foundation import ROOT, now
+from m3_guest_node import CLI, FIXTURES, LOADER, checked, command, oracle_inputs, payload, replay_evidence, replay_transport
+from m3_guest_node_resources import TTY_HOST, TTY_SOURCE
+from node_clack_terminal import CASES as CLACK
+from node_tty_evidence import READLINE_ROUTES, native_handle_limit_proven, restoration_proven
+import npm_inputs
+from sdk_node_example import MATRIX
+from workflow_support import guard_evidence_outputs, write_evidence_report, write_json
+
+
+DRIVER = '/payload/platform/run.sh'
+RUNTIME = '/payload/platform/python.tar.gz'
+APPS = '/payload/platform/apps.tar.gz'
+APP_FILES = {'commander-transform.mjs': ROOT / 'examples/commander-transform.mjs',
+             'commander-original-imports.mjs': FIXTURES / 'node-oracle/commander-original-imports.mjs',
+             'file-error-fields.mjs': FIXTURES / 'node-commander/file-error-fields.mjs',
+             **{name: FIXTURES / 'node-clack' / name for name in ('cli.mjs', 'entry.mjs', 'wizard.mjs')}}
+SCRIPTS = ('node_tty_pty.py', 'node_tty_evidence.py', 'node_clack_terminal.py', 'commander_acceptance.py',
+           'node_oracle.py', 'foundation.py', 'workflow_support.py', 'evidence.py')
+TTY = {'unicode': 'tty-unicode.mjs', 'resize': 'tty-resize.mjs', 'stream-close': 'tty-stream-close.mjs',
+       'signal-term': 'process-signals.mjs', 'signal-default': 'process-signals.mjs', 'signal-raw': 'process-signals.mjs'}
+TTY_PRODUCT_ONLY = {'stream-close'}
+PERMISSIONS = ('permissions', 'metadata-permissions')
+COMMANDER = tuple(case.name for case in selected_cases())
+
+
+def commands(flags, backend):
+    setup = command('m3-platform-setup', [DRIVER, 'setup'])
+    setup['expected_stdout'] = 'M3 guest test tools staged\n'
+    catalog = [setup]
+    if backend == 'sdk':
+        for name, fixture in (('general', 'tty-sdk.mjs'), ('readline', 'sdk-terminal-held.mjs')):
+            catalog.append(command('m3-sdk-terminal-' + name, [DRIVER, 'terminal-host', name, 'product', LOADER,
+                           '/payload/platform/' + TTY_HOST + '.com', '/payload/platform/' + fixture,
+                           *(['--readline'] if name == 'readline' else [])], timeout=60))
+        return catalog
+    for side, executable in (('product', [LOADER, CLI, 'run', '--compat=node']), ('oracle', ['/payload/oracle-node', *flags])):
+        if backend != 'both' and backend != side:
+            continue
+        for domain, scenarios in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
+            for name in scenarios:
+                if domain == 'tty' and side == 'oracle' and name in TTY_PRODUCT_ONLY:
+                    continue
+                argv = [DRIVER, domain, name, side, *executable]
+                if domain == 'tty':
+                    argv.append('/payload/platform/' + TTY[name])
+                    if side == 'product' and name.startswith('signal-'):
+                        argv.append('--')
+                    if side == 'oracle' and name == 'unicode':
+                        argv.append('manual-restore')
+                if domain == 'permission':
+                    argv.append('/payload/platform/' + name + '.mjs')
+                catalog.append(command(f'm3-{domain}-{name}-{side}', argv, timeout=120 if domain == 'clack' else 60))
+    return catalog
+
+
+def app_sources(args, evidence):
+    receipt = evidence.json(checked(args.npm_report))
+    lock_identity = checked(npm_inputs.LOCK, {'sha256': receipt['lock']['sha256'], 'size_bytes': npm_inputs.LOCK.stat().st_size})
+    require(receipt['status'] == 'pass' and receipt['command'] == 'materialize' and receipt['network'] == 'disabled' and
+            receipt['install_scripts'] == 'not_run', 'Need original offline npm materialization with no install hooks')
+    lock = npm_inputs.read_lock(npm_inputs.LOCK)
+    packages = Path(receipt['materialized'])
+    npm_inputs.verify_materialized(packages, lock, lock_identity['sha256'])
+    checked_graph = {}
+    npm_inputs.verify(lock, args.npm_cache, checked_graph)
+    require(receipt['graph'] == checked_graph['graph'] and receipt['packages'] == checked_graph['packages'],
+            'Original npm archives or package graph differ from offline materialization')
+    sources = {path.relative_to(packages).as_posix(): path for path in packages.rglob('*') if path.is_file()}
+    return {**sources, **APP_FILES}, checked_graph
+
+
+def selected_inputs(args, bundle, evidence):
+    producer = evidence.json(checked(args.supplier))
+    require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
+            producer['sdk_recipe']['working_tree_dirty'] is False, 'A successful frozen Ubuntu supply is required')
+    members = {row['file']: row for row in producer['package']['members']}
+    oracle, lock = oracle_inputs(args, evidence)
+    runtime = evidence.json(checked(args.python_report))
+    require(runtime['status'] == 'pass', 'Signed ARM64 Python test tools are missing or nonpassing')
+    for group in runtime['metadata']:
+        for name in ('release', 'index'):
+            evidence.read(group[name])
+    for package in runtime['packages']:
+        evidence.read(package)
+    observer = 'm3-guest-node-terminal-host.py' if args.side == 'sdk' else 'm3-guest-node-platform.py'
+    files = [payload(DRIVER, checked(FIXTURES / 'sdk/m3-guest-node-platform.sh')),
+             payload(RUNTIME, checked(Path(runtime['bundle']['path']), runtime['bundle'])),
+             payload(APPS, checked(bundle)),
+             payload('/payload/test-tools/m3-guest-node-platform.py', checked(FIXTURES / 'sdk' / observer))]
+    if args.side == 'sdk':
+        host = evidence.json(checked(args.tty_host))
+        require(host['status'] == 'pass' and host['external_directory_removed'] is True and host['host_artifact']['audit']['status'] == 'pass' and
+                same(host['host_source'], members[TTY_SOURCE]) and same(host['supplier'], checked(args.supplier)) and
+                same(host['archive'], producer['package']), 'Audited external terminal Host did not use the selected SDK')
+        name = TTY_HOST + '.com'
+        files.extend((payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
+                      payload('/payload/platform/' + name, checked(args.tty_host.parent / name, host['host_artifact']))))
+        for member in ('sdk/node-tty/tty-sdk.mjs', 'sdk/node-readline/sdk-terminal-held.mjs'):
+            files.append(payload('/payload/platform/' + Path(member).name, checked(args.distribution / member, members[member])))
+    elif args.side != 'oracle':
+        files.extend((payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
+                      payload(CLI, checked(args.distribution / 'qaplet.com', members['qaplet.com'])),
+                      payload('/payload/compat/matrix.json', checked(args.distribution / MATRIX, members[MATRIX]))))
+    files.extend(row for row in oracle if row['guest_path'] == '/payload/oracle-libs/libm.so.6' or
+                 (args.side in ('oracle', 'both') and row['guest_path'].startswith(('/payload/oracle-node', '/payload/oracle-libs/'))))
+    files.extend(payload('/payload/test-tools/' + name, checked(ROOT / 'scripts' / name)) for name in SCRIPTS)
+    files.extend(payload('/payload/platform/' + name, checked(FIXTURES / 'node-oracle' / name)) for name in sorted(set(TTY.values())))
+    files.extend(payload('/payload/platform/' + name + '.mjs', checked(FIXTURES / 'node-fs' / (name + '.mjs'))) for name in PERMISSIONS)
+    return files, commands(lock['flags'], args.side), producer, lock
+
+
+def export(args, bundle, evidence):
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    sources, _ = app_sources(args, evidence)
+    require(not bundle.exists(), 'Choose a new app bundle path')
+    with tarfile.open(bundle, 'x:gz') as archive:
+        for name, path in sorted(sources.items()):
+            archive.add(path, arcname=name, recursive=False)
+    files, catalog, producer, _ = selected_inputs(args, bundle, evidence)
+    for row in files:
+        original = Path(row['path'])
+        if original.is_relative_to(ROOT):
+            retained = args.output.parent / 'inputs' / row['guest_path'].removeprefix('/payload/')
+            retained.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, retained)
+            row.update(checked(retained, row))
+    write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': catalog,
+                             'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
+                             'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']})
+
+
+def verified_pair(domain, name, product, oracle, guest):
+    left, right = product['observation'], oracle['observation']
+    for side, item in (('product', product), ('oracle', oracle)):
+        require((item['domain'], item['case'], item['side']) == (domain, name, side), 'Guest observer identity differs')
+    if domain in ('tty', 'clack'):
+        for item in (left, right):
+            terminal = base64.b64decode(item['raw']['terminal.log'], validate=True)
+            recorded = item['transcript']
+            require(item['status'] == 'pass' and item['checks'] and all(item['checks'].values()) and
+                    item['host']['execution_arch'] == guest['architecture'] and item['host']['page_size'] == guest['page_size'] and
+                    bool(terminal) and (len(terminal), hashlib.sha256(terminal).hexdigest()) == (recorded['size_bytes'], recorded['sha256']),
+                    'Actual native terminal observation incomplete')
+        if domain == 'clack':
+            require(left['raw']['config.json'] == right['raw']['config.json'] and left['checks'].keys() == right['checks'].keys(),
+                    'Same-fixture Clack config or public outcome differs')
+            if name == 'long-wait':
+                require(all(any(row['operation'] == 'await input' and row['seconds'] >= 31 for row in item['actions'])
+                            for item in (left, right)), 'Clack input wait below real 31-second floor')
+    elif domain == 'commander':
+        for item in (left, right):
+            require(item['checks'] and all(item['checks'].values()) and item['command']['supervisor_reason'] is None,
+                    'Original Commander failed its public contract')
+        require(left['destination_bytes'] == right['destination_bytes'] and left['error_fields'] == right['error_fields'] and
+                (name == 'original-imports' or left['stdout'] == right['stdout']), 'Same-fixture Commander output or error differs')
+        if name == 'denied-destination':
+            require(left['uid'] == right['uid'] == 65534 and left['permission_rejected_by_host'] == right['permission_rejected_by_host'] == 13,
+                    'Commander permission refusal must come from an unprivileged native process')
+    else:
+        require(left['uid'] == right['uid'] == 65534 and left['exit_code'] == right['exit_code'] == 0 and left['raw'] == right['raw'],
+                'Native path permissions or file effects differ')
+
+
+def replay(args, bundle, evidence, report):
+    sources, npm = app_sources(args, evidence)
+    with tarfile.open(bundle, 'r:gz') as archive:
+        members = archive.getmembers()
+        require(len(members) == len(sources) and {entry.name for entry in members} == set(sources), 'Guest app bundle inventory differs')
+        for member in members:
+            require(member.isfile() and archive.extractfile(member).read() == sources[member.name].read_bytes(),
+                    'Guest app bundle changed original bytes: ' + member.name)
+    files, catalog, producer, lock = selected_inputs(args, bundle, evidence)
+    guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, catalog)
+    if args.side == 'sdk':
+        observed = {}
+        for name in ('general', 'readline'):
+            case = cases['m3-sdk-terminal-' + name]
+            body = json.loads(evidence.read(case['stdout_log']))['observation']
+            modes = base64.b64decode(body['raw']['tty-sdk-modes.ndjson'], validate=True).splitlines()
+            routes = READLINE_ROUTES if name == 'readline' else {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits'}
+            require(body['status'] == 'pass' and all(body['checks'].values()) and
+                    restoration_proven([json.loads(line) for line in modes], routes), 'External Host terminal restoration failed')
+            if name == 'general':
+                handles = json.loads(base64.b64decode(body['raw']['tty-sdk-native-handle-limit.json'], validate=True))
+                require(native_handle_limit_proven(handles, windows=False), 'External Host quota rollback/recovery missing')
+            observed[name] = case['stdout_log']
+        report.update(status='pass', evidence_verified=True, product_guest=guest, source=producer['sdk_recipe']['git_commit'],
+                      recipe=producer['sdk_recipe']['sha256'], cases=observed, tty_host=checked(args.tty_host),
+                      guest_report=checked(args.guest_report))
+        return
+    oracle_guest = guest
+    if args.side == 'product':
+        require(args.oracle_manifest and args.oracle_guest_report, 'A separately completed Oracle POSIX capture is required')
+        other = argparse.Namespace(**{**vars(args), 'side': 'oracle'})
+        oracle_files, oracle_catalog, _, _ = selected_inputs(other, args.oracle_manifest.parent / 'apps.tar.gz', evidence)
+        oracle_guest, other_cases = replay_transport(evidence, report, args.oracle_guest_report, args.oracle_manifest,
+                                                    oracle_files, oracle_catalog)
+        cases.update(other_cases)
+    observations = {}
+    for domain, names in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
+        for name in names:
+            if domain == 'tty' and name in TTY_PRODUCT_ONLY:
+                product = cases[f'm3-{domain}-{name}-product']
+                result = json.loads(evidence.read(product['stdout_log']))['observation']
+                require(result['status'] == 'pass' and all(result['checks'].values()), 'Borrowed terminal output retired early')
+                observations[domain + '-' + name] = {'product': product['stdout_log'],
+                    'oracle_scope': 'Qaplet ownership contract. Fixed Node retains the input isRaw property on directional close.'}
+                continue
+            records = {side: cases[f'm3-{domain}-{name}-{side}'] for side in ('product', 'oracle')}
+            results = {side: json.loads(evidence.read(record['stdout_log'])) for side, record in records.items()}
+            verified_pair(domain, name, results['product'], results['oracle'], guest)
+            observations[domain + '-' + name] = {side: record['stdout_log'] for side, record in records.items()}
+    report.update(status='pass', evidence_verified=True, product_guest=guest, oracle_guest=oracle_guest, oracle_flags=lock['flags'],
+                  source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
+                  windows_console_backend='not_applicable',
+                  npm_receipt=checked(args.npm_report), npm_graph=npm['graph'], cases=observations,
+                  python_harness=checked(args.python_report), guest_report=checked(args.guest_report))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=('export', 'verify'))
+    parser.add_argument('--side', choices=('both', 'product', 'oracle', 'sdk'), default='both')
+    for name in ('output', 'supplier', 'distribution', 'npm-report', 'npm-cache', 'python-report', 'oracle-cache',
+                 'oracle-libraries', 'oracle-acquisition'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--manifest', type=Path)
+    parser.add_argument('--guest-report', type=Path)
+    parser.add_argument('--oracle-manifest', type=Path)
+    parser.add_argument('--oracle-guest-report', type=Path)
+    parser.add_argument('--tty-host', type=Path)
+    parser.add_argument('--paths', type=Path)
+    args = parser.parse_args()
+    if args.operation == 'verify' and not (args.manifest and args.guest_report):
+        parser.error('verify requires --manifest and --guest-report')
+    if args.operation == 'verify' and args.side == 'oracle':
+        parser.error('select the product guest for paired verification')
+    if args.side == 'sdk' and not args.tty_host:
+        parser.error('SDK terminal validation requires the audited --tty-host receipt')
+    guard_evidence_outputs([args.output], [args.supplier, args.npm_report, args.python_report, args.oracle_libraries,
+                                          args.oracle_acquisition, args.manifest, args.guest_report, args.oracle_manifest,
+                                          args.oracle_guest_report, args.paths], [args.distribution])
+    require(not args.output.exists(), 'Choose a new POSIX guest output')
+    bundle = (args.manifest or args.output).parent / 'apps.tar.gz'
+    evidence = replay_evidence(args.paths)
+    if args.operation == 'export':
+        export(args, bundle, evidence)
+        return 0
+    report = {'schema_version': 1, 'report_kind': 'm3-actual64k-node-posix', 'report_id': str(uuid.uuid4()),
+              'started_at': now(), 'status': 'fail', 'evidence_verified': False, 'release_ready': False}
+    try:
+        replay(args, bundle, evidence, report)
+    except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
+        report.update(reason=str(error))
+    report.update(finished_at=now(), evidence_index=list(evidence.index.values()))
+    write_evidence_report(args.output, report)
+    print(json.dumps({key: report[key] for key in ('status', 'evidence_verified')}))
+    return report['status'] != 'pass'
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
