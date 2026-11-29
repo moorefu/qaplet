@@ -5,7 +5,7 @@
 **Blocked by:** [32 TTY 类型、raw、resize 与 Unicode](32-tty-unicode-restoration.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q39
 **User stories:** US-123、US-124、US-125、US-126
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 32 票完成本地验收，从集成基线 `278017e` 在 `codex/qaplet-m3-35` 独立工作树领取。

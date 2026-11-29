@@ -136,3 +136,86 @@ macOS、原生 ARM64、实际 64 KiB 和耐久门禁继续保持未运行。本�
   SHA-256 为 `82b41083eb3b27b6c3fda49cab6ae58468ddd3d1e1276770d49a9e9f4702fd00`。
   原件为 C 盘验证工作树 `out/32-a703fd0-consumers/node-tty-linux.json` 和修复
   工作树 `out/m3-32-bootstrap-probe/sealed-sdk-tty-win.json`。
+
+## 原生恢复未完成与句柄额度
+
+审查修复提交 `831b7f5`，与已接收的第 33 票 `5da2155` 合成于
+`f0f7376f8dc84feb6311e9d307e566855e43d943`。Node 输入在 raw 模式修改后记录
+待恢复责任。设置失败且回滚受阻时，`isRaw` 保留公开语义，输入 `close` 仍等待
+自身模式实测恢复。正常方向关闭可以保留其它标准流及其窗口尺寸观察。
+
+- 受控 `--node-raw-rollback` 通过真实 PTY 和 Console 修改模式并造成读回不符，
+  随后暂时拒绝回滚和组恢复。旧封装 `a703fd0` 的两端都在模式仍为 raw 时交付
+  输入 `close`。把修复的 `io.o` 链接在同一旧归档前，两端都在恢复放行并实际
+  读回后才交付该事件。关闭和 quiesce 仍报告原生清理错误，最终物理计数归零。
+  独立对照原件在 C 盘验证工作树的 `out/32-raw-rollback-{red,green}-v2/` 和
+  `out/32-raw-rollback-console-comparison.txt`。
+- 包外 Node TTY 宿主分别以真实终端的两路附接实测用量确定句柄上限。保留
+  reactor registrations 上限 16，请求第三路得到 `RESOURCE_LIMIT`、完整回滚并
+  读回原状态。只增加一个句柄后，Linux 由 4 到 5，Windows 由 5 到 6，三路均
+  附接成功且实际 registrations 为 4。Windows 三个模式 `[503,7,7]` 和代码页
+  `[437,1252]` 在拒绝与成功清理后逐项相等。Linux 核对完整 termios 和共享 flags。
+  小规模链接对照在 `out/32-handle-quota-overlay/` 和 `out/32-handle-quota-green/`。
+
+### 冻结供应与同字节回放
+
+`f0f7376` 的 Ubuntu 供应和输入前后核验通过。原件在 C 盘验证工作树
+`out/32-sdk-f0f7376/`。合成后的 capability 生成检查和 12 项合同通过。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| 供应收据 | `88d8cf585323db274b6a00efd279f1a01e12cbe0c3305e76c7bf8926934a6988` |
+| SDK 构建报告 | `1814764e8a002d61f54d089d8159b3b2780b72084861b20e9d0a398484cae19a` |
+| SDK 配方（1157 文件） | `e16c228c41b59440212a006946d7cde2cf3d272ba7f207bad23a83c5a393dae7` |
+| SDK 聚合 | `d04b7e516d3001bfc29f54a260cbafef9ec609c2c204c30faeb74c42837165c0` |
+| SDK ZIP | `86af025fdf00b893c996ae29cd7d3f375c1b9f7c2f87f1298da4883975a36ff9` |
+| CLI APE | `09a0f04d8a52340b0a8b8a6d4318953eae577245e253719a3f7bfa98d06b5438` |
+
+- 供应 CLI 在 Linux 真 PTY 通过四条 Node 终端路由和已注册输出观察器的方向关闭
+  补验，另通过四条旧 CLI 终端路径及双通道反压合同。Windows 真 Console 九条 CLI
+  路由通过，三路 mode `[503,15,15]` 和 CP `[437,1252]` 全部恢复。输出观察器
+  补验仅在输入 `close` 后才请求实际 resize，仍收到 `100×33`。该补验也通过
+  `node:readline` 交付一行。原件位于 C 盘 `out/32-f0f7376-cli/` 和修复工作树
+  `out/m3-32-bootstrap-probe/linux-followup-*`。
+- 同一封装的包外 Node host 在 Linux 通过八条、Windows 通过十条标准路由，另有
+  句柄额度拒绝／重试读回。原件为 C 盘 `out/32-f0f7376-consumers/node-tty-{linux,win}.json`。
+  Linux 从该封装 ZIP 编译普通和受控 TTY fixture，Linux 14 项和 Windows 同字节
+  21 项通过。原件为同目录 `tty-{linux,win}.json`，各含一项 Node raw 回滚。
+- 原生 helper 退役的独立证据是 `tty-win.json` 的 `control-exit` 和 `exit-wake`
+  两项。前者保留物理 helper、句柄及栈计费至实际退出／join。后者验证实际退出／join
+  唤醒 owner。这两项与 Node raw 受控恢复验证分别执行和记录。
+
+### 测试与证据门禁补修
+
+`03612252` 和 `698e5a6` 相对 `f0f7376` 仅修改测试、证据消费工具及其配方
+文件列表。产品 `src/`、ABI、能力矩阵及类型声明不变。
+
+- Windows host 入口要求实际句柄额度 JSON。提供 Ubuntu producer 时还需它声明
+  对应 sidecar。实际入口的缺失声明和缺失 sidecar 合同均拒绝。共用读取器核对
+  类型、拒绝／回滚、额度关系和三个完整模式快照。四项合同通过。
+- Windows quota helper 的两个设置调用及两个恢复调用分别执行。隔离 Console 上
+  受控拒绝 input setter 或 output setter，另一方向实际设置后，两种模式／代码页
+  都完整恢复。原件为 C 盘 `out/32-quota-cleanup-injection/`。旧 helper 的
+  output setter 拒绝对照保留为失败，修复两项通过。
+- 对同一 `f0f7376` SDK 归档外部链接补修 fixture，使用公开附接的
+  `process.stdin` 验证 HWM 0。在两字节硬额度下依次保留 A（低于额度）、B
+  （等于额度），拒绝 C 并报告 `ERR_QAPLET_LIMIT`。读出的队列是 AB，HWM
+  仍为 0，终结后资源回收。受控 raw fixture 通过公开快照证明 Runtime 为 OPEN，
+  在释放恢复故障后用有限 owner pump 等待 `close` 和实际模式读回，再执行
+  Runtime close／quiesce。Linux、Windows 均通过。原件在 C 盘
+  `out/32-profile-queue-followup-v2/` 的 `final-linux/`、
+  `native-host-win.json` 和 `native-rollback-win/`。早期试验的 `read(2)`
+  会提升 HWM，等待实际输入后达到监督截止，原始日志保留。正式补验用无大小的
+  `read()` 消费队列。
+- M2 guest 目录三项合同通过，required 目录保持 50 项。Node raw 受控模式移到
+  `sdk_tty.py run --node-faults` 的显式回放范围，退出／join 等 M2 默认目录
+  继续独立执行。
+
+本地重放命令保存在修复工作树 `out/m3-32-bootstrap-probe/` 的
+`consume-followup.sh`、`linux-followup.sh`、`console-followup.py`、
+`profile-queue-final.sh` 和 `profile-queue-execute.sh`。Ubuntu 两个包外供应
+命令分别为 `bash consume-followup.sh node-tty` 和
+`bash consume-followup.sh tty`。Windows 用固定 checkout 的 `node_tty_console.py
+--case host --producer ...` 及 `sdk_tty.py run --producer ... --build-report ...`
+消费这些报告及同一容器字节。补修后的受控用例以同一外部链接的 `fault.com
+--node-raw-rollback` 在真实 Linux PTY 和 Windows Console 重放。

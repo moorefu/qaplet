@@ -15,7 +15,7 @@ STYLE = {'validateStream': 'boolean', 'stream': 'import("node:stream").Stream'}
 INSPECT = {
     'showHidden': 'boolean', 'depth': 'number | null', 'colors': 'boolean', 'customInspect': 'boolean',
     'maxArrayLength': 'number | null', 'maxStringLength': 'number | null', 'breakLength': 'number',
-    'compact': 'boolean | number', 'sorted': 'boolean | ((left: string, right: string) => number)',
+    'compact': 'boolean | 0', 'sorted': 'boolean | ((left: string, right: string) => number)',
     'getters': 'boolean | "get" | "set"', 'numericSeparator': 'boolean',
 }
 CONSOLE = {name: '(...args: unknown[]) => void' for name in ('log', 'info', 'debug', 'warn', 'error')}
