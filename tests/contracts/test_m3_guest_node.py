@@ -106,7 +106,7 @@ class GuestNodeContract(unittest.TestCase):
         import hashlib
 
         package = BytesIO()
-        with tarfile.open(fileobj=package, mode='w') as archive:
+        with tarfile.open(fileobj=package, mode='w', encoding='utf-8') as archive:
             member = tarfile.TarInfo('./usr/bin/python3.12')
             data = b'archived original'
             member.size = len(data)
