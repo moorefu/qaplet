@@ -10,7 +10,8 @@ import uuid
 from build_ape import BuildError
 from core_gate import require, same
 from foundation import now
-from m3_guest_node import CLI_CAPTURE, FIXTURES, LOADER, capture, checked, command, payload, replay_evidence, replay_transport
+from m3_guest_node import (CLI_CAPTURE, FIXTURES, LOADER, capture, checked, command, payload, replay_evidence,
+                           replay_transport, require_distinct_export_output)
 from sdk_node_checkpoints import CASES as CHECKPOINTS
 from sdk_node_mixed import CASES, DATA, compile_host
 from workflow_support import guard_evidence_outputs, write_evidence_report, write_json
@@ -97,6 +98,7 @@ def export(args, seed):
         write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': commands,
                                  'supplier': checked(args.supplier), 'host': checked(args.host)})
         return
+    require_distinct_export_output(args.output, seed, 'binary seed')
     require(not seed.exists(), 'Choose a new original seed path')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with seed.open('xb') as out:
@@ -164,7 +166,7 @@ def main():
         parser.error('verify requires --manifest and --guest-report')
     if args.operation in ('export', 'verify') and not args.host:
         parser.error('export and verify require an audited --host receipt')
-    seed = (args.manifest or args.output).parent / 'input.bin'
+    seed = (args.output if args.operation == 'export' else args.manifest or args.output).parent / 'input.bin'
     guard_evidence_outputs([args.output], [args.supplier, args.host, args.manifest, args.guest_report, args.paths], [args.distribution])
     require(not args.output.exists(), 'Choose a new mixed resource report path')
     if args.operation == 'compile-checkpoint':

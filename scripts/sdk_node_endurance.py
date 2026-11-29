@@ -180,6 +180,7 @@ def verify_finished(raw, app, expected_events):
 
 
 def verify_cycle(raw, app, index, phase, outcome, baseline=None):
+    first_ms = raw.peek()['at_ms']
     if outcome != 3:
         mixed = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
     else:
@@ -190,7 +191,27 @@ def verify_cycle(raw, app, index, phase, outcome, baseline=None):
             'Cycle order or result changed')
     if baseline:
         verify_os_baseline(baseline, row)
-    return row, mixed
+    return row, mixed, (row['elapsed_ms'], first_ms, raw.time)
+
+
+def verify_cycle_timings(cycles, ready_ms, checkpoints):
+    # The fixture writes each latency after destroy. Timed barriers inside the
+    # cycle give a lower bound, and adjacent cycles or progress bound its end.
+    offset, previous_end, previous_elapsed = 0, ready_ms, 0
+    for stop, sampled_ms, elapsed_ms in checkpoints:
+        group_start, group_total = previous_end, 0
+        for index in range(offset, stop):
+            elapsed, first, last = cycles[index]
+            enclosing_end = cycles[index + 1][1] if index + 1 < stop else sampled_ms
+            require(type(elapsed) is int and previous_end <= first <= last <= enclosing_end and
+                    last - first <= elapsed <= enclosing_end - previous_end,
+                    'Individual cycle latency exceeds its monotonic window')
+            group_total += elapsed
+            previous_end = last
+        require(group_total <= min(elapsed_ms - previous_elapsed, sampled_ms - group_start),
+                'Cumulative cycle latency exceeds its progress window')
+        offset, previous_end, previous_elapsed = stop, sampled_ms, elapsed_ms
+    require(offset == len(cycles), 'Progress did not enclose all measured cycles')
 
 
 def verify_os_baseline(baseline, row):
@@ -203,9 +224,16 @@ def verify_wait(raw, app, baseline, round_no, phase_ms):
     open_state(row, 1, baseline)
     require(values(row, ('phase', 'round', 'requested_ms', 'drive_reason', 'drive_progressed', 'drive_code')) ==
             ('idle', round_no, phase_ms, 2, 0, 0), 'Idle window did not enter a genuine native wait')
-    require(row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['waits'] - row['waits_before'] == 1,
+    start, end = values(row, ('start_ms', 'end_ms'))
+    require(type(start) is int and type(end) is int and start < end <= row['at_ms'] and
+            end - start + 10 >= phase_ms and row['waits'] - row['waits_before'] == 1,
             'Idle window returned early or lacked a single native wait')
     return row
+
+
+def verify_open_end_clock(end, previous_end, final_ms):
+    require(type(end['end_ms']) is int and previous_end <= end['end_ms'] <= end['at_ms'] <= final_ms,
+            'OPEN end clock falls outside its final phase and observed barrier')
 
 
 def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
@@ -218,6 +246,8 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
     require(len(start_rows) == final['completed'] * 3, 'Missing or extra OPEN phase starts')
     waits = []
     start = baseline['start_ms']
+    require(type(start) is int and baseline['at_ms'] <= start <= final['at_ms'],
+            'OPEN start clock falls outside its baseline and final observation')
     previous_end = start
     dispatches = baseline['dispatches']
     for round_no in range(1, final['completed'] + 1):
@@ -240,24 +270,29 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
             open_state(row, 1, baseline)
             require(values(row, ('round', 'phase', 'batches')) == (round_no, phase, len(batches) - before_count),
                     'Wrong phase order or batch total')
-            require(previous_end <= row['start_ms'] <= label['at_ms'] <= row['end_ms'] and
+            phase_start, phase_end = values(row, ('start_ms', 'end_ms'))
+            require(type(phase_start) is int and type(phase_end) is int and
+                    previous_end <= phase_start <= label['at_ms'] <= row['at_ms'] <= phase_end <= final['at_ms'] and
                     label['elapsed_ms'] == row['start_ms'] - start and
                     row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['dispatches'] >= dispatches,
                     'OPEN phase clocks or active ledger regressed')
             if phase == 'idle':
                 wait = waits[-1]
-                require(row['start_ms'] <= wait['start_ms'] < wait['end_ms'] <= row['end_ms'] and
+                require(phase_start <= wait['start_ms'] < wait['end_ms'] <= wait['at_ms'] <= row['at_ms'] and
                         row['dispatches'] == dispatches, 'Idle window dispatched work or fell outside the recorded phase')
             else:
+                observed = batches[before_count:]
                 require(row['dispatches'] > dispatches and
-                        all(row['start_ms'] <= batch['at_ms'] <= row['end_ms'] for batch in batches[before_count:]),
-                        'Mixed work did not run inside its phase')
+                        all(phase_start <= batch['at_ms'] <= row['at_ms'] and
+                            type(batch['elapsed_ms']) is int and batch['elapsed_ms'] >= 0 for batch in observed) and
+                        sum(batch['elapsed_ms'] for batch in observed) <= phase_end - phase_start,
+                        'Mixed work timing did not fit inside its phase')
             dispatches, previous_end = row['dispatches'], row['end_ms']
     end = raw.take('open-end', app)
     open_state(end, 1, baseline)
+    verify_open_end_clock(end, previous_end, final['at_ms'])
     elapsed = end['end_ms'] - start
-    require(elapsed >= count * 1000 and elapsed == final['elapsed_ms'] and
-            end['end_ms'] >= previous_end and values(end, ('rounds', 'batches', 'dispatches')) ==
+    require(elapsed >= count * 1000 and elapsed == final['elapsed_ms'] and values(end, ('rounds', 'batches', 'dispatches')) ==
             (final['completed'], len(batches), dispatches), 'Measured single OPEN span differs from the requested run')
     row = raw.take('root-settled', app)
     require(values(row, ('lifecycle', 'application', 'root_settled', 'tokens', 'accepted', 'consumed')) ==
@@ -339,9 +374,10 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     require(all(type(clock) is int and clock >= 0 for clock in clocks) and clocks == sorted(clocks),
             'Invalid or regressing Host monotonic clocks')
     raw = Barriers(ndjson(barriers_path), ready, final['at_ms'])
-    batches = []
+    batches, cycle_timings = [], []
     for i in range(3):
-        _, row = verify_cycle(raw, i + 1, i + 1, 'warmup', 3 if mode == 'lifecycle' else i)
+        _, row, timing = verify_cycle(raw, i + 1, i + 1, 'warmup', 3 if mode == 'lifecycle' else i)
+        cycle_timings.append(timing)
         if row:
             batches.append(row)
     baseline = raw.take('os-baseline')
@@ -350,6 +386,8 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
             'Missing native post-warmup resource baseline')
     waits, measured, measured_ms = [], [], final['elapsed_ms']
     if mode == 'soak':
+        opening = raw.peek()['at_ms']
+        checkpoints = [(len(cycle_timings), opening, opening - ready['at_ms'])]
         waits, open_batches, measured_ms = verify_open(raw, final, phase_ms, count, progress[1:-1], baseline)
         batches.extend(open_batches)
         measured = open_batches[3:]
@@ -360,15 +398,18 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
                 all(values(row, ('type', 'phase', 'application_id')) == ('progress', mode, 0)
                     for row in progress[1:-1]), 'Missing or extra measured cycle progress')
         for i in range(count):
-            cycle, row = verify_cycle(raw, i + 4, i + 1, 'measured', 3 if mode == 'lifecycle' else i % 3, baseline)
+            cycle, row, timing = verify_cycle(raw, i + 4, i + 1, 'measured', 3 if mode == 'lifecycle' else i % 3, baseline)
+            cycle_timings.append(timing)
             if row:
                 batches.append(row)
             measured.append(cycle)
+        checkpoints = [(3 + row['completed'], row['at_ms'], row['elapsed_ms']) for row in progress[1:]]
     raw.end()
     progress_times = [row['elapsed_ms'] for row in progress]
     require(all(type(row['elapsed_ms']) is int and 0 <= row['elapsed_ms'] <= row['at_ms'] - ready['at_ms']
                 for row in progress) and progress_times == sorted(progress_times),
             'Progress elapsed clocks disagree with the Host monotonic span')
+    verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
     require(stdout_path.read_bytes() == b'stdio\n' * len(batches), 'STDOUT differs from acknowledged native writes')
     return dict(mode=mode, count=len(measured), measured_ms=measured_ms, batches=len(batches),
                 workloads={phase: sum(row['phase'] == phase for row in batches) for phase in ('load', 'cancel', 'error')},

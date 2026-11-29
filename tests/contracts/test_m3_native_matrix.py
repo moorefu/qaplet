@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import Originals, check_invocation, collect_oracle
+from m3_native_matrix import Originals, check_invocation, collect_oracle, verify_case_files, verify_profile_probe
 from workflow_support import identity
 
 
@@ -53,6 +53,36 @@ class OracleInvocationContract(unittest.TestCase):
                             check_invocation(Originals([]), {**command, **changes}, case, "linux-x64", cwd)
                     with self.assertRaisesRegex(ValueError, "stdin bytes"):
                         check_invocation(Originals([]), command, {**case, "stdin_bytes": [0, 254]}, "linux-x64", cwd)
+
+    def test_case_files_must_belong_to_the_actual_side_and_declared_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            product, oracle = root / "product", root / "oracle"
+            for side in (product, oracle):
+                side.mkdir()
+                (side / "observation.json").write_bytes(b"same output")
+            local = identity(product / "observation.json")
+            replay = {"inputs": {}, "files": {"observation.json": local}}
+            verify_case_files(Originals([]), replay, root, product)
+            replay["files"]["observation.json"] = identity(oracle / "observation.json")
+            with self.assertRaisesRegex(ValueError, "declared path"):
+                verify_case_files(Originals([]), replay, root, product)
+            replay["files"]["observation.json"] = {"exists": False}
+            with self.assertRaisesRegex(ValueError, "declared absent"):
+                verify_case_files(Originals([]), replay, root, product)
+
+    def test_oracle_probe_rejects_a_substitute_expression_or_empty_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            oracle = {"executable": {"path": "node"}, "profile_inputs": [],
+                      "probe": {"argv": ["node", "--fixed-profile", "-p", "a substitute"]}}
+            with self.assertRaisesRegex(ValueError, "profile argv"):
+                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+            oracle["probe"]["argv"][-1] = (
+                "JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
+                "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+            with self.assertRaisesRegex(ValueError, "profile input inventory"):
+                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
 
     def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
         from types import SimpleNamespace

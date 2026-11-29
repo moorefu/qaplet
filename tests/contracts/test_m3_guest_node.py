@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from m3_guest_node import cached_oracle_binary, checked, replay_evidence, replay_transport
-from m3_guest_node_platform import export, replay as replay_platform
+from m3_guest_node import cached_oracle_binary, checked, export_endurance, replay_evidence, replay_transport
+from m3_guest_node_platform import export, replay as replay_platform, verified_python_runtime
+from m3_guest_node_resources import export as export_resources
 
 
 class GuestNodeContract(unittest.TestCase):
@@ -72,6 +73,34 @@ class GuestNodeContract(unittest.TestCase):
             self.assertFalse(bundle.exists())
             self.assertFalse(args.output.exists())
             self.assertEqual(original.read_bytes(), b"retained bytes")
+
+    def test_exports_reject_their_reserved_output_names_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "apps.tar.gz"
+            seed = root / "input.bin"
+            for name, execute in (
+                (bundle, lambda: export(SimpleNamespace(output=bundle), bundle, None)),
+                (seed, lambda: export_endurance(SimpleNamespace(output=seed))),
+                (seed, lambda: export_resources(SimpleNamespace(output=seed, profile="mixed"), seed)),
+            ):
+                with self.subTest(name=name):
+                    with self.assertRaisesRegex(ValueError, "reserved .* path"):
+                        execute()
+                    self.assertFalse(name.exists())
+                    self.assertFalse((root / "inputs").exists())
+
+    def test_python_observer_cannot_choose_its_own_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "python-runtime.tar.gz"
+            with tarfile.open(archive, "w:gz"):
+                pass
+            python_report = root / "python.json"
+            python_report.write_text(json.dumps({"status": "pass", "metadata": [], "packages": [], "members": [],
+                                                "bundle": checked(archive)}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Locked ARM64 Python"):
+                verified_python_runtime(replay_evidence(None), python_report)
 
     def test_paired_replay_rejects_changed_oracle_package_member(self):
         with tempfile.TemporaryDirectory() as directory:

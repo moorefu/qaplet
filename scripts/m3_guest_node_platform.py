@@ -5,7 +5,9 @@
 import argparse
 import base64
 import hashlib
+from io import BytesIO
 import json
+import lzma
 from pathlib import Path
 import shutil
 import tarfile
@@ -15,7 +17,8 @@ from build_ape import BuildError
 from commander_acceptance import selected_cases
 from core_gate import require, same
 from foundation import ROOT, now
-from m3_guest_node import CLI, FIXTURES, LOADER, checked, command, oracle_inputs, payload, replay_evidence, replay_transport
+from m3_guest_node import (CLI, FIXTURES, LOADER, checked, command, oracle_inputs, payload, replay_evidence,
+                           replay_transport, require_distinct_export_output)
 from m3_guest_node_resources import TTY_HOST, TTY_SOURCE
 from node_clack_terminal import CASES as CLACK
 from node_tty_evidence import READLINE_ROUTES, native_handle_limit_proven, restoration_proven
@@ -27,6 +30,7 @@ from workflow_support import guard_evidence_outputs, write_evidence_report, writ
 DRIVER = '/payload/platform/run.sh'
 RUNTIME = '/payload/platform/python.tar.gz'
 APPS = '/payload/platform/apps.tar.gz'
+PYTHON_LOCK = ROOT / 'guests/arm64-m3-python.lock.json'
 APP_FILES = {'commander-transform.mjs': ROOT / 'examples/commander-transform.mjs',
              'commander-original-imports.mjs': FIXTURES / 'node-oracle/commander-original-imports.mjs',
              'file-error-fields.mjs': FIXTURES / 'node-commander/file-error-fields.mjs',
@@ -86,22 +90,75 @@ def app_sources(args, evidence):
     return {**sources, **APP_FILES}, checked_graph
 
 
+def verify_python_packages(evidence, metadata, packages, guest_lock):
+    wanted = {(item['name'], item['version']): item for item in packages}
+    available = set()
+    for group in metadata:
+        release = evidence.read(group['release']).decode('utf-8')
+        index = evidence.read(group['index'])
+        expected = [group['index']['sha256'], str(len(index)), 'main/binary-arm64/Packages.xz']
+        require(any(line.split() == expected for line in release.splitlines()) and
+                '[GNUPG:] VALIDSIG ' + guest_lock['signer_fingerprint'] + ' ' in group['signature'],
+                'Locked ARM64 Python index must match its signed Ubuntu release')
+        for stanza in lzma.decompress(index).decode('utf-8').split('\n\n'):
+            fields = dict(line.split(': ', 1) for line in stanza.splitlines() if ': ' in line and not line[0].isspace())
+            key = (fields.get('Package'), fields.get('Version'))
+            if key in wanted and fields.get('Architecture') == 'arm64':
+                package = wanted[key]
+                if (fields.get('Filename'), fields.get('SHA256'), fields.get('Size')) == (
+                        package['filename'], package['sha256'], str(package['size_bytes'])):
+                    available.add(key)
+    require(available == wanted.keys(), 'Locked ARM64 Python packages must belong to the signed Ubuntu indexes')
+    for package in packages:
+        evidence.read(package)
+
+
+def verified_python_runtime(evidence, python_report):
+    runtime = evidence.json(checked(python_report))
+    lock = evidence.json(checked(PYTHON_LOCK))
+    guest_lock = evidence.json(checked(ROOT / 'guests/arm64.lock.json'))
+    require(lock['schema_version'] == 1 and runtime['status'] == 'pass' and
+            runtime.get('snapshot') == lock['snapshot'] == guest_lock['snapshot_id'] and
+            same(runtime['bundle'], lock['bundle']) and same(runtime['source'], lock['source']),
+            'Locked ARM64 Python observer receipt and bundle required')
+    evidence.read(runtime['source'])
+    metadata = runtime['metadata']
+    require(len(metadata) == len(lock['metadata']) and all(
+        same(record[key], pinned[key]) for record, pinned in zip(metadata, lock['metadata']) for key in ('release', 'index')),
+        'Locked ARM64 Python metadata inventory differs')
+    packages = runtime['packages']
+    require([{key: value for key, value in package.items() if key != 'path'} for package in packages] == lock['packages'],
+            'Locked ARM64 Python package inventory differs')
+    verify_python_packages(evidence, metadata, packages, guest_lock)
+    members = runtime['members']
+    inventory = json.dumps(members, sort_keys=True, separators=(',', ':')).encode()
+    require(len(members) == lock['members']['count'] and hashlib.sha256(inventory).hexdigest() == lock['members']['inventory_sha256'],
+            'Locked ARM64 Python member inventory differs')
+    expected = {member['target']: member for member in members}
+    bundle = runtime['bundle']
+    with tarfile.open(fileobj=BytesIO(evidence.read(bundle)), mode='r:gz') as archive:
+        archived = archive.getmembers()
+        require(len(archived) == len(expected) and {member.name for member in archived} == set(expected),
+                'Locked ARM64 Python bundle member inventory differs')
+        for member in archived:
+            require(member.isfile() and member.size == expected[member.name]['size_bytes'],
+                    'Wrong ARM64 Python bundle member: ' + member.name)
+            with archive.extractfile(member) as stream:
+                require(hashlib.sha256(stream.read()).hexdigest() == expected[member.name]['sha256'],
+                        'Changed ARM64 Python bundle member: ' + member.name)
+    return bundle
+
+
 def selected_inputs(args, bundle, evidence, *, allow_extract=False):
     producer = evidence.json(checked(args.supplier))
     require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
             producer['sdk_recipe']['working_tree_dirty'] is False, 'A successful frozen Ubuntu supply is required')
     members = {row['file']: row for row in producer['package']['members']}
     oracle, lock = oracle_inputs(args, evidence, allow_extract=allow_extract)
-    runtime = evidence.json(checked(args.python_report))
-    require(runtime['status'] == 'pass', 'Signed ARM64 Python test tools are missing or nonpassing')
-    for group in runtime['metadata']:
-        for name in ('release', 'index'):
-            evidence.read(group[name])
-    for package in runtime['packages']:
-        evidence.read(package)
+    runtime = verified_python_runtime(evidence, args.python_report)
     observer = 'm3-guest-node-terminal-host.py' if args.side == 'sdk' else 'm3-guest-node-platform.py'
     files = [payload(DRIVER, checked(FIXTURES / 'sdk/m3-guest-node-platform.sh')),
-             payload(RUNTIME, checked(Path(runtime['bundle']['path']), runtime['bundle'])),
+             payload(RUNTIME, runtime),
              payload(APPS, checked(bundle)),
              payload('/payload/test-tools/m3-guest-node-platform.py', checked(FIXTURES / 'sdk' / observer))]
     if args.side == 'sdk':
@@ -133,6 +190,8 @@ def platform_selection(args, producer):
 
 def export(args, bundle, evidence):
     inputs = args.output.parent / 'inputs'
+    require_distinct_export_output(args.output, bundle, 'app bundle')
+    require(not args.output.resolve().is_relative_to(inputs.resolve()), 'Manifest output collides with the reserved inputs path')
     require(all(not path.exists() and not path.is_symlink() for path in (bundle, inputs)),
             'Choose fresh POSIX guest input and app bundle paths')
     sources, _ = app_sources(args, evidence)

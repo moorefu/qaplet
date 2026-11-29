@@ -268,8 +268,13 @@ def export_oracle(args):
                              **oracle_selection(args)})
 
 
+def require_distinct_export_output(output, sidecar, label):
+    require(output.resolve() != sidecar.resolve(), f'Manifest output collides with the reserved {label} path')
+
+
 def export_endurance(args):
     seed = args.output.parent / 'input.bin'
+    require_distinct_export_output(args.output, seed, 'binary seed')
     guard_evidence_outputs([args.output, seed], [args.supplier, args.endurance], [args.distribution])
     require(not args.output.exists() and not seed.exists(), 'Choose a fresh workload evidence directory')
     args.output.parent.mkdir(parents=True, exist_ok=True)

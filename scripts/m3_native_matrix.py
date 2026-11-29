@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from copy import deepcopy
 import hashlib
+import json
 import math
 from pathlib import Path, PurePosixPath
 import subprocess
@@ -310,7 +311,70 @@ def check_invocation(originals, command, case, target, cwd):
                 "Complete POSIX process-group cleanup is required")
 
 
-def raw_side(originals, side, case, expected, launcher, suffix, target, cwd):
+def verify_case_files(originals, side, fixture_directory, cwd):
+    cwd = recorded_path(cwd)
+    local = originals.path(str(cwd))
+    fixture_directory = recorded_path(fixture_directory)
+
+    def observed(record, relative):
+        destination = cwd / relative
+        if record == {"exists": False}:
+            require(not (local / relative).is_file(), "Case file declared absent is present: " + relative)
+        else:
+            require(recorded_path(record["path"]) == destination and originals.file(record) == local / relative,
+                    "Case observation differs from its declared path: " + relative)
+
+    for relative, item in side["inputs"].items():
+        source_path = fixture_directory / relative
+        require(recorded_path(item["source"]["path"]) == source_path and
+                same(item["before"], item["source"]), "Companion source differs from the declared path: " + relative)
+        originals.file(item["source"])
+        # The original copy can have changed or been removed during this case.
+        require(recorded_path(item["before"]["path"]) == cwd / relative,
+                "Companion copy differs from its declared path: " + relative)
+        observed(item["after"], relative)
+    for relative, item in side["files"].items():
+        observed(item, relative)
+
+
+def verify_distinct_case_files(originals, left, right):
+    roots = [originals.path(side["command"]["cwd"]) for side in (left, right)]
+    require(not roots[0].samefile(roots[1]), "Oracle and product case directories must be distinct")
+    def file_ids(side):
+        records = [*side["files"].values(), *(item["after"] for item in side["inputs"].values())]
+        stats = [originals.file(item).stat() for item in records if item.get("exists") is not False]
+        return {(info.st_dev, info.st_ino) for info in stats}
+
+    require(file_ids(left).isdisjoint(file_ids(right)), "Oracle and product reference the same physical case file")
+
+
+def verify_profile_probe(originals, oracle, flags, target, cwd):
+    # Fixed by configured_oracle() in the reviewed, byte-bound node_oracle.py.
+    expression = ('JSON.stringify({version:process.version,moduleSync:process.features.require_module,'
+                  "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+    probe = oracle["probe"]
+    require(probe["argv"] == [oracle["executable"]["path"], *flags, "-p", expression], "Wrong Oracle profile argv")
+    cwd = recorded_path(cwd)
+    package = cwd / "node_modules/qaplet-oracle-profile"
+    newline = "\r\n" if target == "win-x64" else "\n"
+    files = {"addons.cjs": "module.exports = 'node-addons';" + newline,
+             "fallback.cjs": "module.exports = 'fallback';" + newline,
+             "sync.mjs": "export default 'module-sync';" + newline,
+             "package.json": json.dumps({"name": "qaplet-oracle-profile", "exports": {
+                 "node-addons": "./addons.cjs", "module-sync": "./sync.mjs", "default": "./fallback.cjs"}})}
+    inputs = {recorded_path(item["path"]): item for item in oracle["profile_inputs"]}
+    require(len(inputs) == len(oracle["profile_inputs"]) and set(inputs) == {package / name for name in files},
+            "Wrong Oracle profile input inventory")
+    require({path.name for path in originals.path(str(package)).iterdir()} == set(files),
+            "Unexpected files in the Oracle profile package")
+    for name, expected in files.items():
+        require(originals.file(inputs[package / name]).read_bytes() == expected.encode(),
+                "Wrong Oracle profile input bytes: " + name)
+    check_command(originals, probe, passed=True)
+    check_invocation(originals, probe, {"stdio": "regular-files"}, target, cwd)
+
+
+def raw_side(originals, side, case, expected, original_fixture, launcher, suffix, target, cwd):
     require(side["status"] == "executed", "Both public fixtures must actually execute")
     command = side["command"]
     check_command(originals, command, passed=True)
@@ -329,16 +393,10 @@ def raw_side(originals, side, case, expected, launcher, suffix, target, cwd):
     originals.file(side["fixture_after"])
     require(set(side["inputs"]) == set(case.get("inputs", [])), "Companion input catalog differs")
     require(set(side["files"]) == set(case.get("files", [])), "Side-effect file catalog differs")
+    fixture_directory = Path(expected["path"]).parent
     for relative, item in side["inputs"].items():
-        basis = identity(originals.file(expected).parent / relative)
-        require(same(item["source"], basis) and same(item["before"], basis),
-                "Companion bytes differ from the fixed input")
-        originals.file(item["source"])
-        if item["after"].get("exists") is not False:
-            originals.file(item["after"])
-    for item in side["files"].values():
-        if item.get("exists") is not False:
-            originals.file(item)
+        require(same(item["source"], identity(fixture_directory / relative)), "Companion bytes differ from the fixed input")
+    verify_case_files(originals, side, recorded_path(original_fixture["path"]).parent, cwd)
     output = deepcopy(side)
     for stream in ("stdout", "stderr"):
         output["command"][stream + "_log"] = str(originals.file(command["logs"][stream]))
@@ -380,18 +438,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     oracle = receipt["oracle"]
     require(oracle["archive"]["sha256"] == lock["targets"][target]["sha256"], "Wrong fixed Node archive")
     originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
-    for source in oracle["profile_inputs"]:
-        originals.file(source)
-    check_command(originals, oracle["probe"], passed=True)
     report_path = recorded_path(report_record["path"])
     raw = report_path.with_name(report_path.stem + "-raw")
-    check_invocation(originals, oracle["probe"], {"stdio": "regular-files"}, target, raw / "oracle-profile")
+    verify_profile_probe(originals, oracle, lock["flags"], target, raw / "oracle-profile")
     os_name, arch = target.split("-")
     expected_probe = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
                       "platform": "win32" if os_name == "win" else os_name, "arch": arch}
     require(originals.read(oracle["probe"]["logs"]["stdout"]) == oracle["runtime"] == expected_probe
             and oracle["probe"]["exit_code"] == 0
-            and oracle["probe"]["argv"][:1 + len(lock["flags"])] == [oracle["executable"]["path"], *lock["flags"]],
+            and oracle["probe"]["logs"]["stderr"]["size_bytes"] == 0,
             "Oracle runtime profile replay failed")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
@@ -423,8 +478,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
-        left = raw_side(originals, row["oracle"], case, expected, oracle, [], target, directory / "oracle")
-        right = raw_side(originals, row["product"], case, expected, cli, suffix, target, directory / "product")
+        left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
+        right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
+        verify_distinct_case_files(originals, left, right)
         try:
             differences = node_oracle.compare(case, left, right)
         except (ValueError, KeyError, TypeError) as error:
