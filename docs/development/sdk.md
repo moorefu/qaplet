@@ -499,10 +499,12 @@ the Host waits for the actual completion before retiring that storage. If the
 completion cannot be confirmed, it reports incomplete Host output and retains
 the event, OVERLAPPED and copied bytes until process exit. Async regular files
 remain unsupported. This Host operation does not enlarge Runtime limits.
-The pinned PE CRT enables `WINDOW_INPUT` and selects UTF-8 before `main`.
-Console checks record that startup effect separately, then compare complete
-mode restoration with the actual CLI-entry baseline. Restoration of the mode
-that existed before this fixed CRT ran is not claimed by these local checks.
+The standalone Windows x86-64 CLI captures the inherited Console modes and
+both code pages at the PE entry before the pinned CRT runs. It restores and
+reads back those values after CLI cleanup. The native `cli-consume` launcher
+sets distinct modes and code pages before running `--version`, then reads the
+same Console handles after the child exits. Earlier receipts cover restoration
+to the CLI-entry baseline measured after CRT startup.
 Ticket 22 covers the real signal/Ctrl+C cleanup matrix. In Node mode the CLI
 shares a cumulative five-second active native wait budget across cleanup.
 On expiry it retains outstanding native operations and reports a cleanup

@@ -90,8 +90,10 @@ static int native_console_spawn(const char **args,unsigned n,struct NtProcessInf
 static int terminal(int argc,char **argv){
   /* cli, this supplied Host, loader or -, ESM fixture, normal/error/budget. */
   CHECK(argc==7);int saved[3]={-1,-1,-1},master=-1,slave=-1;
-  int64_t original[3]={0},console[3]={0};uint32_t original_cp=0;
+  int64_t original[3]={0},console[3]={0};
+  uint32_t original_input_mode=0,original_output_mode=0,original_input_cp=0,original_output_cp=0;
   int unicode=!strcmp(argv[6],"unicode");
+  const uint32_t input_cp=437,output_cp=unicode ? 437 : 1252;
   if(IsWindows()){
     /* Explicit private ConPTY fixture setup, never a product fallback. Windows
      * does not promise useful GetStdHandle values for this native launcher.
@@ -100,15 +102,29 @@ static int terminal(int argc,char **argv){
     console[1]=CreateFile(u"CONOUT$",0xc0000000u,3,NULL,3,0,0);console[2]=console[1];
     CHECK(console[0]!=-1 && console[1]!=-1);
     for(int i=0;i<3;++i){original[i]=GetStdHandle(-10-i);CHECK(SetStdHandle(-10-i,console[i]));}
-    original_cp=GetConsoleOutputCP();
-    /* The pinned PE CRT enables WINDOW_INPUT and UTF-8 before main. Record
-     * that distinct process-start effect, then freeze the actual entry baseline
-     * with an explicit --help run of these same CLI bytes. This is not evidence
-     * that CLI main/SDK restores the pre-CRT mode. */
-    native_mode modes[3]={0};CHECK(!record("facility-before-CRT",modes));
-    const char *warm[]={argv[2],"--help"};struct NtProcessInformation warmup={0};uint32_t exit_code=99;
-    CHECK(!native_console_spawn(warm,2,&warmup) && WaitForSingleObject(warmup.hProcess,5000)==0 && GetExitCodeProcess(warmup.hProcess,&exit_code) && !exit_code && CloseHandle(warmup.hProcess));
-    CHECK(!record("actual-entry-baseline",modes) && !rename("cli-terminal.ndjson","cli-startup.ndjson"));
+    original_input_cp=GetConsoleCP();original_output_cp=GetConsoleOutputCP();
+    CHECK(original_input_cp && original_output_cp &&
+          GetConsoleMode(console[0],&original_input_mode) && GetConsoleMode(console[1],&original_output_mode));
+    /* Seed modes and code pages that the PE bootstrap would change. Observe
+     * the inherited Console after a child that creates no Runtime. */
+    CHECK(SetConsoleMode(console[0],original_input_mode&~8u) &&
+          SetConsoleMode(console[1],original_output_mode|8u) &&
+          SetConsoleCP(input_cp) && SetConsoleOutputCP(output_cp));
+    native_mode before_version[3]={0},after_version[3]={0};
+    CHECK(!record("before-version",before_version) && !(before_version[0].mode&8u) &&
+          (before_version[1].mode&8u) && GetConsoleCP()==input_cp && GetConsoleOutputCP()==output_cp);
+    const char *version[]={argv[2],"--version"};
+    struct NtProcessInformation version_child={0};uint32_t version_exit_code=99;
+    CHECK(!native_console_spawn(version,2,&version_child) && WaitForSingleObject(version_child.hProcess,5000)==0 &&
+          GetExitCodeProcess(version_child.hProcess,&version_exit_code) && !version_exit_code && CloseHandle(version_child.hProcess));
+    CHECK(!record("after-version",after_version) && !rename("cli-terminal.ndjson","cli-startup.ndjson"));
+    uint32_t after_input_cp=GetConsoleCP(),after_output_cp=GetConsoleOutputCP();
+    FILE *startup=fopen("cli-startup-codepages.json","wb");CHECK(startup);
+    fprintf(startup,"{\"input_before\":%u,\"input_after\":%u,\"output_before\":%u,\"output_after\":%u}\n",
+            input_cp,after_input_cp,output_cp,after_output_cp);
+    CHECK(!fclose(startup));
+    for(int i=0;i<3;++i) CHECK(before_version[i].mode==after_version[i].mode);
+    CHECK(input_cp==after_input_cp && output_cp==after_output_cp);
   }else{
     master=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);CHECK(master>=0 && !grantpt(master) && !unlockpt(master));
     slave=open(ptsname(master),O_RDWR|O_NOCTTY);CHECK(slave>=0);
@@ -151,7 +167,11 @@ static int terminal(int argc,char **argv){
   FILE *observed=fopen("cli-child-status.json","wb");CHECK(observed);
   fprintf(observed,"{\"exit_code\":%u,\"signal\":%u,\"exited\":%u,\"reaped\":%u,\"helper_active\":%u}\n",status.native_exit_code,status.native_signal,status.exited,status.reaped,status.helper_active);CHECK(!fclose(observed));
   if(IsWindows()){
-    if(unicode){unsigned measured=GetConsoleOutputCP();CHECK(measured==437 && SetConsoleOutputCP(original_cp));FILE *f=fopen("cli-codepage.json","wb");CHECK(f);fprintf(f,"{\"before\":%u,\"requested\":437,\"after\":%u,\"restored\":%u}\n",original_cp,measured,GetConsoleOutputCP());CHECK(!fclose(f));}
+    uint32_t measured_output_cp=GetConsoleOutputCP();
+    CHECK(GetConsoleCP()==input_cp && measured_output_cp==output_cp &&
+          SetConsoleCP(original_input_cp) && SetConsoleOutputCP(original_output_cp) &&
+          SetConsoleMode(console[0],original_input_mode) && SetConsoleMode(console[1],original_output_mode));
+    if(unicode){FILE *f=fopen("cli-codepage.json","wb");CHECK(f);fprintf(f,"{\"before\":%u,\"requested\":437,\"after\":%u,\"restored\":%u}\n",original_output_cp,measured_output_cp,GetConsoleOutputCP());CHECK(!fclose(f));}
     for(int i=0;i<3;++i)CHECK(SetStdHandle(-10-i,original[i]));CHECK(CloseHandle(console[0]) && CloseHandle(console[1]));
   }else{
     CHECK(!dispose(r));

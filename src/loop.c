@@ -588,6 +588,8 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     uint64_t until_deadline = qaplet_execution_wait_locked(runtime, before);
     if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
     if (duration > until_deadline) duration = until_deadline;
+    uint64_t until_resize = qaplet_io_node_resize_wait_locked(runtime, before);
+    if (duration > until_resize) duration = until_resize;
     if (duration > 10000000 && qaplet_io_cancel_retry_locked(runtime)) duration = 10000000;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
