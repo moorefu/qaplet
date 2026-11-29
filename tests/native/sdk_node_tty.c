@@ -89,8 +89,12 @@ static qaplet_code check_raw(qaplet_runtime *runtime, uint64_t call, size_t coun
     if (trace->inject) {
       /* Send real Unicode KEY_EVENT records to the Console input buffer.
        * Keep both surrogate units separate across the native read boundary. */
-      static const char16_t units[] = {0x4e2d, 'e', 0x0301, 0xd83d, 0xde42, 0, 3};
-      for (unsigned i = 0; i < sizeof(units) / sizeof(*units); ++i) {
+      static const char16_t raw_units[] = {0x4e2d, 'e', 0x0301, 0xd83d, 0xde42, 0, 3};
+      static const char16_t paste_units[] = u"\x1b[200~\u4e2de\u0301\U0001f642\x1b[201~\r";
+      const char16_t *units = trace->inject == 1 ? raw_units : paste_units;
+      const size_t length = trace->inject == 1 ? sizeof(raw_units) / sizeof(*units) :
+        sizeof(paste_units) / sizeof(*units) - 1;
+      for (size_t i = 0; i < length; ++i) {
         struct NtInputRecord record = {0};
         record.EventType = 1;
         record.Event.KeyEvent.bKeyDown = 1;
@@ -120,9 +124,10 @@ static qaplet_code check_direction(qaplet_runtime *runtime, uint64_t call, size_
   return same_mode(&trace->before, &current) ? QAPLET_OK : QAPLET_HOST_ERROR;
 }
 
-static int run(const char *fixture, const char *route, qaplet_code expected,
-               qaplet_application_reason reason) {
-  terminal_trace trace = {.inject = !strcmp(route, "console-records")};
+static int run_case(const char *fixture, const char *route, qaplet_code expected,
+                    qaplet_application_reason reason, int readline) {
+  terminal_trace trace = {.inject = !strcmp(route, "console-records") ? 1 :
+    !strcmp(route, "readline-records") ? 2 : 0};
   terminal_mode after = {0};
   CHECK(read_mode(&trace.before));
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
@@ -185,8 +190,10 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
     CHECK(qaplet_get_m3_snapshot(runtime, &app, NULL) == QAPLET_OK && app.application_reason == reason &&
           (reason != QAPLET_APP_REASON_EXIT || app.exit_code == 17) && !app.cleanup_reason);
   }
-  if (!strcmp(route, "natural") || !strcmp(route, "exception") ||
-      !strcmp(route, "exit") || !strcmp(route, "failed") || !strcmp(route, "limits"))
+  /* A terminal Interface starts a real read. The aborting routes can return
+   * while its Windows helper is still retiring the cancelled read. */
+  if (!strcmp(route, "natural") || (!readline && (!strcmp(route, "exception") ||
+      !strcmp(route, "exit") || !strcmp(route, "failed") || !strcmp(route, "limits"))))
     CHECK(read_mode(&after) && same_mode(&trace.before, &after));
   CHECK(qaplet_close(runtime, NULL) == QAPLET_OK && qaplet_close(runtime, NULL) == QAPLET_OK);
   CHECK(qaplet_quiesce(runtime, 5000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
@@ -198,6 +205,9 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
   qaplet_m2_snapshot native = QAPLET_M2_SNAPSHOT_INIT;
   CHECK(qaplet_get_m2_snapshot(runtime, &native, NULL) == QAPLET_OK &&
         !native.native_handles && !native.reactor_registrations && !native.native_uncertain_handles);
+  qaplet_node_resource_snapshot node = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_node_resource_snapshot(runtime, &node, NULL) == QAPLET_OK &&
+        !node.listeners_current && !node.backing_current_bytes && !node.stream_objects_current);
   qaplet_m3_snapshot final = QAPLET_M3_SNAPSHOT_INIT;
   CHECK(qaplet_get_m3_snapshot(runtime, &final, NULL) == QAPLET_OK &&
         final.application_reason == reason && !final.cleanup_reason);
@@ -210,6 +220,11 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
     CHECK(printf("tty:sdk:restored %s code=%u reason=%u\n", route, code, reason) > 0 && !fflush(stdout));
   }
   return 0;
+}
+
+static int run(const char *fixture, const char *route, qaplet_code expected,
+               qaplet_application_reason reason) {
+  return run_case(fixture, route, expected, reason, 0);
 }
 
 static int refused_registration(void) {
@@ -313,9 +328,10 @@ static int refused_native_handle(void) {
 }
 
 int main(int argc, char **argv) {
+  int readline = argc == 3 && !strcmp(argv[2], "--readline");
   int transport = argc == 3 && IsWindows() &&
                   (!strcmp(argv[2], "console-transport") || !strcmp(argv[2], "console-raw"));
-  if (argc != 2 && !transport) return 2;
+  if (argc != 2 && !transport && !readline) return 2;
   int64_t original[3] = {0}, input = 0, output = 0;
   if (IsWindows()) {
     for (int i = 0; i < 3; ++i) original[i] = GetStdHandle(-10-i);
@@ -327,6 +343,16 @@ int main(int argc, char **argv) {
   int result;
   if (transport) {
     result = run(argv[1], argv[2], QAPLET_OK, QAPLET_APP_REASON_NATURAL);
+  } else if (readline) {
+    result = run_case(argv[1], "natural", QAPLET_OK, QAPLET_APP_REASON_NATURAL, 1) ||
+      run_case(argv[1], "raw-rollback", QAPLET_OK, QAPLET_APP_REASON_NATURAL, 1) ||
+      run_case(argv[1], "exception", QAPLET_JS_EXCEPTION, QAPLET_APP_REASON_EXCEPTION, 1) ||
+      run_case(argv[1], "exit", QAPLET_OK, QAPLET_APP_REASON_EXIT, 1) ||
+      run_case(argv[1], "stop", QAPLET_EXECUTION_STOPPED, QAPLET_APP_REASON_STOP, 1) ||
+      run_case(argv[1], "failed", QAPLET_DISPATCH_LIMIT, QAPLET_APP_REASON_CORE_FAILURE, 1) ||
+      run_case(argv[1], "close", QAPLET_OK, QAPLET_APP_REASON_CLOSED, 1);
+    if (!result && IsWindows())
+      result = run_case(argv[1], "readline-records", QAPLET_OK, QAPLET_APP_REASON_NATURAL, 1);
   } else {
     result = refused_registration() || refused_native_handle() ||
       run(argv[1], "natural", QAPLET_OK, QAPLET_APP_REASON_NATURAL) ||

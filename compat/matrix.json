@@ -2461,6 +2461,81 @@
       "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
     },
     {
+      "id": "37-execfile-success",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Binary output on both streams, ChildProcess return and callback order"
+    },
+    {
+      "id": "37-execfile-missing",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Native startup failure and exact available error fields"
+    },
+    {
+      "id": "37-execfile-pre-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Already aborted signal, one callback before public error and native close"
+    },
+    {
+      "id": "37-execfile-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Abort while a real child is still live, preserving previously read output"
+    },
+    {
+      "id": "37-execfile-timeout",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Timeout and native child termination while retaining output"
+    },
+    {
+      "id": "37-execfile-completion",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Natural exit precedes a later Abort and cancels the timeout"
+    },
+    {
+      "id": "37-execfile-boundary",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Full stdout maxBuffer with an independent stderr result"
+    },
+    {
+      "id": "37-execfile-overflow",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Stdout maxBuffer overflow preserving the exact binary prefix"
+    },
+    {
+      "id": "37-execfile-stderr",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Independent stderr limit and UTF-8 slice semantics"
+    },
+    {
+      "id": "37-execfile-unicode",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Complete Unicode output from a real native child"
+    },
+    {
+      "id": "37-execfile-zero",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Zero maxBuffer still settles with a partial empty result"
+    },
+    {
+      "id": "37-execfile-broken",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Native broken stdin pipe and partial stdout on cancellation"
+    },
+    {
+      "id": "37-execfile-sdk-limits",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C resource settings, atomic refusal and retained partial output"
+    },
+    {
+      "id": "37-execfile-sdk-held",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C observing a direct POSIX child held after Abort callback"
+    },
+    {
+      "id": "37-execfile-sdk-retirement",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C with live child, application termination and native reap"
+    },
+    {
       "id": "31-console-pipe-pressure",
       "source": "tests/fixtures/node-oracle/console-pipe.cjs",
       "seam": "real redirected slow pipe and callback/drain observation"
@@ -2549,6 +2624,26 @@
       "id": "35-explicit-sdk-signals",
       "source": "tests/native/sdk_node_signals.c",
       "seam": "Package-external C Host with two Runtime instances, full business queue and notification retirement"
+    },
+    {
+      "id": "34-readline-editing",
+      "source": "tests/fixtures/node-readline/editing.mjs",
+      "seam": "Public Node CLI and fixed Node Oracle editing, keypress and cursor helpers"
+    },
+    {
+      "id": "34-readline-pty-console",
+      "source": "tests/fixtures/node-readline/terminal.mjs",
+      "seam": "Linux controlling PTY and Windows native Console input and display"
+    },
+    {
+      "id": "34-readline-terminal-limits",
+      "source": "tests/fixtures/node-readline/sdk-terminal-limits.mjs",
+      "seam": "Outside-package SDK low terminal budgets, public errors, listener retirement"
+    },
+    {
+      "id": "34-readline-terminal-restoration",
+      "source": "tests/native/sdk_node_tty.c",
+      "seam": "Outside-package Runtime shutdown and real PTY/Console readback"
     },
     {
       "id": "40-commander-transform",
@@ -16314,7 +16409,7 @@
       "cases": [
         "33-readline-redirected-eof"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal editing is scoped to the declared xterm-style keys and options. Cursor offsets count UTF-16 code units.",
       "evidence": []
     },
     {
@@ -16339,7 +16434,7 @@
       "cases": [
         "33-readline-questions"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal editing is scoped to the declared xterm-style keys and options. Cursor offsets count UTF-16 code units.",
       "evidence": []
     },
     {
@@ -16412,7 +16507,8 @@
       "callable": true,
       "declaration": "CreateInterface",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-redirected-eof",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -16510,11 +16606,12 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(data?: string | Uint8Array) => void",
+      "declaration": "(data?: string | Uint8Array | null, key?: Key) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Supports terminal string and key editing. Null with a key is for terminal mode.",
       "evidence": []
     },
     {
@@ -16585,9 +16682,10 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "() => void",
+      "declaration": "(preserveCursor?: boolean) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -16660,11 +16758,12 @@
       "execution": "not_run",
       "shape": "boolean",
       "callable": false,
-      "declaration": "false",
+      "declaration": "boolean",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal mode uses the input TTY raw lease when available and accepts omitted output.",
       "evidence": []
     },
     {
@@ -16762,9 +16861,10 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "Stores and validates the configured timeout for this profile; escape parsing is terminal-only.",
+      "difference": "Standalone Escape and incomplete VT sequences are resolved by the configured timeout.",
       "evidence": []
     },
     {
@@ -16787,9 +16887,10 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Controls terminal display tab stops. Cursor positions use the JavaScript string index.",
       "evidence": []
     },
     {
@@ -16814,7 +16915,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "Seed or assign a string array within the immutable item and UTF-8 budgets. Retained history is a copy and non-terminal input never appends history.",
+      "difference": "Explicit history is limited by retained UTF-8 bytes and item count.",
       "evidence": []
     },
     {
@@ -16839,7 +16940,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "",
+      "difference": "The logical history size is separately bounded by the runtime item and byte limits.",
       "evidence": []
     },
     {
@@ -16864,7 +16965,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "Non-terminal input does not append entries; terminal history navigation and deduplication are absent.",
+      "difference": "Terminal history discards earlier duplicates when requested.",
       "evidence": []
     },
     {
@@ -16889,7 +16990,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "",
+      "difference": "The non-terminal constructor accepts a completer. Terminal completion is explicitly unsupported.",
       "evidence": []
     },
     {
@@ -16987,7 +17088,8 @@
       "callable": true,
       "declaration": "CreateInterface",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -17085,11 +17187,12 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(data?: string | Uint8Array) => void",
+      "declaration": "(data?: string | Uint8Array | null, key?: Key) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Supports terminal string and key editing. Null with a key is for terminal mode.",
       "evidence": []
     },
     {
@@ -17160,9 +17263,10 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "() => void",
+      "declaration": "(preserveCursor?: boolean) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -17361,6 +17465,45 @@
       "evidence": []
     },
     {
+      "id": "node-child-process-execfile",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "execFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ExecFile",
+      "cases": [
+        "37-execfile-success",
+        "37-execfile-missing",
+        "37-execfile-pre-abort",
+        "37-execfile-abort",
+        "37-execfile-timeout",
+        "37-execfile-completion",
+        "37-execfile-boundary",
+        "37-execfile-overflow",
+        "37-execfile-stderr",
+        "37-execfile-unicode",
+        "37-execfile-zero",
+        "37-execfile-broken",
+        "37-execfile-sdk-limits",
+        "37-execfile-sdk-held",
+        "37-execfile-sdk-retirement"
+      ],
+      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement.",
+      "evidence": []
+    },
+    {
       "id": "node-child-process-default",
       "module": "node:child_process",
       "dimension": "export",
@@ -17378,9 +17521,10 @@
       "execution": "not_run",
       "shape": "object",
       "callable": false,
-      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }",
+      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile }",
       "cases": [
         "36-spawn-flood",
+        "37-execfile-success",
         "40-commander-original-imports"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
@@ -18677,6 +18821,137 @@
         "35-explicit-sdk-signals"
       ],
       "difference": "qaplet_post_signal accepts SIGINT and SIGTERM from an ordinary Host thread. One pending bit per identity coalesces before owner delivery independently of business slots. The SDK installs no process-global handler and default termination is an application result.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-emitKeypressEvents",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "emitKeypressEvents",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(input: Readable, options?: {escapeCodeTimeout?: number}) => void",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "The decoder handles bounded bracketed paste and VT sequences for the declared terminal profile.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-moveCursor",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "moveCursor",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(stream: Writable | null | undefined, dx: number, dy: number, callback?: OutputCallback) => boolean",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-clearLine",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "clearLine",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(stream: Writable | null | undefined, direction: -1 | 0 | 1, callback?: OutputCallback) => boolean",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-terminal-editing",
+      "module": "node:readline",
+      "dimension": "profile",
+      "path": "terminal-editing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "34-readline-editing",
+        "34-readline-pty-console",
+        "34-readline-terminal-limits",
+        "34-readline-terminal-restoration"
+      ],
+      "difference": "Bracketed paste is bounded before delivery. An incomplete sequence or paste at input EOF is reported separately from Ctrl+C, Ctrl+D, completed input and resource limits. The supported display profile does not promise full grapheme editing or general VT emulation.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-promises-terminal-editing",
+      "module": "node:readline/promises",
+      "dimension": "profile",
+      "path": "terminal-editing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "34-readline-editing",
+        "34-readline-pty-console",
+        "34-readline-terminal-limits",
+        "34-readline-terminal-restoration"
+      ],
+      "difference": "Bracketed paste is bounded before delivery. An incomplete sequence or paste at input EOF is reported separately from Ctrl+C, Ctrl+D, completed input and resource limits. The supported display profile does not promise full grapheme editing or general VT emulation.",
       "evidence": []
     },
     {
