@@ -5,9 +5,7 @@
   const {apply, construct} = Reflect;
   const {assign, setPrototypeOf} = Object;
   const {charCodeAt, slice} = String.prototype;
-  const {decode} = TextDecoder.prototype;
-  const Decoder = TextDecoder;
-  const {measureText} = buffer;
+  const {measureText, decodeUtf8Chunk} = buffer;
   const {isView} = ArrayBuffer;
   const {isArray} = Array;
   const sliceArray = Array.prototype.slice;
@@ -21,8 +19,8 @@
   const invalid = (code, message) => assign(new TypeErrorType(message), {code});
   const outOfRange = name => assign(new RangeErrorType('Invalid ' + name), {code: 'ERR_OUT_OF_RANGE'});
   const afterClose = () => assign(new ErrorType('Readline was closed'), {code: 'ERR_USE_AFTER_CLOSE'});
-  const streamDecode = {__proto__: null, stream: true};
   const ignore = () => {};
+  const rethrow = error => { throw error; };
   const aborted = signal => assign(new ErrorType('The operation was aborted', {cause: signal.reason}),
     {name: 'AbortError', code: 'ABORT_ERR'});
 
@@ -31,12 +29,22 @@
       throw invalid('ERR_INVALID_ARG_TYPE', 'Expected an AbortSignal');
   }
 
+  function visitParts(text, start, visit) {
+    for (let index = start; index < text.length; index++) {
+      const code = apply(charCodeAt, text, [index]);
+      if (code !== 10 && code !== 13 && code !== 0x2028 && code !== 0x2029) continue;
+      const terminalCR = code === 13 && index + 1 === text.length;
+      if (visit(start, index, true, terminalCR) === false) return;
+      if (code === 13 && apply(charCodeAt, text, [index + 1]) === 10) index++;
+      start = index + 1;
+    }
+    visit(start, text.length, false, false);
+  }
+
   class LineInterface extends EventEmitter {
     #source;
-    #decoder = new Decoder('utf-8', {__proto__: null, ignoreBOM: true});
-    #tail = '';
-    #bytes = 0;
-    #returnAt;
+    #pendingUtf8;
+    #lineState = {__proto__: null, tail: '', bytes: 0, returnAt: undefined};
     #prompt = '> ';
     #question;
     #subscriptions = new SignalSet();
@@ -44,8 +52,13 @@
     #history = [];
     #historySize = 30;
     #onData = chunk => {
-      if (this.closed) return;
-      this.#consume(chunk, error => {
+      if (this.closed || chunk === undefined) return;
+      const {text, pending} = this.#decodeInput(chunk);
+      this.#pendingUtf8 = pending;
+      this.#consumeText(text, this.#inputStart(text), this.#lineState, line => {
+        this.#emitLine(line);
+        return !this.closed;
+      }, error => {
         const question = this.#takeQuestion();
         try {
           if (question?.reject) question.reject(error);
@@ -204,52 +217,49 @@
       } else this.emit('line', line);
     }
 
-    #takeLine() {
-      const line = this.#tail;
-      this.#tail = '';
-      this.#bytes = 0;
+    #takeLine(state = this.#lineState) {
+      const line = state.tail;
+      state.tail = '';
+      state.bytes = 0;
       return line;
     }
 
-    #append(text, start, end) {
+    #append(state, text, start, end) {
       if (end === start) return;
       if (end - start > lineLimit) limit();
       const part = apply(slice, text, [start, end]);
-      let bytes = this.#bytes + measureText(part, 'utf8');
+      let bytes = state.bytes + measureText(part, 'utf8');
       // Two direct string writes can divide a UTF-16 surrogate pair.
-      const previous = apply(charCodeAt, this.#tail, [this.#tail.length - 1]);
+      const previous = apply(charCodeAt, state.tail, [state.tail.length - 1]);
       const next = apply(charCodeAt, part, [0]);
       if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) bytes -= 2;
       if (bytes > lineLimit) limit();
-      this.#tail += part;
-      this.#bytes = bytes;
+      state.tail += part;
+      state.bytes = bytes;
     }
 
-    #consume(chunk, overLimit) {
-      if (chunk === undefined) return;
-      if (typeof chunk !== 'string' && !isView(chunk))
+    #decodeInput(chunk) {
+      if (typeof chunk === 'string') return {text: chunk, pending: this.#pendingUtf8};
+      if (!isView(chunk))
         throw invalid('ERR_INVALID_ARG_TYPE', 'Expected input text or a byte view');
-      const text = typeof chunk === 'string' ? chunk : apply(decode, this.#decoder, [chunk, streamDecode]);
-      let start = 0;
-      if (this.#returnAt !== undefined) {
-        if (now() - this.#returnAt <= this.crlfDelay && apply(charCodeAt, text, [0]) === 10) start = 1;
-        this.#returnAt = undefined;
-      }
-      for (let index = start; index <= text.length; index++) {
-        const code = apply(charCodeAt, text, [index]);
-        if (index !== text.length && code !== 10 && code !== 13 && code !== 0x2028 && code !== 0x2029)
-          continue;
-        try { this.#append(text, start, index); }
-        catch (error) { return overLimit(error); }
-        if (index === text.length) break;
-        if (code === 13) {
-          if (apply(charCodeAt, text, [index + 1]) === 10) index++;
-          else if (index + 1 === text.length) this.#returnAt = now();
-        }
-        start = index + 1;
-        this.#emitLine(this.#takeLine());
-        if (this.closed) break;
-      }
+      return decodeUtf8Chunk(chunk, this.#pendingUtf8);
+    }
+
+    #inputStart(text) {
+      const {returnAt} = this.#lineState;
+      return returnAt !== undefined && now() - returnAt <= this.crlfDelay &&
+        apply(charCodeAt, text, [0]) === 10 ? 1 : 0;
+    }
+
+    #consumeText(text, start, state, onLine, overLimit) {
+      state.returnAt = undefined;
+      visitParts(text, start, (from, to, delimited, terminalCR) => {
+        try { this.#append(state, text, from, to); }
+        catch (error) { overLimit(error); return false; }
+        if (!delimited) return;
+        if (terminalCR) state.returnAt = now();
+        return onLine(this.#takeLine(state));
+      });
     }
 
     close() {
@@ -265,8 +275,8 @@
       catch (error) { failure ??= error; }
       this.#takeQuestion();
       this.#takeLine();
-      this.#decoder = undefined;
-      this.#returnAt = undefined;
+      this.#pendingUtf8 = undefined;
+      this.#lineState.returnAt = undefined;
       this.#closing = false;
       try { this.emit('close'); }
       catch (error) { failure ??= error; }
@@ -293,8 +303,26 @@
 
     write(data) {
       if (this.closed) throw afterClose();
+      if (data === undefined) {
+        if (this.paused) this.resume();
+        return;
+      }
+      const {text, pending} = this.#decodeInput(data);
+      const start = this.#inputStart(text);
+      let prefix = this.#lineState.tail;
+      // Validate the entire write before advancing decoder state or calling user code.
+      const state = assign({__proto__: null}, this.#lineState);
+      this.#consumeText(text, start, state, ignore, rethrow);
+      assign(this.#lineState, state);
+      this.#pendingUtf8 = pending;
       if (this.paused) this.resume();
-      this.#consume(data, error => { throw error; });
+      if (this.closed) return;
+      visitParts(text, start, (from, to, delimited) => {
+        if (!delimited) return;
+        this.#emitLine(prefix + apply(slice, text, [from, to]));
+        prefix = '';
+        return !this.closed;
+      });
     }
 
     setPrompt(prompt) { this.#prompt = prompt; }
