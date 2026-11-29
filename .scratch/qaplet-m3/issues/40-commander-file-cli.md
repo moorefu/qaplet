@@ -5,7 +5,7 @@
 **Blocked by:** [02 真实 npm 原包与离线依赖闭包](02-npm-offline-input-closure.md)、[13 包解析、条件与配置缓存](13-package-resolver-cache.md)、[14 ESM/CJS 双向互操作](14-esm-cjs-interop.md)、[27 异步文件与 FileHandle](27-async-files-filehandle.md)、[28 目录、元数据与文件变更](28-directory-metadata-mutation.md)、[31 util 与 console 实用闭环](31-util-console.md)、[36 Node spawn 与托管直接子进程](36-spawn-managed-child.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q2、Q28、Q48
 **User stories:** US-127
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 使用02核验的原Commander15.0.0，以真实文件/node_modules解析运行参数驱动文件转换，不改原包import/manifest、不换假包/用bundle绕过。
-- [ ] 正确参数读取输入并写出预期转换文件，实际内容/路径/退出与固定Oracle同fixture对照，不仅stdout。
-- [ ] 未知/缺少参数、help/version、权限/缺失/非法路径、stderr/应用退出码与文件/pipe重定向均有正负case。
-- [ ] 真实静态内建导入含child_process即使场景不启用外部命令也能真实加载，不通过占位导出绕开；各使用API/选项在能力矩阵有对应case。
-- [ ] 当前Qaplet/QuickJS身份保持诚实；版本探测阻断则保留blocked/未完成，不能伪装Node版本或删探测路径。
-- [ ] Linux/Windows同供应字节验证Useful CLI适用本地场景，保留未跑正式平台；错误/取消后文件和native资源责任明确，不外推正式M3完成。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 使用02核验的原Commander15.0.0，以真实文件/node_modules解析运行参数驱动文件转换，不改原包import/manifest、不换假包/用bundle绕过。
+- [x] 正确参数读取输入并写出预期转换文件，实际内容/路径/退出与固定Oracle同fixture对照，不仅stdout。
+- [x] 未知/缺少参数、help/version、权限/缺失/非法路径、stderr/应用退出码与文件/pipe重定向均有正负case。
+- [x] 真实静态内建导入含child_process即使场景不启用外部命令也能真实加载，不通过占位导出绕开；各使用API/选项在能力矩阵有对应case。
+- [x] 当前Qaplet/QuickJS身份保持诚实；版本探测阻断则保留blocked/未完成，不能伪装Node版本或删探测路径。
+- [x] Linux/Windows同供应字节验证Useful CLI适用本地场景，保留未跑正式平台；错误/取消后文件和native资源责任明确，不外推正式M3完成。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -36,3 +36,5 @@
 2026-11-29，第 31、36 票完成声明本地验收，本票的直接前置均已满足，可从集成分支领取。见[第 31、36 票合入验收](../validation-31-36-merge.md)。
 
 2026-11-29，已从 `5d3944a` 在 `codex/qaplet-m3-40` 独立领取。原包文件转换的首个定向对照已通过。帮助和参数错误路径仍在验证。
+
+2026-11-29，Linux／Windows x86_64 声明本地范围已接收。两端使用同一封存 CLI 与包外 C Host，复核原包行为、8 字节读取预算、错误字段、受控堆预算、清理责任与能力矩阵。见[第 40 票合入验收](../validation-40-merge.md)。

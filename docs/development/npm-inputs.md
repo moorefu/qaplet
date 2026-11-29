@@ -106,11 +106,13 @@ the destination can be truncated or contain a prefix on failure or stop. Qaplet
 owns the async file operations and retires them through its normal close path.
 
 Run `python3 scripts/commander_acceptance.py --help` for the fixed Oracle and
-Ubuntu SDK differential. `tests/native/sdk_node_commander.c` is a separate
+Ubuntu SDK differential. Use `--file-error-fields` for a separate replay of the
+original `fs/promises` rejection fields. `tests/native/sdk_node_commander.c` is a separate
 package-external C consumer. Build it against the supplied `include/` and
-`lib/libqaplet.a` on Ubuntu, then run `missing`, `budget`, and `stop` from clean
-application directories with the original package input. The latter two cases
-use an `input.txt` larger than eight bytes.
+`lib/libqaplet.a` on Ubuntu, then run `missing`, `budget`, `budget-fit`, and
+`stop` from clean application directories with the original package input.
+Redirect stderr to a regular file. `budget` and `stop` use a readable `input.txt`
+larger than eight bytes. `budget-fit` uses `abcd123` followed by a newline.
 
 The same C consumer accepts `stack-fit` and `stack-heap` with the
 `tests/fixtures/node-commander/stack-budget.mjs` entry to exercise the engine heap

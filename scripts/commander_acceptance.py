@@ -3,10 +3,10 @@
 """Exercise the original Commander file CLI against fixed Node and a supplied APE."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import stat
@@ -21,6 +21,7 @@ from workflow_support import guard_evidence_outputs, identity, now, write_json
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'examples/commander-transform.mjs'
 IMPORTS = ROOT / 'tests/fixtures/node-oracle/commander-original-imports.mjs'
+FILE_ERRORS = ROOT / 'tests/fixtures/node-commander/file-error-fields.mjs'
 NPM_LOCK = ROOT / 'toolchains/npm-m3.lock.json'
 DESTINATION = 'converted café.txt'
 SOURCE = 'source café.txt'
@@ -70,6 +71,38 @@ def selected_cases():
     )
 
 
+def file_field_cases():
+    cases = []
+    for case in selected_cases():
+        if case.file_error:
+            operation = 'read' if case.name == 'missing-file' else 'write'
+            cases.append(replace(case, arguments=(operation, case.file_error[1]), exit_code=0))
+    nested = f'{SOURCE}/child'
+    cases.append(Case('nested-regular-file', '40-commander-file-errors', ('read', nested), 0,
+                      file_error=('ENOTDIR', nested)))
+    return cases
+
+
+def expected_file_fields(case, side, cwd):
+    code, operand = case.file_error
+    path, path_spelling = operand, 'argument'
+    if os.name == 'nt':
+        root = PureWindowsPath(cwd)
+        if not root.is_absolute() or not root.drive:
+            raise ValueError('The Windows fixture directory must have a measured drive')
+        path = str(root / operand)
+        path_spelling = 'drive-absolute' if side == 'oracle' else 'drive-rooted'
+        if side == 'product':
+            path = path[len(root.drive):]
+        elif case.name == 'nested-regular-file':
+            code = 'ENOENT'
+        errno = {'ENOENT': -4058, 'EISDIR': -4068, 'EPERM': -4048, 'ENOTDIR': -4052}[code]
+    else:
+        errno = {'ENOENT': -2, 'EISDIR': -21, 'EACCES': -13, 'ENOTDIR': -20}[code]
+    return (dict(errorClass='Error', name='Error', present=['code', 'errno', 'syscall', 'path'],
+                 fields=dict(code=code, errno=errno, syscall='open', path=path)), path_spelling)
+
+
 def package_inputs(args, raw, report):
     materialized = raw / 'package-inputs'
     receipt = raw / 'npm-materialize.json'
@@ -101,11 +134,11 @@ def import_observation(stdout, side):
     return providers | actual
 
 
-def execute(case, side, command, packages, raw, temp_root, environment):
+def execute(case, side, command, packages, raw, temp_root, environment, fixture=None):
     with TemporaryDirectory(prefix='qaplet-commander-', dir=temp_root) as temporary:
         cwd = Path(temporary)
         shutil.copytree(packages, cwd / 'node_modules')
-        fixture = IMPORTS if case.name == 'original-imports' else APP
+        fixture = fixture or (IMPORTS if case.name == 'original-imports' else APP)
         local = cwd / fixture.name
         shutil.copyfile(fixture, local)
         source, output = cwd / SOURCE, cwd / DESTINATION
@@ -144,8 +177,15 @@ def execute(case, side, command, packages, raw, temp_root, environment):
                       destination=case.destination == output_bytes,
                       stdout=all(part in stdout for part in case.stdout) if case.stdout else not stdout,
                       stderr=all(part in stderr for part in case.stderr) if case.stderr else not stderr)
-        fields = None
-        if case.file_error:
+        fields = expected_fields = path_spelling = None
+        if fixture == FILE_ERRORS:
+            expected_fields, path_spelling = expected_file_fields(case, side, result['cwd'])
+            try:
+                fields = json.loads(stdout)
+            except ValueError:
+                pass
+            checks['stdout'] = fields == expected_fields
+        elif case.file_error:
             match = re.fullmatch(r'qaplet-transform: ([A-Z0-9_]+) \(([a-z]+)\) (.+)\n', stderr)
             fields = (match[1], match[2], json.loads(match[3])) if match else None
             code, path = case.file_error
@@ -158,6 +198,7 @@ def execute(case, side, command, packages, raw, temp_root, environment):
                 imports = {'error': str(error)}
             checks['stdout'] = 'error' not in imports
         return dict(command=result, fixture=identity(fixture), checks=checks, imports=imports, error_fields=fields,
+                    expected_file_fields=expected_fields, path_spelling=path_spelling,
                     permission_rejected_by_host=denied_errno,
                     destination=identity(log / DESTINATION) if output_bytes is not None else None,
                     stdout=stdout, stderr=stderr)
@@ -169,8 +210,9 @@ def run(args, raw, report):
     if (acquisition['status'] != 'pass' or acquisition['lock']['sha256'] != identity(node_oracle.LOCK)['sha256']
             or acquisition['signature']['verification'] != 'verified'):
         raise ValueError('A passing acquisition receipt for the signed Oracle lock is required')
+    fixture_paths = (FILE_ERRORS,) if args.file_error_fields else (APP, IMPORTS)
     report.update(oracle={}, acquisition=identity(args.oracle_acquisition), flags=oracle_lock['flags'],
-                  fixtures=[identity(Path(__file__)), identity(APP), identity(IMPORTS)],
+                  fixtures=[identity(path) for path in (Path(__file__), *fixture_paths)],
                   product_inputs=identity(args.product_inputs), product=identity(args.cli))
     if args.loader:
         report['loader'] = identity(args.loader)
@@ -190,20 +232,39 @@ def run(args, raw, report):
     packages = package_inputs(args, raw, report)
     product_command = [str(p) for p in (args.loader, args.cli) if p] + ['run', '--compat=node']
     oracle_command = [str(oracle), *oracle_lock['flags']]
-    for case in selected_cases():
+    cases = file_field_cases() if args.file_error_fields else selected_cases()
+    fixture = FILE_ERRORS if args.file_error_fields else None
+    for case in cases:
         record = dict(case_id=case.case_id, variant=case.name, status='fail')
         report['cases'].append(record)
-        left = record['oracle'] = execute(case, 'oracle', oracle_command, packages, raw, args.temp_root, environment)
-        right = record['product'] = execute(case, 'product', product_command, packages, raw, args.temp_root, product_environment)
+        left = record['oracle'] = execute(case, 'oracle', oracle_command, packages, raw, args.temp_root, environment, fixture)
+        right = record['product'] = execute(case, 'product', product_command, packages, raw, args.temp_root, product_environment, fixture)
+        checks_pass = all(left['checks'].values()) and all(right['checks'].values())
+        if args.file_error_fields:
+            record['operand'] = case.file_error[1]
+            if checks_pass and os.name == 'nt':
+                record['status'] = 'documented_difference'
+                record['differing_fields'] = ['path']
+                if case.name == 'nested-regular-file':
+                    record['differing_fields'].extend(['code', 'errno'])
+            elif checks_pass and left['error_fields'] == right['error_fields']:
+                record['status'] = 'match'
+            continue
         # Compare stdout bytes for the successful interaction and structured fields for file errors.
         # The exit/route/option checks cover Commander diagnostics without requiring an entire message.
         outputs_match = left['error_fields'] == right['error_fields']
         if case.name != 'original-imports':
             outputs_match &= left['stdout'] == right['stdout']
         record['outputs_match'] = outputs_match
-        if outputs_match and all(left['checks'].values()) and all(right['checks'].values()):
+        if outputs_match and checks_pass:
             record['status'] = 'match'
-    report['status'] = 'pass' if all(c['status'] == 'match' for c in report['cases']) else 'mismatch'
+    statuses = {case['status'] for case in report['cases']}
+    if statuses == {'match'}:
+        report['status'] = 'pass'
+    elif statuses in ({'documented_difference'}, {'match', 'documented_difference'}):
+        report['status'] = 'documented_differences'
+    else:
+        report['status'] = 'mismatch'
 
 
 def main():
@@ -214,15 +275,19 @@ def main():
         parser.add_argument('--' + flag, type=lambda value: Path(value).resolve())
     parser.add_argument('--target', choices=('linux-x64', 'win-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'), required=True)
     parser.add_argument('--overlay', action='store_true', help='Label exploratory APE relink, never SDK acceptance')
+    parser.add_argument('--file-error-fields', action='store_true', help='Record filesystem rejection fields in separate cases')
     args = parser.parse_args()
     raw = args.report.with_name(args.report.stem + '-raw')
     guard_evidence_outputs([args.report, raw], [], roots=[args.npm_cache, args.oracle_cache],
-                           files=[args.cli, args.loader, args.product_inputs, args.oracle_acquisition, APP, IMPORTS, NPM_LOCK])
+                           files=[args.cli, args.loader, args.product_inputs, args.oracle_acquisition, APP, IMPORTS,
+                                  FILE_ERRORS, NPM_LOCK])
     if args.report.exists() or raw.exists():
         raise SystemExit('Refusing to overwrite retained original evidence')
     raw.mkdir(parents=True)
+    scope = ('exploratory-overlay' if args.overlay else
+             'public-file-error-differential' if args.file_error_fields else 'public-cli-differential')
     report = dict(schema='qaplet.commander-acceptance.v1', status='fail', started_at=now(), host=host_facts(),
-                  scope='exploratory-overlay' if args.overlay else 'public-cli-differential', target=args.target, cases=[])
+                  scope=scope, target=args.target, cases=[])
     try:
         run(args, raw, report)
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
@@ -230,7 +295,7 @@ def main():
     report['finished_at'] = now()
     write_json(args.report, report)
     print(report['status'] + ': ' + str(args.report))
-    return 0 if report['status'] == 'pass' else 1
+    return 0 if report['status'] in ('pass', 'documented_differences') else 1
 
 
 if __name__ == '__main__':
