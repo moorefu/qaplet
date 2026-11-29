@@ -21,6 +21,7 @@ JSValue qaplet_node_process_path_value(qaplet_runtime *,int);
 qaplet_code qaplet_node_process_init(qaplet_runtime *);
 void qaplet_node_process_release(qaplet_runtime *);
 JSValue qaplet_node_process_exit_hook(qaplet_runtime *, qaplet_application_reason);
+JSValue qaplet_node_process_signal(qaplet_runtime *, const char *, int);
 /* Returns undefined for a handled exception, integer for an application
  * failure, or the listener's own pending exception. */
 JSValue qaplet_node_process_uncaught(qaplet_runtime *, JSValueConst, int from_promise);

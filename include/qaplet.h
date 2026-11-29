@@ -331,7 +331,11 @@ typedef enum { QAPLET_APP_REASON_NONE, QAPLET_APP_REASON_CLOSED,
    * change the core lifecycle to FAILED or close the Runtime. */
   QAPLET_APP_REASON_EXIT, QAPLET_APP_REASON_NATURAL,
   /* The application is finished and the root entry remains unsettled. */
-  QAPLET_APP_REASON_UNSETTLED_ENTRY } qaplet_application_reason;
+  QAPLET_APP_REASON_UNSETTLED_ENTRY,
+  /* Default Node application termination without an exit hook. The SDK
+   * records exit_code 130 or 143 for the Host to interpret. */
+  QAPLET_APP_REASON_SIGINT, QAPLET_APP_REASON_SIGTERM } qaplet_application_reason;
+typedef enum { QAPLET_SIGNAL_SIGINT = 1, QAPLET_SIGNAL_SIGTERM = 2 } qaplet_signal;
 typedef struct {
   uint32_t struct_size, abi_version;
   uint64_t env_pairs, env_bytes, argv_items, argv_bytes, path_bytes;
@@ -379,6 +383,15 @@ typedef struct {
  * cannot be proven, *output is a CLOSED handle: retain it and retry quiesce,
  * then destroy. Its cleanup_reason/native_state report the retained duty. */
 qaplet_code qaplet_create_m3(const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *);
+/* Explicitly publish a selected signal to a live Node Runtime. The owner
+ * delivers it at a callback boundary. Each identity can have one pending
+ * notification, independent of the business queue. Acceptance is not a
+ * delivery guarantee. The SDK installs no process-global handlers.
+ * Thread-safe while the Runtime is alive, NOT async-signal-safe. A Host must
+ * transfer the signal to an ordinary thread before calling this function and
+ * retire its publishers before destroy. An unknown signal or legacy Runtime
+ * returns UNSUPPORTED. A stopped, finishing or closed Runtime returns BAD_STATE. */
+qaplet_code qaplet_post_signal(qaplet_runtime *,qaplet_signal,qaplet_diagnostic *);
 /* Reuses the existing independent diagnostic POD without changing its layout.
  * Includes primary native error and complete/incomplete factory rollback. */
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
@@ -475,6 +488,8 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,q
  * does not change that backing.
  * Instance data references the same matrix identity and reports actual mode,
  * configured standard streams, current attachment/native route and cleanup.
+ * Its signal_injection array reports identities that may be posted to this
+ * instance at the time of the query. It describes explicit Host routing.
  * Instance stdio helper_retained remains true until physical join, including
  * after logical completion/cancellation and CLOSED. retained_backend describes
  * those outstanding operations independently of attached/backend ("none" when

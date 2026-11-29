@@ -59,6 +59,7 @@ CONSUMERS = {
     "node-duplex-consume": ("sdk_node_duplex", (), True),
     "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
     "node-tty-consume": ("sdk_node_tty", (), True),
+    "node-signals-consume": ("sdk_node_signals", (), True),
     "node-files-consume": ("sdk_node_files", (), True),
     "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
@@ -87,6 +88,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
     ("tests/native/sdk_node_tty.c", "host-node-tty.c", None, None),
+    ("tests/native/sdk_node_signals.c", "host-node-signals.c", None, None),
     ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
     ("tests/native/sdk_node_cli_stdio_probe.c", "node-cli-stdio-probe.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
@@ -204,6 +206,8 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
            "tests/fixtures/node-oracle/tty-stream-close.mjs",
            "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "scripts/node_tty_evidence.py",
            "docs/development/node-tty.md")
+RECIPE += ("scripts/sdk_node_signals.py", "scripts/node_signals_console.py",
+           "tests/fixtures/node-oracle/process-signals.mjs")
 RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
            "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
            "types/node-readline.d.ts")

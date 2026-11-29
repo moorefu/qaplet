@@ -165,6 +165,9 @@ struct qaplet_runtime {
    * URL service. Public user-URL/file helper errors keep their normal path. */
   unsigned node_module_url_active;
   unsigned node_format_warning_failed;
+  /* One coalescing bit per qaplet_signal, guarded by the acceptance mutex. */
+  unsigned node_pending_signals;
+  qaplet_signal node_last_signal;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

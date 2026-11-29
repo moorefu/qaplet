@@ -40,9 +40,10 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
    * operation, allocation or new resource is performed, even through CLOSED. */
   char bytes[4096];size_t used=0;
   pthread_mutex_lock(&r->mutex);
-  int count=snprintf(bytes,sizeof(bytes),"{\"schema\":\"qaplet.instance-capabilities.v1\",\"matrix_sha256\":\"%s\",\"mode\":\"%s\",\"lifecycle\":%u,\"native_state\":%u,\"termination_reason\":%u,\"cleanup_reason\":%u,\"native_handles\":%llu,\"native_current_bytes\":%llu,\"stdio\":[",
+  int count=snprintf(bytes,sizeof(bytes),"{\"schema\":\"qaplet.instance-capabilities.v1\",\"matrix_sha256\":\"%s\",\"mode\":\"%s\",\"lifecycle\":%u,\"native_state\":%u,\"termination_reason\":%u,\"cleanup_reason\":%u,\"native_handles\":%llu,\"native_current_bytes\":%llu,\"signal_injection\":[%s],\"stdio\":[",
       QAPLET_MATRIX_SHA256,r->node_enabled ? "node" : "legacy",r->snapshot.lifecycle,r->native_state,r->snapshot.termination_reason,r->cleanup_reason,
-      (unsigned long long)r->native_handles,(unsigned long long)r->snapshot.native_current_bytes);
+      (unsigned long long)r->native_handles,(unsigned long long)r->snapshot.native_current_bytes,
+      r->node_enabled && r->snapshot.lifecycle==QAPLET_OPEN && !r->loop_closed && r->event_accepting ? "\"SIGINT\",\"SIGTERM\"" : "");
   if(count<0 || (size_t)count>=sizeof(bytes))code=QAPLET_CONTROL_FAILURE;else used=count;
   for(unsigned stream=0;stream<3 && !code;++stream){
     qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;int physical=0,helper=0;

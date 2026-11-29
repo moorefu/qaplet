@@ -2386,6 +2386,21 @@
       "seam": "Public terminal input closes while borrowed terminal output remains usable"
     },
     {
+      "id": "35-posix-signals",
+      "source": "tests/fixtures/node-oracle/process-signals.mjs",
+      "seam": "Public CLI and fixed Node on a controlling Linux PTY with process-directed SIGINT/SIGTERM"
+    },
+    {
+      "id": "35-console-sigint",
+      "source": "scripts/node_signals_console.py",
+      "seam": "Public CLI and fixed Node on a private native Console with actual CTRL_C_EVENT and raw input records"
+    },
+    {
+      "id": "35-explicit-sdk-signals",
+      "source": "tests/native/sdk_node_signals.c",
+      "seam": "Package-external C Host with two Runtime instances, full business queue and notification retirement"
+    },
+    {
       "id": "33-readline-redirected-eof",
       "source": "tests/fixtures/node-readline/redirected.cjs",
       "seam": "Public Node CLI and configured input/output streams"
@@ -17409,6 +17424,74 @@
         "33-readline-failed"
       ],
       "difference": "UTF-8 line and retained history limits. Terminal paste and escape parsers are unprovided in this profile.",
+      "evidence": []
+    },
+    {
+      "id": "35-node-process-signals-cli-posix",
+      "module": "node:process",
+      "dimension": "platform",
+      "path": "CLI SIGINT and SIGTERM",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["linux-x64"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": ["35-posix-signals"],
+      "difference": "Process-directed SIGINT and SIGTERM are routed to the owner. Listeners take the signal name and number and do not keep the loop alive. Default termination retires native resources before exiting with the corresponding POSIX signal.",
+      "evidence": []
+    },
+    {
+      "id": "35-node-process-signals-cli-console",
+      "module": "node:process",
+      "dimension": "platform",
+      "path": "CLI Console SIGINT",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["win-x64"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": ["35-console-sigint"],
+      "difference": "Native Console CTRL_C_EVENT delivers SIGINT. Raw Ctrl+C is terminal input. Default SIGINT retires native resources before returning the Windows control-C exit status.",
+      "evidence": []
+    },
+    {
+      "id": "35-node-process-signals-cli-windows-sigterm",
+      "module": "node:process",
+      "dimension": "platform",
+      "path": "CLI Windows SIGTERM OS delivery",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["win-x64"],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": ["35-console-sigint", "35-explicit-sdk-signals"],
+      "difference": "SIGTERM subscription and explicit SDK publication are available. Windows Console OS delivery is scoped to CTRL_C_EVENT.",
+      "evidence": []
+    },
+    {
+      "id": "35-node-process-signals-sdk",
+      "module": "node:process",
+      "dimension": "profile",
+      "path": "explicit SDK signals",
+      "modes": ["node"],
+      "profiles": ["qaplet-node-initial"],
+      "platforms": ["all"],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": ["35-explicit-sdk-signals"],
+      "difference": "qaplet_post_signal accepts SIGINT and SIGTERM from an ordinary Host thread. One pending bit per identity coalesces before owner delivery independently of business slots. The SDK installs no process-global handler and default termination is an application result.",
       "evidence": []
     }
   ],

@@ -108,6 +108,7 @@ int qaplet_node_events_has_listener(qaplet_runtime *r,JSValueConst object,const 
   JS_FreeValue(c,events);if(JS_IsUndefined(list)){JS_FreeValue(c,list);return 0;}
   JSValue size=JS_GetPropertyStr(c,list,"length");uint32_t length=0;int found=0;
   if(JS_ToUint32(c,&length,size)<0)found=-1;JS_FreeValue(c,size);
+  if(!found && JS_IsUndefined(listener))found=length!=0;
   for(uint32_t i=0;i<length && !found;++i){JSValue value=JS_GetPropertyUint32(c,list,i);found=JS_StrictEq(c,value,listener);JS_FreeValue(c,value);}
   JS_FreeValue(c,list);return found;
 }

@@ -253,6 +253,7 @@ void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->loop_closed) notification = qaplet_notify_prepare_locked(runtime);
   int was_closed = runtime->loop_closed;
   runtime->loop_closed = 1;
+  runtime->node_pending_signals = 0;
   runtime->keepalive_tokens = 0;
   if (runtime->keepalives)
     for (uint64_t i = 0; i < runtime->m2_limits.keepalive_tokens; ++i) runtime->keepalives[i].active = 0;
@@ -265,6 +266,27 @@ void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   qaplet_native_free(runtime, runtime->keepalives, runtime->keepalive_storage_size);
   runtime->keepalives = NULL;
   qaplet_notify_dispatch(runtime, notification);
+}
+
+qaplet_code qaplet_post_signal(qaplet_runtime *runtime, qaplet_signal signal,
+                               qaplet_diagnostic *diagnostic) {
+  qaplet_code code = qaplet_check_diagnostic(diagnostic);
+  if (code) return code;
+  if (!runtime) return qaplet_report(diagnostic, QAPLET_INVALID_ARGUMENT);
+  if (!runtime->node_enabled || (signal != QAPLET_SIGNAL_SIGINT && signal != QAPLET_SIGNAL_SIGTERM))
+    return qaplet_report(diagnostic, QAPLET_UNSUPPORTED);
+  qaplet_notification notification = {0};
+  pthread_mutex_lock(&runtime->mutex);
+  if (runtime->snapshot.lifecycle != QAPLET_OPEN || runtime->loop_closed || !runtime->event_accepting)
+    code = QAPLET_BAD_STATE;
+  else if (!(runtime->node_pending_signals & signal)) {
+    runtime->node_pending_signals |= signal;
+    qaplet_wake_locked(runtime);
+    notification = qaplet_notify_prepare_locked(runtime);
+  }
+  pthread_mutex_unlock(&runtime->mutex);
+  qaplet_notify_dispatch(runtime, notification);
+  return qaplet_report(diagnostic, code);
 }
 
 qaplet_code qaplet_keepalive_create(qaplet_runtime *runtime, qaplet_keepalive *output,
@@ -542,7 +564,8 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
         qaplet_control_failure_locked(runtime, got < 0 ? errno : EIO);
       runtime->wake_pending = 0;
     }
-    if (runtime->snapshot.termination_reason) {
+    if (runtime->snapshot.termination_reason ||
+        (runtime->node.application == QAPLET_APP_RUNNING && runtime->node_pending_signals)) {
       pthread_mutex_unlock(&runtime->mutex); continue;
     }
     int referenced = qaplet_loop_referenced_locked(runtime);
