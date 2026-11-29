@@ -38,10 +38,12 @@ typedef struct io_endpoint {
   io_operation *pending;
   qaplet_stdio_info standard_info;
   int terminal,lease_active,restored,original_flags,terminal_helpers,resize_watch,resize_pending,node_raw;
+  int node_resize_watch,node_resize_pending;
   struct termios original_mode;
   uint32_t console_mode;
   uint64_t terminal_device,terminal_inode,terminal_special,terminal_session;
   qaplet_tty_status tty_status;
+  qaplet_tty_status node_size;
   struct io_endpoint *lease_next;
   struct io_endpoint *lease_owner,*group_previous,*group_last;
   unsigned char input_utf8[4];
@@ -101,6 +103,8 @@ struct qaplet_io_pool {
   struct pollfd *pollfds;
   size_t endpoint_bytes, operation_bytes, poll_bytes;
   uint64_t cursor, serial;
+  uint64_t node_resize_due;
+  unsigned node_resize_watches;
   int closing;
   pthread_t terminal_joiner;
   int terminal_joiner_active,terminal_joiner_exited,terminal_joiner_joining;
@@ -171,11 +175,12 @@ static int restore_terminal_locked(qaplet_runtime *r,io_endpoint *e) {
   terminal_retire(e);for(io_endpoint *p=e->group_last;p;p=p->group_previous){p->lease_active=0;p->restored=1;p->tty_status.active=0;p->tty_status.restored=1;}return 1;
 }
 static io_endpoint *terminal_output(io_endpoint *e) {
+  if(e->writing && e->handle)return e;
   io_endpoint *root=e->lease_owner ? e->lease_owner : e;
   for(io_endpoint *p=root->group_last;p;p=p->group_previous)if(p->writing && p->handle)return p;
-  return e->writing && e->handle ? e : NULL;
+  return NULL;
 }
-static int terminal_size_locked(io_endpoint *e) {
+static int terminal_size_locked(io_endpoint *e,qaplet_tty_status *status) {
   int error=0;uint32_t columns=0,rows=0;
   if(IsWindows()){
     struct NtConsoleScreenBufferInfo info;
@@ -186,8 +191,8 @@ static int terminal_size_locked(io_endpoint *e) {
   }else{
     struct winsize info={0};if(ioctl(e->fd,TIOCGWINSZ,&info))error=errno;else {columns=info.ws_col;rows=info.ws_row;}
   }
-  e->tty_status.error=error;e->tty_status.error_domain=error ? (IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) : 0;
-  if(!error){e->tty_status.columns=columns;e->tty_status.rows=rows;}
+  status->error=error;status->error_domain=error ? (IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) : 0;
+  if(!error){status->columns=columns;status->rows=rows;}
   return !error;
 }
 static io_endpoint *endpoint_locked(qaplet_runtime *r,const qaplet_io_endpoint *t) {
@@ -223,11 +228,16 @@ static qaplet_code storage(qaplet_runtime *r,int operations) {
   }
   return QAPLET_OK;
 }
+static void stop_node_resize_locked(qaplet_runtime *r,io_endpoint *e) {
+  if(e->node_resize_watch)--r->io_pool->node_resize_watches;
+  e->node_resize_watch=e->node_resize_pending=0;
+}
 /* Closed/EOF ends the endpoint, but a pending OVERLAPPED still owns its native
  * handle. Never close/reuse that number before GetOverlappedResult and join. */
 static void close_endpoint_locked(qaplet_runtime *r,io_endpoint *e) {
   e->ended=1;
   e->resize_watch=0;e->resize_pending=0;
+  stop_node_resize_locked(r,e);
   if(e->pending && e->pending->physical)return;
   if(e->terminal){
     if(!pthread_equal(r->owner,pthread_self()))return;
@@ -270,7 +280,7 @@ static void cancel_locked(qaplet_runtime *r,io_operation *o) {
 static void close_terminal_group_locked(qaplet_runtime *r,io_endpoint *e) {
   io_endpoint *root=e->lease_owner ? e->lease_owner : e;
   if(!root->lease_active){close_endpoint_locked(r,e);return;}
-  for(io_endpoint *p=root->group_last;p;p=p->group_previous){p->ended=1;p->resize_watch=p->resize_pending=0;if(p->pending)cancel_locked(r,p->pending);}
+  for(io_endpoint *p=root->group_last;p;p=p->group_previous){p->ended=1;p->resize_watch=p->resize_pending=0;stop_node_resize_locked(r,p);if(p->pending)cancel_locked(r,p->pending);}
   close_endpoint_locked(r,e);
 }
 static void complete_locked(qaplet_runtime *r,io_operation *o,size_t n,int error,uint32_t domain,int eof) {
@@ -740,8 +750,55 @@ qaplet_code qaplet_tty_get_size(qaplet_runtime *r,const qaplet_io_endpoint *toke
   pthread_mutex_lock(&r->mutex);io_endpoint *e=endpoint_locked(r,token);
   if(!r->m2_enabled)code=QAPLET_UNSUPPORTED;else if(!e || !e->terminal)code=QAPLET_INVALID_HANDLE;else if(!e->lease_active || e->ended)code=QAPLET_BAD_STATE;
   else if(IsWindows() && !terminal_output(e))code=QAPLET_UNSUPPORTED;
-  else {if(!terminal_size_locked(e))code=QAPLET_IO_ERROR;memcpy((char *)status+8,(char *)&e->tty_status+8,sizeof(*status)-8);}
+  else {if(!terminal_size_locked(e,&e->tty_status))code=QAPLET_IO_ERROR;memcpy((char *)status+8,(char *)&e->tty_status+8,sizeof(*status)-8);}
   pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
+}
+/* Node observes native window size while the owner is already running. It
+ * needs no global signal handler, extra handle, thread or keepalive. The
+ * attached output's existing registration holds one coalesced notification. */
+qaplet_code qaplet_io_node_observe_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,qaplet_tty_status *status) {
+  qaplet_code code=QAPLET_OK;
+  pthread_mutex_lock(&r->mutex);
+  qaplet_io_pool *p=r->io_pool;
+  io_endpoint *e=endpoint_locked(r,token);
+  if(!e || !e->terminal || !e->writing || !e->standard)code=QAPLET_INVALID_HANDLE;
+  else if(e->ended || !e->lease_active || r->snapshot.lifecycle!=QAPLET_OPEN ||
+          r->snapshot.termination_reason || r->node_exit_requested)code=QAPLET_BAD_STATE;
+  else{
+    if(!e->node_resize_watch){
+      e->node_size=(qaplet_tty_status)QAPLET_TTY_STATUS_INIT;
+      terminal_size_locked(e,&e->node_size);
+      e->node_resize_watch=1;
+      if(!p->node_resize_watches++)p->node_resize_due=0;
+    }
+    *status=e->node_size;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  return code;
+}
+uint64_t qaplet_io_node_resize_wait_locked(qaplet_runtime *r,uint64_t now) {
+  qaplet_io_pool *p=r->io_pool;
+  if(!p || !p->node_resize_watches)return UINT64_MAX;
+  return p->node_resize_due>now ? p->node_resize_due-now : 0;
+}
+static void sample_node_resize_locked(qaplet_runtime *r) {
+  qaplet_io_pool *p=r->io_pool;
+  uint64_t now;
+  if(!p || !p->node_resize_watches || r->snapshot.lifecycle!=QAPLET_OPEN ||
+     r->snapshot.termination_reason || !qaplet_clock_locked(r,&now) ||
+     qaplet_io_node_resize_wait_locked(r,now))return;
+  const uint64_t interval=50000000;
+  p->node_resize_due=now>UINT64_MAX-interval ? UINT64_MAX : now+interval;
+  for(uint64_t i=0;i<r->m2_limits.native_handles;++i){
+    io_endpoint *e=&p->endpoints[i];
+    if(!e->node_resize_watch)continue;
+    qaplet_tty_status size=e->node_size;
+    terminal_size_locked(e,&size);
+    if(size.error!=e->node_size.error || size.columns!=e->node_size.columns || size.rows!=e->node_size.rows){
+      e->node_size=size;
+      e->node_resize_pending=1;
+    }
+  }
 }
 qaplet_code qaplet_tty_watch_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,uint32_t enabled,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;if(!code)code=qaplet_check_structure(token,sizeof(*token));if(!code && enabled>1)code=QAPLET_INVALID_ARGUMENT;if(!code)code=qaplet_resource_owner(r);if(code)return qaplet_report(d,code);
@@ -1020,7 +1077,8 @@ struct pollfd *qaplet_io_poll_locked(qaplet_runtime *r,nfds_t *count) {
 }
 int qaplet_io_ready_locked(qaplet_runtime *r) {
   qaplet_io_pool *p=r->io_pool;if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];if(o->active && o->handoff==1 && o->state!=QAPLET_IO_PENDING && !o->physical)return 1;}
-  if(p)for(uint64_t i=0;i<r->m2_limits.native_handles;++i)if(p->endpoints[i].active && p->endpoints[i].resize_pending)return 1;
+  if(p)for(uint64_t i=0;i<r->m2_limits.native_handles;++i)
+    if(p->endpoints[i].active && (p->endpoints[i].resize_pending || p->endpoints[i].node_resize_pending))return 1;
   return r->io_js_control_ready!=0;
 }
 int qaplet_io_issuable_locked(qaplet_runtime *r) {
@@ -1067,15 +1125,29 @@ unsigned qaplet_io_handoff(qaplet_runtime *r,uint64_t max) {
   if(p)for(uint64_t i=0;i<r->m2_limits.native_handles && count<max;++i){io_endpoint *e=&p->endpoints[i];
     if(!e->active || !e->resize_pending || !e->resize_watch)continue;
     qaplet_io_endpoint token={sizeof(token),QAPLET_ABI_VERSION,r->runtime_id,i,e->generation};
-    terminal_size_locked(e);qaplet_tty_status status=e->tty_status;
+    terminal_size_locked(e,&e->tty_status);qaplet_tty_status status=e->tty_status;
     if(status.revision!=UINT64_MAX)++status.revision;
     e->resize_pending=0;e->tty_status.revision=status.revision;
     int delivered=0;
-    if(r->tty_js_deliver){pthread_mutex_unlock(&r->mutex);delivered=r->tty_js_deliver(r,&token,&status);pthread_mutex_lock(&r->mutex);}
+    if(r->tty_js_deliver){pthread_mutex_unlock(&r->mutex);delivered=r->tty_js_deliver(r,&token,&status,0);pthread_mutex_lock(&r->mutex);}
     if(delivered<0){if(e->resize_watch)e->resize_pending=1;break;}
     if(!delivered && r->execution_active && qaplet_execution_dispatch_locked(r)){e->resize_pending=1;break;}
     ++count;
   }
+  sample_node_resize_locked(r);
+  if(p && p->node_resize_watches && r->tty_js_deliver)
+    for(uint64_t i=0;i<r->m2_limits.native_handles && count<max;++i){
+      io_endpoint *e=&p->endpoints[i];
+      if(!e->node_resize_pending)continue;
+      qaplet_io_endpoint token={sizeof(token),QAPLET_ABI_VERSION,r->runtime_id,i,e->generation};
+      qaplet_tty_status status=e->node_size;
+      e->node_resize_pending=0;
+      pthread_mutex_unlock(&r->mutex);
+      int delivered=r->tty_js_deliver(r,&token,&status,1);
+      pthread_mutex_lock(&r->mutex);
+      if(delivered<0){if(e->node_resize_watch)e->node_resize_pending=1;break;}
+      ++count;
+    }
   pthread_mutex_unlock(&r->mutex);
   return count;
 }

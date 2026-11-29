@@ -15,7 +15,7 @@ from pathlib import Path
 from workflow_support import identity, write_json
 
 
-def run(command, log):
+def run(command, log, case):
     master, slave = pty.openpty()
     child = None
     transcript = bytearray()
@@ -36,11 +36,17 @@ def run(command, log):
                                  preexec_fn=controlling_terminal, env={**os.environ, 'TERM': 'xterm-256color'})
         deadline = time.monotonic() + 10
         raw = None
+        ready = False
         while time.monotonic() < deadline:
             capture()
-            if raw is None and b'tty:ready' in transcript:
-                raw = termios.tcgetattr(slave)
-                os.write(master, b'\x03')
+            if not ready and b'tty:ready' in transcript:
+                ready = True
+                if case == 'resize':
+                    for columns, rows in ((90, 31), (100, 33)):
+                        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+                else:
+                    raw = termios.tcgetattr(slave)
+                    os.write(master, b'\x03')
             if child.poll() is not None:
                 while select.select([master], [], [], 0)[0]:
                     capture()
@@ -54,18 +60,21 @@ def run(command, log):
         os.write(slave, b'tty:borrower\n')
         capture()
         checks = {
-            'raw_observed': raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO),
-            'ctrl_c_byte': b'tty:received' in transcript,
             'mode_restored': before == after,
             'flags_restored': shared_flags == after_flags,
             'borrower_usable': b'tty:borrower' in transcript,
             'process_reaped': child.returncode is not None,
             'exit_ok': child.returncode == 0 and not killed,
         }
+        if case == 'resize':
+            checks['resize_observed'] = b'tty:resized 100x33' in transcript
+        else:
+            checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
+            checks['ctrl_c_byte'] = b'tty:received' in transcript
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
-        return {'argv': command, 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
+        return {'argv': command, 'case': case, 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
                 'transcript': identity(log), 'status': 'pass' if all(checks.values()) else 'fail'}
@@ -80,11 +89,12 @@ def run(command, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', required=True, type=Path)
+    parser.add_argument('--case', choices=('raw', 'resize'), default='raw')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     result = run(args.command[1:] if args.command[:1] == ['--'] else args.command,
-                 args.report.with_suffix('.terminal.log'))
+                 args.report.with_suffix('.terminal.log'), args.case)
     write_json(args.report, result)
     return result['status'] != 'pass'
 

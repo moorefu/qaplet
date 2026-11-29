@@ -1410,7 +1410,26 @@
     }
   }
 
+  let observeTerminalSize;
   class WriteStream extends Writable {
+    #columns;
+    #rows;
+
+    static {
+      observeTerminalSize = (stream, endpoint) => {
+        const size = endpoint.observeResize(result => {
+          if (stream.destroyed) return;
+          if (result instanceof ErrorType) { stream.emit('error', result); return; }
+          if (result.columns === stream.#columns && result.rows === stream.#rows) return;
+          stream.#columns = result.columns;
+          stream.#rows = result.rows;
+          stream.emit('resize');
+        });
+        stream.#columns = size?.columns;
+        stream.#rows = size?.rows;
+      };
+    }
+
     constructor(key, options, prepareWrite) {
       if (key !== processTerminal)
         throw failure('ERR_QAPLET_UNSUPPORTED', 'Independent terminal construction is unsupported');
@@ -1418,6 +1437,9 @@
     }
 
     get isTTY() { return true; }
+    get columns() { return this.#columns; }
+    get rows() { return this.#rows; }
+    getWindowSize() { return [this.#columns, this.#rows]; }
   }
 
   function nodeStdio(stream, open, terminal) {
@@ -1462,6 +1484,7 @@
       (terminal ? new WriteStream(processTerminal, output, prepareWrite) :
         new Writable(output, standardOutput, undefined, undefined, prepareWrite));
     endpoint = open && open();
+    if (terminal && stream !== 0) observeTerminalSize(value, endpoint);
     return value;
   }
   const isatty = installStdio(nodeStdio);

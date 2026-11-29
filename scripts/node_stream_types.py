@@ -9,6 +9,9 @@ TTY_IMPLEMENTED = {
     'ReadStream.prototype.isRaw': ('boolean', 'boolean'),
     'ReadStream.prototype.setRawMode': ('function', '(mode: boolean | "raw") => this'),
     'WriteStream.prototype.isTTY': ('boolean', 'true'),
+    'WriteStream.prototype.columns': ('number', 'number | undefined'),
+    'WriteStream.prototype.rows': ('number', 'number | undefined'),
+    'WriteStream.prototype.getWindowSize': ('function', '() => [number | undefined, number | undefined]'),
 }
 
 

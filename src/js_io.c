@@ -166,9 +166,11 @@ static JSValue tty_value(JSContext *c,const qaplet_tty_status *s) {
      JS_DefinePropertyValueStr(c,value,"restored",JS_NewBool(c,s->restored),JS_PROP_C_W_E)<0){JS_FreeValue(c,value);return JS_EXCEPTION;}
   return value;
 }
-static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,const qaplet_tty_status *status) {
+static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,const qaplet_tty_status *status,int node) {
   js_endpoint *e=r->js_io_endpoints;
-  for(;e;e=e->next)if(e->token.slot==token->slot && e->token.generation==token->generation && !JS_IsUndefined(e->resize_callback))break;
+  for(;e;e=e->next)
+    if(e->token.slot==token->slot && e->token.generation==token->generation &&
+       e->node_standard==node && !JS_IsUndefined(e->resize_callback))break;
   if(!e)return 0;
   qaplet_code code=QAPLET_OK;
   if(!r->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(r,NULL,&budget);if(!code)code=qaplet_execution_begin(r,&budget);if(!code)r->module_execution=0;}
@@ -177,6 +179,17 @@ static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   JSValue function=JS_DupValue(r->context,e->resize_callback);
   settle(r,function,status->error ? error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0) : tty_value(r->context,status));
   JS_FreeValue(r->context,function);return 1;
+}
+static JSValue endpoint_observe_resize(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  js_endpoint *e=JS_GetOpaque(self,endpoint_class);
+  if(!e || !e->node_standard || !e->terminal || !e->writing)return fail(c,QAPLET_INVALID_HANDLE);
+  if(argc!=1 || !JS_IsFunction(c,argv[0]))return fail(c,QAPLET_INVALID_ARGUMENT);
+  qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
+  qaplet_code code=qaplet_io_node_observe_resize(JS_GetContextOpaque(c),&e->token,&status);
+  if(code)return fail(c,code);
+  JS_FreeValue(c,e->resize_callback);
+  e->resize_callback=JS_DupValue(c,argv[0]);
+  return status.error ? JS_UNDEFINED : tty_value(c,&status);
 }
 static JSValue endpoint_raw(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
   js_endpoint *e=JS_GetOpaque(self,endpoint_class);
@@ -358,6 +371,10 @@ static JSValue new_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,in
   }
   if(node_standard && e->terminal && !writing &&
      JS_DefinePropertyValueStr(c,object,"raw",JS_NewCFunction(c,endpoint_raw,"",1),0)<0){
+    JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
+  }
+  if(node_standard && e->terminal && writing &&
+     JS_DefinePropertyValueStr(c,object,"observeResize",JS_NewCFunction(c,endpoint_observe_resize,"",1),0)<0){
     JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
   }
   ++e->refs;e->next=r->js_io_endpoints;r->js_io_endpoints=e;r->io_js_deliver=deliver_io;r->io_js_control_deliver=deliver_control;r->io_js_endpoint_retained=endpoint_retained;r->tty_js_deliver=deliver_resize;return object;

@@ -2299,6 +2299,11 @@
       "id": "32-tty-raw",
       "source": "tests/fixtures/node-oracle/tty-raw.mjs",
       "seam": "Public CLI and fixed Node on a controlling Linux PTY; raw Ctrl+C input and complete host restoration"
+    },
+    {
+      "id": "32-tty-resize",
+      "source": "tests/fixtures/node-oracle/tty-resize.mjs",
+      "seam": "Public CLI and fixed Node on a real terminal with coalesced native window-size changes"
     }
   ],
   "entries": [
@@ -15248,6 +15253,81 @@
         "32-tty-raw"
       ],
       "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-WriteStream.prototype.columns",
+      "module": "node:tty",
+      "dimension": "property",
+      "path": "WriteStream.prototype.columns",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number | undefined",
+      "cases": [
+        "32-tty-resize"
+      ],
+      "difference": "Changes are coalesced while the owner is active; observation does not keep the application alive.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-WriteStream.prototype.rows",
+      "module": "node:tty",
+      "dimension": "property",
+      "path": "WriteStream.prototype.rows",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number | undefined",
+      "cases": [
+        "32-tty-resize"
+      ],
+      "difference": "Changes are coalesced while the owner is active; observation does not keep the application alive.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-WriteStream.prototype.getWindowSize",
+      "module": "node:tty",
+      "dimension": "method",
+      "path": "WriteStream.prototype.getWindowSize",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => [number | undefined, number | undefined]",
+      "cases": [
+        "32-tty-resize"
+      ],
+      "difference": "Changes are coalesced while the owner is active; observation does not keep the application alive.",
       "evidence": []
     }
   ],

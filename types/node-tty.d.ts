@@ -9,6 +9,9 @@ declare module "node:tty" {
   }
   export interface WriteStream extends Writable {
     readonly isTTY: true;
+    readonly columns: number | undefined;
+    readonly rows: number | undefined;
+    getWindowSize: () => [number | undefined, number | undefined];
   }
   export interface TTY {
     isatty: (fd: number) => boolean;
