@@ -248,3 +248,7 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 ## 33 本地接收
 
 2026-11-29，第 33 票以 `d71a177` 合入，合入树等于 Ubuntu 固定供应 `063ef2b`。两端各通过四项固定 Node 非 TTY 差分和 `rl.write()` 拒绝原子性回归。Ubuntu 链接的同一包外消费者在两端验证 Context 关闭后的真实文件读取、零等待超时、BUSY、额度退休及最终 destroy。已本地接收 31/48 票，即 01–30、33。第 34 票等待第 32 票完成。见[第 33 票合入验收](validation-33-merge.md)。
+
+## 32 本地接收
+
+2026-11-29，第 32 票以 `4d7bb80` 无快进合入，合入树等于候选 `f66d16d`。Ubuntu 供应 `f0f7376`，同字节 CLI 在 Linux PTY／Windows Console 通过 5／9 条，包外 Node TTY 路由通过 8／10 条，终端 C profile 通过 14／21 项。包外补验通过 HWM 0 硬队列、句柄额度和 Runtime OPEN 时的受控 raw 回滚。物理 helper 退出／join 与 owner 唤醒分别有运行证据。已接收 01–30、32、33 共 32/48 票，解锁 34、35。见[第 32 票合入验收](validation-32-merge.md)。
