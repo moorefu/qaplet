@@ -6,6 +6,7 @@ import fcntl
 import os
 import pty
 import select
+import signal
 import struct
 import subprocess
 import termios
@@ -18,6 +19,17 @@ from workflow_support import identity, now, write_json
 
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
+SIGNAL_CASES = {
+    'signal-int': ('SIGINT', 'listen', False),
+    'signal-term': ('SIGTERM', 'listen', False),
+    'signal-default': ('SIGTERM', 'default', True),
+    'signal-default-raw': ('SIGINT', 'default-raw', True),
+    'signal-busy-default': ('SIGTERM', 'busy-default', True),
+    'signal-busy-listener': ('SIGTERM', 'busy-listener', False),
+    'signal-once': ('SIGINT', 'once', True),
+    'signal-raw': ('SIGINT', 'raw', False),
+    'signal-unref': (None, 'unref', False),
+}
 
 
 def run(command, log, case, cwd=None):
@@ -27,6 +39,22 @@ def run(command, log, case, cwd=None):
     child = None
     transcript = bytearray()
     actions = []
+    signal_case = SIGNAL_CASES.get(case)
+    if signal_case:
+        name, route, default = signal_case
+        exit_hook = log.resolve().with_suffix('.exit-hook')
+        busy_gate = Path(str(exit_hook) + '.busy')
+        if exit_hook.exists() or busy_gate.exists():
+            raise ValueError(f'Signal case artifacts already exist for {exit_hook}')
+        command = [*command, route, str(exit_hook)]
+        signum = getattr(signal, name) if name else None
+        marker = f'signals:received {name}'.encode()
+        expected_exit = -signum if default else 0
+        sent = 0
+
+    def send():
+        child.send_signal(signum)
+        actions.append({'operation': 'kill', 'pid': child.pid, 'signal': name, 'result': 0})
 
     def controlling_terminal():
         os.setsid()
@@ -47,7 +75,23 @@ def run(command, log, case, cwd=None):
         ready = False
         while time.monotonic() < deadline:
             capture()
-            if not ready and b'tty:ready' in transcript:
+            if signal_case:
+                if (not ready and b'signals:ready' in transcript and
+                        (not route.startswith('busy-') or busy_gate.is_file())):
+                    ready = True
+                    if route in ('raw', 'default-raw'):
+                        raw = termios.tcgetattr(slave)
+                    if route == 'raw':
+                        written = os.write(master, b'\x03')
+                        actions.append({'operation': 'write PTY master', 'byte': 3, 'written': written})
+                    elif signum:
+                        send()
+                        sent += 1
+                if (route == 'raw' and not sent and b'signals:raw 03' in transcript or
+                        route == 'once' and sent == 1 and marker in transcript):
+                    send()
+                    sent += 1
+            elif not ready and b'tty:ready' in transcript:
                 ready = True
                 if case in ('resize', 'readline'):
                     for columns, rows in ((90, 31), (100, 33)):
@@ -78,25 +122,42 @@ def run(command, log, case, cwd=None):
             'flags_restored': shared_flags == after_flags,
             'borrower_usable': b'tty:borrower' in transcript,
             'process_reaped': child.returncode is not None,
-            'exit_ok': child.returncode == 0 and not killed,
+            'exit_ok': child.returncode == (expected_exit if signal_case else 0) and not killed,
         }
-        if case in ('resize', 'readline'):
-            checks['resize_observed'] = b'tty:resized 100x33' in transcript
-        if case == 'stream-close':
-            checks['direction_closed'] = b'tty:input-closed' in transcript
-        elif case not in ('host', 'resize'):
-            checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
-            marker = {'unicode': UNICODE_OUTPUT, 'readline': READLINE_OUTPUT}.get(case, b'tty:received')
-            checks['terminal_payload_observed'] = marker in transcript
-        if case == 'readline':
-            checks['raw_ctrl_c'] = b'readline:raw-ctrl-c' in transcript
-            checks['readline_closed'] = b'readline:restored' in transcript
+        if signal_case:
+            checks['ready'] = ready
+            received = int(route in ('listen', 'once', 'raw', 'busy-listener'))
+            checks['signal_identity'] = transcript.count(marker) == received and transcript.count(b'signals:received') == received
+            checks['before_exit_hook'] = (b'signals:beforeExit' in transcript) != default
+            checks['exit_hook'] = not exit_hook.exists() if default else (
+                exit_hook.is_file() and exit_hook.read_bytes() == b'signals:exit\n')
+            if route in ('raw', 'default-raw'):
+                checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
+            if route == 'raw':
+                checks['raw_before_signal'] = (b'signals:raw 03' in transcript and marker in transcript and
+                                               transcript.index(b'signals:raw 03') < transcript.index(marker))
+            if route == 'busy-listener':
+                checks['busy_callback_before_signal'] = (b'signals:busy-complete' in transcript and marker in transcript and
+                    transcript.index(b'signals:busy-complete') < transcript.index(marker))
+        else:
+            if case in ('resize', 'readline'):
+                checks['resize_observed'] = b'tty:resized 100x33' in transcript
+            if case == 'stream-close':
+                checks['direction_closed'] = b'tty:input-closed' in transcript
+            elif case not in ('host', 'resize'):
+                checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
+                marker = {'unicode': UNICODE_OUTPUT, 'readline': READLINE_OUTPUT}.get(case, b'tty:received')
+                checks['terminal_payload_observed'] = marker in transcript
+            if case == 'readline':
+                checks['raw_ctrl_c'] = b'readline:raw-ctrl-c' in transcript
+                checks['readline_closed'] = b'readline:restored' in transcript
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
         return {'argv': command, 'case': case, 'started_at': started, 'finished_at': now(),
                 'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
-                'actions': actions,
+                'actions': actions, 'exit_hook': identity(exit_hook) if signal_case and exit_hook.is_file() else None,
+                'busy_gate': identity(busy_gate) if signal_case and busy_gate.is_file() else None,
                 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
@@ -112,7 +173,8 @@ def run(command, log, case, cwd=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', required=True, type=Path)
-    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'stream-close', 'host', 'readline'), default='raw')
+    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'stream-close', 'host', 'readline',
+                                            *SIGNAL_CASES), default='raw')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     args.report.parent.mkdir(parents=True, exist_ok=True)
