@@ -343,6 +343,32 @@ static size_t root_length(const char *cwd){
   }
   return 0;
 }
+int qaplet_node_process_join(const qaplet_process_context *view,const char *cwd,const char *input,char *out,size_t capacity){
+  const char *base=cwd;
+  size_t prefix=strlen(cwd);
+  char root[4]={0};
+  if(IsWindows()){
+    int drive=drive_index(input);
+    int slash=input[0]=='/' || input[0]=='\\';
+    if((slash && (input[1]=='/' || input[1]=='\\')) || (drive>=0 && (input[2]=='/' || input[2]=='\\')))prefix=0;
+    else if(drive>=0){
+      if(drive!=drive_index(cwd)){
+        root[0]='A'+drive;root[1]=':';root[2]='\\';
+        base=view->drive_cwd[drive] ? view->drive_cwd[drive] : root;
+        prefix=strlen(base);
+      }
+      input+=2;
+    }else if(slash)prefix=root_length(cwd);
+  }else if(input[0]=='/')prefix=0;
+  size_t n=strlen(input);
+  int separator=prefix && n && input[0]!='/' && base[prefix-1]!='/' &&
+    (!IsWindows() || (input[0]!='\\' && base[prefix-1]!='\\'));
+  if(prefix>=capacity || n>=capacity-prefix || (separator && n==capacity-prefix-1))return 0;
+  memcpy(out,base,prefix);
+  if(separator)out[prefix++]=IsWindows() ? '\\' : '/';
+  memcpy(out+prefix,input,n+1);
+  return 1;
+}
 JSValue qaplet_node_process_cwd(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int change){
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);process_view *v=r->node_process_state;
   if(!change)return JS_NewString(c,v->cwd);

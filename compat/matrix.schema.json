@@ -219,6 +219,7 @@
               "profile",
               "object",
               "string",
+              "symbol",
               "number",
               "boolean"
             ]

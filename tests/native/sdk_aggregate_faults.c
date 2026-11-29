@@ -3,13 +3,24 @@
 #include "host-aggregate.c"
 #include <errno.h>
 #include <poll.h>
-static _Atomic int fail_send,fail_clock,fail_wait,allocation_mode,fail_malloc,malloc_refusals;
+static _Atomic int fail_send,fail_clock,fail_wait,fail_work_calloc;
+static _Atomic int fail_result_allocation,result_allocation_refusals;
+/* Result storage may use either wrapped allocator. Inject one refusal. */
+static int refuse_result_allocation(void){
+  if(!atomic_exchange(&fail_result_allocation,0))return 0;
+  atomic_fetch_add(&result_allocation_refusals,1);errno=ENOMEM;return 1;
+}
 void *__real_calloc(size_t,size_t);
 void *__wrap_calloc(size_t n,size_t size){
-  if(atomic_exchange(&allocation_mode,0)){errno=ENOMEM;return NULL;}return __real_calloc(n,size);
+  if(atomic_exchange(&fail_work_calloc,0)){errno=ENOMEM;return NULL;}
+  if(refuse_result_allocation())return NULL;
+  return __real_calloc(n,size);
 }
 void *__real_malloc(size_t);
-void *__wrap_malloc(size_t n){if(atomic_exchange(&fail_malloc,0)){atomic_fetch_add(&malloc_refusals,1);errno=ENOMEM;return NULL;}return __real_malloc(n);}
+void *__wrap_malloc(size_t n){
+  if(refuse_result_allocation())return NULL;
+  return __real_malloc(n);
+}
 ssize_t __real_send(int,const void *,size_t,int);
 ssize_t __wrap_send(int fd,const void *data,size_t n,int flags){if(atomic_exchange(&fail_send,0)){errno=EIO;return -1;}return __real_send(fd,data,n,flags);}
 int __real_clock_gettime(clockid_t,struct timespec *);
@@ -20,7 +31,7 @@ typedef struct {qaplet_code stop,allocation;unsigned calls;} allocation_stop;
 static qaplet_code stop_then_allocation(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)argc;(void)argv;allocation_stop *p=opaque;++p->calls;p->stop=qaplet_request_stop(r,NULL);
   unsigned char bytes[8]={0};qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_BYTES;value.data=bytes;value.length=sizeof(bytes);
-  atomic_store(&fail_malloc,1);p->allocation=qaplet_host_set_result(r,call,&value,NULL);return p->allocation;
+  atomic_store(&fail_result_allocation,1);p->allocation=qaplet_host_set_result(r,call,&value,NULL);return p->allocation;
 }
 int main(void){
   for(unsigned mode=0;mode<8;++mode){
@@ -40,8 +51,8 @@ int main(void){
     qaplet_code expected=QAPLET_CONTROL_FAILURE;
     if(mode==0){expected=QAPLET_EXECUTION_STOPPED;atomic_store(&fail_send,1);CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && !atomic_load(&fail_send));}
     if(mode==1){atomic_store(&fail_send,1);CHECK(qaplet_work_submit(r,"gate",4,"next",4,&next,NULL)==QAPLET_OK && next.generation && !atomic_load(&fail_send));}
-    if(mode==2){expected=QAPLET_MEMORY_LIMIT;atomic_store(&allocation_mode,1);CHECK(qaplet_work_submit(r,"gate",4,"next",4,&next,NULL)==QAPLET_MEMORY_LIMIT && !next.generation);}
-    if(mode==3){expected=QAPLET_EXECUTION_STOPPED;const char source[]="import('host:order').then(m=>m.act())";qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code c=qaplet_eval(r,source,sizeof(source)-1,&p,NULL);while(c==QAPLET_OK && p.phase==QAPLET_PHASE_PENDING)c=qaplet_pump(r,&p,NULL);CHECK(c==QAPLET_EXECUTION_STOPPED && ordered.calls==1 && ordered.stop==QAPLET_OK && (ordered.allocation==QAPLET_OK || ordered.allocation==QAPLET_MEMORY_LIMIT) && atomic_load(&malloc_refusals)==1 && !atomic_load(&fail_malloc));}
+    if(mode==2){expected=QAPLET_MEMORY_LIMIT;atomic_store(&fail_work_calloc,1);CHECK(qaplet_work_submit(r,"gate",4,"next",4,&next,NULL)==QAPLET_MEMORY_LIMIT && !next.generation);}
+    if(mode==3){expected=QAPLET_EXECUTION_STOPPED;const char source[]="import('host:order').then(m=>m.act())";qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code c=qaplet_eval(r,source,sizeof(source)-1,&p,NULL);while(c==QAPLET_OK && p.phase==QAPLET_PHASE_PENDING)c=qaplet_pump(r,&p,NULL);CHECK(c==QAPLET_EXECUTION_STOPPED && ordered.calls==1 && ordered.stop==QAPLET_OK && (ordered.allocation==QAPLET_OK || ordered.allocation==QAPLET_MEMORY_LIMIT) && atomic_load(&result_allocation_refusals)==1 && !atomic_load(&fail_result_allocation));}
     if(mode==4){atomic_store(&fail_clock,1);CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_CONTROL_FAILURE && !atomic_load(&fail_clock));}
     if(mode==5){atomic_store(&fail_wait,1);CHECK(qaplet_run_once(r,20,&drive,NULL)==QAPLET_CONTROL_FAILURE && !atomic_load(&fail_wait));}
     if(mode==6){expected=QAPLET_DEADLINE_EXCEEDED;qaplet_progress p=QAPLET_PROGRESS_INIT;const char source[]="let end=Date.now()+20;while(Date.now()<end){};42";CHECK(qaplet_eval(r,source,sizeof(source)-1,&p,NULL)==QAPLET_DEADLINE_EXCEEDED);}

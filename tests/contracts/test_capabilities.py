@@ -38,7 +38,7 @@ class CapabilitySourceContract(unittest.TestCase):
         files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
-                 'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py',
+                 'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py', 'scripts/node_util_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
                  *(case['source'] for case in matrix['cases'])]
         for name in set(files):
@@ -253,7 +253,7 @@ class CapabilitySourceContract(unittest.TestCase):
             files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
-                 'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py',
+                 'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py', 'scripts/node_util_types.py',
                  'src/node_buffer.js', 'src/node_buffer_js.h',
                      'src/capabilities_generated.h', 'src/version_generated.h', 'types/cjs.d.ts', 'types/cjs-types.d.ts',
                      *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'types').glob('node-*.d.ts')),

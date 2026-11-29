@@ -28,7 +28,9 @@
   let closeObservers, readStatus, writeStatus, connectPipe;
   const abortErrors = new WeakSet();
   const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
-  let fileReadableError, fileReadablePush, drainFileWritable;
+  const {add: addCloseObserver} = Set.prototype;
+  let fileReadableError, fileReadablePush, drainFileWritable, consoleWriteError;
+  const countListeners = EventEmitter.prototype.listenerCount;
 
   function notifyClose(stream) {
     const observers = closeObservers(stream);
@@ -68,6 +70,7 @@
     #state;
     #duplex;
     #prepareWrite;
+    #consoleError;
     #token;
     #queue = [];
     #active = null;
@@ -104,6 +107,13 @@
         if (reportError) stream.#fileCloseFailure = reportError;
         if (stream.#finished || stream.#state.errored) apply(writableDestroy, stream, [stream.#state.errored]);
         else apply(writableEnd, stream, []);
+      };
+      consoleWriteError = (stream, error) => {
+        // Only a pending failure on mapped stdio can be ignored here. The
+        // write and its completion retain normal stream ownership.
+        if (stream !== null && typeof stream === 'object' && #state in stream &&
+            stream.#prepareWrite && !stream.#state.errorEmitted && stream.#state.errored === error)
+          stream.#consoleError = error;
       };
     }
 
@@ -491,7 +501,9 @@
     #emitError(error) {
       if (!error || this.#state.errorEmitted) return;
       this.#state.errorEmitted = true;
-      this.emit('error', error);
+      const handled = error === this.#consoleError;
+      this.#consoleError = undefined;
+      if (!handled || apply(countListeners, this, ['error'])) this.emit('error', error);
     }
 
     #startDestroy(error) {
@@ -1764,7 +1776,7 @@
   defineProperty(Stream, 'Duplex', {value: Duplex, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Transform', {value: Transform, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'PassThrough', {value: PassThrough, writable: true, configurable: true, enumerable: true});
-  installFileService({fileReadableError, fileReadablePush, drainFileWritable, defer,
+  installFileService({fileReadableError, fileReadablePush, drainFileWritable, defer, consoleWriteError,
     isAbortError: error => apply(hasAbortError, abortErrors, [error])});
 
   const then = Promise.prototype.then;
@@ -1837,7 +1849,7 @@
     getWindowSize() { return [this.#columns, this.#rows]; }
   }
 
-  function nodeStdio(stream, open, terminal) {
+  function nodeStdio(stream, open, terminal, childClosed) {
     let endpoint;
     const getEndpoint = () => endpoint;
     const settle = (task, done, failed) => apply(then, task.promise, [
@@ -1845,7 +1857,7 @@
     ]);
     const destroy = (error, done) => {
       if (!endpoint) { done(error); return; }
-      endpoint.ref();
+      if (!childClosed) endpoint.ref();
       endpoint.close();
       apply(then, endpoint.closed, [() => defer(() => done(error))]);
     };
@@ -1855,7 +1867,7 @@
       read(size) {
         if (!endpoint) { this.push(null); return; }
         try {
-          endpoint.ref();
+          if (!childClosed) endpoint.ref();
           settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
             if (this.destroyed) return;
             if (viewBytes(bytes)) this.push(bytes);
@@ -1874,6 +1886,21 @@
       return operation;
     };
     const output = {__proto__: null, destroy};
+    if (childClosed) {
+      output.final = done => {
+        if (!endpoint) { done(); return; }
+        try {
+          endpoint.finish();
+          apply(then, endpoint.closed, [() => defer(done)]);
+        } catch (error) { done(error); }
+      };
+      const value = stream !== 0 ? new Readable(input) :
+        new Writable(output, standardOutput, undefined, undefined, prepareWrite);
+      // Each child pipe has one private observer, prepared before native spawn.
+      // Defer delivery so the Stream's public close has already run.
+      apply(addCloseObserver, closeObservers(value), [() => defer(childClosed)]);
+      return [value, attached => { endpoint = attached; }];
+    }
     const value = stream === 0 ?
       (terminal ? new ReadStream(processTerminal, input, getEndpoint) : new StandardInput(input, getEndpoint)) :
       (terminal ? new WriteStream(processTerminal, output, prepareWrite) :

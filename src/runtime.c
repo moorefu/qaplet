@@ -11,6 +11,7 @@
 #include "node_events.h"
 #include "node_process.h"
 #include "node_path_url.h"
+#include "node_util.h"
 #include "node_module_store.h"
 #include "node_warnings.h"
 #include "node_checkpoints.h"
@@ -245,8 +246,8 @@ static qaplet_code node_text(qaplet_string s,uint64_t limit) {
   return qaplet_utf8_valid(s.data,s.length) ? QAPLET_OK : QAPLET_INVALID_UTF8;
 }
 static qaplet_code create_internal_m3(const qaplet_config *,const qaplet_m2_config *,const qaplet_m3_config *,
-                                     const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *,int);
-static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail,int cli_stdio) {
+                                     const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *,unsigned);
+static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resource_limits *resources,qaplet_runtime **out,qaplet_diagnostic *d,qaplet_m2_diagnostic *detail,unsigned cli_stdio) {
   if(out)*out=NULL;
   qaplet_code code=qaplet_check_diagnostic(d);
   if(code)return code;
@@ -295,7 +296,7 @@ static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resourc
   return create_internal_m3(&c->base,&c->native,c,&normalized,out,d,detail,cli_stdio);
 }
 qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,0);}
-qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,1);}
+qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,unsigned leased,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,QAPLET_NODE_CLI_STDIO|leased);}
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
   if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!detail)return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
@@ -409,7 +410,7 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
                                   const qaplet_m3_config *node,
                                   const qaplet_node_resource_limits *resources,
                                   qaplet_runtime **output, qaplet_diagnostic *diagnostic,
-                                  qaplet_m2_diagnostic *detail,int cli_stdio) {
+                                  qaplet_m2_diagnostic *detail,unsigned cli_stdio) {
   if (output) *output = NULL;
   qaplet_code code = qaplet_check_diagnostic(diagnostic);
   if (code) return code;
@@ -469,6 +470,8 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_abort_service = JS_UNDEFINED;
   runtime->node_stream_value = runtime->node_stream_service = JS_UNDEFINED;
   runtime->node_readline_value = JS_UNDEFINED;
+  runtime->node_stream_stdio = runtime->node_child_process_value = JS_UNDEFINED;
+  runtime->node_util_value = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
@@ -554,6 +557,8 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_stream_init(runtime);
   if (!code && node) code = qaplet_node_readline_init(runtime);
+  if (!code && node) code = qaplet_node_child_process_init(runtime);
+  if (!code && node) code = qaplet_node_util_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
   if (!code && node) code = qaplet_node_files_init(runtime);
@@ -705,6 +710,9 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     qaplet_node_readline_release(runtime);
+    JS_FreeValue(runtime->context,runtime->node_child_process_value);
+    runtime->node_child_process_value=JS_UNDEFINED;
+    qaplet_node_util_release(runtime);
     qaplet_node_stream_release(runtime);
     qaplet_node_buffer_dispose(runtime);
     qaplet_node_events_shutdown(runtime);

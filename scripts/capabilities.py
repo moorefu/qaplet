@@ -86,7 +86,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('stream','node:tty'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('stream','node:tty'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks'),('child_process','node:child_process'),('util','node:util')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -132,6 +132,13 @@ def validate(matrix, root=ROOT):
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
     if any(b['id']=='node:os' and b['registered'] for b in matrix['builtins']):actual.update({('node:os',k):v for k,v in os_implemented.items()})
+    if any(b['id']=='node:child_process' and b['registered'] for b in matrix['builtins']):
+        actual.update({
+            ('node:child_process','ChildProcess'): ('function','new () => ChildProcess'),
+            ('node:child_process','spawn'): ('function','(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess'),
+            ('node:child_process','default'): ('object','{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }'),
+            ('node:child_process','ChildProcess.prototype.kill'): ('function','(signal?: ChildSignal) => boolean'),
+        })
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
     actual[('global','queueMicrotask')]=('function','(callback: () => void) => void')
@@ -149,6 +156,8 @@ def validate(matrix, root=ROOT):
     actual.update(readline_implemented)
     from node_timers_types import IMPLEMENTED as timers_implemented
     actual.update(timers_implemented)
+    from node_util_types import IMPLEMENTED as util_implemented
+    actual.update(util_implemented)
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -332,6 +341,41 @@ interface ImportMeta {
             lines.insert(0,'/// <reference path="./node-tty.d.ts" />')
             lines.append('declare var process: import("node:process").Process;')
         result['types/node-'+module+'.d.ts']='\n'.join(lines)+'\n'
+    child=[entry for entry in matrix['entries'] if entry['module']=='node:child_process' and entry['declaration']]
+    if child:
+        lines=['// Generated from compat/matrix.json; implemented members only.',
+               'declare module "node:child_process" {',
+               '  import { EventEmitter } from "node:events";',
+               '  import { Readable, Writable } from "node:stream";',
+               '  export type ChildSignal = "SIGTERM" | "SIGKILL" | 15 | 9;',
+               '  export type StdioRoute = "pipe" | "inherit" | "ignore";',
+               '  export interface SpawnOptions {',
+               '    cwd?: string;',
+               '    env?: Record<string, unknown>;',
+               '    stdio?: StdioRoute | readonly (StdioRoute | null | undefined)[];',
+               '    shell?: false;',
+               '    detached?: false;',
+               '  }',
+               '  export interface ChildProcess extends EventEmitter {',
+               '    pid: number | undefined;',
+               '    killed: boolean;',
+               '    exitCode: number | null;',
+               '    signalCode: string | null;',
+               '    stdin: Writable | null;',
+               '    stdout: Readable | null;',
+               '    stderr: Readable | null;',
+               '    stdio: (Readable | Writable | null)[];',
+               '    ref(): this;',
+               '    unref(): this;',
+               '    kill: '+next(entry['declaration'] for entry in child if entry['path']=='ChildProcess.prototype.kill')+';',
+               '  }']
+        for entry in child:
+            if entry['dimension']!='export':continue
+            path=entry['path']
+            lines.append('  '+('const defaultExport' if path=='default' else 'export const '+path)+': '+entry['declaration']+';')
+        lines+=['  export default defaultExport;', '}',
+                'declare module "child_process" { export * from "node:child_process"; export { default } from "node:child_process"; }', '']
+        result['types/node-child_process.d.ts']='\n'.join(lines)
     from node_buffer_types import declarations as buffer_declarations
     result['types/node-buffer.d.ts']=buffer_declarations(matrix)
     from node_path_url_types import declarations as path_url_declarations
@@ -349,6 +393,8 @@ interface ImportMeta {
     result['types/node-readline.d.ts']=readline_declarations(matrix)
     from node_timers_types import declarations as timer_declarations
     result['types/node-timers.d.ts']=timer_declarations(matrix)
+    from node_util_types import declarations as util_declarations
+    result['types/node-util.d.ts']=util_declarations(matrix)
     performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
                    if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
     perf_module = 'node:perf_hooks'
