@@ -81,3 +81,39 @@ Buffer 消费夹具 `tests/fixtures/node-buffer/types.ts` 严格检查数字、�
 - `candidate-overlay-v4/{posix,nt}-reports.json` 保存 Linux 八项和 Windows 十一项通过结果。使用 10 MiB 堆的测试中，两宿主都在 2 MiB backing 已存在、队列仍空时观察到 9,909,259 字节堆，余量为 576,501 字节。两个重叠的 1 MiB 视图进入不同方向的队列后，逻辑合计 2 MiB、backing 仍为 2 MiB，堆为 9,913,363 字节。此后按排空、存活 alias、退役和再次准入分别取九点样本。引擎消耗只比较公开上界与相变化。
 - `ntstatus-red/windows.json` 在早次候选上拒绝 `NtReadVirtualMemory` 原始状态缺失。相同受控夹具在 `ntstatus-green/windows.json` 保留 `ntstatus/-1073741819`，另两项保持独立的 section `win32/8` 与 flush `win32/5`。普通 Windows 缺失文件在固定 CRT 的实际调用显示 `win32/2`，仍以 JS `ENOENT` 和独立 shim errno 表示。该值由 `file-diagnostic/windows.json` 的首次探针读出。Linux 普通用例读取实际 errno。受控 ESM source open 的 `win32/5/32/8` 有各自通过原件。
 - 第一份封存候选 `381526587cfae18af15750cc0bcf4e2c0bb788e4` 的包内 File C 夹具成功退役，但诊断在预期 stop 路径写入 stderr。该原样运行留在 `first-frozen-files/{stdout,stderr}.log`，按正式 `26-public-c` 的空 stderr 条件判为失败。后续夹具在预期 stop 时保持空 stderr。
+
+## 固定供应及实际复验
+
+Ubuntu 22.04 固定源码 `6dedcd9418d5c920761edb987f1e32ca9724d1d6` 构建成功。验证工作树 `out/39-sdk-6dedcd9/` 保留 `workflow.json`、`source-snapshot.json`、`sdk-build.json` 及原始归档。独立索引 `out/qaplet-m3/reviews/continuation-20261129/39-independent-exact.json` 记录源、配方、原件、类型和矩阵观察的十个大小与 SHA-256 对。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| SDK 供应配方 | `f287196635d5e3514b0d14fbed82b87994d40f82022fc0b3c3ffbd91982b533a` |
+| SDK 内容聚合 | `fc7b3f9407b52f177696867460d75b12ef0831173c3dd6926d86f8096751b977` |
+| SDK ZIP | `88d152c759d22cc84fc04280181f62855f646960a9ca2116a6456912f2b38c7c` |
+| CLI APE | `118f96d5080e12586be88a9fc7a9b151b19a5a4dd51509ff10ac72e5adf81754` |
+| 能力矩阵 | `993dc20fa23db06b688010c2f635fc768b6a5484821b93b7619068773c6b2f0f` |
+| 独立原件索引 | `4c5d1804f89eeede8f53f6d8f4738ccd48a7a21480339d304cdbfe6baef2657f` |
+
+包外 C 原件在 `out/qaplet-m3/39-budget-consistency/sealed-6dedcd9/`。编译只使用核过身份的公开 header 与两架构 archive，Linux 和 Windows 执行同一 APE 字节。两宿主均为 x86_64、实际页为 4 KiB。封存资料保留 Linux 初跑 14/15、Windows 23/24，唯一拒绝由随包 `node-builtin-rejection.mjs` 的历史 15 项列表触发。本票测试夹具修订从矩阵取得实际 21 项注册列表，交由公开 CLI discovery fixture 核验，不再把固定老列表放在拒绝测试之前。两宿主的包外修订夹具通过实际 21 项 exact registry、错误列表反例、自然缺项、明确拒绝及同名 `node_modules/crypto` 兜底阻断。独立 tracer 同时核对封存矩阵中 140 个 canonical/bare 输入的布尔结果与冻结注册数组。随包旧夹具红例保持原件，修订夹具与最终 CLI／SDK 的来源分别记录。
+
+预算与文件部分在两宿主通过原 Buffer、两个不同额度的混合 alias、默认 POD 与普通 File Host。Windows 另通过包外受控 `NtReadVirtualMemory`、section、flush、Win32 源打开和三项 recursive remove。最后三项各在实际临时树执行 `NtOpenFile`、`NtQueryDirectoryFile` 或 `NtSetInformationFile` 拒绝。每项保存原始 `ntstatus/-1073741790`、shim errno 13 和 JS `Error/EPERM/-4048`。查询和子文件打开的 syscall 为 `scandir`，删除标记为 `unlink`。path 对应根或子文件，均无 dest。失败后原文件内容仍在，再试真实退役树与 Runtime。包外探针代码和 JS 夹具与库身份各自签名记录。受控结果只证明已指定故障行为。
+
+固定 Node v24.21.0 使用 `--require-module --no-addons --unhandled-rejections=throw`。两宿主各通过两项能力共享、三项 Stream composition、六项 async FS。Path/URL 普通夹具 Linux 15 项、Windows 16 项通过，Windows-specific 路径在 Linux 为 `not_run`。第一次差分给了上一层缓存路径，三组 Oracle 启动记录为 `not_run`。原件留在 `oracle-{posix,nt}/`，计入结果的是版本目录修正后的 `oracle-v2-{posix,nt}/`。这批没有取得新 npm 输入，第 40、41 票原包证据保持各自范围。
+
+同一封存 ZIP 的 21 份声明通过 TypeScript 6.0.3 的六个消费夹具，每个都跑了完整库检查和 `skipLibCheck`，含 Buffer ambient augmentation。较早 `3815265` 隔离 Ubuntu 合同通过 537 项中的 289 项，跳过 248 项。最终 `6dedcd9` 首次隔离合同保留一个 synthetic CI-reuse freshness 失败。同提交另行隔离复跑 537 项，289 通过、248 跳过。旧首跑与重跑各保留原件。
+
+| 原件 | SHA-256 |
+| --- | --- |
+| 包外构建 `consumer-build.json` | `b0b95c05f3eda61e54c96782838d9c3d767ec5cc98ac1a580b0f297119c989df` |
+| Linux 包外 `posix/report.json` | `7691733bf772f35c71e6450cf0795de982a73095e5310b641dd0e19fa9f5fba6` |
+| Windows 包外 `nt/report.json` | `356ba8d8bc3e806cfdd72899c2ded2021a6bdc8ad69ce480a0b3826149237d9b` |
+| Linux 修订注册 `registration-v2-posix/report.json` | `353e46e11c2ec6b987652564891ef281d1cf06ecc36f19027edb8d4a8e96f269` |
+| Windows 修订注册 `registration-v2-nt/report.json` | `f8c68d562c94e302b4e7bafe13a32ba1ce1ae0197f1852bbe4afac66c702e8ae` |
+| Linux 固定 Oracle `oracle-v2-posix/commands.json` | `1c9b8043b803a13f3767650ab1c92f8d1ab481e326328962ad04ecb936916602` |
+| Windows 固定 Oracle `oracle-v2-nt/commands.json` | `eecdb99d355383eecc3c05d753f7e63da2163a806afa65f05edb9617309fe801` |
+| `39-types-sdk-6dedcd9/report.json` | `b6f81630c966310bf687ed906c79a32788789de1fa070e2b38d0bb0de521e629` |
+| `contracts-39-6dedcd9-independent-store.log` | `e4bf1982f0230c36ee2c7300243c746ba9c991e1335b800451384986f84d6988` |
+| `contracts-39-6dedcd9-independent-rerun.log` | `2da3cc7cb0bf1a2b8a77ff45f6572aa8726586cc5f61ce5eea1e2790eef3bb5e` |
+
+封存后补交只包含 capability 消费测试、夹具及验证记录。封存的运行时代码、声明和矩阵仍为 `6dedcd9`。第 42 票打包时会供应修订后的消费者夹具，然后按其搬迁与隔离条件验证。其余原生平台、实际 64 KiB 和长期运行由后续正式门禁覆盖。

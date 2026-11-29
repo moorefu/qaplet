@@ -1,6 +1,4 @@
 import * as m from 'node:module';
-const provided=['buffer','events','fs','fs/promises','module','os','path','path/posix','path/win32','perf_hooks','process','stream','timers','timers/promises','url'];
-if (JSON.stringify(m.builtinModules)!==JSON.stringify(provided)) throw new Error('truthful registered subset');
 for (const key of ['default','Module','register','registerHooks']) {
   if (key in m) throw new Error('unimplemented export exists');
   try { m[key](); throw new Error('placeholder callable'); }
