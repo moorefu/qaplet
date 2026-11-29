@@ -1453,6 +1453,7 @@ int sdk_process(int argc,char **argv) {
   else strcpy(source,launcher);
   CHECK(!copy_file(source,executable));
   if (!strcmp(argv[1],"--m2-process-node-retirement")) {int result=node_child_retirement();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
+  if (!strcmp(argv[1],"--m2-process-node-limits")) {int result=node_child_limits();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
 #ifdef SDK_JS_START_FAULT
   if (!strcmp(argv[1],"--m2-process-js-reap-fault")) {int result=js_reap_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
   if (!strcmp(argv[1],"--m2-process-js-start-fault")) {int result=js_start_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
@@ -1501,4 +1502,3 @@ int sdk_process(int argc,char **argv) {
 #ifdef SDK_STANDALONE
 int main(int argc,char **argv) { return sdk_process(argc,argv); }
 #endif
-  if (!strcmp(argv[1],"--m2-process-node-limits")) {int result=node_child_limits();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
