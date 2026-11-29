@@ -53,7 +53,7 @@ def build(args):
                   cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
                   commands=[])
     try:
-        compile_host(supply, Path(archive['path']), directory, report, host=HOST, source_path=SOURCE, fixture=FIXTURE)
+        compile_host(supply, Path(archive['path']), directory, report, name=HOST, source_path=SOURCE, fixture_path=FIXTURE)
         source_copy = directory / SOURCE.name
         source_copy.write_bytes(SOURCE.read_bytes())
         report['host_source'] = require_identity(source_copy, report['host_source'])
