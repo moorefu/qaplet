@@ -61,7 +61,8 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}))
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}),
+                               encoding="utf-8")
             host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                     "kernel": "10", "page_size": 4096}
             def observe(args, report):

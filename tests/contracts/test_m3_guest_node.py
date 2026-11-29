@@ -20,17 +20,17 @@ class GuestNodeContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             supplier = root / "supplier.json"
-            supplier.write_text("{}")
+            supplier.write_text("{}", encoding="utf-8")
             manifest, guest = root / "manifest.json", root / "guest.json"
             selected = {"supplier": checked(supplier)}
             expected = {"schema_version": 1, "page_size": 65536, "files": [], "commands": [], **selected}
             for field, value in (("schema_version", 2), ("page_size", 4096),
                                  ("supplier", {**selected["supplier"], "sha256": "0" * 64})):
                 with self.subTest(field=field):
-                    manifest.write_text(json.dumps({**expected, field: value}))
+                    manifest.write_text(json.dumps({**expected, field: value}), encoding="utf-8")
                     guest.write_text(json.dumps({"schema_version": 1, "report_kind": "arm64-guest", "status": "fail",
                                                  "guest": {"page_size": 65536}, "qemu": {"protocol": {"version": 2}},
-                                                 "manifest": checked(manifest)}))
+                                                 "manifest": checked(manifest)}), encoding="utf-8")
                     with patch("m3_guest_node.verify_guest_transport", side_effect=AssertionError("must reject before raw replay")):
                         with self.assertRaisesRegex(ValueError, "manifest schema|manifest selection"):
                             replay_transport(replay_evidence(None), {}, guest, manifest, [], [], selections=selected,
