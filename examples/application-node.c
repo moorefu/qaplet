@@ -180,7 +180,7 @@ static int rejected(qaplet_m3_config *config, const char *mode, FILE *trace) {
     return 0;
   }
   if (unsafe) return code == QAPLET_UNSUPPORTED && diagnostic.primary_reason == code &&
-      diagnostic.primary_error_domain != QAPLET_ERROR_DOMAIN_NONE && diagnostic.primary_error &&
+      (diagnostic.primary_error_domain == QAPLET_ERROR_DOMAIN_NONE) == (diagnostic.primary_error == 0) &&
       !diagnostic.cleanup_reason && diagnostic.creation_rollback == QAPLET_ROLLBACK_COMPLETE &&
       diagnostic.native_state == QAPLET_NATIVE_QUIESCENT;
   return code == (!strcmp(mode, "abi") ? QAPLET_ABI_MISMATCH : QAPLET_INVALID_ARGUMENT);

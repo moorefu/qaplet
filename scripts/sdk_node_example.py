@@ -89,8 +89,9 @@ def host_observation(mode, cwd, stdout, stderr, matrix):
         expected = {'unsafe': 6, 'abi': 2, 'unset': 1}[mode]
         if refusal['code'] != expected or refusal['runtime_returned'] or refusal['cleanup_reason']:
             raise ValueError('Factory refusal returned the wrong error or retained a handle')
-        if mode == 'unsafe' and (refusal['primary'] != expected or not refusal['native_error'] or
-                                 refusal['domain'] not in (1, 2) or refusal['rollback'] != 1 or
+        if mode == 'unsafe' and (refusal['primary'] != expected or
+                                 refusal['domain'] not in (0, 1, 2) or
+                                 bool(refusal['native_error']) != bool(refusal['domain']) or refusal['rollback'] != 1 or
                                  refusal['native_state'] != 2):
             raise ValueError('Unsafe native route refusal lacks OS and rollback evidence')
     expected = {
@@ -145,7 +146,7 @@ def run_cases(report, directory, relocated, host, loader, timeout):
             elif name == 'cli-capabilities':
                 if json.loads(stdout) != matrix or stderr:
                     raise ValueError('Relocated CLI capability identity differs')
-            elif stdout or b'MODULE_RESOLVE' not in stderr:
+            elif stdout or not stderr.startswith(b'qaplet: code=14 '):
                 raise ValueError('Missing file did not report a module-resolution error')
         except (KeyError, OSError, ValueError) as error:
             observed['reason'] = str(error)

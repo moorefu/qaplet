@@ -902,6 +902,8 @@ def check_package(producer, supplied, check_archive=True):
         if relative_identity(supplied / name, supplied) != item:
             raise BuildError("Extracted SDK package member differs from producer: " + name)
     manifest = read_json(supplied / "sdk/manifest.json")
+    if not isinstance(manifest, dict):
+        raise BuildError("SDK package manifest must be a JSON object")
     schema = manifest.get("schema_version")
     if type(schema) is not int or schema != PACKAGE_SCHEMA_VERSION:
         raise BuildError("SDK package has an unsupported schema version")
