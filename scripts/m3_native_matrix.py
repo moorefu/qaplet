@@ -269,15 +269,23 @@ def recorded_path(path):
     return PurePosixPath(str(path).replace("\\", "/"))
 
 
-def check_invocation(originals, command, case, target, cwd):
+def verify_capture_paths(originals, command, cwd):
     cwd = recorded_path(cwd)
     require(recorded_path(command["cwd"]) == cwd, "Actual working directory differs from the fixture directory")
     capture = cwd.with_name(cwd.name + "-capture")
-    for stream in ("stdout", "stderr"):
-        require(recorded_path(command[stream + "_log"]) == capture / (stream + ".log"),
-                "Wrong " + stream + " capture identity")
+    actual_cwd = originals.path(str(cwd))
+    actual_capture = actual_cwd.with_name(actual_cwd.name + "-capture")
+    require(originals.path(str(capture)) == actual_capture, "Capture directory is outside the actual case directory")
     stdin = command["stdin"]
-    require(recorded_path(stdin["path"]) == capture / "stdin.bin", "Wrong stdin capture identity")
+    for name, path in (("stdin.bin", stdin["path"]), ("stdout.log", command["stdout_log"]),
+                       ("stderr.log", command["stderr_log"])):
+        require(recorded_path(path) == capture / name and originals.path(path) == actual_capture / name,
+                "Wrong " + name.split('.')[0] + " capture identity")
+    return stdin
+
+
+def check_invocation(originals, command, case, target, cwd):
+    stdin = verify_capture_paths(originals, command, cwd)
     expected = bytes(case.get("stdin_bytes", []))
     require(originals.file(stdin).read_bytes() == expected, "Actual stdin bytes differ from the fixture")
     profile = case.get("stdio", "pipes")
@@ -341,8 +349,10 @@ def verify_distinct_case_files(originals, left, right):
     roots = [originals.path(side["command"]["cwd"]) for side in (left, right)]
     require(not roots[0].samefile(roots[1]), "Oracle and product case directories must be distinct")
     def file_ids(side):
-        records = [*side["files"].values(), *(item["after"] for item in side["inputs"].values())]
-        stats = [originals.file(item).stat() for item in records if item.get("exists") is not False]
+        command = side["command"]
+        records = [command["stdin"], *command["logs"].values(), *side["files"].values(),
+                   *(item["after"] for item in side["inputs"].values())]
+        stats = [originals.path(item["path"]).stat() for item in records if item.get("exists") is not False]
         return {(info.st_dev, info.st_ino) for info in stats}
 
     require(file_ids(left).isdisjoint(file_ids(right)), "Oracle and product reference the same physical case file")
@@ -374,27 +384,32 @@ def verify_profile_probe(originals, oracle, flags, target, cwd):
         require(actual == expected_directory / name, "Oracle profile input is outside the actual probe directory: " + name)
         require(actual.read_bytes() == expected.encode(),
                 "Wrong Oracle profile input bytes: " + name)
-    check_command(originals, probe, passed=True)
     check_invocation(originals, probe, {"stdio": "regular-files"}, target, cwd)
+    check_command(originals, probe, passed=True)
+
+
+def verify_case_fixture(originals, fixture, cwd, name):
+    cwd = recorded_path(cwd)
+    require(recorded_path(fixture["path"]) == cwd / name and
+            originals.file(fixture) == originals.path(str(cwd)) / name,
+            "Fixture is outside its actual case directory")
 
 
 def raw_side(originals, side, case, expected, original_fixture, launcher, suffix, target, cwd):
     require(side["status"] == "executed", "Both public fixtures must actually execute")
     command = side["command"]
-    check_command(originals, command, passed=True)
     check_invocation(originals, command, case, target, cwd)
+    check_command(originals, command, passed=True)
     require(side["pid"] == command["pid"] and type(side["pid"]) is int and side["pid"] > 0,
             "Missing measured fixture process")
     require(launcher == command["argv"][:len(launcher)], "Launcher/flags differ from selected route")
     require(command["argv"][len(launcher)] == side["fixture"]["path"]
             and command["argv"][len(launcher) + 1:] == [*suffix, *case.get("arguments", [])],
             "Actual command did not select the declared fixture and arguments")
-    require(recorded_path(side["fixture"]["path"]) == cwd / recorded_path(expected["path"]).name and
-            side["fixture"]["path"] == side["fixture_after"]["path"], "Fixture path differs from actual cwd")
+    require(side["fixture"]["path"] == side["fixture_after"]["path"], "Fixture path changed during execution")
     require(same(side["fixture"], expected) and same(side["fixture_after"], expected),
             "Executed fixture differs from the catalog")
-    originals.file(side["fixture"])
-    originals.file(side["fixture_after"])
+    verify_case_fixture(originals, side["fixture"], cwd, recorded_path(expected["path"]).name)
     require(set(side["inputs"]) == set(case.get("inputs", [])), "Companion input catalog differs")
     require(set(side["files"]) == set(case.get("files", [])), "Side-effect file catalog differs")
     fixture_directory = Path(expected["path"]).parent
@@ -477,14 +492,16 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         for side_name in ("oracle", "product"):
             observed = row[side_name]
             if "command" in observed:
-                check_command(originals, observed["command"], passed=False)
+                verify_capture_paths(originals, observed["command"], directory / side_name)
+                if row["status"] in ("not_run", "run_failed"):
+                    check_command(originals, observed["command"], passed=False)
         if row["status"] in ("not_run", "run_failed"):
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
+        verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
-        verify_distinct_case_files(originals, left, right)
         try:
             differences = node_oracle.compare(case, left, right)
         except (ValueError, KeyError, TypeError) as error:

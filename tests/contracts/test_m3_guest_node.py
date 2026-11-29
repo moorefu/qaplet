@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from m3_guest_node import cached_oracle_binary, checked, export_endurance, replay_evidence, replay_transport
+from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, replay_evidence,
+                           replay_transport, verify_oracle_library_inventory)
 from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
                                     verify_python_package_members)
 from m3_guest_node_resources import export as export_resources
@@ -117,6 +118,20 @@ class GuestNodeContract(unittest.TestCase):
         receipt['sha256'] = hashlib.sha256(b'alt runtime bytes').hexdigest()
         with self.assertRaisesRegex(ValueError, 'Signed ARM64 Python package member'):
             verify_python_package_members(package.getvalue(), [receipt])
+
+    def test_oracle_library_inventory_rejects_missing_packages_and_mislabeled_members(self):
+        lock = json.loads(ORACLE_LIBRARY_LOCK.read_bytes())
+        members = [{**record, 'path': '/relocated/' + name} for name, record in lock['members'].items()]
+        packages = {name: {'version': record['version'], 'archive_path': record['archive_path'],
+                           'expected': record['archive'], 'archive': record['archive']}
+                    for name, record in lock['packages'].items()}
+        receipt = {'status': 'pass', 'snapshot': lock['snapshot'], 'packages': packages, 'members': members}
+        verify_oracle_library_inventory(receipt, lock)
+        with self.assertRaisesRegex(ValueError, 'Oracle library package inventory'):
+            verify_oracle_library_inventory({**receipt, 'packages': {}}, lock)
+        members[0]['sha256'] = members[1]['sha256']
+        with self.assertRaisesRegex(ValueError, 'Oracle library member inventory'):
+            verify_oracle_library_inventory(receipt, lock)
 
     def test_paired_replay_rejects_changed_oracle_package_member(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -160,6 +160,7 @@ def open_state(row, tokens=0, baseline=None):
 
 
 def verify_batch(raw, app, phase, index, tokens=0, baseline=None):
+    first = raw.peek()['at_ms']
     if phase == 'cancel':
         retained = raw.take('retained', app)
         # Only the operation-specific fields of this row are observations.
@@ -176,7 +177,9 @@ def verify_batch(raw, app, phase, index, tokens=0, baseline=None):
     require(values(row, keys) == ((index - 1) * 8, index * 8, index * 8, 1 + index * 2, 31, 8, 1, 1),
             'Missing copied FIFO, completion, refusal, async output or native child retirement')
     open_state(row, tokens, baseline)
-    return row
+    elapsed = row['elapsed_ms']
+    require(type(elapsed) is int and elapsed >= 0, 'Mixed batch latency must be a nonnegative integer')
+    return row, (elapsed, first, row['at_ms'])
 
 
 def verify_finished(raw, app, expected_events):
@@ -194,17 +197,19 @@ def verify_finished(raw, app, expected_events):
 
 
 def verify_cycle(raw, app, index, phase, outcome, baseline=None):
-    first_ms = raw.peek()['at_ms']
+    first_ms, prior = raw.peek()['at_ms'], raw.time
+    mixed = None
     if outcome != 3:
-        mixed = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
-    else:
-        mixed = None
+        mixed, timing = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
+        finished_ms = raw.peek()['at_ms']
     verify_finished(raw, app, 1 if outcome == 3 else 9)
     row = raw.take('cycle', app)
     require(values(row, ('phase', 'index', 'outcome')) == (phase, index, outcome),
             'Cycle order or result changed')
     if baseline:
         verify_os_baseline(baseline, row)
+    if mixed is not None:
+        verify_cycle_batch_timing(timing, prior, finished_ms, raw.time, row['elapsed_ms'])
     return row, mixed, (row['elapsed_ms'], first_ms, raw.time)
 
 
@@ -217,6 +222,13 @@ def verify_sequential_timings(operations, start_ms, end_ms, reason):
         require(earliest_end <= min(first + elapsed, end_ms), reason)
         total += elapsed
     return total
+
+
+def verify_cycle_batch_timing(timing, prior_ms, finished_ms, quiescent_ms, cycle_elapsed):
+    reason = 'Mixed cycle batch timing exceeds its capture window'
+    verify_sequential_timings((timing,), prior_ms, finished_ms, reason)
+    # Natural finish and quiescence occur after the batch inside the same cycle.
+    require(timing[0] + quiescent_ms - finished_ms <= cycle_elapsed, reason)
 
 
 def verify_cycle_timings(cycles, ready_ms, checkpoints):
@@ -253,8 +265,13 @@ def verify_open_end_clock(end, previous_end, final_ms):
 
 def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
     app = 4
-    batches = [verify_batch(raw, app, phase, i, 1) for i, phase in enumerate(('load', 'cancel', 'error'), 1)]
+    warmup_start = raw.time
+    warmup = [verify_batch(raw, app, phase, i, 1) for i, phase in enumerate(('load', 'cancel', 'error'), 1)]
+    batches, warmup_timings = map(list, zip(*warmup))
     baseline = raw.take('open', app)
+    # Prior native quiescence and the OPEN baseline enclose all three batches.
+    verify_sequential_timings(warmup_timings, warmup_start, baseline['at_ms'],
+                              'OPEN warmup batch timing exceeds its sequential window')
     open_state(baseline, 1)
     require(values(baseline, ('phase_ms', 'warmup_batches')) == (phase_ms, 3), 'Invalid fixed OPEN warmup')
     require(values(baseline, PERSISTENT) == values(batches[-1], PERSISTENT), 'OPEN warmup baseline drift')
@@ -279,10 +296,9 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
                 # Each productive phase has a first batch; additional batches are bounded and individually verified.
                 expected = 'cancel' if phase == 'cancel' else 'load-or-error'
                 while True:
-                    first_ms = raw.peek()['at_ms']
-                    batch = verify_batch(raw, app, expected, len(batches) + 1, 1, baseline)
+                    batch, timing = verify_batch(raw, app, expected, len(batches) + 1, 1, baseline)
                     batches.append(batch)
-                    timings.append((batch['elapsed_ms'], first_ms, batch['at_ms']))
+                    timings.append(timing)
                     if raw.peek()['type'] == 'phase':
                         break
             row = raw.take('phase', app)

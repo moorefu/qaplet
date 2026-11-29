@@ -2,9 +2,9 @@
 """Strict replay of public observations from the Node workload Host."""
 import unittest
 
-from sdk_node_endurance import (FIXTURE, SOURCE, check_open_identity, verify_cycle_timings,
-                                verify_endurance_source, verify_open_end_clock, verify_outer_elapsed,
-                                verify_sequential_timings)
+from sdk_node_endurance import (FIXTURE, SOURCE, check_open_identity, verify_cycle_batch_timing,
+                                verify_cycle_timings, verify_endurance_source, verify_open_end_clock,
+                                verify_outer_elapsed, verify_sequential_timings)
 from workflow_support import identity
 
 
@@ -43,6 +43,12 @@ class EnduranceTiming(unittest.TestCase):
         producer['fixture']['sha256'] = '1' * 64
         with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
             verify_endurance_source(producer)
+
+    def test_nested_batch_must_fit_in_the_mixed_cycle_and_its_barriers(self):
+        verify_cycle_batch_timing((20, 15, 25), 0, 30, 40, 40)
+        for duration in (-1, 1_000_000_000, 25):
+            with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, 'Mixed cycle batch timing'):
+                verify_cycle_batch_timing((duration, 15, 25), 0, 30, 40, 30)
 
     def test_open_end_cannot_occur_after_its_barrier_even_inside_outer_span(self):
         end = {'at_ms': 4002, 'end_ms': 4001}

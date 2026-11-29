@@ -6,7 +6,7 @@ import argparse
 import base64
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shlex
 import tarfile
 import tempfile
@@ -61,7 +61,7 @@ SIDE_EFFECTS = {
     'node-writable/lifecycle.cjs': ('result.json', ['async-destroy', 'result.json']),
 }
 ORACLE_TARGET = 'linux-arm64'
-ORACLE_LIBRARIES = {'libdl.so.2', 'libm.so.6', 'libpthread.so.0', 'libgcc_s.so.1', 'libstdc++.so.6'}
+ORACLE_LIBRARY_LOCK = ROOT / 'guests/arm64-m3-oracle-libraries.lock.json'
 
 
 def checked(path, expected=None):
@@ -224,6 +224,26 @@ def cached_oracle_binary(cache, target):
     return binary, original, executable
 
 
+def oracle_library_name(member):
+    return PurePosixPath(member['path'].replace('\\', '/')).name
+
+
+def verify_oracle_library_inventory(libraries, lock):
+    require(lock['schema_version'] == 1 and libraries['status'] == 'pass' and libraries['snapshot'] == lock['snapshot'],
+            'Fixed ARM64 Oracle library snapshot required')
+    packages = libraries['packages']
+    require(packages.keys() == lock['packages'].keys(), 'ARM64 Oracle library package inventory differs')
+    for name, expected in lock['packages'].items():
+        observed = packages[name]
+        require(observed['version'] == expected['version'] and observed['archive_path'] == expected['archive_path'] and
+                same(observed['expected'], expected['archive']) and same(observed['archive'], expected['archive']),
+                'ARM64 Oracle library package differs from the pinned signed index: ' + name)
+    members = {oracle_library_name(row): {key: value for key, value in row.items() if key != 'path'}
+               for row in libraries['members']}
+    require(len(members) == len(libraries['members']) and members == lock['members'],
+            'ARM64 Oracle library member inventory differs')
+
+
 def oracle_inputs(args, evidence, *, allow_extract=False):
     lock = evidence.json(checked(ORACLE_LOCK))
     acquired = evidence.json(checked(args.oracle_acquisition))
@@ -234,27 +254,31 @@ def oracle_inputs(args, evidence, *, allow_extract=False):
             set(acquired['signature']['signing_fingerprints']) <= set(lock['signature_primary_fingerprints']) and
             acquired['signature']['signing_fingerprints'] and target['status'] == 'verified',
             'Fixed signed original ARM64 Node acquisition required')
-    require(libraries['status'] == 'pass' and {Path(row['path']).name for row in libraries['members']} == ORACLE_LIBRARIES and
-            len(libraries['members']) == len(ORACLE_LIBRARIES), 'Incomplete ARM64 Oracle library acquisition')
+    library_lock = evidence.json(checked(ORACLE_LIBRARY_LOCK))
+    verify_oracle_library_inventory(libraries, library_lock)
     if allow_extract:
         oracle, archive, executable = oracle_binary(args.oracle_cache, ORACLE_TARGET, lock)
     else:
         oracle, archive, executable = cached_oracle_binary(args.oracle_cache, lock['targets'][ORACLE_TARGET])
     require(same(archive, target), 'Selected Oracle archive differs from signed acquisition')
     guest_lock = json.loads((ROOT / 'guests/arm64.lock.json').read_bytes())
-    require('[GNUPG:] VALIDSIG ' + guest_lock['signer_fingerprint'] + ' ' in libraries['signature_stdout'] and
+    signature = libraries['signature_stdout']
+    require(libraries['snapshot'] == guest_lock['snapshot_id'] and
+            hashlib.sha256(signature.encode()).hexdigest() == library_lock['signature_status_sha256'] and
+            '[GNUPG:] VALIDSIG ' + guest_lock['signer_fingerprint'] + ' ' in signature and
             all(same(libraries['metadata'][name], guest_lock['metadata'][key]) for name, key in (
                 ('release', 'noble-updates-InRelease'), ('index', 'noble-updates-main-arm64-Packages.xz'))),
             'Oracle libraries must use the same signed Ubuntu snapshot as the guest')
     for original in (archive, acquired['checksums'], acquired['signature']['original'], *libraries['metadata'].values()):
         evidence.read(original)
     for package in libraries['packages'].values():
-        require(same(package['expected'], package['archive']), 'ARM64 Oracle library package differs from signed index')
         evidence.read(package['archive'])
     files = [payload(CLI_CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node-cli.sh')),
              payload('/payload/oracle-node', checked(oracle, executable)), *fixture_inputs()]
     for member in libraries['members']:
-        files.append(payload('/payload/oracle-libs/' + Path(member['path']).name, checked(Path(member['path']), member)))
+        evidence.read(member)
+        files.append(payload('/payload/oracle-libs/' + oracle_library_name(member),
+                             {key: member[key] for key in ('path', 'sha256', 'size_bytes')}))
     return files, lock
 
 

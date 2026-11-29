@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import Originals, check_invocation, collect_oracle, verify_case_files, verify_profile_probe
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
+                              verify_case_fixture, verify_profile_probe)
 from workflow_support import identity
 
 
@@ -22,7 +23,10 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             cwd = root / "oracle"
             capture = root / "oracle-capture"
+            cwd.mkdir()
             capture.mkdir()
+            for name in ("stdout.log", "stderr.log"):
+                (capture / name).touch()
             stdin = capture / "stdin.bin"
             stdin.write_bytes(b"\x00\xff")
             cleanup = {"scope": "owned POSIX process group", "complete": True,
@@ -41,6 +45,11 @@ class OracleInvocationContract(unittest.TestCase):
                     case = {"stdin_bytes": [0, 255], "stdio": profile}
                     command["stdio"] = dict(zip(("stdin", "stdout", "stderr"), stdio))
                     check_invocation(Originals([]), command, case, "linux-x64", cwd)
+                    elsewhere = root / "stdout.log"
+                    elsewhere.touch()
+                    with self.assertRaisesRegex(ValueError, "stdout capture identity"):
+                        check_invocation(Originals([f"{capture / 'stdout.log'}={elsewhere}"]),
+                                         command, case, "linux-x64", cwd)
                     reused = root / "stdin.bin"
                     reused.write_bytes(stdin.read_bytes())
                     for changes, reason in [
@@ -83,6 +92,20 @@ class OracleInvocationContract(unittest.TestCase):
                 "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
             with self.assertRaisesRegex(ValueError, "profile input inventory"):
                 verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+
+    def test_case_fixture_must_resolve_to_its_own_side_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "product"
+            cwd.mkdir()
+            expected = cwd / "fixture.mjs"
+            expected.write_bytes(b"tracked fixture")
+            outside = root / "fixture.mjs"
+            outside.write_bytes(expected.read_bytes())
+            original = identity(expected)
+            verify_case_fixture(Originals([]), original, cwd, expected.name)
+            with self.assertRaisesRegex(ValueError, "actual case directory"):
+                verify_case_fixture(Originals([f"{expected}={outside}"]), original, cwd, expected.name)
 
     def test_probe_rejects_a_leaf_mapped_away_from_the_actual_package(self):
         with tempfile.TemporaryDirectory() as directory:
