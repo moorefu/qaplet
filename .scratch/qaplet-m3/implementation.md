@@ -224,3 +224,13 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 2026-11-28，完成普通异常与拒绝事件、Readable、异步文件与 FileHandle 的声明本地范围。组合 `cc78447` 的 Ubuntu／Windows x86_64 CLI、包外 C 及定向邻票回归通过。第 27 票可恢复 EBUSY 和物理关闭的能力查询跟进使用独立供应 `3d6d076`。第 27 票的四项原生 FIFO 用例仅在 Ubuntu 运行。各供应、原件与已知差异见[合入验收](validation-21-23-27-merge.md)。
 
 局部完成范围为 01–23、26、27 共 25/48 票。第 24、29、30 票已解锁，第 28 票继续独立实施。正式 M3、其余原生宿主、实际 64 KiB、耐久、严格证据、旧 M2 欠项及发布门禁待验。
+
+## 24 Duplex、Transform 与管道连接本地合入
+
+2026-11-29，独立 Standards／Spec 审查均无阻塞项。交接候选 `577bac5` 以 `f1f1186` 无快进合入，合入树与候选相同。Ubuntu 供应及双宿主结果绑定冻结产品 `08e601d`。Linux x86_64 和 Windows x86_64 各用同一 CLI APE 通过五项固定 Node v24.21.0 差分、43 项 Writable 回归及三项 Readable 回归。两端用同一包外 C APE 验证实际持有的 JS 队列、预算与退役。索引的 20 项原件复核通过。已声明的兼容差异与各供应身份见[第 24 票的合入记录](issues/24-duplex-transform-pipe.md#comments)。
+
+已接收 01–24、26、27 共 26/48 票，第 25 票已解锁。正式 M3、其余原生宿主、实际 64 KiB、耐久、严格证据、旧 M2 欠项和发布门禁待验。
+
+## 28 本地接收
+
+2026-11-29，目录、文件元数据和变更 API 以 `c0faddb` 合入。Ubuntu 从固定组合 `dab87e0` 构建 SDK。两端消费同一 CLI APE，各通过 14 项文件差分、产品侧 Abort 和五项 Duplex 差分。真实链接元数据、递归列表和删除在 Linux 符号链接与 Windows junction 上通过。包外 C 在 Ubuntu 执行六项文件场景，在 Windows 运行同字节的普通消费者。Linux 另外重放持有目录、分配拒绝和中途删除 Abort。当前 27/48 票完成本地接收，见[第 28 票的组合验证](review-24-28-29-30-continuation.md#28-组合验证)。

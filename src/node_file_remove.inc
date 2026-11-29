@@ -1,0 +1,221 @@
+/* SPDX-License-Identifier: MIT */
+typedef struct remove_directory {
+  struct remove_directory *parent;
+  DIR *handle;
+  int64_t windows_handle;
+  uint32_t windows_attributes;
+  size_t bytes, length, depth, basename;
+  char path[];
+} remove_directory;
+
+enum remove_option { REMOVE_FORCE = 1, REMOVE_RECURSIVE = 2 };
+
+typedef struct {
+  remove_directory *failed_directory;
+  size_t original_length;
+  qaplet_code code;
+  int error, origin, nonrecursive_directory;
+  const char *syscall;
+  char failed_name[768];
+} file_remove_result;
+
+/* Each descent is relative to a retained directory fd. O_NOFOLLOW prevents a
+ * concurrent replacement by a symlink from redirecting removal to its target. */
+static qaplet_code remove_open_directory(qaplet_runtime *runtime, remove_directory *parent,
+                                        const char *name, remove_directory **out, int *error) {
+  size_t prefix = parent ? parent->length + 1 : 0;
+  size_t length = prefix + strlen(name);
+  size_t depth = parent ? parent->depth + 1 : 1;
+  if (length > runtime->node.limits.path_bytes || depth > runtime->node_resource_limits.recursive_depth)
+    return QAPLET_RESOURCE_LIMIT;
+  size_t bytes = sizeof(remove_directory) + length + 1;
+  void *memory;
+  qaplet_code code = file_data_allocate(runtime, bytes, &memory);
+  if (code) return code;
+  remove_directory *directory = memory;
+  *directory = (remove_directory){.parent = parent, .bytes = bytes, .length = length,
+    .depth = depth, .basename = prefix};
+  if (parent) {
+    memcpy(directory->path, parent->path, prefix - 1);
+    directory->path[prefix - 1] = '/';
+  }
+  memcpy(directory->path + prefix, name, length - prefix + 1);
+  if (!temporary_file_reserve(runtime)) {
+    file_data_free(runtime, directory, bytes);
+    return QAPLET_RESOURCE_LIMIT;
+  }
+  int base = parent ? dirfd(parent->handle) : AT_FDCWD;
+  int descriptor = openat(base, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (descriptor < 0) *error = errno ? errno : EIO;
+  temporary_file_open_complete(runtime, descriptor >= 0);
+  if (descriptor >= 0) {
+    directory->handle = fdopendir(descriptor);
+    if (!directory->handle) {
+      *error = errno ? errno : EIO;
+      int cleanup_error = close(descriptor) ? (errno ? errno : EIO) : 0;
+      temporary_file_close_complete(runtime, cleanup_error, QAPLET_ERROR_DOMAIN_ERRNO);
+    }
+  }
+  if (*error) file_data_free(runtime, directory, bytes); else *out = directory;
+  return QAPLET_OK;
+}
+
+static JSValue remove_error(JSContext *context, JSValueConst root, size_t prefix,
+                            const char *path, const char *name, int error, const char *syscall) {
+  if (!path) return os_error(context, error, syscall, root, FILE_ERROR_NATIVE);
+  path += prefix;
+  JSValue display;
+  if (name) {
+    size_t directory_length = strlen(path), name_length = strlen(name);
+    char *text = js_malloc(context, directory_length + name_length + 2);
+    if (!text) return JS_EXCEPTION;
+    memcpy(text, path, directory_length);
+    text[directory_length] = '/';
+    memcpy(text + directory_length + 1, name, name_length + 1);
+    display = JS_NewStringLen(context, text, directory_length + name_length + 1);
+    js_free(context, text);
+  } else display = JS_NewString(context, path);
+  if (JS_IsException(display)) return display;
+  JSValue result = os_error(context, error, syscall, display, FILE_ERROR_NATIVE);
+  JS_FreeValue(context, display);
+  return result;
+}
+
+static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, const char *path,
+                        file_remove_result *result) {
+  remove_directory *current = NULL;
+  const char *syscall = "scandir", *error_name = NULL;
+  uint64_t visited = 1;
+  int error = 0, close_origin = FILE_ERROR_NATIVE;
+  qaplet_code code = remove_open_directory(runtime, NULL, path, &current, &error);
+  while (current && !code && !error && file_work_running(runtime, work)) {
+    errno = 0;
+    struct dirent *child = readdir(current->handle);
+    if (!child) {
+      error = errno;
+      error_name = NULL;
+      syscall = "scandir";
+      if (error) break;
+      error = directory_close(runtime, current->handle, &close_origin);
+      current->handle = NULL;
+      if (error) break;
+      syscall = "rmdir";
+      remove_directory *parent = current->parent;
+      if (file_work_running(runtime, work)) {
+        int base = parent ? dirfd(parent->handle) : AT_FDCWD;
+        if (unlinkat(base, current->path + current->basename, AT_REMOVEDIR) && errno != ENOENT) error = errno;
+      }
+      if (error) break;
+      file_data_free(runtime, current, current->bytes);
+      current = parent;
+      continue;
+    }
+    if (!strcmp(child->d_name, ".") || !strcmp(child->d_name, "..")) continue;
+    if (visited >= runtime->node_resource_limits.recursive_items ||
+        current->length + strlen(child->d_name) + 1 > runtime->node.limits.path_bytes) {
+      code = QAPLET_RESOURCE_LIMIT;
+      break;
+    }
+    ++visited;
+    error_name = child->d_name;
+    struct stat attributes;
+    if (fstatat(dirfd(current->handle), child->d_name, &attributes, AT_SYMLINK_NOFOLLOW)) {
+      syscall = "lstat";
+      if (errno != ENOENT) error = errno;
+    } else if (S_ISDIR(attributes.st_mode)) {
+      syscall = "scandir";
+      remove_directory *descendant = NULL;
+      code = remove_open_directory(runtime, current, child->d_name, &descendant, &error);
+      if (error == ENOENT) error = 0;
+      if (descendant) current = descendant;
+    } else if (file_work_running(runtime, work) && unlinkat(dirfd(current->handle), child->d_name, 0) && errno != ENOENT) {
+      syscall = "unlink";
+      error = errno;
+    }
+  }
+
+  result->code = code;
+  result->error = error;
+  result->syscall = syscall;
+  if (error && current) {
+    result->failed_directory = current;
+    if (error_name) memcpy(result->failed_name, error_name, strlen(error_name) + 1);
+  }
+  while (current) {
+    remove_directory *parent = current->parent;
+    if (current->handle) directory_close(runtime, current->handle, &close_origin);
+    if (current != result->failed_directory) file_data_free(runtime, current, current->bytes);
+    current = parent;
+  }
+}
+
+#include "node_file_remove_windows.inc"
+
+static void read_file_remove(qaplet_runtime *runtime, qaplet_work_context *work, char *path, unsigned options,
+                             file_remove_result *result) {
+  result->origin = FILE_ERROR_NATIVE;
+  result->syscall = "lstat";
+  struct stat status;
+  /* Removing a symlink with a trailing separator still removes the link
+   * itself, without opening the linked directory for removal. */
+  size_t length = strlen(path), root = mkdir_path_root(path);
+  result->original_length = length;
+  while (length > root && path[length - 1] == '/') path[--length] = 0;
+  if (lstat(path, &status)) {
+    result->error = errno;
+    result->origin = windows_error_source(result->error, FILE_ERROR_NATIVE);
+  } else {
+    int original_directory = S_ISDIR(status.st_mode);
+    if (IsWindows() && original_directory)
+      result->code = windows_lstat_link(runtime, path, &status, &result->error, &result->origin);
+    if (!result->error && !result->code && file_work_running(runtime, work)) {
+      if (S_ISDIR(status.st_mode)) {
+        if (!(options & REMOVE_RECURSIVE)) result->nonrecursive_directory = 1;
+        else if (IsWindows()) windows_remove_tree(runtime, work, path, result);
+        else remove_tree(runtime, work, path, result);
+      } else if ((IsWindows() && original_directory ? rmdir(path) : unlink(path))) {
+        result->error = errno;
+        result->origin = windows_error_source(result->error, FILE_ERROR_NATIVE);
+        result->syscall = "unlink";
+      }
+    }
+  }
+  if ((options & REMOVE_FORCE) && result->error == ENOENT) result->error = 0;
+}
+
+static void release_file_remove(qaplet_runtime *runtime, const file_remove_result *output) {
+  if (output->failed_directory) file_data_free(runtime, output->failed_directory, output->failed_directory->bytes);
+}
+
+static JSValue file_remove_value(JSContext *context, const file_remove_result *output, JSValueConst display) {
+  if (output->code == QAPLET_RESOURCE_LIMIT) return qaplet_node_limit_error(context);
+  if (output->code == QAPLET_MEMORY_LIMIT) return JS_ThrowOutOfMemory(context);
+  if (output->code == QAPLET_INVALID_UTF8) return bad(context, "ERR_INVALID_ARG_VALUE", 0);
+  if (output->code == QAPLET_UNSUPPORTED) return bad(context, "ERR_QAPLET_UNSUPPORTED", 0);
+  if (output->error) {
+    if (!output->failed_directory) return os_error(context, output->error, output->syscall, display, output->origin);
+    const char *name = *output->failed_name ? output->failed_name : NULL;
+    if (IsWindows()) return windows_remove_error(context, output, name);
+    size_t length;
+    const char *text = JS_ToCStringLen(context, &length, display);
+    if (!text) return JS_EXCEPTION;
+    JS_FreeCString(context, text);
+    size_t prefix = output->original_length >= length ? output->original_length - length : 0;
+    return remove_error(context, display, prefix, output->failed_directory->path, name, output->error, output->syscall);
+  }
+  return output->nonrecursive_directory ? JS_TRUE : JS_UNDEFINED;
+}
+
+static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst physical, JSValueConst display,
+                       int force, int recursive) {
+  if (!active(runtime)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  unsigned options = (force ? REMOVE_FORCE : 0) | (recursive ? REMOVE_RECURSIVE : 0);
+  file_remove_result output = {0};
+  if (active(runtime)) read_file_remove(runtime, NULL, paths.path, options, &output);
+  JSValue result = active(runtime) ? file_remove_value(context, &output, display) : JS_EXCEPTION;
+  release_file_remove(runtime, &output);
+  release_file_paths(runtime, paths);
+  return result;
+}

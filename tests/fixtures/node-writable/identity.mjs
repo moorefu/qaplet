@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-import stream, {Stream, Writable} from 'node:stream';
+import stream, {Duplex, PassThrough, Readable, Stream, Transform, Writable} from 'node:stream';
 import alias from 'stream';
 import EventEmitter from 'node:events';
 import {writeSync} from 'node:fs';
@@ -11,6 +11,8 @@ check(require('stream') === stream && require('node:stream') === stream, 'Common
 check(require('node:stream').Writable === Writable, 'Writable identity');
 check(new Writable() instanceof Stream && new Stream() instanceof EventEmitter, 'EventEmitter inheritance');
 check(isBuiltin('stream') && isBuiltin('node:stream') && builtinModules.includes('stream'), 'registration');
-check(stream.Duplex === undefined && stream.pipeline === undefined && stream.prototype.pipe === undefined,
+check(stream.Duplex === Duplex && stream.Transform === Transform && stream.PassThrough === PassThrough &&
+  stream.Readable === Readable, 'composed Stream export identity');
+check(stream.pipeline === undefined && stream.prototype.pipe === undefined,
   'deferred exports and methods stay absent');
 writeSync(1, '22-stream-identity\n');

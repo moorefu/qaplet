@@ -1566,6 +1566,106 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-readdir-linked-tree",
+      "source": "tests/fixtures/node-fs/readdir-linked-tree.mjs",
+      "seam": "Identical fixed Node and public CLI recursive listing through an actual directory symlink or Windows junction"
+    },
+    {
+      "id": "28-readdir-tree",
+      "source": "tests/fixtures/node-fs/readdir-tree.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for bounded recursive listing and Dirent parent paths"
+    },
+    {
+      "id": "28-traversal-limits-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C public limits, actual partial removal effects and native retirement"
+    },
+    {
+      "id": "28-metadata-permissions",
+      "source": "tests/fixtures/node-fs/metadata-permissions.mjs",
+      "seam": "Identical real Ubuntu permission denials and untouched file effects through fixed Node and Qaplet"
+    },
+    {
+      "id": "28-remove-linked-tree",
+      "source": "tests/fixtures/node-fs/remove-linked-tree.mjs",
+      "seam": "Actual removal of an owned tree containing a Linux symlink or Windows junction with a surviving outside target"
+    },
+    {
+      "id": "28-remove-async",
+      "source": "tests/fixtures/node-fs/remove-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for callback and Promise rm, force and actual file effects"
+    },
+    {
+      "id": "28-remove-abort",
+      "source": "tests/fixtures/node-fs/remove-abort.mjs",
+      "seam": "Public Qaplet CLI for cooperative rm cancellation, stable AbortError and a single settlement"
+    },
+    {
+      "id": "28-directory-async",
+      "source": "tests/fixtures/node-fs/directory-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous directory and canonical path reads"
+    },
+    {
+      "id": "28-mutation-async",
+      "source": "tests/fixtures/node-fs/mutation-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous mode, rename error fields and actual effects"
+    },
+    {
+      "id": "28-metadata-work-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C owner observations of shared work capacity, submitted cwd, deferred refusal, and retirement"
+    },
+    {
+      "id": "28-metadata-async",
+      "source": "tests/fixtures/node-fs/metadata-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for callback and Promise metadata, owner callback ordering and errors"
+    },
+    {
+      "id": "28-metadata-sync",
+      "source": "tests/fixtures/node-fs/metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI assertion fixture for basic Stats and native metadata errors"
+    },
+    {
+      "id": "28-mutation-sync",
+      "source": "tests/fixtures/node-fs/mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for synchronous mutations, access and path fields"
+    },
+    {
+      "id": "28-directory-sync",
+      "source": "tests/fixtures/node-fs/directory-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for directory encodings, Dirent identity and scandir errors"
+    },
+    {
+      "id": "28-recursive-mutation-sync",
+      "source": "tests/fixtures/node-fs/recursive-mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive mkdir and forced nonrecursive removal"
+    },
+    {
+      "id": "28-directory-c-limits",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C consumer for public directory item, byte and descriptor budgets and retirement"
+    },
+    {
+      "id": "28-realpath-sync",
+      "source": "tests/fixtures/node-fs/realpath-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for realpath, URL and encoding behavior"
+    },
+    {
+      "id": "28-rm-tree-sync",
+      "source": "tests/fixtures/node-fs/rm-tree-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive removal and actual surviving file effects"
+    },
+    {
+      "id": "28-unc-metadata-sync",
+      "source": "tests/fixtures/node-fs/unc-metadata-sync.mjs",
+      "seam": "Actual Windows D: file accessed through an existing localhost D$ UNC path without changing the share"
+    },
+    {
+      "id": "28-link-metadata-sync",
+      "source": "tests/fixtures/node-fs/link-metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture with an externally created real symlink or Windows junction"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -2169,6 +2269,31 @@
       "id": "23-readable-default-limits",
       "source": "tests/fixtures/node-readable/default-limits.mjs",
       "seam": "Product-only public CLI for default Stream count and aggregate and per-side queue caps"
+    },
+    {
+      "id": "24-duplex-half-open",
+      "source": "tests/fixtures/node-duplex/half-open.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-transform-flow",
+      "source": "tests/fixtures/node-duplex/transform.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-pipe-flow",
+      "source": "tests/fixtures/node-duplex/pipe.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-duplex-lifecycle",
+      "source": "tests/fixtures/node-duplex/lifecycle.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-duplex-budget",
+      "source": "tests/native/sdk_node_duplex.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -9352,15 +9477,23 @@
       "module": "node:fs",
       "dimension": "export",
       "path": "open",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["all"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
       "status": "partial",
       "execution": "not_run",
       "shape": "function",
       "callable": true,
       "declaration": "{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }",
-      "cases": ["27-async-open"],
+      "cases": [
+        "27-async-open"
+      ],
       "difference": "Returns a bounded Runtime-owned logical fd through an owner callback.",
       "evidence": []
     },
@@ -10051,6 +10184,798 @@
       "evidence": []
     },
     {
+      "id": "28-files-stat",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatAsync",
+      "cases": [
+        "28-metadata-async",
+        "28-metadata-work-c"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-lstat",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "lstat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatAsync",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-stat",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-lstat",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "lstat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "MakeDirectoryAsync",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rename",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlink",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-access",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; }",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-mkdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: number | string | MakeDirectoryOptions) => Promise<string | undefined>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rename",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-unlink",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-access",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number | null) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectoryAsync",
+      "cases": [
+        "28-directory-async",
+        "28-readdir-linked-tree",
+        "28-readdir-tree"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpath",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathAsync",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result. The native convenience property is absent.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-readdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>",
+      "cases": [
+        "28-directory-async",
+        "28-readdir-linked-tree",
+        "28-readdir-tree"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-realpath",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rm",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RemoveAsync",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort"
+      ],
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rm",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: AsyncRemoveOptions) => Promise<void>",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort",
+        "28-remove-linked-tree"
+      ],
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-statSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "statSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync",
+        "28-metadata-permissions"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-lstatSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "lstatSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Stats",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Stats",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Stats",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "MakeDirectorySync",
+      "cases": [
+        "28-mutation-sync",
+        "28-recursive-mutation-sync"
+      ],
+      "difference": "Recursive creation observes the instance traversal limits and retains side effects that occurred before an error.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-renameSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "renameSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlinkSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlinkSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-accessSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "accessSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number | null) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-existsSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "existsSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => boolean",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-constants",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "constants",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "AccessConstants",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Four access mode constants.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectorySync",
+      "cases": [
+        "28-directory-sync",
+        "28-directory-c-limits",
+        "28-readdir-linked-tree",
+        "28-readdir-tree",
+        "28-traversal-limits-c"
+      ],
+      "difference": "Basic directory entries and encodings. Recursive listing supports UTF-8 and enforces instance traversal limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Dirent",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Dirent",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Dirent",
+      "cases": [
+        "28-directory-sync"
+      ],
+      "difference": "Basic directory entries and encodings; nonrecursive listing only.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rmSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rmSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: RemoveOptions) => void",
+      "cases": [
+        "28-recursive-mutation-sync",
+        "28-rm-tree-sync"
+      ],
+      "difference": "File and link removal with force, and bounded directory traversal. Nondefault retry options are unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpathSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpathSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathSync",
+      "cases": [
+        "28-realpath-sync",
+        "28-link-metadata-sync",
+        "28-unc-metadata-sync"
+      ],
+      "difference": "Uses native canonical paths and strict UTF-8. The native convenience property is absent.",
+      "evidence": []
+    },
+    {
       "id": "26-openSync-win-ext-flags",
       "module": "node:fs",
       "dimension": "option",
@@ -10703,9 +11628,16 @@
       "module": "node:process",
       "dimension": "profile",
       "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["linux-x64", "win-x64"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
       "status": "partial",
       "execution": "pass",
       "shape": "profile",
@@ -10721,16 +11653,29 @@
         "21-exception-public-c"
       ],
       "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
-      "evidence": [".scratch/qaplet-m3/21-capability-evidence.json"]
+      "evidence": [
+        ".scratch/qaplet-m3/21-capability-evidence.json"
+      ]
     },
     {
       "id": "21-node-process-exception-events-unrun",
       "module": "node:process",
       "dimension": "profile",
       "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["linux-arm64", "darwin-x64", "darwin-arm64", "freebsd-x64", "openbsd-x64", "netbsd-x64"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-arm64",
+        "darwin-x64",
+        "darwin-arm64",
+        "freebsd-x64",
+        "openbsd-x64",
+        "netbsd-x64"
+      ],
       "status": "partial",
       "execution": "not_run",
       "shape": "profile",
@@ -10753,15 +11698,23 @@
       "module": "node:process",
       "dimension": "profile",
       "path": "non-default unhandled-rejection modes,domain,uncaught exception capture callbacks",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["all"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
       "status": "unsupported",
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["21-unsupported-exception-modes"],
+      "cases": [
+        "21-unsupported-exception-modes"
+      ],
       "difference": "The runtime supports the default throw mode. Domain and capture callback APIs are unavailable.",
       "evidence": []
     },
@@ -11950,7 +12903,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Registered Stream/EventEmitter base identity, Readable and Writable share the instance stream object cap; Duplex, Transform, PassThrough and combinators are absent.",
+      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Pipeline, finished and Web Streams are absent.",
       "evidence": []
     },
     {
@@ -11975,7 +12928,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Base EventEmitter identity and constructor only; legacy pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
       "evidence": []
     },
     {
@@ -12000,7 +12953,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Base EventEmitter identity and constructor only; legacy pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
       "evidence": []
     },
     {
@@ -13559,6 +14512,535 @@
       "declaration": "boolean",
       "cases": [
         "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Duplex",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Duplex",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "DuplexConstructor",
+      "cases": [
+        "24-duplex-half-open",
+        "24-duplex-lifecycle",
+        "24-duplex-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Transform",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "TransformConstructor",
+      "cases": [
+        "24-transform-flow",
+        "24-duplex-lifecycle"
+      ],
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-PassThrough",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "PassThrough",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PassThroughConstructor",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Readable.prototype.pipe",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.pipe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination",
+      "cases": [
+        "24-pipe-flow",
+        "24-duplex-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Readable.prototype.unpipe",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.unpipe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(destination?: Stream) => this",
+      "cases": [
+        "24-pipe-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-PipeOptions.end",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "PipeOptions.end",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-pipe-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.readableObjectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.readableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writableObjectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.readableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.readableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.allowHalfOpen",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.allowHalfOpen",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.read",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, size: number) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.construct",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.construct",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.write",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writev",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writev",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.final",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.final",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.destroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-TransformOptions.transform",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "TransformOptions.transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Transform<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-TransformOptions.flush",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "TransformOptions.flush",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Transform<Input, Output, Chunk>, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Duplex.prototype.allowHalfOpen",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Duplex.prototype.allowHalfOpen",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Transform.prototype._transform",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Transform.prototype._transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
       ],
       "difference": "",
       "evidence": []
