@@ -51,6 +51,6 @@ Windows `scripts/node_tty_console.py --case host --producer REPORT` 核对
 
 `scripts/node_tty_pty.py --case signal-int` 和 `scripts/node_signals_console.py --case listen`
 分别使用控制 PTY 和私有 Console；相同 JS fixture 可用于固定 Node 对照。
-`scripts/sdk.py node-signals-consume` 在 Ubuntu 以封装 SDK 编译包外 Host，Windows
-使用 `--build-report` 消费同一 Host 字节。旧模式 CLI 的中断转协作 stop 由原
+`scripts/sdk.py node-signals-consume` 在 Ubuntu 以封装 SDK 编译包外 Host，Windows 通过
+`scripts/sdk_node_signals.py --build-report` 消费同一 Host 字节。旧模式 CLI 的中断转协作 stop 由原
 `scripts/m2_cli_signal*` 入口独立验证。
