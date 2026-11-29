@@ -199,6 +199,7 @@ RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/
 RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
            "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
            "types/node-readline.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readline").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)

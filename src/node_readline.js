@@ -99,15 +99,14 @@
       if (signal) checkSignal(signal);
       this.crlfDelay = delay ? max(100, delay) : 100;
       try {
+        const preaborted = signal && signal.aborted;
         input.on('error', this.#onError);
         input.on('close', this.#onClose);
         input.on('end', this.#onEnd);
-        if (signal) {
-          if (signal.aborted) defer(() => this.close());
-          else this.#subscribe(signal, () => this.close());
-        }
+        if (signal && !preaborted) this.#subscribe(signal, () => this.close());
         input.on('data', this.#onData);
         input.resume();
+        if (preaborted) defer(() => this.close());
       } catch (error) {
         try { this.#detachInput(); } catch {}
         try { this.#detachSignals(); } catch {}
@@ -341,7 +340,7 @@
         receiver.prompt();
       } catch (error) {
         if (question && receiver.#question === question) receiver.#takeQuestion();
-        receiver.#unsubscribe(subscription);
+        try { receiver.#unsubscribe(subscription); } catch {}
         throw error;
       }
     }

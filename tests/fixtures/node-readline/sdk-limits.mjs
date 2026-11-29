@@ -35,5 +35,9 @@ input.on('data', existing);
 refuse(() => createInterface({input, signal: controller.signal}));
 assert(input.listenerCount('data') === 1 && input.listenerCount('end') === 0 &&
   input.listenerCount('close') === 0 && input.listenerCount('error') === 0);
+input.resume();
+refuse(() => createInterface({input, signal: AbortSignal.abort()}));
+await new Promise(resolve => setImmediate(resolve));
+assert(!input.isPaused());
 input.removeListener('data', existing);
 observe(4);
