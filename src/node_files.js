@@ -309,8 +309,8 @@
     #close(streamOwned=false){
       if(this.#closing)return this.#closing.result(streamOwned);
       if(this.#fd<0)return new Promise(resolve=>resolve());
-      const attached=apply(setSize,this.#streams,[]);
-      const operation=streamOwned||attached?STREAM_CLOSE:CLOSE_ASYNC;
+      const streamClose=streamOwned||apply(setSize,this.#streams,[])!==0;
+      const operation=streamClose?STREAM_CLOSE:CLOSE_ASYNC;
       let failed=false,failure,publicClose;
       const recordFailure=error=>{if(!failed){failed=true;failure=error;}};
       // Stream destruction waits for the descriptor result. The FileHandle
@@ -332,7 +332,10 @@
         };
         this.#whenIdle=start;
       });
-      const result=owned=>owned||!attached?physicalClose:(publicClose??=apply(promiseThen,physicalClose,[
+      // Captured Promise.then still reads the receiver's constructor. Use the
+      // intrinsic species for private stream completion and expose an ordinary Promise.
+      if(streamClose)define(physicalClose,'constructor',{__proto__:null,value:undefined});
+      const result=owned=>owned||!streamClose?physicalClose:(publicClose??=apply(promiseThen,physicalClose,[
         ()=>{if(failed)throw failure;},
         error=>{throw failed?failure:error;}
       ]));
