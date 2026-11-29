@@ -32,3 +32,27 @@ The main workspace retains commands, raw outputs, input identities, and temporar
 The exact identity audit is `out/qaplet-m3/29-repair-evidence-377c4f6.json`, SHA-256 `d892b1229c02cb787ac403d5de425ee7ded842717520590b14c4c4565347e5d7`. It checked all 1,818 frozen source files against Git, all 1,075 recipe files against the frozen source, all 873 distributed files, 872 ZIP members and their CRCs, and the byte identity of the Windows C executables with their Ubuntu inputs. It also records the 31 raw Windows checkout text files that equal the frozen Git bytes after CRLF-to-LF normalization. The supplied snapshot used the exact Git bytes.
 
 The restricted Windows execution context timed out before displaying `--version` for both the prior and first repair APE. The ordinary Windows user context displayed both versions immediately and ran the final replays. The control reports are `out/qaplet-m3/29-repair-windows-startup-restricted.json` and `out/qaplet-m3/29-repair-windows-startup-ordinary-user.json`. Darwin, ARM64 runtime execution, actual 64 KiB pages and durability retain their prior milestone scope.
+
+## Promise hooks and held stream retirement follow-up
+
+The follow-up branch `codex/qaplet-m3-29-species-repair` starts at `744b6520268d68686b3b3cc11e0f1af0ac1f0748` and contains integration `6f11b5bb20d7d4ebada5deeffb3b8cf21b6c479f`. The frozen product commit is `c6e94d9850ead9206b12de7ca9506b40f2feb90b`. The separate consumer test commit is `801070e037aaa661a663e51c52fecbe6902d71fd`. Evidence paths below are under this follow-up worktree's `out/`.
+
+- The frozen `377c4f6` product failed both public CLI paths with a throwing guest Promise constructor/species getter. The direct `FileHandle.close()` path failed during the call, and the stream-first path delivered the getter error through the stream. The red exits and stderr are in `29-species-direct-red/` and `29-species-stream-red/`.
+- The corrected runtime selects the intrinsic species for the private physical completion. Concurrent public callers share an ordinary close Promise. The same fixture drives direct FileHandle close and stream-first destruction, observes the stream close with both poison getters active, checks `EBADF` on the previous descriptor, and reopens under a one-descriptor limit in the C consumer. The corrected direct CLI replay is in `29-species-close-cli-c6e94d9/`.
+- The unchanged review counterexample is an observed divergence under Promise mutation. Locked Node v24.21.0 invoked the getter once and rejected the close Promise asynchronously. Qaplet fulfilled the close Promise with zero getter calls. Both closed the stream and retired the descriptor. The compared files are in `29-species-promise-hook-difference-c6e94d9/report-raw/`. The ordinary first-error case still returns the original `prefinish` error from public close.
+- The real Linux FIFO consumer independently processes stop, direct close, and a dispatch-limit failure while a FileHandle-owned read remains in the kernel. It verifies the lifecycle and first cause, retained operation and buffer charges, and busy destroy before release. Releasing the byte permits quiescence and zero retained operations, operation data, and native handles. Guest events, file callbacks, and Node exit hooks are observed through the host callback. The four held FIFO modes, including the existing abort and saturated-close case, also pass against the `377c4f6` baseline in `29-held-controls-377c4f6/`.
+
+Ubuntu 22.04 WSL x86_64 with 4096-byte pages ran `python3 scripts/dev.py build-sdk --source-ref c6e94d9850ead9206b12de7ca9506b40f2feb90b --output-dir out/29-species-sdk-c6e94d9` with the main repository `.cache/`. The clean source snapshot, commands, and passing SDK and workflow receipts are in `29-species-sdk-c6e94d9/`.
+
+| Supply identity | SHA-256 |
+| --- | --- |
+| Recipe | `78527a612c369ffc322807432b21e5059fa56795473cf8fa3b5b891163cc0df7` |
+| SDK | `90fe0293104f76adbc2cf166da2439b0d8678d93ac63cb7dac3f58f93a4dfae0` |
+| SDK ZIP | `a71ed5bb11c9c324671abed0254520bedff5c008ee816a2afe1cd4735e16b2bf` |
+| Core CLI APE | `ea830dc6493c0b7302065c631a27f986f2c7d73976e620363cb4b2e2644bf638` |
+| Producer receipt | `88802b9fca755af2b5a0d1c93bdb5bbd1518c0df9202df0445bb4e07b9ba0fd4` |
+| Workflow receipt | `62c3b1beeabdd0bf5bfc8a034765ea0fca1cea965803dab3d721a76902127130` |
+
+- `29-species-c-linux-c6e94d9/` records eleven package-only C cases, their fixture and executable hashes, raw outputs, and temporary workspace cleanup. `29-species-c-win-c6e94d9/` records all seven applicable cases on Windows x64 using the same two executables. The real FIFO cases ran on Ubuntu only.
+- `29-species-file-stream-oracle-c6e94d9/` and `29-species-cli-win-c6e94d9/` record five file-stream CLI matches on each host using the same APE and the per-host locked Node v24.21.0. The product-only unsupported case passed on both hosts. The ticket fixtures have zero npm inputs.
+- `29-species-neighbors-c6e94d9/` records six async-file, three Readable, 43 Writable, and 12 capability contract cases, as well as embedded-source and generated-capability checks. `29-species-preflight.json` records the passing Ubuntu worktree preflight.
