@@ -300,8 +300,8 @@
     {
       "id": "node:readline",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "readline"
     },
     {
       "id": "node:readline/promises",
@@ -2359,6 +2359,11 @@
       "id": "25-stream-composition-budget",
       "source": "tests/native/sdk_node_composition.c",
       "seam": "package-only C header/archive with public Node resource snapshots"
+    },
+    {
+      "id": "33-readline-redirected-eof",
+      "source": "tests/fixtures/node-readline/redirected.cjs",
+      "seam": "CLI Node mode real piped stdin"
     }
   ],
   "entries": [
@@ -10018,7 +10023,9 @@
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["29-file-stream-unsupported"],
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
       "difference": "Custom filesystem objects and platform handles are outside the file stream subset.",
       "evidence": []
     },
@@ -10041,7 +10048,9 @@
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["29-file-stream-unsupported"],
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
       "difference": "Custom filesystem objects and platform handles are outside the file stream subset.",
       "evidence": []
     },
@@ -10064,7 +10073,9 @@
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["29-file-stream-unsupported"],
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
       "difference": "File write stream flush accepts false. Flush requesting fsync is outside the supported subset.",
       "evidence": []
     },
@@ -16038,6 +16049,256 @@
       "cases": [
         "25-stream-composition-success",
         "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-module",
+      "module": "node:readline",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "Non-terminal line parsing and EOF. Terminal editing is outside this profile.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-default",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "ReadlineModule",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "Interface",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "InterfaceConstructor",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-createInterface",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "createInterface",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CreateInterface",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.close",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.close",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => void",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.pause",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.pause",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this | undefined",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.resume",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.resume",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => this | undefined",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-Interface.prototype.write",
+      "module": "node:readline",
+      "dimension": "method",
+      "path": "Interface.prototype.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(data?: string | Uint8Array) => void",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.terminal",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.terminal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "false",
+      "cases": [
+        "33-readline-redirected-eof"
+      ],
+      "difference": "Terminal editing is not provided.",
+      "evidence": []
+    },
+    {
+      "id": "33-readline-InterfaceOptions.crlfDelay",
+      "module": "node:readline",
+      "dimension": "option",
+      "path": "InterfaceOptions.crlfDelay",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "number",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "33-readline-redirected-eof"
       ],
       "difference": "",
       "evidence": []
