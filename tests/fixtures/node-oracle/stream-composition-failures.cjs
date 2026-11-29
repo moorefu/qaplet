@@ -67,6 +67,15 @@ async function main() {
   await late;
   trace.push(['finished removed last listener', stream.listenerCount('error')]);
 
+  for (const buffered of [false, true]) {
+    const input = new Readable({ read() {} });
+    const settled = new Promise(resolve => finished(input, error => resolve(error?.code ?? null)));
+    if (buffered) input.push('unread');
+    input.push(null);
+    input.destroy();
+    trace.push(['close before public end', buffered, await settled, input.readableEnded]);
+  }
+
   try { pipeline(() => {}); }
   catch (error) { trace.push(['pipeline throw', error.constructor.name, error.code]); }
   try { finished(null, () => {}); }

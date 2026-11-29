@@ -41,6 +41,17 @@ async function main() {
     trace.push(['finished fulfilled', cleanup ?? false, listeners(output), output.closed]);
   }
 
+  const excluded = source();
+  let excludedDone = false;
+  const onlyReadableSide = promises.finished(excluded, { readable: false, cleanup: true }).then(() => {
+    excludedDone = true;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  trace.push(['unused side excluded', excludedDone, listeners(excluded)]);
+  excluded.resume();
+  await onlyReadableSide;
+  trace.push(['unused side observed end', excluded.readableEnded, listeners(excluded)]);
+
   const keptOpen = sink(trace);
   trace.push(['promises identity', stream.promises === promises, promises === require('node:stream/promises')]);
   const value = await promises.pipeline(source(), keptOpen, { end: false });

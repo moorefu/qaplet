@@ -88,7 +88,7 @@
 
     static {
       writeStatus = stream => stream !== null && typeof stream === 'object' && #state in stream ? {
-        state: stream.#state, finished: stream.#finished,
+        state: stream.#state, finished: stream.#finished, drained: stream.#ending && !stream.#length,
         closes: stream.#autoDestroy && stream.#emitClose,
       } : undefined;
     }
@@ -544,7 +544,7 @@
 
     static {
       readStatus = stream => stream !== null && typeof stream === 'object' && #state in stream ? {
-        state: stream.#state, finished: stream.#ended,
+        state: stream.#state, finished: stream.#ended, drained: stream.#eof && !stream.#length,
         closes: stream.#autoDestroy && stream.#emitClose,
       } : undefined;
       connectPipe = (stream, destination, end) => stream.#connectPipe(destination, end, true);
@@ -1296,7 +1296,12 @@
       if (notify) apply(notify, stream, error ? [error] : []);
     };
     const succeeded = () => (!reading || readEnded) && (!writing || writeEnded);
-    const closeError = () => state.errored ?? (succeeded() ? null : prematureClose());
+    const closeError = () => {
+      if (state.errored) return state.errored;
+      if ((reading && !readEnded && !readStatus(stream)?.drained) ||
+          (writing && !writeEnded && !writeStatus(stream)?.drained)) return prematureClose();
+      return null;
+    };
     function onClose() { if (callback) deliver(closeError()); }
     const onEnd = () => {
       readEnded = true;
@@ -1314,7 +1319,8 @@
     };
 
     try {
-      if (state.closed || (!expectClose && (state.errorEmitted || succeeded()))) {
+      const sideAlreadyFinished = (!reading && writeEnded) || (!writing && readEnded);
+      if (state.closed || (!expectClose && (state.errorEmitted || sideAlreadyFinished))) {
         const error = state.closed ? closeError() : state.errored;
         if (errors) subscribe('error', pipelineError ? onError : ignore);
         defer(() => deliver(error));

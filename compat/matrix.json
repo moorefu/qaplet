@@ -2174,6 +2174,11 @@
       "id": "25-stream-composition-failures",
       "source": "tests/fixtures/node-oracle/stream-composition-failures.cjs",
       "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-budget",
+      "source": "tests/native/sdk_node_composition.c",
+      "seam": "package-only C header/archive with public Node resource snapshots"
     }
   ],
   "entries": [
@@ -14061,7 +14066,9 @@
       "declaration": "",
       "cases": [
         "25-stream-composition-success",
-        "25-stream-composition-cancellation"
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
       ],
       "difference": "Pipeline consumes Qaplet Node streams; iterable, function, and Web Stream stages are outside this subset.",
       "evidence": []
@@ -14087,9 +14094,11 @@
       "declaration": "Pipeline",
       "cases": [
         "25-stream-composition-success",
-        "25-stream-composition-cancellation"
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
       ],
-      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages.",
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages. The chain length is bounded by the configured Stream object limit.",
       "evidence": []
     },
     {
@@ -14113,7 +14122,9 @@
       "declaration": "Finished",
       "cases": [
         "25-stream-composition-success",
-        "25-stream-composition-cancellation"
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
       ],
       "difference": "",
       "evidence": []
@@ -14191,9 +14202,11 @@
       "declaration": "PromisePipeline",
       "cases": [
         "25-stream-composition-success",
-        "25-stream-composition-cancellation"
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
       ],
-      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages.",
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages. The chain length is bounded by the configured Stream object limit.",
       "evidence": []
     },
     {
@@ -14217,7 +14230,9 @@
       "declaration": "PromiseFinished",
       "cases": [
         "25-stream-composition-success",
-        "25-stream-composition-cancellation"
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
       ],
       "difference": "",
       "evidence": []
