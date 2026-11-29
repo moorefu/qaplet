@@ -1531,6 +1531,106 @@
       "seam": "Assertion-only public file CLI and fixed Node reference; package-only C lifecycle consumer"
     },
     {
+      "id": "28-readdir-linked-tree",
+      "source": "tests/fixtures/node-fs/readdir-linked-tree.mjs",
+      "seam": "Identical fixed Node and public CLI recursive listing through an actual directory symlink or Windows junction"
+    },
+    {
+      "id": "28-readdir-tree",
+      "source": "tests/fixtures/node-fs/readdir-tree.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for bounded recursive listing and Dirent parent paths"
+    },
+    {
+      "id": "28-traversal-limits-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C public limits, actual partial removal effects and native retirement"
+    },
+    {
+      "id": "28-metadata-permissions",
+      "source": "tests/fixtures/node-fs/metadata-permissions.mjs",
+      "seam": "Identical real Ubuntu permission denials and untouched file effects through fixed Node and Qaplet"
+    },
+    {
+      "id": "28-remove-linked-tree",
+      "source": "tests/fixtures/node-fs/remove-linked-tree.mjs",
+      "seam": "Actual removal of an owned tree containing a Linux symlink or Windows junction with a surviving outside target"
+    },
+    {
+      "id": "28-remove-async",
+      "source": "tests/fixtures/node-fs/remove-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for callback and Promise rm, force and actual file effects"
+    },
+    {
+      "id": "28-remove-abort",
+      "source": "tests/fixtures/node-fs/remove-abort.mjs",
+      "seam": "Public Qaplet CLI for cooperative rm cancellation, stable AbortError and a single settlement"
+    },
+    {
+      "id": "28-directory-async",
+      "source": "tests/fixtures/node-fs/directory-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous directory and canonical path reads"
+    },
+    {
+      "id": "28-mutation-async",
+      "source": "tests/fixtures/node-fs/mutation-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for asynchronous mode, rename error fields and actual effects"
+    },
+    {
+      "id": "28-metadata-work-c",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C owner observations of shared work capacity, submitted cwd, deferred refusal, and retirement"
+    },
+    {
+      "id": "28-metadata-async",
+      "source": "tests/fixtures/node-fs/metadata-async.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for callback and Promise metadata, owner callback ordering and errors"
+    },
+    {
+      "id": "28-metadata-sync",
+      "source": "tests/fixtures/node-fs/metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI assertion fixture for basic Stats and native metadata errors"
+    },
+    {
+      "id": "28-mutation-sync",
+      "source": "tests/fixtures/node-fs/mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for synchronous mutations, access and path fields"
+    },
+    {
+      "id": "28-directory-sync",
+      "source": "tests/fixtures/node-fs/directory-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for directory encodings, Dirent identity and scandir errors"
+    },
+    {
+      "id": "28-recursive-mutation-sync",
+      "source": "tests/fixtures/node-fs/recursive-mutation-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive mkdir and forced nonrecursive removal"
+    },
+    {
+      "id": "28-directory-c-limits",
+      "source": "tests/native/sdk_node_files.c",
+      "seam": "Package-only C consumer for public directory item, byte and descriptor budgets and retirement"
+    },
+    {
+      "id": "28-realpath-sync",
+      "source": "tests/fixtures/node-fs/realpath-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for realpath, URL and encoding behavior"
+    },
+    {
+      "id": "28-rm-tree-sync",
+      "source": "tests/fixtures/node-fs/rm-tree-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture for recursive removal and actual surviving file effects"
+    },
+    {
+      "id": "28-unc-metadata-sync",
+      "source": "tests/fixtures/node-fs/unc-metadata-sync.mjs",
+      "seam": "Actual Windows D: file accessed through an existing localhost D$ UNC path without changing the share"
+    },
+    {
+      "id": "28-link-metadata-sync",
+      "source": "tests/fixtures/node-fs/link-metadata-sync.mjs",
+      "seam": "Identical fixed Node and public CLI fixture with an externally created real symlink or Windows junction"
+    },
+    {
       "id": "26-options",
       "source": "tests/fixtures/node-fs/options.mjs",
       "seam": "Identical fixed Node/reference OS errors, encodings, flags and positioned typed views"
@@ -10046,6 +10146,798 @@
         "26-public-c"
       ],
       "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-stat",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatAsync",
+      "cases": [
+        "28-metadata-async",
+        "28-metadata-work-c"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-lstat",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "lstat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatAsync",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-stat",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "stat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-lstat",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "lstat",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>",
+      "cases": [
+        "28-metadata-async"
+      ],
+      "difference": "Number-valued basic Stats, with owner-phase delivery from the shared native work pool.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "MakeDirectoryAsync",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rename",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlink",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, callback: FileCallback) => void",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-access",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "{ (path: PathLike, callback: FileCallback): void; (path: PathLike, mode: number | null, callback: FileCallback): void; }",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-mkdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "mkdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: number | string | MakeDirectoryOptions) => Promise<string | undefined>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rename",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rename",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-unlink",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "unlink",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-access",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "access",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number | null) => Promise<void>",
+      "cases": [
+        "28-mutation-async"
+      ],
+      "difference": "Runs in the shared native work pool with captured paths and owner-phase delivery.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdir",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectoryAsync",
+      "cases": [
+        "28-directory-async",
+        "28-readdir-linked-tree",
+        "28-readdir-tree"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpath",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathAsync",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result. The native convenience property is absent.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-readdir",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "readdir",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | ReadDirectoryOptions | null) => Promise<(string | QapletBuffer | Dirent)[]>",
+      "cases": [
+        "28-directory-async",
+        "28-readdir-linked-tree",
+        "28-readdir-tree"
+      ],
+      "difference": "Worker reads native metadata; owner constructs the bounded result. Recursive listing supports UTF-8.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-realpath",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "realpath",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: string | RealpathOptions | null) => Promise<string | QapletBuffer>",
+      "cases": [
+        "28-directory-async"
+      ],
+      "difference": "Worker reads the canonical path; owner constructs the encoded result.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rm",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RemoveAsync",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort"
+      ],
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
+      "evidence": []
+    },
+    {
+      "id": "28-promises-rm",
+      "module": "node:fs/promises",
+      "dimension": "export",
+      "path": "rm",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: AsyncRemoveOptions) => Promise<void>",
+      "cases": [
+        "28-remove-async",
+        "28-remove-abort",
+        "28-remove-linked-tree"
+      ],
+      "difference": "Runs through shared native work. Force and bounded directory traversal are available. The Qaplet signal option cancels cooperatively.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-statSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "statSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync",
+        "28-metadata-permissions"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-lstatSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "lstatSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "StatSync",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Stats",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Stats",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Stats",
+      "cases": [
+        "28-metadata-sync"
+      ],
+      "difference": "Number-valued basic Stats; bigint:true is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-mkdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "mkdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "MakeDirectorySync",
+      "cases": [
+        "28-mutation-sync",
+        "28-recursive-mutation-sync"
+      ],
+      "difference": "Recursive creation observes the instance traversal limits and retains side effects that occurred before an error.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-renameSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "renameSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(oldPath: PathLike, newPath: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-unlinkSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "unlinkSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-accessSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "accessSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, mode?: number | null) => void",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-existsSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "existsSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike) => boolean",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Strict string and file URL paths, with finite instance and native operation limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-constants",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "constants",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "AccessConstants",
+      "cases": [
+        "28-mutation-sync"
+      ],
+      "difference": "Four access mode constants.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-readdirSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "readdirSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadDirectorySync",
+      "cases": [
+        "28-directory-sync",
+        "28-directory-c-limits",
+        "28-readdir-linked-tree",
+        "28-readdir-tree",
+        "28-traversal-limits-c"
+      ],
+      "difference": "Basic directory entries and encodings. Recursive listing supports UTF-8 and enforces instance traversal limits.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-Dirent",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "Dirent",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "typeof Dirent",
+      "cases": [
+        "28-directory-sync"
+      ],
+      "difference": "Basic directory entries and encodings; nonrecursive listing only.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-rmSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "rmSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(path: PathLike, options?: RemoveOptions) => void",
+      "cases": [
+        "28-recursive-mutation-sync",
+        "28-rm-tree-sync"
+      ],
+      "difference": "File and link removal with force, and bounded directory traversal. Nondefault retry options are unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "28-files-realpathSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "realpathSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "RealpathSync",
+      "cases": [
+        "28-realpath-sync",
+        "28-link-metadata-sync",
+        "28-unc-metadata-sync"
+      ],
+      "difference": "Uses native canonical paths and strict UTF-8. The native convenience property is absent.",
       "evidence": []
     },
     {
