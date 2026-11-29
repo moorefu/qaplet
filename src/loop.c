@@ -588,6 +588,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     uint64_t until_deadline = qaplet_execution_wait_locked(runtime, before);
     if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
     if (duration > until_deadline) duration = until_deadline;
+    if (duration > 10000000 && qaplet_io_cancel_retry_locked(runtime)) duration = 10000000;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
     struct pollfd fd = {runtime->wake_fd[0], POLLIN, 0};
@@ -673,13 +674,26 @@ qaplet_code qaplet_quiesce(qaplet_runtime *runtime, uint64_t wait,
   qaplet_work_reap_locked(runtime);
   int pending = runtime->native_state != QAPLET_NATIVE_QUIESCENT;
   while (pending && wait && !runtime->cleanup_reason) {
-    int error = pthread_cond_timedwait(&runtime->native_condition, &runtime->mutex, &deadline);
+    struct timespec until=deadline;
+    int retry=0;
+    /* ERROR_NOT_FOUND can occur before the worker crosses into ReadFile or
+     * WriteFile. Retry while that operation owns the syscall, using the same
+     * absolute quiesce deadline for all waits. */
+    if(qaplet_io_cancel_retry_locked(runtime)){
+      uint64_t now;
+      if(!qaplet_clock_locked(runtime,&now))break;
+      uint64_t end=(uint64_t)deadline.tv_sec*1000000000+deadline.tv_nsec;
+      if(now<end && end-now>10000000){
+        now+=10000000;until=(struct timespec){now/1000000000,now%1000000000};retry=1;
+      }
+    }
+    int error = pthread_cond_timedwait(&runtime->native_condition, &runtime->mutex, &until);
     pthread_mutex_unlock(&runtime->mutex);
     qaplet_process_collect(runtime);
     pthread_mutex_lock(&runtime->mutex);
     qaplet_work_reap_locked(runtime);
     pending = runtime->native_state != QAPLET_NATIVE_QUIESCENT;
-    if (error == ETIMEDOUT) break;
+    if (error == ETIMEDOUT) {if(retry)continue;break;}
     if (error) {
       cleanup_failure_locked(runtime, error);
       break;

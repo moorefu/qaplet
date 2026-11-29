@@ -14,6 +14,9 @@ declare module "process" {
     argv: string[];
     execPath: string;
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+    readonly stdin: import("node:stream").Readable & {readonly isTTY?: true};
+    readonly stdout: import("node:stream").Writable & {readonly isTTY?: true};
+    readonly stderr: import("node:stream").Writable & {readonly isTTY?: true};
     exit: (code?: number | string | null) => never;
     get exitCode(): number | undefined;
     set exitCode(code: number | string | undefined | null);
@@ -30,6 +33,9 @@ declare module "process" {
   export const argv: string[];
   export const execPath: string;
   export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+  export const stdin: import("node:stream").Readable & {readonly isTTY?: true};
+  export const stdout: import("node:stream").Writable & {readonly isTTY?: true};
+  export const stderr: import("node:stream").Writable & {readonly isTTY?: true};
   export const exit: (code?: number | string | null) => never;
   export const exitCode: number | undefined;
   const defaultExport: Process;
@@ -50,6 +56,9 @@ declare module "node:process" {
     argv: string[];
     execPath: string;
     nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+    readonly stdin: import("node:stream").Readable & {readonly isTTY?: true};
+    readonly stdout: import("node:stream").Writable & {readonly isTTY?: true};
+    readonly stderr: import("node:stream").Writable & {readonly isTTY?: true};
     exit: (code?: number | string | null) => never;
     get exitCode(): number | undefined;
     set exitCode(code: number | string | undefined | null);
@@ -66,6 +75,9 @@ declare module "node:process" {
   export const argv: string[];
   export const execPath: string;
   export const nextTick: (callback: (...args: any[]) => void, ...args: any[]) => void;
+  export const stdin: import("node:stream").Readable & {readonly isTTY?: true};
+  export const stdout: import("node:stream").Writable & {readonly isTTY?: true};
+  export const stderr: import("node:stream").Writable & {readonly isTTY?: true};
   export const exit: (code?: number | string | null) => never;
   export const exitCode: number | undefined;
   const defaultExport: Process;

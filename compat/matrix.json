@@ -456,6 +456,41 @@
   ],
   "cases": [
     {
+      "id": "30-redirected-stdio",
+      "source": "tests/fixtures/node-oracle/stdio-suite.json",
+      "seam": "Public CLI and fixed Node with actual regular-file stdio and named/default Stream identities"
+    },
+    {
+      "id": "30-pipe-tail",
+      "source": "tests/fixtures/node-oracle/stdio-suite.json",
+      "seam": "Public CLI and fixed Node with actual pipe output and natural completion"
+    },
+    {
+      "id": "30-broken-output-pipe",
+      "source": "tests/fixtures/node-oracle/stdio-suite.json",
+      "seam": "Actual closed pipe reader with public EPIPE write callback and error event"
+    },
+    {
+      "id": "30-pipe-input",
+      "source": "tests/fixtures/node-oracle/stdio-suite.json",
+      "seam": "Actual prefilled stdin pipe, public Readable iteration and raw binary echo"
+    },
+    {
+      "id": "30-controlled-held-stop",
+      "source": "tests/native/sdk_node_stdio_faults.c",
+      "seam": "Controlled stop during a real file helper syscall; public CLOSED, pending quiescence and later physical retirement"
+    },
+    {
+      "id": "30-controlled-held-close",
+      "source": "tests/native/sdk_node_stdio_faults.c",
+      "seam": "Controlled direct close while a real file helper holds its copied buffer and native responsibility"
+    },
+    {
+      "id": "30-sdk-stdio",
+      "source": "tests/native/sdk_node_stdio.c",
+      "seam": "Package-external C consumer with ignored and actual stdout, saturation, copied bytes, explicit exit and native retirement"
+    },
+    {
       "id": "21-root-handled",
       "source": "tests/fixtures/node-exceptions/root-handled.cjs",
       "seam": "Public file CLI and fixed Node compare error identity, class, code, origin, listener order, and application exit."
@@ -11972,6 +12007,99 @@
         "16-c-cjs-handled-export"
       ],
       "difference": "Combined tick/job slice <=256, deliveries <=32, native I/O <=256KiB; public limits may tighten. Native nextTick callback/argument records count in native_storage_bytes; JS roots and engine jobs count in engine_heap_bytes. Root-pending ledger and completed delivery handoff retirement are independent. Rejection events use the same owner checkpoint.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-stdin",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "stdin",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:stream\").Readable & {readonly isTTY?: true}",
+      "cases": [
+        "30-redirected-stdio",
+        "30-pipe-tail",
+        "30-broken-output-pipe",
+        "30-pipe-input",
+        "30-sdk-stdio",
+        "30-controlled-held-stop",
+        "30-controlled-held-close"
+      ],
+      "difference": "Node stdio values charge Stream objects when first accessed. Attach borrows a verified OS route; ignore provides EOF or discards output. Pipe/socket concrete classes and numeric fd identity differ from Node. TTY/Console class and interaction are partial.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-stdout",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "stdout",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:stream\").Writable & {readonly isTTY?: true}",
+      "cases": [
+        "30-redirected-stdio",
+        "30-pipe-tail",
+        "30-broken-output-pipe",
+        "30-pipe-input",
+        "30-sdk-stdio",
+        "30-controlled-held-stop",
+        "30-controlled-held-close"
+      ],
+      "difference": "Node stdio values charge Stream objects when first accessed. Attach borrows a verified OS route; ignore provides EOF or discards output. Pipe/socket concrete classes and numeric fd identity differ from Node. TTY/Console class and interaction are partial. Qaplet queues copied output asynchronously on all supported routes, including files and the CLI Windows byte pipes. Fixed Node uses synchronous file writes on POSIX and Windows, synchronous POSIX TTY writes and synchronous Windows pipe writes. Node uses asynchronous Windows TTY writes and asynchronous POSIX pipe writes. Natural completion includes owner callbacks. Explicit exit and termination can cancel accepted data; cancellation gives no drain credit.",
+      "evidence": []
+    },
+    {
+      "id": "node-process-stderr",
+      "module": "node:process",
+      "dimension": "export",
+      "path": "stderr",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:stream\").Writable & {readonly isTTY?: true}",
+      "cases": [
+        "30-redirected-stdio",
+        "30-pipe-tail",
+        "30-broken-output-pipe",
+        "30-pipe-input",
+        "30-sdk-stdio",
+        "30-controlled-held-stop",
+        "30-controlled-held-close"
+      ],
+      "difference": "Node stdio values charge Stream objects when first accessed. Attach borrows a verified OS route; ignore provides EOF or discards output. Pipe/socket concrete classes and numeric fd identity differ from Node. TTY/Console class and interaction are partial. Qaplet queues copied output asynchronously on all supported routes, including files and the CLI Windows byte pipes. Fixed Node uses synchronous file writes on POSIX and Windows, synchronous POSIX TTY writes and synchronous Windows pipe writes. Node uses asynchronous Windows TTY writes and asynchronous POSIX pipe writes. Natural completion includes owner callbacks. Explicit exit and termination can cancel accepted data; cancellation gives no drain credit.",
       "evidence": []
     },
     {

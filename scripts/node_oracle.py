@@ -218,7 +218,7 @@ def retain_prefixes(pending, paths, budget):
     return observed
 
 
-def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc'), *, cwd=None):
+def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc'), *, cwd=None, stdin_bytes=b''):
     started = now()
     cwd = directory if cwd is None else cwd
     record = {"argv": argv, "cwd": str(cwd), "started_at": started, "exit_code": None,
@@ -227,11 +227,19 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     capture = directory.parent / (directory.name + "-capture")
     capture.mkdir()
     input_path = capture / "stdin.bin"
-    input_path.write_bytes(b"")
-    if stdio not in ("pipes", "regular-files"):
+    input_path.write_bytes(stdin_bytes)
+    if stdio not in ("pipes", "regular-files", "slow-pipes", "broken-output-pipe", "fed-pipe"):
         raise ValueError("Unknown explicit stdio profile")
     regular = stdio == "regular-files"
-    record["stdio"] = {"stdin": "empty regular file", "stdout": "regular file" if regular else "pipe", "stderr": "regular file" if regular else "pipe"}
+    slow = stdio == "slow-pipes"
+    broken = stdio == "broken-output-pipe"
+    fed = stdio == "fed-pipe"
+    if fed and len(stdin_bytes)>512:
+        raise ValueError("Prefilled stdin must fit the minimum pipe capacity")
+    capture_files = regular or broken
+    record["stdio"] = {"stdin": "prefilled pipe" if fed else "regular file" if stdin_bytes else "empty regular file",
+        "stdout": "pipe with reader closed before start" if broken else "slow pipe" if slow else "regular file" if regular else "pipe",
+        "stderr": "regular file" if capture_files else "pipe"}
     record["stdin"] = identity(input_path)
     paths = {stream: capture / (stream + ".log") for stream in ("stdout", "stderr")}
     for stream, path in paths.items():
@@ -240,7 +248,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     limit = threading.Event()
     mutex = threading.Lock()
     size = 0
-    def collect(source, destination):
+    def collect(source, destination, delay):
         nonlocal size
         with source, destination.open("wb") as output:
             for block in iter(lambda: source.read(4096), b""):
@@ -250,6 +258,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                     size += min(len(block), remaining)
                     if len(block) > remaining:
                         limit.set()
+                if delay:
+                    time.sleep(delay)
     # Writable captures are temporary, never the immutable reported logs.
     # Their size is a polling kill threshold, not an OS disk quota. Only retained
     # prefixes share the strict combined budget; copying never reads an entire
@@ -259,8 +269,20 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     readers = []
     try:
         with ExitStack() as opened:
-            input_stream = opened.enter_context(input_path.open('rb'))
+            if fed:
+                reader, writer = os.pipe()
+                input_stream = opened.enter_context(os.fdopen(reader, 'rb'))
+                with os.fdopen(writer, 'wb') as feed:
+                    feed.write(stdin_bytes)
+            else:
+                input_stream = opened.enter_context(input_path.open('rb'))
             outputs = {name:opened.enter_context(path.open('wb')) for name,path in pending.items()} if regular else {}
+            if broken:
+                reader, writer = os.pipe()
+                os.close(reader)
+                outputs = {'stdout': opened.enter_context(os.fdopen(writer, 'wb')),
+                           'stderr': opened.enter_context(pending['stderr'].open('wb'))}
+                pending['stdout'].touch()
             if regular:
                 record['parent_fstat_regular'] = [stat.S_ISREG(os.fstat(stream.fileno()).st_mode)
                     for stream in (input_stream, outputs['stdout'], outputs['stderr'])]
@@ -279,8 +301,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 # first permits its numeric group ID to be reused by outsiders.
                 done = lambda: os.waitid(os.P_PID,proc.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is not None
             record["pid"] = proc.pid
-            readers = [threading.Thread(target=collect, args=(getattr(proc, name), path), daemon=True)
-                       for name, path in pending.items()] if not regular else []
+            readers = [threading.Thread(target=collect, args=(getattr(proc, name), path, .004 if slow and name == 'stdout' else 0), daemon=True)
+                       for name, path in pending.items()] if not capture_files else []
             for reader in readers:
                 reader.start()
             deadline = time.monotonic() + timeout
@@ -292,7 +314,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                         break
                     if remaining_processes == 0:
                         break
-                if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
+                if capture_files and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
                     limit.set()
                     break
                 if time.monotonic() >= deadline:
@@ -301,7 +323,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 limit.wait(.01)
             if limit.is_set():
                 record["supervisor_reason"] = "output_limit"
-            if regular and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
+            if capture_files and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
                 record["supervisor_reason"] = "output_limit"
             # Always retire the fence, including after a successful leader exit:
             # inherited writers must stop before observations can be finalized.
@@ -364,7 +386,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
         record['capture'] = {'retained_budget_bytes':max_output_bytes,
             'observed_temporary_bytes':observed,'observed_overshoot_bytes':max(0,total-max_output_bytes),
             'truncated':total>max_output_bytes or limit.is_set(),
-            'temporary_write_limit':'polling kill threshold; no OS disk quota' if regular else 'bounded pipe reader',
+            'temporary_write_limit':'polling kill threshold; no OS disk quota' if capture_files else 'bounded pipe reader',
             'copy_block_bytes':65536}
     except OSError as error:
         record.update(supervisor_reason='capture_finalize_failure',error=str(error))
@@ -409,7 +431,11 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     if not isinstance(arguments,list) or any(not isinstance(value,str) for value in arguments):
         raise ValueError("Fixture arguments must be an array of literal strings")
     argv.extend(arguments)
-    record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"), proc_root)
+    raw_input = case.get('stdin_bytes', [])
+    if not isinstance(raw_input, list) or len(raw_input)>512 or any(type(byte) is not int or not 0<=byte<=255 for byte in raw_input):
+        raise ValueError('Fixture stdin_bytes must be at most 512 literal bytes')
+    record = supervised(argv, directory, timeout, environment, max_output_bytes, case.get("stdio", "pipes"), proc_root,
+                        stdin_bytes=bytes(raw_input))
     result = {"status": "executed", "pid": record.get("pid"), "command": record, "fixture": before,
               "fixture_after": identity(local) if local.is_file() else {"exists": False}, "files": {}, "inputs": inputs}
     for relative, item in inputs.items():

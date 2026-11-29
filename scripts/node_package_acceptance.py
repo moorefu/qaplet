@@ -53,7 +53,7 @@ def package_oracle(args, output, report):
     return [oracle, *lock['flags']]
 
 
-def run(argv, output, name, environment=None, *, cwd=None):
+def run(argv, output, name, environment=None, *, cwd=None, stdin_bytes=b''):
     argv = [str(arg.absolute()) if isinstance(arg, Path) else str(arg) for arg in argv]
     executable = Path(argv[0])
     if executable.is_file():
@@ -68,7 +68,7 @@ def run(argv, output, name, environment=None, *, cwd=None):
         cwd = directory
         cwd.mkdir()
     record = supervised(argv, directory, 30, node_environment(env), 8 * 1024 * 1024,
-                        'regular-files', cwd=cwd.resolve())
+                        'regular-files', cwd=cwd.resolve(), stdin_bytes=stdin_bytes)
     record.update(reaped=record['exit_code'] is not None, environment_sentinels=sentinels,
                   cleared_environment_variables=list(NODE_ENVIRONMENT_VARIABLES), **record['logs'])
     return record
