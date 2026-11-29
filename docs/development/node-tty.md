@@ -22,6 +22,11 @@ ConPTY 可用带字符的 Alt 释放事件传递组合字符和补充字符，�
 Windows 输出使用系统 Console Unicode API，按固定 80×24 起始终端抓取输出。
 输出块包含完整 UTF-8 序列；显示依赖终端与字体。
 
+Windows x86_64 独立 CLI 在 PE 入口读回继承的三路 Console 模式和输入、输出代码页。
+在 Runtime、标准流及 CLI 输出收尾后，退出前恢复并核对这些值。没有建立 Runtime
+的 `--version` 也走同一退出路径。包外 SDK 宿主的恢复基线仍由进入 SDK 时实际
+借用的标准流决定。
+
 Ubuntu 用 `scripts/dev.py build-sdk` 固定源提交，随后执行
 `scripts/sdk.py node-tty-consume` 编译并运行包外 C 应用。
 `scripts/node_tty_pty.py` 捕获 Linux CLI 真 PTY 的模式、共享 flags 和原始记录。

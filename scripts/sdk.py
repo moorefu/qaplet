@@ -166,7 +166,7 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-abort").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
-RECIPE += ("src/cli.c", "tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py", "scripts/sdk_matrix.py", "scripts/sdk_guest.py")
+RECIPE += ("src/cli.c", "src/cli_console.h", "tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py", "scripts/sdk_matrix.py", "scripts/sdk_guest.py")
 RECIPE += ("examples/application.c", "examples/application-m2.c", "examples/SDK-README.md", "scripts/sdk_m2_example.py")
 RECIPE += ("tests/fixtures/sdk/m2-example-input.bin",)
 RECIPE += ("scripts/sdk_tty.py", "scripts/m2_tty_terminal.py")
@@ -1241,10 +1241,10 @@ def build(args, report, directory):
     cli_work = work / "cli"
     (cli_work / "tmp").mkdir(parents=True)
     cli_environment = dict(environment, TMPDIR=str(cli_work / "tmp"), BUILDLOG=str(output / "qaplet.build-commands.log"))
-    run(report, directory, "cli-compile", [tree / "bin/cosmocc", "-Os", "-I" + str(distribution / "include"),
+    run(report, directory, "cli-compile", [tree / "bin/cosmocc", "-Os", "-DQAPLET_CLI_CONSOLE_BOOTSTRAP", "-I" + str(distribution / "include"),
         "-c", ROOT / "src/cli.c", "-o", cli_work / "cli.o"], args.compile_timeout, cli_work, cli_environment)
     link_portable(args, report, directory, tree, helpers, "qaplet", [cli_work / "cli.o", archive],
-                  cli_work / "qaplet.com", cli_work, cli_environment)
+                  cli_work / "qaplet.com", cli_work, cli_environment, libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
     publish_ape(cli_work, output, "qaplet", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(),
                 consumption_purpose("build", args.controlled_probe)))
     cli_artifact = audit(args, report, directory, tree, "qaplet", output)
