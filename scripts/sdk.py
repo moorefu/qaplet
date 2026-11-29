@@ -631,12 +631,14 @@ def package_consume(args, report, directory):
     report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(args.build_report),
                   package=producer["package"])
     if args.operation == 'node-example-consume':
-        from sdk_node_example import run_cases
+        from sdk_node_example import run_cases, selected_inputs
         try:
             compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'node-example-build', output,
                             application='application-node')
             measured_host(args, report, directory)
-            run_cases(report, directory, external, output / 'qaplet-node-example.com', select_loader(args, report), args.timeout)
+            loader = select_loader(args, report)
+            inputs = selected_inputs(producer['package'], report['artifacts'][-1], report['loader'] if loader else None)
+            run_cases(report, directory, external, output / 'qaplet-node-example.com', loader, args.timeout, inputs)
             check_package(producer, external, check_archive=False)
             check_package(producer, supplied)
             verify_inputs(args, report, directory, stage='after')
@@ -909,7 +911,9 @@ def check_package(producer, supplied, check_archive=True):
         raise BuildError("SDK package has an unsupported schema version")
     if manifest.get("version") != PACKAGE_VERSION:
         raise BuildError("SDK package has an unsupported SDK version")
-    if {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]:
+    if (type(manifest.get("abi_version")) is not int or
+            {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or
+            manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]):
         raise BuildError("SDK manifest ABI/capabilities/defaults/recipe mismatch")
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
         raise BuildError("SDK manifest M2 instance capabilities/effective finite defaults mismatch")

@@ -99,11 +99,13 @@ printf 'input\000\377\n' > input.bin
 The `stderr` scenario attaches stderr and ignores stdin and stdout. `stop`
 records the first cause before the accepted Event is delivered. The `abi`,
 `unset`, and `unsafe` scenarios exercise factory refusals and fresh creation.
-`unsafe` uses an actual unsupported stdout pipe as supplied by the replay tool.
+`unsafe` uses an actual unsupported stdout pipe after borrowing regular-file
+stdin, then verifies that the Host can still use stdin after factory rollback.
 The Host records each barrier in `host.jsonl`. Run each scenario from a fresh
 working directory with binary regular-file redirection for the other cases.
-If a quiescence wait fails, retain the control handle and callback userdata and
-retry quiescence before destroying the Runtime.
+If quiescence is still pending after a bounded retry, the standalone example
+records the pending cleanup and terminates the process. A continuing Host must
+retain the control handle and callback userdata until native quiescence.
 
 The verified `sdk.py node-example-consume` operation extracts the sealed SDK and
 builds, audits, and runs the external Host on Ubuntu. `sdk_node_example.py` replays

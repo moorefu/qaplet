@@ -5,10 +5,11 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import tempfile
 from types import SimpleNamespace
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from build_ape import BuildError, identity
 from evidence import read_json
@@ -22,6 +23,13 @@ ENTRY = 'sdk/modules/application-node.mjs'
 DATA = b'input\0\xc3\xa9\xff\n'
 MARKER = b'Host after destroy\n'
 EVENT = bytes([0, 255, 17])
+MATRIX = 'sdk/compat/matrix.json'
+
+
+def selected_inputs(package, host, loader):
+    members = {row['file']: row for row in package['members']}
+    return {'host': host, 'loader': loader, 'cli': members['qaplet.com'],
+            'fixture': members[ENTRY], 'matrix': members[MATRIX]}
 
 
 def verify_bytes(path, expected):
@@ -43,7 +51,10 @@ def host_observation(mode, cwd, stdout, stderr, matrix):
     normal = mode in ('stdout', 'stderr')
     active = normal or mode == 'stop'
     stages = [row['stage'] for row in trace]
-    expected_stages = ([] if active else ['refused']) + ['create']
+    expected_stages = [] if active else ['refused']
+    if mode == 'unsafe':
+        expected_stages.append('rollback-input-survived')
+    expected_stages.append('create')
     if active:
         expected_stages += ['open', 'entry', 'event-accepted']
         expected_stages += ['event-delivered', 'application', 'execution-result'] if normal else ['application']
@@ -79,10 +90,11 @@ def host_observation(mode, cwd, stdout, stderr, matrix):
         if normal and (stages['event-delivered'] != {'bytes': list(EVENT)} or
                        stages['execution-result'] != {'code': 0, 'type': 0} or
                        stages['application'] != {'drive_code': 0, 'reason': 6, 'exit_code': 17,
-                                                 'root_settled': 1, 'first_cause': 0, 'cleanup_reason': 0}):
+                                                 'root_settled': 1, 'lifecycle': 0, 'first_cause': 0, 'cleanup_reason': 0}):
             raise ValueError('Node copied Event or independent application result differs')
         if mode == 'stop' and (stages['application']['first_cause'], stages['application']['drive_code'],
-                               stages['application']['reason'], stages['application']['root_settled']) != (23, 23, 3, 0):
+                               stages['application']['reason'], stages['application']['root_settled'],
+                               stages['application']['lifecycle'], stages['application']['cleanup_reason']) != (23, 23, 3, 0, 2, 0):
             raise ValueError('Stop did not preserve its first cause before delivery')
     else:
         refusal = stages['refused']
@@ -104,14 +116,14 @@ def host_observation(mode, cwd, stdout, stderr, matrix):
     return trace
 
 
-def run_cases(report, directory, relocated, host, loader, timeout):
+def run_cases(report, directory, relocated, host, loader, timeout, inputs):
     fixture, cli = relocated / ENTRY, relocated / 'qaplet.com'
-    matrix_file = relocated / 'sdk/compat/matrix.json'
-    matrix_bytes = identity(matrix_file)
-    matrix = {**read_json(matrix_file), 'matrix_sha256': matrix_bytes['sha256']}
-    report['relocated'] = {name: identity(path) for name, path in (
-        ('host', host), ('cli', cli), ('fixture', fixture), ('matrix', matrix_file))}
-    report['relocated']['loader'] = identity(Path(loader[0])) if loader else None
+    matrix_file = relocated / MATRIX
+    paths = {'host': host, 'cli': cli, 'fixture': fixture, 'matrix': matrix_file}
+    if loader:
+        paths['loader'] = Path(loader[0])
+    report['relocated'] = {name: verify_bytes(path, inputs[name]) for name, path in paths.items()}
+    matrix = {**read_json(matrix_file), 'matrix_sha256': inputs['matrix']['sha256']}
     report['relocated']['cwd_distinct_from_artifact_and_source'] = True
 
     def execute(name, executable, argv, *, mode=None, stdio='regular-files', input_bytes=b'', exit_code=0):
@@ -163,10 +175,7 @@ def run_cases(report, directory, relocated, host, loader, timeout):
     report['missing_import_fixture'] = verify_bytes(directory / invalid.name, identity(invalid))
     for path, case in ((relocated / 'absent entry.mjs', 'missing-entry'), (invalid, 'missing-import')):
         execute('cli-' + case, cli, ['run', '--compat=node', path], exit_code=1)
-    for name, path in (('host', host), ('cli', cli), ('fixture', fixture), ('matrix', matrix_file)):
-        verify_bytes(path, report['relocated'][name])
-    if loader:
-        verify_bytes(Path(loader[0]), report['relocated']['loader'])
+    report['relocated_after'] = {name: verify_bytes(path, inputs[name]) for name, path in paths.items()}
 
 
 def main():
@@ -185,8 +194,11 @@ def main():
     guard_evidence_outputs([directory], [args.build_report, args.host_report, args.loader_manifest],
         [args.artifact_dir, *([args.loader_dir] if args.loader_dir else [])], [args.host_artifact])
     directory.mkdir(parents=True)
-    report = {'scope': 'relocated-node-sdk', 'host': host_facts(), 'status': 'fail', 'commands': [], 'cases': []}
+    report = {'scope': 'relocated-node-sdk', 'host': host_facts(), 'status': 'fail', 'commands': [], 'cases': [],
+              'consumer_source': identity(Path(__file__)), 'package_reader_source': identity(ROOT / 'scripts/sdk.py')}
     try:
+        if os.name != 'nt' and (platform.system() != 'Linux' or platform.freedesktop_os_release().get('ID') != 'ubuntu'):
+            raise BuildError('Relocated Node SDK replay requires Ubuntu or Windows supervision', 'blocked')
         producer, built = read_json(args.build_report), read_json(args.host_report)
         if (producer['status'], producer['host']['os'], producer['sdk_recipe']['working_tree_dirty'],
                 built['status'], built['host']['os'], built['scope']) != ('pass', 'Linux', False, 'pass', 'Linux', 'node-example-consume'):
@@ -206,6 +218,7 @@ def main():
         options = SimpleNamespace(loader_dir=args.loader_dir, loader_manifest=args.loader_manifest,
                                   build_report=args.build_report, controlled_probe=False)
         loader = select_loader(options, report)
+        inputs = selected_inputs(producer['package'], host, report['loader'] if loader else None)
         with tempfile.TemporaryDirectory(prefix='qaplet SDK relocated ', dir=args.temp_root) as external:
             work = Path(external).resolve()
             if any(work.is_relative_to(base) for base in (ROOT, Path(workspace(ROOT)['main_checkout']), args.artifact_dir.resolve())):
@@ -220,20 +233,25 @@ def main():
             if loader:
                 original = Path(loader[0])
                 local_loader = work / original.name
+                verify_bytes(original, inputs['loader'])
                 shutil.copyfile(original, local_loader)
                 local_loader.chmod(0o755)
-                verify_bytes(local_loader, identity(original))
+                verify_bytes(local_loader, inputs['loader'])
                 loader = [local_loader]
             local_host.chmod(0o755)
-            run_cases(report, directory, work, local_host, loader, 30)
+            run_cases(report, directory, work, local_host, loader, 30, inputs)
             check_package(producer, work, check_archive=False)
         report['execution_directory_removed'] = not work.exists()
+        if loader:
+            verify_bytes(original, inputs['loader'])
         verify_bytes(archive, report['archive'])
         verify_bytes(args.host_artifact, report['original_host'])
         if report['execution_directory_removed'] and all(case['status'] == 'pass' for case in report['cases']):
             report['status'] = 'pass'
-    except (BuildError, OSError, ValueError, KeyError, StopIteration) as error:
-        report['reason'] = str(error)
+    except BuildError as error:
+        report.update(reason=str(error), status=error.status)
+    except (BadZipFile, OSError, ValueError, KeyError, StopIteration) as error:
+        report.update(reason=str(error), error_type=type(error).__name__)
     finally:
         write_json(directory / 'report.json', report)
     return 0 if report['status'] == 'pass' else 1

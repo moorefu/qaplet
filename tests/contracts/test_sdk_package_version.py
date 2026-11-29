@@ -51,6 +51,8 @@ class SDKPackageVersionContract(unittest.TestCase):
             ('schema_version', True, 'unsupported schema version'),
             ('version', '99.0.0', 'unsupported SDK version'),
             ('abi_version', 999, 'ABI/capabilities/defaults/recipe mismatch'),
+            ('abi_version', True, 'ABI/capabilities/defaults/recipe mismatch'),
+            ('abi_version', 1.0, 'ABI/capabilities/defaults/recipe mismatch'),
         ):
             with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as external:
                 supplied = Path(external)

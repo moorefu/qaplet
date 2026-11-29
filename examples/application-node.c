@@ -83,18 +83,35 @@ static int save_capabilities(qaplet_runtime *runtime, const char *path) {
   return saved;
 }
 
+static _Noreturn void pending_cleanup(FILE *trace) {
+  fputs("{\"stage\":\"cleanup-pending\"}\n", trace);
+  fflush(trace);
+  /* This standalone process cannot continue while it still owns the Runtime. */
+  _Exit(EXIT_FAILURE);
+}
+
 /* The owner keeps the handle and its callback userdata valid through both barriers. */
 static int retire(qaplet_runtime *runtime, FILE *trace) {
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   qaplet_resource_snapshot resources = QAPLET_RESOURCE_SNAPSHOT_INIT;
   qaplet_node_resource_snapshot node = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
-  qaplet_code code = qaplet_close(runtime, NULL);
-  fprintf(trace, "{\"stage\":\"close\",\"code\":%u}\n", (unsigned)code);
-  if (code) return 0;
-  code = qaplet_quiesce(runtime, 5000, &drive, NULL);
+  qaplet_code close_code = qaplet_close(runtime, NULL);
+  fprintf(trace, "{\"stage\":\"close\",\"code\":%u}\n", (unsigned)close_code);
+  if (close_code) {
+    qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
+    if (qaplet_get_snapshot(runtime, &snapshot, NULL) || snapshot.lifecycle != QAPLET_CLOSED)
+      pending_cleanup(trace);
+  }
+  qaplet_code quiesce_code = qaplet_quiesce(runtime, 5000, &drive, NULL);
   fprintf(trace, "{\"stage\":\"quiesce\",\"code\":%u,\"reason\":%u}\n",
-          (unsigned)code, (unsigned)drive.reason);
-  if (code || drive.reason != QAPLET_DRIVE_QUIESCENT) return 0;
+          (unsigned)quiesce_code, (unsigned)drive.reason);
+  qaplet_code retry_code = QAPLET_OK;
+  if (drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT) {
+    retry_code = qaplet_quiesce(runtime, 5000, &drive, NULL);
+    fprintf(trace, "{\"stage\":\"quiesce-retry\",\"code\":%u,\"reason\":%u}\n",
+            (unsigned)retry_code, (unsigned)drive.reason);
+  }
+  if (drive.reason != QAPLET_DRIVE_QUIESCENT) pending_cleanup(trace);
   int queried = !qaplet_get_resource_snapshot(runtime, &resources, NULL) &&
       !qaplet_get_node_resource_snapshot(runtime, &node, NULL);
   if (queried) {
@@ -106,9 +123,10 @@ static int retire(qaplet_runtime *runtime, FILE *trace) {
             node.stream_queued_current_bytes);
   }
   int saved = save_capabilities(runtime, "instance-closed.json");
-  code = qaplet_destroy(runtime, NULL);
+  qaplet_code code = qaplet_destroy(runtime, NULL);
   fprintf(trace, "{\"stage\":\"destroy\",\"code\":%u}\n", (unsigned)code);
-  return !code && queried && saved && !resources.operations && !resources.operation_data_bytes &&
+  if (code) pending_cleanup(trace);
+  return !close_code && !quiesce_code && !retry_code && queried && saved && !resources.operations && !resources.operation_data_bytes &&
       !resources.io_endpoints && !resources.helper_threads && !node.stream_objects_current &&
       !node.stream_queued_current_bytes;
 }
@@ -145,12 +163,12 @@ static int application(qaplet_runtime *runtime, host_state *state, const char *e
   code = qaplet_run(runtime, &drive, NULL);
   if (qaplet_get_m3_snapshot(runtime, &snapshot, NULL)) return 0;
   fprintf(state->trace, "{\"stage\":\"application\",\"drive_code\":%u,\"reason\":%u,\"exit_code\":%d,"
-          "\"root_settled\":%u,\"first_cause\":%u,\"cleanup_reason\":%u}\n", (unsigned)code,
+          "\"root_settled\":%u,\"lifecycle\":%u,\"first_cause\":%u,\"cleanup_reason\":%u}\n", (unsigned)code,
           (unsigned)snapshot.application_reason, snapshot.exit_code, snapshot.root_settled,
-          (unsigned)snapshot.termination_reason, (unsigned)snapshot.cleanup_reason);
+          (unsigned)snapshot.lifecycle, (unsigned)snapshot.termination_reason, (unsigned)snapshot.cleanup_reason);
   if (snapshot.application != QAPLET_APP_FINISHED || snapshot.cleanup_reason) return 0;
   if (stop) return state->stage == 1 && code == QAPLET_EXECUTION_STOPPED &&
-      snapshot.application_reason == QAPLET_APP_REASON_STOP && !snapshot.root_settled &&
+      snapshot.lifecycle == QAPLET_STOPPED && snapshot.application_reason == QAPLET_APP_REASON_STOP && !snapshot.root_settled &&
       snapshot.termination_reason == QAPLET_EXECUTION_STOPPED;
 
   qaplet_result result = QAPLET_RESULT_INIT;
@@ -158,7 +176,7 @@ static int application(qaplet_runtime *runtime, host_state *state, const char *e
   fprintf(state->trace, "{\"stage\":\"execution-result\",\"code\":%u,\"type\":%u}\n",
           (unsigned)result_code, (unsigned)result.type);
   return state->stage == 2 && !code && !result_code && result.type == QAPLET_VALUE_UNDEFINED &&
-      snapshot.application_reason == QAPLET_APP_REASON_NATURAL && snapshot.exit_code == 17 &&
+      snapshot.lifecycle == QAPLET_OPEN && snapshot.application_reason == QAPLET_APP_REASON_NATURAL && snapshot.exit_code == 17 &&
       snapshot.root_settled && !snapshot.termination_reason;
 }
 
@@ -186,12 +204,15 @@ static int rejected(qaplet_m3_config *config, const char *mode, FILE *trace) {
   return code == (!strcmp(mode, "abi") ? QAPLET_ABI_MISMATCH : QAPLET_INVALID_ARGUMENT);
 }
 
-static int original_routes_survive(void) {
-  const char marker[] = "Host after destroy\n";
+static int original_input_survives(void) {
   char sample[4];
   /* Native file duplicates may share the offset. Reposition after quiescence. */
-  return lseek(STDIN_FILENO, 0, SEEK_SET) == 0 && read(STDIN_FILENO, sample, sizeof(sample)) == sizeof(sample) &&
-      lseek(STDOUT_FILENO, 0, SEEK_END) >= 0 && write(STDOUT_FILENO, marker, sizeof(marker)-1) == sizeof(marker)-1 &&
+  return lseek(STDIN_FILENO, 0, SEEK_SET) == 0 && read(STDIN_FILENO, sample, sizeof(sample)) == sizeof(sample);
+}
+
+static int original_outputs_survive(void) {
+  const char marker[] = "Host after destroy\n";
+  return lseek(STDOUT_FILENO, 0, SEEK_END) >= 0 && write(STDOUT_FILENO, marker, sizeof(marker)-1) == sizeof(marker)-1 &&
       lseek(STDERR_FILENO, 0, SEEK_END) >= 0 && write(STDERR_FILENO, marker, sizeof(marker)-1) == sizeof(marker)-1;
 }
 
@@ -210,12 +231,16 @@ int main(int argc, char **argv) {
   if (!trace) return 2;
   host_state state = {.trace = trace};
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
-  config.stdio[0] = error_output || unsafe ? QAPLET_NODE_STDIO_IGNORE : QAPLET_NODE_STDIO_ATTACH;
+  config.stdio[0] = error_output ? QAPLET_NODE_STDIO_IGNORE : QAPLET_NODE_STDIO_ATTACH;
   config.stdio[1] = error_output ? QAPLET_NODE_STDIO_IGNORE : QAPLET_NODE_STDIO_ATTACH;
   config.stdio[2] = error_output ? QAPLET_NODE_STDIO_ATTACH : QAPLET_NODE_STDIO_IGNORE;
   config.base.limits.event_queue_slots = 1;
   config.native.limits.operations = 2;
   int success = !negative || rejected(&config, mode, trace);
+  if (success && unsafe) {
+    success = original_input_survives();
+    if (success) fputs("{\"stage\":\"rollback-input-survived\"}\n", trace);
+  }
   if (success) {
     if (unsafe) config.stdio[1] = QAPLET_NODE_STDIO_IGNORE;
     qaplet_runtime *runtime = NULL;
@@ -223,7 +248,7 @@ int main(int argc, char **argv) {
     fprintf(trace, "{\"stage\":\"create\",\"code\":%u}\n", (unsigned)code);
     success = code == QAPLET_OK && (negative || application(runtime, &state, argv[1], error_output ? "stderr" : "stdout", stop));
     if (runtime && !retire(runtime, trace)) success = 0;
-    if (success && !unsafe) success = original_routes_survive();
+    if (success) success = original_input_survives() && (unsafe || original_outputs_survive());
     if (success) fputs("{\"stage\":\"host-survived\"}\n", trace);
   }
   if (fclose(trace)) success = 0;
