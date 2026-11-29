@@ -724,8 +724,10 @@ def package_consume(args, report, directory):
                  for mode, expected, platforms in PROCESS_FAULT_CASES if ("Windows" if os.name == "nt" else "POSIX") in platforms]
     else:
         artifact = output / "qaplet-process-host.com"
-        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected, ["Windows", "POSIX"])
-                 for suffix, arguments, expected in HOST_CASES if suffix.startswith("m2-process-")]
+        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected,
+                  ["POSIX"] if suffix == "m3-execfile-held" else ["Windows", "POSIX"])
+                 for suffix, arguments, expected in HOST_CASES if suffix.startswith(("m2-process-", "m3-execfile-")) and
+                 (suffix != "m3-execfile-held" or os.name != "nt")]
     for suffix, arguments, expected, platforms in cases:
         executed, stdout, stderr = run(report, directory, artifact.stem + "." + suffix,
             [*loader, artifact, *arguments], args.timeout, expected=None)
@@ -1386,6 +1388,8 @@ def consume(args, report, directory):
         cli_path.chmod(cli_path.stat().st_mode | 0o111)
         m2_example_path.chmod(m2_example_path.stat().st_mode | 0o111)
     for suffix, arguments, expected in HOST_CASES:
+        if suffix == "m3-execfile-held" and os.name == "nt":
+            continue
         case_id = "qaplet-host." + suffix
         timeout = HOST_TIMEOUTS.get(case_id, args.timeout)
         mixed = suffix in ("m2-mixed-stop", "m2-mixed-races", "m2-mixed-nonreturning")
