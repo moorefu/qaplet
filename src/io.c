@@ -475,7 +475,7 @@ static void *console_operation(void *opaque) {
         if(!GetNumberOfConsoleInputEvents(handle,&available)){error=GetLastError();break;}
         if(!available)continue;
         if(!ReadConsoleInput(handle,&record,1,&got)){error=GetLastError();break;}
-        if(!got || record.EventType!=kNtKeyEvent || !record.Event.KeyEvent.bKeyDown)continue;
+        if(!got || record.EventType!=kNtKeyEvent)continue;
         const struct NtKeyEventRecord *key=&record.Event.KeyEvent;
         unsigned scalar=key->uChar.UnicodeChar,repeats=1;
         int node_raw=0;
@@ -485,6 +485,9 @@ static void *console_operation(void *opaque) {
           pthread_mutex_unlock(&r->mutex);
           if(node_raw && key->wRepeatCount)repeats=key->wRepeatCount;
         }
+        /* ConPTY and Alt+Numpad can deliver text on an Alt release rather
+         * than a character key-down. Other key-up events duplicate input. */
+        if(!key->bKeyDown && !(node_raw && key->wVirtualKeyCode==kNtVkMenu && scalar))continue;
         if(!scalar){
           const char *sequence=node_raw ? console_edit_key(key->wVirtualKeyCode) : NULL;
           if(!sequence)continue;

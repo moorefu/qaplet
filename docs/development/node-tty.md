@@ -18,6 +18,7 @@ Runtime 活跃时由 owner 观察系统窗口尺寸，连续变化可合并。�
 Linux PTY 输入是字节流。Windows Console 的 raw 适配器消费真实 KEY_EVENT，
 按 UTF-8 交付 Unicode 标量，并转换基础编辑键（方向、Home/End、Insert/Delete、
 Page Up/Down）。ConPTY 字节入口和直接 Console UTF-16 记录分别取证。
+ConPTY 可用带字符的 Alt 释放事件传递组合字符和补充字符，普通键释放会被过滤。
 Windows 输出使用系统 Console Unicode API，按固定 80×24 起始终端抓取输出。
 输出块包含完整 UTF-8 序列；显示依赖终端与字体。
 
