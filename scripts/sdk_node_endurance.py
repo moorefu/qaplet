@@ -189,11 +189,13 @@ def verify_finished(raw, app, expected_events):
             (0, 2, 6, 0, 1, 0, 1, 0, expected_events, expected_events, ['beforeExit', 'exit']) and
             not any(values(row, QUIET)), 'Expected natural application completion with ordered exit hooks')
     row = raw.take('quiescent', app)
+    require('at_ms' in row, 'The quiescent barrier requires a monotonic timestamp')
     require(values(row, ('lifecycle', 'native_state', 'application', 'application_reason',
                         'exit_code', 'started', 'ledger', 'accepted', 'consumed')) ==
             (4, 2, 2, 6, 0, 1, 0, expected_events, expected_events) and
             not any(values(row, QUIET + PERSISTENT + ('tokens', 'engine', 'stream_objects', 'backing_bytes'))),
             'Native quiescence or closed engine/resource retirement missing')
+    return row['at_ms']
 
 
 def verify_cycle(raw, app, index, phase, outcome, baseline=None):
@@ -202,43 +204,49 @@ def verify_cycle(raw, app, index, phase, outcome, baseline=None):
     if outcome != 3:
         mixed, timing = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
         finished_ms = raw.peek()['at_ms']
-    verify_finished(raw, app, 1 if outcome == 3 else 9)
+    quiescent_ms = verify_finished(raw, app, 1 if outcome == 3 else 9)
     row = raw.take('cycle', app)
     require(values(row, ('phase', 'index', 'outcome')) == (phase, index, outcome),
             'Cycle order or result changed')
     if baseline:
         verify_os_baseline(baseline, row)
+    latest_start = first_ms
     if mixed is not None:
-        verify_cycle_batch_timing(timing, prior, finished_ms, raw.time, row['elapsed_ms'])
-    return row, mixed, (row['elapsed_ms'], first_ms, raw.time)
+        batch_start = verify_cycle_batch_timing(timing, prior, finished_ms, quiescent_ms, row['elapsed_ms'])
+        latest_start = min(first_ms, batch_start)
+    return row, mixed, (row['elapsed_ms'], latest_start, quiescent_ms)
 
 
 def verify_sequential_timings(operations, start_ms, end_ms, reason):
     """Check that non-overlapping operations could contain their observed barriers."""
     earliest_end, total = start_ms, 0
-    for elapsed, first, last in operations:
-        require(type(elapsed) is int and elapsed >= 0 and earliest_end <= first <= last, reason)
-        earliest_end = max(last, earliest_end + elapsed)
-        require(earliest_end <= min(first + elapsed, end_ms), reason)
+    for elapsed, latest_start, earliest_finish in operations:
+        require(type(elapsed) is int and elapsed >= 0 and earliest_end <= latest_start <= earliest_finish, reason)
+        earliest_end = max(earliest_finish, earliest_end + elapsed)
+        require(earliest_end <= min(latest_start + elapsed, end_ms), reason)
         total += elapsed
-    return total
+    return earliest_end, total
 
 
 def verify_cycle_batch_timing(timing, prior_ms, finished_ms, quiescent_ms, cycle_elapsed):
     reason = 'Mixed cycle batch timing exceeds its capture window'
     verify_sequential_timings((timing,), prior_ms, finished_ms, reason)
     # Natural finish and quiescence occur after the batch inside the same cycle.
-    require(timing[0] + quiescent_ms - finished_ms <= cycle_elapsed, reason)
+    elapsed, first, _ = timing
+    require(elapsed + quiescent_ms - finished_ms <= cycle_elapsed, reason)
+    # A later cycle cannot start after its nested batch must already be running.
+    return min(first, finished_ms - elapsed)
 
 
 def verify_cycle_timings(cycles, ready_ms, checkpoints):
-    offset, previous_end, previous_elapsed = 0, ready_ms, 0
+    offset, previous_end, previous_elapsed, earliest_end = 0, ready_ms, 0, ready_ms
     for stop, sampled_ms, elapsed_ms in checkpoints:
-        total = verify_sequential_timings(cycles[offset:stop], previous_end, sampled_ms,
-                                          'Individual cycle latency exceeds its monotonic window')
+        earliest_end, total = verify_sequential_timings(cycles[offset:stop], previous_end, sampled_ms,
+                                                         'Individual cycle latency exceeds its monotonic window')
         require(total <= elapsed_ms - previous_elapsed, 'Cumulative cycle latency exceeds its progress window')
         offset, previous_end, previous_elapsed = stop, sampled_ms, elapsed_ms
     require(offset == len(cycles), 'Progress did not enclose all measured cycles')
+    return earliest_end
 
 
 def verify_os_baseline(baseline, row):
@@ -263,13 +271,12 @@ def verify_open_end_clock(end, previous_end, final_ms):
             'OPEN end clock falls outside its final phase and observed barrier')
 
 
-def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
+def verify_open(raw, final, phase_ms, count, start_rows, os_baseline, warmup_start):
     app = 4
-    warmup_start = raw.time
     warmup = [verify_batch(raw, app, phase, i, 1) for i, phase in enumerate(('load', 'cancel', 'error'), 1)]
     batches, warmup_timings = map(list, zip(*warmup))
     baseline = raw.take('open', app)
-    # Prior native quiescence and the OPEN baseline enclose all three batches.
+    # Completed lifecycle warmups must finish before persistent batches start.
     verify_sequential_timings(warmup_timings, warmup_start, baseline['at_ms'],
                               'OPEN warmup batch timing exceeds its sequential window')
     open_state(baseline, 1)
@@ -421,7 +428,9 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     if mode == 'soak':
         opening = raw.peek()['at_ms']
         checkpoints = [(len(cycle_timings), opening, opening - ready['at_ms'])]
-        waits, open_batches, measured_ms = verify_open(raw, final, phase_ms, count, progress[1:-1], baseline)
+        completed_end = verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
+        waits, open_batches, measured_ms = verify_open(raw, final, phase_ms, count, progress[1:-1], baseline,
+                                                         completed_end)
         batches.extend(open_batches)
         measured = open_batches[3:]
     else:
@@ -442,7 +451,8 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     require(all(type(row['elapsed_ms']) is int and 0 <= row['elapsed_ms'] <= row['at_ms'] - ready['at_ms']
                 for row in progress) and progress_times == sorted(progress_times),
             'Progress elapsed clocks disagree with the Host monotonic span')
-    verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
+    if mode != 'soak':
+        verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
     require(stdout_path.read_bytes() == b'stdio\n' * len(batches), 'STDOUT differs from acknowledged native writes')
     return dict(mode=mode, count=len(measured), measured_ms=measured_ms, batches=len(batches),
                 workloads={phase: sum(row['phase'] == phase for row in batches) for phase in ('load', 'cancel', 'error')},

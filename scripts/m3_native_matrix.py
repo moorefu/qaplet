@@ -269,6 +269,13 @@ def recorded_path(path):
     return PurePosixPath(str(path).replace("\\", "/"))
 
 
+def distinct_file_ids(paths):
+    stats = [path.stat() for path in paths]
+    physical = {(info.st_dev, info.st_ino) for info in stats}
+    require(len(physical) == len(stats), "Distinct observations reference the same physical case file")
+    return physical
+
+
 def verify_capture_paths(originals, command, cwd):
     cwd = recorded_path(cwd)
     require(recorded_path(command["cwd"]) == cwd, "Actual working directory differs from the fixture directory")
@@ -277,10 +284,14 @@ def verify_capture_paths(originals, command, cwd):
     actual_capture = actual_cwd.with_name(actual_cwd.name + "-capture")
     require(originals.path(str(capture)) == actual_capture, "Capture directory is outside the actual case directory")
     stdin = command["stdin"]
+    children = []
     for name, path in (("stdin.bin", stdin["path"]), ("stdout.log", command["stdout_log"]),
                        ("stderr.log", command["stderr_log"])):
-        require(recorded_path(path) == capture / name and originals.path(path) == actual_capture / name,
+        resolved = originals.path(path)
+        require(recorded_path(path) == capture / name and resolved == actual_capture / name,
                 "Wrong " + name.split('.')[0] + " capture identity")
+        children.append(resolved)
+    distinct_file_ids(children)
     return stdin
 
 
@@ -350,10 +361,11 @@ def verify_distinct_case_files(originals, left, right):
     require(not roots[0].samefile(roots[1]), "Oracle and product case directories must be distinct")
     def file_ids(side):
         command = side["command"]
-        records = [command["stdin"], *command["logs"].values(), *side["files"].values(),
-                   *(item["after"] for item in side["inputs"].values())]
-        stats = [originals.path(item["path"]).stat() for item in records if item.get("exists") is not False]
-        return {(info.st_dev, info.st_ino) for info in stats}
+        files = side["files"]
+        # A declared output can report the final state of a copied companion.
+        companions = [item["after"] for name, item in side["inputs"].items() if name not in files]
+        records = [command["stdin"], *command["logs"].values(), side["fixture"], *files.values(), *companions]
+        return distinct_file_ids(originals.path(item["path"]) for item in records if item.get("exists") is not False)
 
     require(file_ids(left).isdisjoint(file_ids(right)), "Oracle and product reference the same physical case file")
 
@@ -489,13 +501,12 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         expected = identity(suite.parent / case["fixture"])
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
-        for side_name in ("oracle", "product"):
-            observed = row[side_name]
-            if "command" in observed:
-                verify_capture_paths(originals, observed["command"], directory / side_name)
-                if row["status"] in ("not_run", "run_failed"):
-                    check_command(originals, observed["command"], passed=False)
         if row["status"] in ("not_run", "run_failed"):
+            for side_name in ("oracle", "product"):
+                observed = row[side_name]
+                if "command" in observed:
+                    verify_capture_paths(originals, observed["command"], directory / side_name)
+                    check_command(originals, observed["command"], passed=False)
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}

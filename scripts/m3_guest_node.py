@@ -277,8 +277,9 @@ def oracle_inputs(args, evidence, *, allow_extract=False):
              payload('/payload/oracle-node', checked(oracle, executable)), *fixture_inputs()]
     for member in libraries['members']:
         evidence.read(member)
-        files.append(payload('/payload/oracle-libs/' + oracle_library_name(member),
-                             {key: member[key] for key in ('path', 'sha256', 'size_bytes')}))
+        retained = {'path': str(evidence.resolve(member['path'])), 'sha256': member['sha256'],
+                    'size_bytes': member['size_bytes']}
+        files.append(payload('/payload/oracle-libs/' + oracle_library_name(member), retained))
     return files, lock
 
 

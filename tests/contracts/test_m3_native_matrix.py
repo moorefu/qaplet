@@ -1,5 +1,6 @@
 """The native matrix preserves every mandatory target and its open routes."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +14,7 @@ RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
-                              verify_case_fixture, verify_profile_probe)
+                              verify_case_fixture, verify_distinct_case_files, verify_profile_probe)
 from workflow_support import identity
 
 
@@ -62,6 +63,36 @@ class OracleInvocationContract(unittest.TestCase):
                             check_invocation(Originals([]), {**command, **changes}, case, "linux-x64", cwd)
                     with self.assertRaisesRegex(ValueError, "stdin bytes"):
                         check_invocation(Originals([]), command, {**case, "stdin_bytes": [0, 254]}, "linux-x64", cwd)
+
+    def test_capture_and_fixture_files_do_not_share_physical_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def side(area, name):
+                cwd = area / name
+                cwd.mkdir()
+                for member in ('stdin.bin', 'stdout.log', 'stderr.log', 'fixture.mjs', 'post-link.cjs'):
+                    (cwd / member).write_bytes(b'same bytes')
+                sidecar = identity(cwd / 'post-link.cjs')
+                return {'command': {'cwd': str(cwd), 'stdin': identity(cwd / 'stdin.bin'),
+                                    'logs': {stream: identity(cwd / (stream + '.log')) for stream in ('stdout', 'stderr')}},
+                        'fixture': identity(cwd / 'fixture.mjs'), 'files': {'post-link.cjs': sidecar},
+                        'inputs': {'post-link.cjs': {'after': sidecar}}}
+
+            for label, owner, alias in (('streams', 'oracle/stdout.log', 'oracle/stderr.log'),
+                                        ('fixtures', 'oracle/fixture.mjs', 'product/fixture.mjs')):
+                with self.subTest(label=label):
+                    area = root / label
+                    area.mkdir()
+                    oracle, product = side(area, 'oracle'), side(area, 'product')
+                    verify_distinct_case_files(Originals([]), oracle, product)
+                    (area / alias).unlink()
+                    try:
+                        os.link(area / owner, area / alias)
+                    except OSError as error:
+                        self.skipTest(f'Temporary volume does not support hardlinks: {error}')
+                    with self.assertRaisesRegex(ValueError, 'same physical case file'):
+                        verify_distinct_case_files(Originals([]), oracle, product)
 
     def test_case_files_must_belong_to_the_actual_side_and_declared_name(self):
         with tempfile.TemporaryDirectory() as directory:

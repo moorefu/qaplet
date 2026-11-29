@@ -2,9 +2,9 @@
 """Strict replay of public observations from the Node workload Host."""
 import unittest
 
-from sdk_node_endurance import (FIXTURE, SOURCE, check_open_identity, verify_cycle_batch_timing,
-                                verify_cycle_timings, verify_endurance_source, verify_open_end_clock,
-                                verify_outer_elapsed, verify_sequential_timings)
+from sdk_node_endurance import (FIXTURE, PERSISTENT, QUIET, SOURCE, Barriers, check_open_identity,
+                                verify_cycle_batch_timing, verify_cycle_timings, verify_endurance_source,
+                                verify_finished, verify_open_end_clock, verify_outer_elapsed, verify_sequential_timings)
 from workflow_support import identity
 
 
@@ -49,6 +49,33 @@ class EnduranceTiming(unittest.TestCase):
         for duration in (-1, 1_000_000_000, 25):
             with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, 'Mixed cycle batch timing'):
                 verify_cycle_batch_timing((duration, 15, 25), 0, 30, 40, 30)
+
+    def test_nested_batch_deadline_can_make_adjacent_cycles_infeasible(self):
+        latest_start = verify_cycle_batch_timing((40, 100, 101), 50, 110, 130, 60)
+        self.assertEqual(latest_start, 70)
+        with self.assertRaisesRegex(ValueError, 'Individual cycle latency'):
+            verify_cycle_timings([(80, 10, 50), (60, latest_start, 130)], 0, [(2, 150, 150)])
+
+    def test_open_warmup_can_begin_only_after_completed_cycles_finish(self):
+        cycles = [(110, 5, 109), (110, 114, 219), (111, 224, 329)]
+        persistent = [(105, 430, 430), (5, 435, 435), (3, 440, 442)]
+        completed_end = verify_cycle_timings(cycles, 0, [(3, 430, 430)])
+        self.assertEqual(completed_end, 331)
+        verify_sequential_timings(persistent, 329, 443, 'OPEN warmup timing')
+        with self.assertRaisesRegex(ValueError, 'OPEN warmup timing'):
+            verify_sequential_timings(persistent, completed_end, 443, 'OPEN warmup timing')
+
+    def test_quiescence_uses_its_own_monotonic_timestamp(self):
+        ready = {'process_id': 5, 'owner_thread_id': 7, 'at_ms': 1000}
+        quiet = dict.fromkeys(QUIET + PERSISTENT + ('tokens', 'engine', 'stream_objects', 'backing_bytes'), 0)
+        state = dict(quiet, process_id=5, owner_thread_id=7, application_id=1, application=2,
+                     application_reason=6, exit_code=0, started=1, ledger=0, accepted=1, consumed=1)
+        finished = dict(state, type='finished', lifecycle=0, root_settled=1, hooks=['beforeExit', 'exit'], at_ms=1020)
+        quiescent = dict(state, type='quiescent', lifecycle=4, native_state=2, at_ms=1030)
+        self.assertEqual(verify_finished(Barriers([finished, quiescent], ready, 1040), 1, 1), 1030)
+        without_clock = {key: value for key, value in quiescent.items() if key != 'at_ms'}
+        with self.assertRaisesRegex(ValueError, 'quiescent barrier.*timestamp'):
+            verify_finished(Barriers([finished, without_clock], ready, 1040), 1, 1)
 
     def test_open_end_cannot_occur_after_its_barrier_even_inside_outer_span(self):
         end = {'at_ms': 4002, 'end_ms': 4001}
