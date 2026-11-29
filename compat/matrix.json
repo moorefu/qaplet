@@ -2134,6 +2134,31 @@
       "id": "23-readable-default-limits",
       "source": "tests/fixtures/node-readable/default-limits.mjs",
       "seam": "Product-only public CLI for default Stream count and aggregate and per-side queue caps"
+    },
+    {
+      "id": "24-duplex-half-open",
+      "source": "tests/fixtures/node-duplex/half-open.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-transform-flow",
+      "source": "tests/fixtures/node-duplex/transform.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-pipe-flow",
+      "source": "tests/fixtures/node-duplex/pipe.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-duplex-lifecycle",
+      "source": "tests/fixtures/node-duplex/lifecycle.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "24-duplex-budget",
+      "source": "tests/native/sdk_node_duplex.c",
+      "seam": "package-only C header/archive"
     }
   ],
   "entries": [
@@ -9317,15 +9342,23 @@
       "module": "node:fs",
       "dimension": "export",
       "path": "open",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["all"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
       "status": "partial",
       "execution": "not_run",
       "shape": "function",
       "callable": true,
       "declaration": "{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }",
-      "cases": ["27-async-open"],
+      "cases": [
+        "27-async-open"
+      ],
       "difference": "Returns a bounded Runtime-owned logical fd through an owner callback.",
       "evidence": []
     },
@@ -10575,9 +10608,16 @@
       "module": "node:process",
       "dimension": "profile",
       "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["linux-x64", "win-x64"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64",
+        "win-x64"
+      ],
       "status": "partial",
       "execution": "pass",
       "shape": "profile",
@@ -10593,16 +10633,29 @@
         "21-exception-public-c"
       ],
       "difference": "Default throw policy with the original Promise identity and late-handler notifications. Rejection candidates are charged to the engine heap, and ordinary application errors retain an independent outcome from stop and core failure. Exception diagnostics copy only bounded safe text. When promoting a rejection to an uncaught exception, Qaplet recognizes intrinsic Errors and ordinary own stack properties without invoking Proxy traps.",
-      "evidence": [".scratch/qaplet-m3/21-capability-evidence.json"]
+      "evidence": [
+        ".scratch/qaplet-m3/21-capability-evidence.json"
+      ]
     },
     {
       "id": "21-node-process-exception-events-unrun",
       "module": "node:process",
       "dimension": "profile",
       "path": "uncaughtExceptionMonitor,uncaughtException,unhandledRejection,rejectionHandled",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["linux-arm64", "darwin-x64", "darwin-arm64", "freebsd-x64", "openbsd-x64", "netbsd-x64"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-arm64",
+        "darwin-x64",
+        "darwin-arm64",
+        "freebsd-x64",
+        "openbsd-x64",
+        "netbsd-x64"
+      ],
       "status": "partial",
       "execution": "not_run",
       "shape": "profile",
@@ -10625,15 +10678,23 @@
       "module": "node:process",
       "dimension": "profile",
       "path": "non-default unhandled-rejection modes,domain,uncaught exception capture callbacks",
-      "modes": ["node"],
-      "profiles": ["qaplet-node-initial"],
-      "platforms": ["all"],
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
       "status": "unsupported",
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
       "declaration": "",
-      "cases": ["21-unsupported-exception-modes"],
+      "cases": [
+        "21-unsupported-exception-modes"
+      ],
       "difference": "The runtime supports the default throw mode. Domain and capture callback APIs are unavailable.",
       "evidence": []
     },
@@ -11822,7 +11883,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Registered Stream/EventEmitter base identity, Readable and Writable share the instance stream object cap; Duplex, Transform, PassThrough and combinators are absent.",
+      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Pipeline, finished and Web Streams are absent.",
       "evidence": []
     },
     {
@@ -11847,7 +11908,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Base EventEmitter identity and constructor only; legacy pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
       "evidence": []
     },
     {
@@ -11872,7 +11933,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Base EventEmitter identity and constructor only; legacy pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
       "evidence": []
     },
     {
@@ -13431,6 +13492,535 @@
       "declaration": "boolean",
       "cases": [
         "23-readable-lifecycle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Duplex",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Duplex",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "DuplexConstructor",
+      "cases": [
+        "24-duplex-half-open",
+        "24-duplex-lifecycle",
+        "24-duplex-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Transform",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "Transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "TransformConstructor",
+      "cases": [
+        "24-transform-flow",
+        "24-duplex-lifecycle"
+      ],
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-PassThrough",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "PassThrough",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PassThroughConstructor",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Readable.prototype.pipe",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.pipe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination",
+      "cases": [
+        "24-pipe-flow",
+        "24-duplex-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Readable.prototype.unpipe",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Readable.prototype.unpipe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(destination?: Stream) => this",
+      "cases": [
+        "24-pipe-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-PipeOptions.end",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "PipeOptions.end",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-pipe-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.readableObjectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.readableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writableObjectMode",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writableObjectMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.readableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.readableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writableHighWaterMark",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writableHighWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.allowHalfOpen",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.allowHalfOpen",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.read",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.read",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, size: number) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.construct",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.construct",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.write",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.write",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.writev",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.writev",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, chunks: Array<{chunk: Chunk; encoding: string | null | undefined}>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.final",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.final",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-DuplexOptions.destroy",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "DuplexOptions.destroy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Duplex<Input, Output, Chunk>, error: Error | null, callback: StreamCallback) => void",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-TransformOptions.transform",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "TransformOptions.transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Transform<Input, Output, Chunk>, chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-TransformOptions.flush",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "TransformOptions.flush",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "(this: Transform<Input, Output, Chunk>, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Duplex.prototype.allowHalfOpen",
+      "module": "node:stream",
+      "dimension": "property",
+      "path": "Duplex.prototype.allowHalfOpen",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "24-duplex-half-open"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "24-stream-Transform.prototype._transform",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Transform.prototype._transform",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
+      "cases": [
+        "24-transform-flow"
       ],
       "difference": "",
       "evidence": []
