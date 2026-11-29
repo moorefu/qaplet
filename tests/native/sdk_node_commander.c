@@ -11,6 +11,8 @@
   return 1; \
 } } while (0)
 
+enum { WHOLE_FILE_LIMIT = 8 };
+
 static qaplet_string argument(const char *value) {
   return (qaplet_string){value, strlen(value)};
 }
@@ -18,6 +20,14 @@ static qaplet_string argument(const char *value) {
 static int absent(const char *path) {
   struct stat info;
   return stat(path, &info) < 0 && errno == ENOENT;
+}
+
+static int readable_over_limit(const char *path) {
+  unsigned char prefix[WHOLE_FILE_LIMIT + 1];
+  FILE *file = fopen(path, "rb");
+  if (!file) return 0;
+  const int readable = fread(prefix, 1, sizeof(prefix), file) == sizeof(prefix) && !ferror(file);
+  return fclose(file) == 0 && readable;
 }
 
 static int retire(qaplet_runtime *runtime) {
@@ -81,6 +91,7 @@ int main(int argc, char **argv) {
 
   const char *source = budget || stop ? "input.txt" : "missing.txt";
   const char *destination = "converted.txt";
+  CHECK(budget || stop ? readable_over_limit(source) : absent(source));
   CHECK(absent(destination));
   qaplet_string arguments[] = {
     argument(argv[0]), argument(entry), argument("--source"), argument(source),
@@ -90,9 +101,10 @@ int main(int argc, char **argv) {
   config.base.argc = sizeof(arguments) / sizeof(*arguments);
   config.base.argv = arguments;
   for (unsigned i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
+  config.stdio[2] = QAPLET_NODE_STDIO_ATTACH;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
   limits.file_descriptors = 1;
-  if (budget) limits.whole_file_bytes = 8;
+  if (budget) limits.whole_file_bytes = WHOLE_FILE_LIMIT;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &runtime, NULL, NULL) == QAPLET_OK);
 
