@@ -1,4 +1,4 @@
-import { checkRaw, route } from 'host:tty';
+import { checkDirection, checkRaw, route } from 'host:tty';
 import { writeFileSync } from 'node:fs';
 
 const stdin = process.stdin;
@@ -9,6 +9,16 @@ if (route === 'exception') throw new Error('terminal fixture exception');
 if (route === 'exit') process.exit(17);
 if (route === 'failed') process.nextTick(function again() { process.nextTick(again); });
 if (route === 'stop' || route === 'close') stdin.on('data', () => { throw new Error('unexpected input'); });
+if (route === 'stream-close') {
+  stdin.on('data', () => { throw new Error('unexpected terminal input'); });
+  const deadline = setTimeout(() => { throw new Error('directional close deadline'); }, 3000);
+  stdin.once('close', () => {
+    checkDirection();
+    clearTimeout(deadline);
+    process.stdout.write('tty:input-closed\n');
+  });
+  setImmediate(() => stdin.destroy());
+}
 if (route === 'limits') {
   let bytes, objects;
   try { stdin.push(Buffer.from([1, 2, 3])); } catch (error) { bytes = error.code; }
@@ -17,7 +27,7 @@ if (route === 'limits') {
     throw new Error('TTY limits ' + bytes + ' ' + objects);
 }
 if (route === 'console-records' || route === 'console-transport') {
-  const expected = '中e\u0301🙂\x1b[A\x03';
+  const expected = '中e\u0301🙂\x1b[A' + (route === 'console-records' ? '\x1b[A' : '') + '\x03';
   stdin.setEncoding('utf8');
   let received = '';
   stdin.on('data', text => {

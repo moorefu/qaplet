@@ -39,7 +39,7 @@ def main():
     if args.case == 'host':
         mode_log = directory / 'tty-sdk-modes.ndjson'
         modes = [json.loads(line) for line in mode_log.read_text().splitlines()] if mode_log.is_file() else []
-        routes = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'limits',
+        routes = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits',
                   'console-records', 'console-resize'}
         passed = (passed and len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
                   and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)

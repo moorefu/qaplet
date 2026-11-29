@@ -22,7 +22,7 @@ typedef struct {
 
 typedef struct {
   terminal_mode before, raw;
-  int calls, inject;
+  int calls, inject, direction_closed;
 } terminal_trace;
 
 static int read_mode(terminal_mode *mode) {
@@ -88,7 +88,7 @@ static qaplet_code check_raw(qaplet_runtime *runtime, uint64_t call, size_t coun
         struct NtInputRecord record = {0};
         record.EventType = 1;
         record.Event.KeyEvent.bKeyDown = 1;
-        record.Event.KeyEvent.wRepeatCount = 1;
+        record.Event.KeyEvent.wRepeatCount = units[i] ? 1 : 2;
         record.Event.KeyEvent.uChar.UnicodeChar = units[i];
         if (!units[i]) record.Event.KeyEvent.wVirtualKeyCode = 0x26; /* VK_UP */
         uint32_t written = 0;
@@ -98,6 +98,20 @@ static qaplet_code check_raw(qaplet_runtime *runtime, uint64_t call, size_t coun
     }
   } else if (trace->raw.posix.c_lflag & (ECHO | ICANON | ISIG)) return QAPLET_HOST_ERROR;
   return QAPLET_OK;
+}
+
+static qaplet_code check_direction(qaplet_runtime *runtime, uint64_t call, size_t count,
+                                  const qaplet_value *values, void *opaque) {
+  (void)call; (void)count; (void)values;
+  terminal_trace *trace = opaque;
+  terminal_mode current = {0};
+  qaplet_m2_snapshot resources = QAPLET_M2_SNAPSHOT_INIT;
+  if (trace->direction_closed++ || !read_mode(&current) ||
+      qaplet_get_m2_snapshot(runtime, &resources, NULL) || !resources.native_handles)
+    return QAPLET_HOST_ERROR;
+  /* Joined output still uses the shared file state until application cleanup. */
+  memcpy(current.flags, trace->before.flags, sizeof(current.flags));
+  return same_mode(&trace->before, &current) ? QAPLET_OK : QAPLET_HOST_ERROR;
 }
 
 static int run(const char *fixture, const char *route, qaplet_code expected,
@@ -119,7 +133,7 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
   qaplet_runtime *conflict = NULL;
   CHECK(qaplet_create_m3(&config, &conflict, NULL) == QAPLET_BUSY && !conflict);
 
-  qaplet_host_export exports[] = {QAPLET_HOST_EXPORT_INIT, QAPLET_HOST_EXPORT_INIT};
+  qaplet_host_export exports[] = {QAPLET_HOST_EXPORT_INIT, QAPLET_HOST_EXPORT_INIT, QAPLET_HOST_EXPORT_INIT};
   exports[0].name = "checkRaw";
   exports[0].name_length = 8;
   exports[0].kind = QAPLET_HOST_FUNCTION;
@@ -130,11 +144,16 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
   exports[1].value.type = QAPLET_VALUE_STRING;
   exports[1].value.data = route;
   exports[1].value.length = strlen(route);
+  exports[2].name = "checkDirection";
+  exports[2].name_length = 14;
+  exports[2].kind = QAPLET_HOST_FUNCTION;
+  exports[2].function = check_direction;
+  exports[2].userdata = &trace;
   qaplet_host_module module = QAPLET_HOST_MODULE_INIT;
   module.name = "host:tty";
   module.name_length = 8;
   module.exports = exports;
-  module.export_count = 2;
+  module.export_count = 3;
   CHECK(qaplet_register_host_module(runtime, &module, NULL) == QAPLET_OK);
 
   char detail[256] = {0};
@@ -154,7 +173,7 @@ static int run(const char *fixture, const char *route, qaplet_code expected,
   if (!code && reason != QAPLET_APP_REASON_EXIT && reason != QAPLET_APP_REASON_CLOSED)
     code = qaplet_run(runtime, &drive, &diagnostic);
   if (code != expected) fprintf(stderr, "tty SDK route %s returned %u: %s\n", route, code, detail);
-  CHECK(code == expected && trace.calls == 1);
+  CHECK(code == expected && trace.calls == 1 && trace.direction_closed == !strcmp(route, "stream-close"));
   if (reason != QAPLET_APP_REASON_CLOSED) {
     qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
     CHECK(qaplet_get_m3_snapshot(runtime, &app, NULL) == QAPLET_OK && app.application_reason == reason &&
@@ -226,6 +245,7 @@ int main(int argc, char **argv) {
       run(argv[1], "stop", QAPLET_EXECUTION_STOPPED, QAPLET_APP_REASON_STOP) ||
       run(argv[1], "failed", QAPLET_DISPATCH_LIMIT, QAPLET_APP_REASON_CORE_FAILURE) ||
       run(argv[1], "close", QAPLET_OK, QAPLET_APP_REASON_CLOSED) ||
+      run(argv[1], "stream-close", QAPLET_OK, QAPLET_APP_REASON_NATURAL) ||
       run(argv[1], "limits", QAPLET_OK, QAPLET_APP_REASON_NATURAL);
     if (!result && IsWindows())
       result = run(argv[1], "console-records", QAPLET_OK, QAPLET_APP_REASON_NATURAL) ||

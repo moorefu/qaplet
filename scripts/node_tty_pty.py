@@ -12,12 +12,15 @@ import termios
 import time
 from pathlib import Path
 
-from workflow_support import identity, write_json
+from foundation import host_facts
+from workflow_support import identity, now, write_json
 
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 
 def run(command, log, case, cwd=None):
+    started = now()
+    inputs = [identity(arg) for arg in command if Path(arg).is_file()]
     master, slave = pty.openpty()
     child = None
     transcript = bytearray()
@@ -83,7 +86,9 @@ def run(command, log, case, cwd=None):
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
-        return {'argv': command, 'case': case, 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
+        return {'argv': command, 'case': case, 'started_at': started, 'finished_at': now(),
+                'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
+                'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
                 'transcript': identity(log), 'status': 'pass' if all(checks.values()) else 'fail'}

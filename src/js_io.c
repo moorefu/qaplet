@@ -68,6 +68,17 @@ static JSValue node_error_value(JSContext *c,qaplet_code code,uint32_t domain,in
   }
   return value;
 }
+static JSValue node_terminal_error(JSContext *c,qaplet_code code,const qaplet_tty_status *status,const char *operation) {
+  JSValue error=node_error_value(c,code,status->error_domain,status->error,0);
+  if(JS_IsException(error))return error;
+  if(status->error && (JS_SetPropertyStr(c,error,"syscall",JS_NewString(c,operation))<0 ||
+      JS_DefinePropertyValueStr(c,error,"error",JS_NewInt32(c,status->error),JS_PROP_C_W_E)<0 ||
+      JS_DefinePropertyValueStr(c,error,"errorDomain",JS_NewUint32(c,status->error_domain),JS_PROP_C_W_E)<0)){
+    JS_FreeValue(c,error);
+    return JS_EXCEPTION;
+  }
+  return error;
+}
 static JSValue copied_bytes(JSContext *c,const unsigned char *data,size_t length) {
   JSValue backing=JS_NewArrayBufferCopy(c,data,length),args[]={backing,JS_UNDEFINED,JS_UNDEFINED};
   JSValue bytes=JS_IsException(backing) ? JS_EXCEPTION : JS_NewTypedArray(c,3,args,JS_TYPED_ARRAY_UINT8);JS_FreeValue(c,backing);return bytes;
@@ -180,7 +191,11 @@ static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   if(code || qaplet_execution_dispatch(r))return -1;
   qaplet_node_checkpoint_delivery(r);
   JSValue function=JS_DupValue(r->context,e->resize_callback);
-  settle(r,function,status->error ? error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0) : tty_value(r->context,status));
+  JSValue value;
+  if(!status->error)value=tty_value(r->context,status);
+  else if(node)value=node_terminal_error(r->context,QAPLET_IO_ERROR,status,"getWindowSize");
+  else value=error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0);
+  settle(r,function,value);
   JS_FreeValue(r->context,function);return 1;
 }
 static JSValue endpoint_observe_resize(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
@@ -201,15 +216,8 @@ static JSValue endpoint_raw(JSContext *c,JSValueConst self,int argc,JSValueConst
   qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
   qaplet_code code=qaplet_io_node_raw(JS_GetContextOpaque(c),&e->token,argc ? JS_ToBool(c,argv[0]) : -1,&raw,&status);
   if(!code)return argc ? JS_UNDEFINED : JS_NewBool(c,raw);
-  JSValue error=node_error_value(c,code,status.error_domain,status.error,0);
-  if(JS_IsException(error))return error;
-  if(status.error && (JS_SetPropertyStr(c,error,"syscall",JS_NewString(c,"setRawMode"))<0 ||
-      JS_DefinePropertyValueStr(c,error,"error",JS_NewInt32(c,status.error),JS_PROP_C_W_E)<0 ||
-      JS_DefinePropertyValueStr(c,error,"errorDomain",JS_NewUint32(c,status.error_domain),JS_PROP_C_W_E)<0)){
-    JS_FreeValue(c,error);
-    return JS_EXCEPTION;
-  }
-  return JS_Throw(c,error);
+  JSValue error=node_terminal_error(c,code,&status,"setRawMode");
+  return JS_IsException(error) ? error : JS_Throw(c,error);
 }
 static JSValue endpoint_terminal(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int action) {
   qaplet_runtime *r=JS_GetContextOpaque(c);js_endpoint *e=JS_GetOpaque(self,endpoint_class);if(!e)return fail(c,QAPLET_INVALID_HANDLE);

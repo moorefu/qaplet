@@ -12,7 +12,7 @@ from sdk_link import link_portable
 
 NAME = 'qaplet-node-tty'
 FIXTURE = 'tty-sdk.mjs'
-ROUTES = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'limits'}
+ROUTES = {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits'}
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
