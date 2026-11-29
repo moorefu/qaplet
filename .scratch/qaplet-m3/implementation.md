@@ -252,3 +252,7 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 ## 32 本地接收
 
 2026-11-29，第 32 票以 `4d7bb80` 无快进合入，合入树等于候选 `f66d16d`。Ubuntu 供应 `f0f7376`，同字节 CLI 在 Linux PTY／Windows Console 通过 5／9 条，包外 Node TTY 路由通过 8／10 条，终端 C profile 通过 14／21 项。包外补验通过 HWM 0 硬队列、句柄额度和 Runtime OPEN 时的受控 raw 回滚。物理 helper 退出／join 与 owner 唤醒分别有运行证据。已接收 01–30、32、33 共 32/48 票，解锁 34、35。见[第 32 票合入验收](validation-32-merge.md)。
+
+## 31 与 36 本地接收
+
+2026-11-29，第 31、36 票以 `f2443af` 无快进合入。Ubuntu 固定供应 `ef332b1` 的包外 C 常规 109 项、受控 25 项全部通过。Linux 和 Windows 各通过 8 项托管子进程 Oracle 对照与 6 项 util／console 消费用例。Windows 慢管道的调度差异保留在原始报告中。隔离缓存的 Ubuntu 合同执行 537 项，289 项通过、248 项跳过。已接收 01–33、36 共 34/48 票，第 34、35 票在独立工作树进行，第 37、40 票已解锁。见[第 31、36 票合入验收](validation-31-36-merge.md)。
