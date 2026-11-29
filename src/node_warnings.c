@@ -164,8 +164,10 @@ qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed,uin
   qaplet_code code=deliver_record(r,w,claimed,0);
   /* The printer can enable a write after this slice's general I/O pump.
    * Issue that write before returning progress to a finite owner drive. */
-  if(!code && io_budget && *io_budget && !r->node_exit_requested && w->active && w->print_requested)
-    qaplet_io_pump_owned_write(r,&w->operation,io_budget);
+  if(!code && io_budget && *io_budget && !r->node_exit_requested && w->active && w->print_requested){
+    code=qaplet_execution_check(r);
+    if(!code)qaplet_io_pump_owned_write(r,&w->operation,io_budget);
+  }
   return code;
 }
 static void retire_record(qaplet_runtime *r,warning_record *w){
