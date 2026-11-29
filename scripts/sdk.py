@@ -55,7 +55,7 @@ CONSUMERS = {
     "node-execution-consume": ("sdk_node_execution", (), True),
     "node-writable-consume": ("sdk_node_writable", (), True),
     "node-readable-consume": ("sdk_node_readable", (), True),
-    "node-stdio-consume": ("sdk_node_stdio", (), True),
+    "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
     "node-files-consume": ("sdk_node_files", (), True),
     "node-package-consume": ("sdk_node_package", ("packages",), True),
 }
@@ -82,6 +82,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
     ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
+    ("tests/native/sdk_node_cli_stdio_probe.c", "node-cli-stdio-probe.c", None, None),
     ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
     ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
     ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
