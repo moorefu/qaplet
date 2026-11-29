@@ -152,6 +152,7 @@ static int held_read(const char *entry, const char *mode) {
     CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
     CHECK(qaplet_get_snapshot(runtime, &state, NULL) == QAPLET_OK && state.termination_reason == cause);
     CHECK(qaplet_quiesce(runtime, 0, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT);
+    CHECK(qaplet_get_m2_snapshot(runtime, &held, NULL) == QAPLET_OK && held.native_handles == 1);
     CHECK(qaplet_destroy(runtime, NULL) == QAPLET_BUSY);
     CHECK(phase == 1);
   } else {

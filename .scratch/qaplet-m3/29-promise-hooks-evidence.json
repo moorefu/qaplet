@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "scope": "Ticket 29 public CLI differential observation with an attached ReadStream and a throwing Promise constructor getter",
+  "target": "linux-x64",
+  "host": "Ubuntu WSL x86_64, 4096-byte pages",
+  "status": "mismatch",
+  "case_id": "29-guest-promise-constructor-and-file-close",
+  "fixture": {
+    "path": "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs",
+    "sha256": "166107b9bfaf3ab5961dfe523f0175018e28d77c96503232478f399c1818027e",
+    "size_bytes": 1106
+  },
+  "replay_suite": "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json",
+  "oracle": {
+    "version": "v24.21.0",
+    "flags": ["--require-module", "--no-addons", "--unhandled-rejections=throw"],
+    "executable_sha256": "7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c",
+    "result_sha256": "3f432f1a7857229a0c94e46ce502a7113ad3edda54b6b9ae249aeca5a34edee5",
+    "result": {
+      "closed": true,
+      "getterCalls": 1,
+      "asynchronousError": "guest Promise constructor",
+      "descriptorRetired": true
+    }
+  },
+  "runs": [
+    {
+      "source": "377c4f6a0424b16f6be3e6d64505b9393fc58f56",
+      "producer_sha256": "a55c2b36a6a17c8e4ebce8b49ce1b0217a4460cb64cd186a7ce6f497f5995526",
+      "cli_ape_sha256": "b51c1d3d6816301883ccf55d796135620b8d321daaf0442987199ee38c04fd32",
+      "report": {
+        "path": "out/qaplet-m3/reviews/continuation-20261129/probes/handle-close/report.json",
+        "sha256": "0da749db21b3a76ee24aaf7ad54935517f54ea60140b75801399e12c8a290be5",
+        "size_bytes": 18269
+      },
+      "result_sha256": "a391b99ddfaea1790ed84818591c3ec8147e885ced9fb558c99b2c32de44087b",
+      "result": {
+        "closed": false,
+        "getterCalls": 1,
+        "synchronousError": "guest Promise constructor",
+        "descriptorRetired": false
+      }
+    },
+    {
+      "source": "c6e94d9850ead9206b12de7ca9506b40f2feb90b",
+      "producer_sha256": "88802b9fca755af2b5a0d1c93bdb5bbd1518c0df9202df0445bb4e07b9ba0fd4",
+      "cli_ape_sha256": "ea830dc6493c0b7302065c631a27f986f2c7d73976e620363cb4b2e2644bf638",
+      "report": {
+        "path": ".cache/worktrees/qaplet-m3-29-species-repair/out/29-species-promise-hook-difference-c6e94d9/report.json",
+        "sha256": "81e3e9951da0b1986a7183a5fd30c66c7060eff0b42b7e77a26047b72cebe90b",
+        "size_bytes": 20930
+      },
+      "result_sha256": "70e27bb7724818dfbda2fcad093df93086b1e02293242615088c47e07414073e",
+      "result": {
+        "closed": true,
+        "getterCalls": 0,
+        "descriptorRetired": true
+      }
+    }
+  ]
+}
