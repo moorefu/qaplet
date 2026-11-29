@@ -2434,6 +2434,26 @@
       "id": "33-readline-failed",
       "source": "tests/native/sdk_node_readline.c",
       "seam": "External SDK limits, resource ownership and physical retirement"
+    },
+    {
+      "id": "34-readline-editing",
+      "source": "tests/fixtures/node-readline/editing.mjs",
+      "seam": "Public Node CLI and fixed Node Oracle editing, keypress and cursor helpers"
+    },
+    {
+      "id": "34-readline-pty-console",
+      "source": "tests/fixtures/node-readline/terminal.mjs",
+      "seam": "Linux controlling PTY and Windows native Console input and display"
+    },
+    {
+      "id": "34-readline-terminal-limits",
+      "source": "tests/fixtures/node-readline/sdk-terminal-limits.mjs",
+      "seam": "Outside-package SDK low terminal budgets, public errors, listener retirement"
+    },
+    {
+      "id": "34-readline-terminal-restoration",
+      "source": "tests/native/sdk_node_tty.c",
+      "seam": "Outside-package Runtime shutdown and real PTY/Console readback"
     }
   ],
   "entries": [
@@ -16448,7 +16468,7 @@
       "cases": [
         "33-readline-redirected-eof"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal editing is scoped to the declared xterm-style keys and options. Cursor offsets count UTF-16 code units.",
       "evidence": []
     },
     {
@@ -16473,7 +16493,7 @@
       "cases": [
         "33-readline-questions"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal editing is scoped to the declared xterm-style keys and options. Cursor offsets count UTF-16 code units.",
       "evidence": []
     },
     {
@@ -16546,7 +16566,8 @@
       "callable": true,
       "declaration": "CreateInterface",
       "cases": [
-        "33-readline-redirected-eof"
+        "33-readline-redirected-eof",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -16644,11 +16665,12 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(data?: string | Uint8Array) => void",
+      "declaration": "(data?: string | Uint8Array | null, key?: Key) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Supports terminal string and key editing. Null with a key is for terminal mode.",
       "evidence": []
     },
     {
@@ -16719,9 +16741,10 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "() => void",
+      "declaration": "(preserveCursor?: boolean) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -16794,11 +16817,12 @@
       "execution": "not_run",
       "shape": "boolean",
       "callable": false,
-      "declaration": "false",
+      "declaration": "boolean",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "Non-terminal input only. Interactive editing, keypress and module cursor helpers are absent.",
+      "difference": "Terminal mode uses the input TTY raw lease when available and accepts omitted output.",
       "evidence": []
     },
     {
@@ -16896,9 +16920,10 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "Stores and validates the configured timeout for this profile; escape parsing is terminal-only.",
+      "difference": "Standalone Escape and incomplete VT sequences are resolved by the configured timeout.",
       "evidence": []
     },
     {
@@ -16921,9 +16946,10 @@
       "callable": false,
       "declaration": "number",
       "cases": [
-        "33-readline-options"
+        "33-readline-options",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Controls terminal display tab stops. Cursor positions use the JavaScript string index.",
       "evidence": []
     },
     {
@@ -16948,7 +16974,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "Seed or assign a string array within the immutable item and UTF-8 budgets. Retained history is a copy and non-terminal input never appends history.",
+      "difference": "Explicit history is limited by retained UTF-8 bytes and item count.",
       "evidence": []
     },
     {
@@ -16973,7 +16999,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "",
+      "difference": "The logical history size is separately bounded by the runtime item and byte limits.",
       "evidence": []
     },
     {
@@ -16998,7 +17024,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "Non-terminal input does not append entries; terminal history navigation and deduplication are absent.",
+      "difference": "Terminal history discards earlier duplicates when requested.",
       "evidence": []
     },
     {
@@ -17023,7 +17049,7 @@
       "cases": [
         "33-readline-options"
       ],
-      "difference": "",
+      "difference": "The non-terminal constructor accepts a completer. Terminal completion is explicitly unsupported.",
       "evidence": []
     },
     {
@@ -17121,7 +17147,8 @@
       "callable": true,
       "declaration": "CreateInterface",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -17219,11 +17246,12 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(data?: string | Uint8Array) => void",
+      "declaration": "(data?: string | Uint8Array | null, key?: Key) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
-      "difference": "",
+      "difference": "Supports terminal string and key editing. Null with a key is for terminal mode.",
       "evidence": []
     },
     {
@@ -17294,9 +17322,10 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "() => void",
+      "declaration": "(preserveCursor?: boolean) => void",
       "cases": [
-        "33-readline-questions"
+        "33-readline-questions",
+        "34-readline-editing"
       ],
       "difference": "",
       "evidence": []
@@ -17409,6 +17438,137 @@
         "33-readline-failed"
       ],
       "difference": "UTF-8 line and retained history limits. Terminal paste and escape parsers are unprovided in this profile.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-emitKeypressEvents",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "emitKeypressEvents",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(input: Readable, options?: {escapeCodeTimeout?: number}) => void",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "The decoder handles bounded bracketed paste and VT sequences for the declared terminal profile.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-moveCursor",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "moveCursor",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(stream: Writable | null | undefined, dx: number, dy: number, callback?: OutputCallback) => boolean",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-clearLine",
+      "module": "node:readline",
+      "dimension": "export",
+      "path": "clearLine",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(stream: Writable | null | undefined, direction: -1 | 0 | 1, callback?: OutputCallback) => boolean",
+      "cases": [
+        "34-readline-editing"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-terminal-editing",
+      "module": "node:readline",
+      "dimension": "profile",
+      "path": "terminal-editing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "34-readline-editing",
+        "34-readline-pty-console",
+        "34-readline-terminal-limits",
+        "34-readline-terminal-restoration"
+      ],
+      "difference": "Bracketed paste is bounded before delivery. An incomplete sequence or paste at input EOF is reported separately from Ctrl+C, Ctrl+D, completed input and resource limits. The supported display profile does not promise full grapheme editing or general VT emulation.",
+      "evidence": []
+    },
+    {
+      "id": "34-readline-promises-terminal-editing",
+      "module": "node:readline/promises",
+      "dimension": "profile",
+      "path": "terminal-editing",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "34-readline-editing",
+        "34-readline-pty-console",
+        "34-readline-terminal-limits",
+        "34-readline-terminal-restoration"
+      ],
+      "difference": "Bracketed paste is bounded before delivery. An incomplete sequence or paste at input EOF is reported separately from Ctrl+C, Ctrl+D, completed input and resource limits. The supported display profile does not promise full grapheme editing or general VT emulation.",
       "evidence": []
     }
   ],

@@ -3,6 +3,17 @@
 
 RESOURCE_LIMIT = 24
 ROLLBACK_COMPLETE = 1
+READLINE_CHUNKS = ('中', 'e\u0301', '🙂', '\x1b[D', 'Z', '\x1b[200~',
+                   '中', 'e\u0301', '🙂', '\x1b[201~', '\x1b[C', '\r', '\x03')
+READLINE_PAYLOAD = ''.join(READLINE_CHUNKS).encode()
+READLINE_OUTPUT = 'readline:line=中e\u0301Z中e\u0301🙂🙂'.encode()
+READLINE_ROUTES = {'natural', 'exception', 'exit', 'stop', 'failed', 'close'}
+READLINE_RECORDS = 'readline:console-records=中e\u0301🙂'.encode()
+
+
+def restoration_proven(modes, routes):
+    return (len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
+            and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes))
 
 
 def _words(value, length=None):

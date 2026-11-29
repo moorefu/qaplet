@@ -4,6 +4,7 @@
 #include "node_events.h"
 #include "node_resources.h"
 #include "node_readline_source.h"
+#include "node_timers.h"
 #include <string.h>
 
 static JSValue limit_error(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
@@ -15,7 +16,7 @@ static JSValue unsupported(JSContext *context, JSValueConst self, int argc, JSVa
   (void)self; (void)argc; (void)argv;
   JSValue error = JS_NewError(context);
   if (JS_IsException(error)) return error;
-  if (JS_DefinePropertyValueStr(context, error, "message", JS_NewString(context, "Readline terminal mode is unsupported"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0 ||
+  if (JS_DefinePropertyValueStr(context, error, "message", JS_NewString(context, "Readline terminal completion is unsupported"), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0 ||
       JS_DefinePropertyValueStr(context, error, "code", JS_NewString(context, "ERR_QAPLET_UNSUPPORTED"), JS_PROP_C_W_E) < 0) {
     JS_FreeValue(context, error);
     return JS_EXCEPTION;
@@ -34,7 +35,10 @@ qaplet_code qaplet_node_readline_init(qaplet_runtime *runtime) {
     JS_NewCFunction(context, limit_error, "", 0), JS_NewCFunction(context, unsupported, "", 0),
     JS_NewInt64(context, runtime->node_resource_limits.readline_line_bytes),
     JS_NewInt64(context, runtime->node_resource_limits.readline_history_items),
-    JS_NewInt64(context, runtime->node_resource_limits.readline_history_bytes)
+    JS_NewInt64(context, runtime->node_resource_limits.readline_history_bytes),
+    JS_NewInt64(context, runtime->node_resource_limits.readline_paste_bytes),
+    JS_NewInt64(context, runtime->node_resource_limits.readline_escape_bytes),
+    qaplet_node_timers_value(runtime, "node:timers")
   };
   int failed = 0;
   for (size_t i = 0; i < sizeof(args) / sizeof(*args); i++) failed |= JS_IsException(args[i]);
@@ -55,7 +59,9 @@ JSValue qaplet_node_readline_value(qaplet_runtime *runtime, const char *name) {
                           strcmp(name, "node:readline/promises") ? "readline" : "promises");
 }
 
-static const char *const exports[] = {"Interface", "createInterface", "promises", NULL};
+static const char *const exports[] = {
+  "Interface", "createInterface", "promises", "emitKeypressEvents", "moveCursor", "clearLine", NULL
+};
 static const char *const promise_exports[] = {"Interface", "createInterface", NULL};
 
 static int initialize_exports(JSContext *context, JSModuleDef *module,
