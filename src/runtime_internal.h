@@ -70,7 +70,7 @@ struct qaplet_runtime {
   qaplet_node_resource_limits node_resource_limits;
   qaplet_node_resource_snapshot node_resources;
   JSValue node_buffer_exports, node_buffer_arraybuffer, node_buffer_stream;
-  JSValue node_stream_value;
+  JSValue node_stream_value, node_stream_service;
   int node_buffer_initialized;
   void *node_files_state;
   JSValue node_files_value;
@@ -78,6 +78,7 @@ struct qaplet_runtime {
   uint64_t node_files_current,node_files_peak;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
+  int node_cli_stdio;
   qaplet_string *node_env;
   qaplet_string node_host, node_launcher;
   uint64_t node_pause_ns;
@@ -191,7 +192,6 @@ void qaplet_js_io_poll(qaplet_runtime *);
 void qaplet_js_io_shutdown(qaplet_runtime *);
 void qaplet_process_js_checkpoint(qaplet_runtime *);
 qaplet_code qaplet_create_internal(const qaplet_config *, const qaplet_m2_config *, qaplet_runtime **, qaplet_diagnostic *, qaplet_m2_diagnostic *);
-qaplet_code qaplet_create_internal_m3(const qaplet_config *, const qaplet_m2_config *, const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_diagnostic *,qaplet_m2_diagnostic *);
 qaplet_code qaplet_node_init(qaplet_runtime *);
 void qaplet_node_dispose(qaplet_runtime *);
 const char *qaplet_node_builtin(const char *,size_t,int *);
@@ -244,12 +244,16 @@ typedef struct {
   size_t length;
   const char *path;
   size_t path_length;
+  void *retained_data;
 } qaplet_native_work_input;
 /* Copies the request and its optional variable data before publication.
+ * With no bytes to copy, retained_data may borrow an already charged record
+ * owned by the provider until discard.
  * Delivery and discard run on the owner, after physical execution ends. */
 qaplet_code qaplet_native_work_submit(qaplet_runtime *, const qaplet_native_work_input *,
                                      const void *, size_t, JSValueConst callback,
                                      JSValueConst owner_data, uint64_t *id);
+qaplet_code qaplet_native_work_prepare(qaplet_runtime *);
 void qaplet_native_work_cancel(qaplet_runtime *, uint64_t id);
 void qaplet_work_shutdown(qaplet_runtime *);
 void qaplet_work_close(qaplet_runtime *);

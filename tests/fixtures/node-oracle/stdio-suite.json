@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "30-redirected-stdio",
+      "api": "process.stdin, process.stdout, process.stderr",
+      "option": "actual regular-file EOF, Stream identity and binary output",
+      "fixture": "stdio-redirected.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "30-pipe-input",
+      "api": "process.stdin async iterator",
+      "option": "actual input pipe with binary bytes and EOF",
+      "fixture": "stdio-input.mjs",
+      "stdio": "fed-pipe",
+      "stdin_bytes": [0, 195, 169, 255, 65, 0, 228, 184, 173, 10],
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "30-pipe-tail",
+      "api": "process.stdout, process.stderr, beforeExit",
+      "option": "actual pipe output, binary writes and natural completion callbacks",
+      "fixture": "stdio-tail.cjs",
+      "stdio": "slow-pipes",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "30-broken-output-pipe",
+      "api": "process.stdout.write",
+      "option": "actual closed consumer, public write callback and EPIPE fields",
+      "fixture": "stdio-broken.cjs",
+      "stdio": "broken-output-pipe",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    }
+  ]
+}

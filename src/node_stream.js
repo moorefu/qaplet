@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark) {
+(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, installFileService, installStdio, ioBlock) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -24,7 +24,11 @@
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
+  const standardOutput = Symbol();
   let closeObservers;
+  const abortErrors = new WeakSet();
+  const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
+  let fileReadableError, fileReadablePush, drainFileWritable;
 
   function notifyClose(stream) {
     const observers = closeObservers(stream);
@@ -63,6 +67,7 @@
   class Writable extends Stream {
     #state;
     #duplex;
+    #prepareWrite;
     #token;
     #queue = [];
     #active = null;
@@ -73,6 +78,8 @@
     #decodeStrings;
     #defaultEncoding;
     #autoDestroy;
+    #closeOnFinish = false;
+    #fileCloseFailure;
     #emitClose;
     #signal;
     #onAbort;
@@ -86,7 +93,17 @@
     #syncWrites = [];
     #endCallbacks = [];
 
-    constructor(options, key = undefined, target, duplex) {
+    static {
+      drainFileWritable = (stream, reportError) => {
+        if (stream.#state.destroyed) return;
+        stream.#closeOnFinish = true;
+        if (reportError) stream.#fileCloseFailure = reportError;
+        if (stream.#finished || stream.#state.errored) apply(writableDestroy, stream, [stream.#state.errored]);
+        else apply(writableEnd, stream, []);
+      };
+    }
+
+    constructor(options, key = undefined, target, duplex, prepareWrite) {
       if (key !== streamConstruction) target = duplex = undefined;
       const objectMode = !!options?.objectMode || !!(duplex && options?.writableObjectMode);
       const highWaterMark = options?.highWaterMark ?? (duplex ? options?.writableHighWaterMark : undefined) ??
@@ -117,6 +134,7 @@
         this.#decodeStrings = options?.decodeStrings !== false;
         this.#autoDestroy = options?.autoDestroy !== false;
         this.#emitClose = options?.emitClose !== false;
+        if (key === standardOutput) this.#prepareWrite = prepareWrite;
         for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
           const hook = options?.[name];
           if (typeof hook === 'function')
@@ -216,6 +234,7 @@
     destroy(error) {
       if (this.#state.destroyed) return this;
       this.#state.destroyed = true;
+      this.#fileCloseFailure = undefined;
       this.#duplex?.discardDecoderTail();
       if (error && !this.#state.errored) this.#state.errored = error;
       if (!this.#state.constructing) this.#startDestroy(error ?? null);
@@ -267,6 +286,7 @@
         entry.chunk = fromText(entry.chunk, entry.encoding);
         entry.encoding = 'buffer';
       } else if (entry.view) entry.chunk = asBuffer(entry.chunk);
+      if (this.#prepareWrite) entry.operation = this.#prepareWrite(entry.chunk, entry.bytes);
       native(ACCEPT, this.#token, WRITE_SIDE, entry.bytes, this.#objectMode);
       this.#length += entry.length;
       this.#pendingCallbacks++;
@@ -297,7 +317,7 @@
       this.#flushing = true;
       try {
         while (!this.#active && !this.#state.destroyed && !this.#state.errored && this.#queue.length) {
-          const vector = this.#queue.length > 1 && typeof this._writev === 'function';
+          const vector = !this.#prepareWrite && this.#queue.length > 1 && typeof this._writev === 'function';
           const entries = vector ? apply(splice, this.#queue, [0]) : [apply(shift, this.#queue, [])];
           this.#writeBatch(entries, vector);
         }
@@ -337,8 +357,13 @@
           for (const {chunk, encoding} of entries) apply(push, chunks, [{chunk, encoding}]);
           this._writev(chunks, done);
         } else {
-          const {chunk, encoding} = entries[0];
-          this._write(chunk, encoding, done);
+          const {chunk, encoding, operation} = entries[0];
+          if (this.#prepareWrite) {
+            if (operation) {
+              apply(then, operation.promise, [() => defer(done), error => defer(() => done(error))]);
+              operation.start();
+            } else done();
+          } else this._write(chunk, encoding, done);
         }
       } finally {
         synchronous = false;
@@ -402,7 +427,13 @@
     #prefinish() {
       this.#prefinished = true;
       this.#duplex?.beforePrefinish?.();
-      this.emit('prefinish');
+      try { this.emit('prefinish'); }
+      catch (error) {
+        const reportError = this.#fileCloseFailure;
+        if (reportError) reportError(error);
+        if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        if (!reportError) throw error;
+      }
       this.#scheduleFinish();
     }
 
@@ -413,9 +444,16 @@
         if (this.#state.destroyed || this.#state.errored) return;
         this.#finished = true;
         if (!this.#duplex || this.readableEnded) this.#detachSignal();
-        this.#finishCallbacks(null);
-        this.emit('finish');
-        this.#maybeAutoDestroy();
+        try {
+          this.#finishCallbacks(null);
+          this.emit('finish');
+          if (!this.#closeOnFinish) this.#maybeAutoDestroy();
+        } catch (error) {
+          if (!this.#fileCloseFailure) throw error;
+          this.#fileCloseFailure(error);
+        } finally {
+          if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        }
       });
     }
 
@@ -434,7 +472,8 @@
     #fail(error, deferEvent = false) {
       if (this.#state.destroyed) return;
       if (!this.#state.errored) this.#state.errored = error;
-      if (this.#autoDestroy || this.#state.constructing) this.destroy(this.#state.errored);
+      if (this.#closeOnFinish) apply(writableDestroy, this, [this.#state.errored]);
+      else if (this.#autoDestroy || this.#state.constructing) this.destroy(this.#state.errored);
       else {
         const deliver = () => {
           this.#abandonQueued();
@@ -502,6 +541,8 @@
     }
   }
 
+  const writableDestroy = Writable.prototype.destroy, writableEnd = Writable.prototype.end;
+
   class ReadableStream extends Stream {
     #state;
     #duplex;
@@ -534,6 +575,11 @@
     #ended = false;
     #retired = false;
     #pipes = [];
+
+    static {
+      fileReadableError = (stream, error) => stream.#fail(error);
+      fileReadablePush = (stream, chunk) => stream.#push(chunk, undefined, true);
+    }
 
     constructor(options, duplex) {
       const objectMode = !!options?.objectMode || !!(duplex && options?.readableObjectMode);
@@ -602,11 +648,19 @@
     _read() { throw failure('ERR_METHOD_NOT_IMPLEMENTED', '_read is not implemented'); }
     _destroy(error, callback) { callback(error); }
 
-    push(chunk, encoding) {
+    push(chunk, encoding) { return this.#push(chunk, encoding, false); }
+
+    #push(chunk, encoding, fileInput) {
       if (chunk === null) {
         if (this.#state.destroyed && this.#duplex) return false;
         if (!this.#eof) {
-          if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          try {
+            if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          } catch (error) {
+            if (!fileInput) throw error;
+            this.#fail(error);
+            return false;
+          }
           this.#reading = false;
           this.#eof = true;
           this.#retireIfEmpty();
@@ -645,15 +699,21 @@
 
       const direct = this.#flowing === true && !this.#synchronous && !this.#length && this.listenerCount('data') > 0;
       let entry;
-      if (!this.#objectMode && !text) {
-        // Decode work has the per-Buffer input bound. Only its output and
-        // pending bytes compete with retained queue data.
-        if (this.#decoderName) checkInputSize(bytes);
-        else native(CHECK, this.#token, READ_SIDE, bytes, false);
-        const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
-        if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
-        else entry = this.#store(data, bytes, bytes, direct);
-      } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      try {
+        if (!this.#objectMode && !text) {
+          // Decode work has the per-Buffer input bound. Only its output and
+          // pending bytes compete with retained queue data.
+          if (this.#decoderName) checkInputSize(bytes);
+          else native(CHECK, this.#token, READ_SIDE, bytes, false);
+          const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
+          if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
+          else entry = this.#store(data, bytes, bytes, direct);
+        } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      } catch (error) {
+        if (!fileInput) throw error;
+        this.#fail(error);
+        return false;
+      }
       this.#reading = false;
       if (entry) {
         if (direct) this.emit('data', entry.chunk);
@@ -1067,7 +1127,7 @@
         this.#state.constructing = false;
         if (this.#state.destroyed) this.#startDestroy(this.#state.errored ?? error ?? null);
         else if (error) this.#fail(error, true);
-        else this.#scheduleRefill();
+        else if (this.#needReadable || this.#flowing) this.#scheduleRefill();
       });
       try { this._construct(complete); }
       catch (error) { complete(error); }
@@ -1207,6 +1267,7 @@
       new ErrorType('The operation was aborted', {cause});
     error.name = 'AbortError';
     error.code = 'ABORT_ERR';
+    apply(addAbortError, abortErrors, [error]);
     return error;
   }
 
@@ -1362,5 +1423,56 @@
   defineProperty(Stream, 'Duplex', {value: Duplex, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Transform', {value: Transform, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'PassThrough', {value: PassThrough, writable: true, configurable: true, enumerable: true});
+  installFileService({fileReadableError, fileReadablePush, drainFileWritable, defer,
+    isAbortError: error => apply(hasAbortError, abortErrors, [error])});
+
+  const then = Promise.prototype.then;
+  const minimum = Math.min;
+  function nodeStdio(stream, open, terminal) {
+    let endpoint;
+    const settle = (task, done, failed) => apply(then, task.promise, [
+      result => defer(() => done(result)), error => defer(() => failed(error))
+    ]);
+    const destroy = (error, done) => {
+      if (!endpoint) { done(error); return; }
+      endpoint.ref();
+      endpoint.close();
+      apply(then, endpoint.closed, [() => defer(() => done(error))]);
+    };
+    const input = {
+      __proto__: null,
+      highWaterMark: minimum(byteHighWaterMark, ioBlock),
+      read(size) {
+        if (!endpoint) { this.push(null); return; }
+        try {
+          endpoint.ref();
+          settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
+            if (this.destroyed) return;
+            if (viewBytes(bytes)) this.push(bytes);
+            if (eof) this.push(null);
+          }, error => this.destroy(error));
+        } catch (error) { this.destroy(error); }
+      },
+      destroy
+    };
+    class StandardInput extends Readable {
+      pause() { endpoint?.unref(); return super.pause(); }
+      resume() { endpoint?.ref(); return super.resume(); }
+    }
+    const prepareWrite = (chunk, bytes) => {
+      if (!endpoint || !bytes) return null;
+      const operation = endpoint.prepare(chunk);
+      // Queued calls can be cancelled before their write hook is selected.
+      // Keep the rejection observed even when there is no active JS hook.
+      apply(then, operation.promise, [undefined, ignore]);
+      return operation;
+    };
+    const value = stream === 0 ? new StandardInput(input) :
+      new Writable({__proto__: null, destroy}, standardOutput, undefined, undefined, prepareWrite);
+    endpoint = open && open();
+    if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
+    return value;
+  }
+  installStdio(nodeStdio);
   return Stream;
 })

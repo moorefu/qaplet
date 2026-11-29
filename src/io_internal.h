@@ -6,7 +6,7 @@
 /* Owned pipe adapter. Child ends are returned to ProcessHost's existing
  * inheritance/rollback owner; parent ends belong exclusively to this module. */
 qaplet_code qaplet_io_pipe(qaplet_runtime *,int,qaplet_io_endpoint *,int *,int64_t *,qaplet_process_status *);
-void qaplet_stdio_classify(uint32_t,qaplet_stdio_info *,int *,int64_t *,uint32_t *);
+void qaplet_stdio_classify(uint32_t,qaplet_stdio_info *,int *,int64_t *,uint32_t *,int,int *);
 int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qaplet_stdio_info *);
 /* Concrete managed-warning payload handoff. Owner only, Runtime mutex free.
  * prepare preflights metadata plus caller allocations and initializes only the
@@ -16,6 +16,8 @@ int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qap
  * physical-retirement path, with no second copy or second data charge. */
 qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
 qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,qaplet_io_operation *);
+qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *,const qaplet_io_endpoint *,const void *,size_t,qaplet_io_operation *);
+qaplet_code qaplet_io_start_standard_write(qaplet_runtime *,const qaplet_io_operation *);
 /* Finish one internally owned write before exceptional application teardown.
  * No JS handoff, general completion callback, allocation or logical release.
  * Synchronous teardown stays within the active execution deadline; native
@@ -31,6 +33,7 @@ int qaplet_io_ready_locked(qaplet_runtime *);
 /* Native requests accepted from JS after this pump's issue phase must be
  * issued before sleeping. POSIX EAGAIN pipes still wait for fd readiness. */
 int qaplet_io_issuable_locked(qaplet_runtime *);
+int qaplet_io_cancel_retry_locked(qaplet_runtime *);
 int qaplet_io_referenced_locked(qaplet_runtime *);
 unsigned qaplet_io_handoff(qaplet_runtime *,uint64_t);
 /* Release JS handoffs after the complete Promise jobs checkpoint. No JS. */

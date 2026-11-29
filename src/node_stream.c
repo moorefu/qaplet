@@ -5,6 +5,7 @@
 #include "node_events.h"
 #include "node_resources.h"
 #include "node_stream_source.h"
+#include "js_io.h"
 #include "libc/dce.h"
 
 enum stream_operation { STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE, STREAM_REPLACE };
@@ -134,6 +135,14 @@ static JSValue stream_operation(JSContext *context, JSValueConst self, int argc,
   return limit ? qaplet_node_limit_error(context) : JS_UNDEFINED;
 }
 
+static JSValue install_service(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+  (void)self;
+  (void)argc;
+  qaplet_runtime *r = JS_GetContextOpaque(context);
+  r->node_stream_service = JS_DupValue(context, argv[0]);
+  return JS_UNDEFINED;
+}
+
 qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
   JSContext *context = r->context;
   pthread_once(&once, allocate_class);
@@ -142,12 +151,21 @@ qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
   JSValue factory = JS_Eval(context, node_stream_source, sizeof(node_stream_source)-1,
                             "<qaplet:node-stream>", JS_EVAL_TYPE_GLOBAL);
   if (JS_IsException(factory)) return QAPLET_MEMORY_LIMIT;
+  uint64_t input_max=r->m2_limits.io_block_bytes;
+  if(input_max>r->m2_limits.operation_data_bytes)input_max=r->m2_limits.operation_data_bytes;
+  if(input_max>r->node_resource_limits.stream_side_bytes)input_max=r->node_resource_limits.stream_side_bytes;
+  if(input_max>r->node_resource_limits.stream_queued_bytes)input_max=r->node_resource_limits.stream_queued_bytes;
+  if(input_max>r->node_resource_limits.buffer_bytes)input_max=r->node_resource_limits.buffer_bytes;
   JSValue args[] = {
     qaplet_node_events_value(r), JS_DupValue(context, r->node_buffer_stream),
     JS_DupValue(context, r->node_abort_service), qaplet_node_internal_defer(context),
-    JS_NewCFunction(context, stream_operation, "", 5), JS_NewInt32(context, IsWindows() ? 16384 : 65536)
+    JS_NewCFunction(context, stream_operation, "", 5), JS_NewInt32(context, IsWindows() ? 16384 : 65536),
+    JS_NewCFunction(context, install_service, "", 1),
+    JS_NewCFunction(context, qaplet_node_stdio_install, "", 1), JS_NewUint32(context, input_max)
   };
-  r->node_stream_value = JS_Call(context, factory, JS_UNDEFINED, 6, args);
+  int failed = 0;
+  for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) failed |= JS_IsException(args[i]);
+  r->node_stream_value = failed ? JS_EXCEPTION : JS_Call(context, factory, JS_UNDEFINED, sizeof(args)/sizeof(*args), args);
   for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) JS_FreeValue(context, args[i]);
   JS_FreeValue(context, factory);
   return JS_IsException(r->node_stream_value) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
@@ -155,7 +173,8 @@ qaplet_code qaplet_node_stream_init(qaplet_runtime *r) {
 
 void qaplet_node_stream_release(qaplet_runtime *r) {
   JS_FreeValue(r->context, r->node_stream_value);
-  r->node_stream_value = JS_UNDEFINED;
+  JS_FreeValue(r->context, r->node_stream_service);
+  r->node_stream_value = r->node_stream_service = JS_UNDEFINED;
 }
 
 JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->context, r->node_stream_value); }
