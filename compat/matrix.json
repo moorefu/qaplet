@@ -2521,6 +2521,41 @@
       "seam": "Public CLI and fixed Node. Native broken stdin pipe and partial stdout on cancellation"
     },
     {
+      "id": "37-execfile-order",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Prepended close and error listeners run before the execFile callback"
+    },
+    {
+      "id": "37-execfile-pre-data",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Prepended data listener aborts before the initial output is captured"
+    },
+    {
+      "id": "37-execfile-explicit-undefined",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. An explicitly undefined encoding selects Buffer"
+    },
+    {
+      "id": "37-execfile-mutated-encoding",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Changing one output stream encoding yields mixed callback types"
+    },
+    {
+      "id": "37-execfile-throwing-callback",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Ordinary callback failure precedes later public close delivery"
+    },
+    {
+      "id": "37-execfile-timeout-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Actual Linux SIGTERM is ignored and the still-live child accepts Abort after timeout"
+    },
+    {
+      "id": "37-execfile-overflow-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Actual Linux SIGTERM is ignored and the still-live child accepts Abort after maxBuffer"
+    },
+    {
       "id": "37-execfile-sdk-limits",
       "source": "tests/native/sdk_process.c",
       "seam": "Package-external C resource settings, atomic refusal and retained partial output"
@@ -2644,6 +2679,51 @@
       "id": "34-readline-terminal-restoration",
       "source": "tests/native/sdk_node_tty.c",
       "seam": "Outside-package Runtime shutdown and real PTY/Console readback"
+    },
+    {
+      "id": "40-commander-transform",
+      "source": "examples/commander-transform.mjs",
+      "seam": "Original npm Commander with file resolution, async UTF-8 IO, short/long options and real file/pipe output"
+    },
+    {
+      "id": "40-commander-help-version",
+      "source": "examples/commander-transform.mjs",
+      "seam": "Original Commander help/version through exitOverride and real stdout"
+    },
+    {
+      "id": "40-commander-parse-errors",
+      "source": "examples/commander-transform.mjs",
+      "seam": "Original Commander unknown/missing arguments, stderr and normal exit code"
+    },
+    {
+      "id": "40-commander-file-errors",
+      "source": "examples/commander-transform.mjs",
+      "seam": "Missing/invalid/denied input and destination, stderr, exit code and actual file effects"
+    },
+    {
+      "id": "40-commander-original-imports",
+      "source": "tests/fixtures/node-oracle/commander-original-imports.mjs",
+      "seam": "Original Commander package and actual static Node builtin resolution with honest process identity"
+    },
+    {
+      "id": "40-error-stack-capture",
+      "source": "tests/fixtures/node-oracle/error-stack-capture.mjs",
+      "seam": "Public Error.captureStackTrace on objects and Error subclasses, function cutoff and invalid targets"
+    },
+    {
+      "id": "40-commander-host",
+      "source": "tests/native/sdk_node_commander.c",
+      "seam": "Package-external C host with original application, read errors, finite file budget, stop and native retirement"
+    },
+    {
+      "id": "40-error-stack-heap",
+      "source": "tests/fixtures/node-commander/stack-budget.mjs",
+      "seam": "Controlled package-external C engine heap admission and irrecoverable first-cause precedence"
+    },
+    {
+      "id": "40-error-stack-legacy",
+      "source": "tests/fixtures/node-commander/stack-legacy.mjs",
+      "seam": "Public legacy CLI absence of the opt-in Node intrinsic"
     }
   ],
   "entries": [
@@ -3114,7 +3194,8 @@
       "callable": true,
       "declaration": "EventEmitterConstructor",
       "cases": [
-        "05-order"
+        "05-order",
+        "40-commander-original-imports"
       ],
       "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
       "evidence": []
@@ -3139,7 +3220,8 @@
       "callable": true,
       "declaration": "EventEmitterConstructor",
       "cases": [
-        "05-order"
+        "05-order",
+        "40-commander-original-imports"
       ],
       "difference": "Finite shared listener hard limits are separate from Node warning thresholds. Only declared implemented members are provided.",
       "evidence": []
@@ -4019,7 +4101,8 @@
         "07-warning-prepend-order",
         "07-warning-copy-limit",
         "07-warning-copy-retirement",
-        "07-safe-diagnostics"
+        "07-safe-diagnostics",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset. Real process warning printer is an ordinary charged listener (one initial registration); stderr IGNORE suppresses only physical output. B20 safe bounded diagnostics do not invoke getters, Proxy traps or toString: unlike observed Node, a Proxy warning argument is ignored by the default printer, while actual user listeners still receive the original value. Physical output remains an owned managed IO operation until retirement.",
       "evidence": []
@@ -4123,7 +4206,8 @@
       "declaration": "string",
       "cases": [
         "07-identity",
-        "07-shape"
+        "07-shape",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -4149,7 +4233,8 @@
       "declaration": "Record<string, string>",
       "cases": [
         "07-identity",
-        "07-shape"
+        "07-shape",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -4175,7 +4260,8 @@
       "declaration": "{name: string}",
       "cases": [
         "07-identity",
-        "07-shape"
+        "07-shape",
+        "40-commander-original-imports"
       ],
       "difference": "Qaplet/QuickJS identity is honest; no Node, V8 or addon ABI identity. Only declared subset.",
       "evidence": []
@@ -4533,7 +4619,9 @@
       "cases": [
         "07-argv",
         "07-facade",
-        "07-facade-cjs"
+        "07-facade-cjs",
+        "40-commander-transform",
+        "40-commander-parse-errors"
       ],
       "difference": "CLI supplies its actual launcher and canonical entry; SDK argv is explicit. execPath is the detected actual Host image, independent of optional supplied descriptions, and does not imply an arbitrary SDK Host can launch JS.",
       "evidence": []
@@ -7783,7 +7871,8 @@
       "declaration": "Path",
       "cases": [
         "08-identity",
-        "08-identity-cjs"
+        "08-identity-cjs",
+        "40-commander-original-imports"
       ],
       "difference": "Selected Node v24.21.0 lexical methods; UTF-8 path cap default 32 KiB/configured. Lone surrogates: TypeError/ERR_INVALID_ARG_VALUE; NUL: lexical data; private cwd/per-drive view; other platforms not_run.",
       "evidence": []
@@ -10781,7 +10870,10 @@
       "callable": true,
       "declaration": "{ (path: PathLike | FileHandle, options: string | (AsyncFileOptions & { encoding: string })): Promise<string>; (path: PathLike | FileHandle, options?: (AsyncFileOptions & { encoding?: null }) | null): Promise<QapletBuffer>; (path: PathLike | FileHandle, options: AsyncFileOptions): Promise<QapletBuffer | string>; }",
       "cases": [
-        "27-async-whole"
+        "27-async-whole",
+        "40-commander-transform",
+        "40-commander-file-errors",
+        "40-commander-host"
       ],
       "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
       "evidence": []
@@ -10806,7 +10898,9 @@
       "callable": true,
       "declaration": "(path: PathLike | FileHandle, data: string | ArrayBufferView, options?: string | AsyncFileOptions | null) => Promise<void>",
       "cases": [
-        "27-async-whole"
+        "27-async-whole",
+        "40-commander-transform",
+        "40-commander-file-errors"
       ],
       "difference": "Bounded whole-file data, caller-owned descriptors and cooperative Abort.",
       "evidence": []
@@ -11092,7 +11186,8 @@
         "26-sync-files",
         "26-options",
         "26-spans",
-        "26-public-c"
+        "26-public-c",
+        "40-commander-original-imports"
       ],
       "difference": "Owned, bounded logical fd; scope: FILES-README.md.",
       "evidence": []
@@ -12409,7 +12504,9 @@
         "30-pipe-input",
         "30-sdk-stdio",
         "30-controlled-held-stop",
-        "30-controlled-held-close"
+        "30-controlled-held-close",
+        "40-commander-transform",
+        "40-commander-help-version"
       ],
       "difference": "Node stdio values charge Stream objects when first accessed. Attach borrows a verified OS route; ignore provides EOF or discards output. Pipe/socket concrete classes and numeric fd identity differ from Node. TTY/Console class and interaction are partial. Qaplet queues copied output asynchronously on all supported routes, including files and the CLI Windows byte pipes. Fixed Node uses synchronous file writes on POSIX and Windows, synchronous POSIX TTY writes and synchronous Windows pipe writes. Node uses asynchronous Windows TTY writes and asynchronous POSIX pipe writes. Natural completion includes owner callbacks. Explicit exit and termination can cancel accepted data; cancellation gives no drain credit.",
       "evidence": []
@@ -12440,7 +12537,9 @@
         "30-pipe-input",
         "30-sdk-stdio",
         "30-controlled-held-stop",
-        "30-controlled-held-close"
+        "30-controlled-held-close",
+        "40-commander-parse-errors",
+        "40-commander-file-errors"
       ],
       "difference": "Node stdio values charge Stream objects when first accessed. Attach borrows a verified OS route; ignore provides EOF or discards output. Pipe/socket concrete classes and numeric fd identity differ from Node. TTY/Console class and interaction are partial. Qaplet queues copied output asynchronously on all supported routes, including files and the CLI Windows byte pipes. Fixed Node uses synchronous file writes on POSIX and Windows, synchronous POSIX TTY writes and synchronous Windows pipe writes. Node uses asynchronous Windows TTY writes and asynchronous POSIX pipe writes. Natural completion includes owner callbacks. Explicit exit and termination can cancel accepted data; cancellation gives no drain credit.",
       "evidence": []
@@ -12504,7 +12603,10 @@
         "20-unsettled-tagged",
         "20-settled-tagged",
         "20-c-unsettled-throw",
-        "20-c-held"
+        "20-c-held",
+        "40-commander-help-version",
+        "40-commander-parse-errors",
+        "40-commander-file-errors"
       ],
       "difference": "Reads are signed Int32 or undefined; writes also accept integer strings and null. A continuous Node drive emits beforeExit at true idle and may resume for referenced work. Final exit is synchronous and Qaplet runs no jobs queued by that hook. An unsettled root stays unsettled even when the exit hook sets code 0. SDK stop/core failure/close run no exit hooks. Application code, core reason and native retirement are independent. Platform evidence is input-bound; no unrun target is verified.",
       "evidence": []
@@ -13917,7 +14019,11 @@
       "declaration": "(chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean",
       "cases": [
         "22-writable-oracle",
-        "22-writable-budget"
+        "22-writable-budget",
+        "40-commander-transform",
+        "40-commander-help-version",
+        "40-commander-parse-errors",
+        "40-commander-file-errors"
       ],
       "difference": "Independent bounded admission throws synchronous RangeError/ERR_QAPLET_LIMIT before queue mutation.",
       "evidence": []
@@ -17372,7 +17478,8 @@
       "callable": true,
       "declaration": "new () => ChildProcess",
       "cases": [
-        "36-spawn-flood"
+        "36-spawn-flood",
+        "40-commander-original-imports"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
@@ -17405,7 +17512,8 @@
         "36-spawn-missing",
         "36-spawn-eof",
         "36-spawn-epipe",
-        "36-sdk-retirement"
+        "36-sdk-retirement",
+        "40-commander-original-imports"
       ],
       "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. POSIX pipes temporarily switched to nonblocking by the CLI cannot be inherited. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
       "evidence": []
@@ -17444,9 +17552,16 @@
         "37-execfile-broken",
         "37-execfile-sdk-limits",
         "37-execfile-sdk-held",
-        "37-execfile-sdk-retirement"
+        "37-execfile-sdk-retirement",
+        "37-execfile-order",
+        "37-execfile-pre-data",
+        "37-execfile-explicit-undefined",
+        "37-execfile-mutated-encoding",
+        "37-execfile-throwing-callback",
+        "37-execfile-timeout-abort",
+        "37-execfile-overflow-abort"
       ],
-      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement.",
+      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement. Ordered capture subscriptions consume instance listener capacity before native admission. Explicit undefined encoding selects Buffer, while omitting the option uses UTF-8. Changing the encoding of a returned output stream can change that side of the callback to string.",
       "evidence": []
     },
     {
@@ -17470,7 +17585,8 @@
       "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile }",
       "cases": [
         "36-spawn-flood",
-        "37-execfile-success"
+        "37-execfile-success",
+        "40-commander-original-imports"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
@@ -17495,7 +17611,8 @@
       "callable": false,
       "declaration": "Util",
       "cases": [
-        "31-util-core"
+        "31-util-core",
+        "40-commander-original-imports"
       ],
       "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
       "evidence": []
@@ -17700,7 +17817,8 @@
       "callable": true,
       "declaration": "(text: string) => string",
       "cases": [
-        "31-util-format-and-console-routes"
+        "31-util-format-and-console-routes",
+        "40-commander-original-imports"
       ],
       "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
       "evidence": []
@@ -18896,6 +19014,35 @@
         "34-readline-terminal-restoration"
       ],
       "difference": "Bracketed paste is bounded before delivery. An incomplete sequence or paste at input EOF is reported separately from Ctrl+C, Ctrl+D, completed input and resource limits. The supported display profile does not promise full grapheme editing or general VT emulation.",
+      "evidence": []
+    },
+    {
+      "id": "40-error-stack-capture",
+      "module": "global",
+      "dimension": "method",
+      "path": "Error.captureStackTrace",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(target: object, constructorOpt?: Function) => void",
+      "cases": [
+        "40-error-stack-capture",
+        "40-commander-help-version",
+        "40-commander-parse-errors",
+        "40-error-stack-heap",
+        "40-error-stack-legacy"
+      ],
+      "difference": "For extensible targets, QuickJS-formatted frames are captured eagerly as an own writable non-enumerable string; Node exposes an accessor. V8 formatting, stackTraceLimit and prepareStackTrace are outside the supported subset.",
       "evidence": []
     }
   ],

@@ -78,6 +78,12 @@
       "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
       "origin": "Qaplet M3 ticket 21 rejection batch review repair",
       "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
+    },
+    {
+      "path": "patches/0013-node-error-stack-capture.patch",
+      "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
+      "origin": "Qaplet M3 ticket 40 original CommanderError construction and fixed Node public stack-capture observations",
+      "reason": "Install opt-in Node-mode stack capture using the current QuickJS frames and function identity. Existing Error formatting and non-Node contexts keep their original behavior; stack storage uses the existing engine heap budget."
     }
   ]
 }

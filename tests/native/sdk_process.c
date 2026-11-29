@@ -67,7 +67,7 @@ static void prepare(qaplet_process_options *options,const char *mode) {
   for (size_t i=0;i<7;++i) arguments[n++]=(qaplet_string){special[i],strlen(special[i])};
   options->argv=arguments; options->argc=n;
 }
-static int finish(qaplet_runtime *runtime) {
+static int close_barrier(qaplet_runtime *runtime) {
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
   CHECK(qaplet_quiesce(runtime,5000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
@@ -76,6 +76,10 @@ static int finish(qaplet_runtime *runtime) {
   qaplet_process_snapshot p=QAPLET_PROCESS_SNAPSHOT_INIT; qaplet_m2_snapshot m=QAPLET_M2_SNAPSHOT_INIT;
   CHECK(qaplet_get_process_snapshot(runtime,&p,NULL)==QAPLET_OK && !p.processes && !p.helper_threads && !p.helper_stack_bytes && !p.environment_bytes);
   CHECK(qaplet_get_m2_snapshot(runtime,&m,NULL)==QAPLET_OK && !m.native_handles && !m.reactor_registrations && !m.native_uncertain_handles && !m.engine_current_bytes);
+  return 0;
+}
+static int finish(qaplet_runtime *runtime) {
+  CHECK(!close_barrier(runtime));
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK); return 0;
 }
 static int pipe_defaults(void) {
@@ -425,6 +429,7 @@ static qaplet_code observe_execfile(qaplet_runtime *runtime, uint64_t call,
 static int node_execfile_limits(int held) {
   static const char source[]=
     "import {execFile, spawn} from 'node:child_process';\n"
+    "import {EventEmitter} from 'node:events';\n"
     "import {observe} from 'host:child';\n"
     "const [file, mode, ...args]=process.argv;\n"
     "function rejects(fn,type,code,label){let error;try{fn()}catch(e){error=e}if(!(error instanceof type)||error.code!==code)throw Error(label)}\n"
@@ -435,6 +440,12 @@ static int node_execfile_limits(int held) {
     "  if(process.platform==='win32')rejects(()=>execFile(file,args,{killSignal:'SIGTERM'}),Error,'ERR_QAPLET_UNSUPPORTED','Windows SIGTERM');\n"
     "  rejects(()=>execFile(file,args,{maxBuffer:-1}),RangeError,'ERR_OUT_OF_RANGE','invalid maxBuffer');\n"
     "  rejects(()=>execFile(file,args,{timeout:0.5}),RangeError,'ERR_OUT_OF_RANGE','invalid timeout');\n"
+    "  const holder=new EventEmitter();holder.setMaxListeners(0);const noop=()=>{};\n"
+    "  for(let i=0;i<12;i++){try{holder.on('hold',noop)}catch(e){if(e.code!=='ERR_QAPLET_LIMIT')throw e;break}}\n"
+    "  limit(()=>execFile(file,args),'exhausted listener admission');\n"
+    "  holder.removeListener('hold',noop);\n"
+    "  limit(()=>execFile(file,args),'partially admitted listener rollback');\n"
+    "  holder.on('hold',noop);holder.removeAllListeners();\n"
     "  const timer=setTimeout(()=>{throw Error('orphan timer')},1000);\n"
     "  limit(()=>execFile(file,args,{timeout:1000}),'timer admission');\n"
     "  clearTimeout(timer);observe(0);\n"
@@ -477,6 +488,7 @@ static int node_execfile_limits(int held) {
   for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
   limits.exec_stdout_bytes=1;limits.exec_stderr_bytes=3;
+  limits.listeners=12;limits.listeners_per_object=12;
   qaplet_runtime *runtime=NULL;
   CHECK(qaplet_create_m3_with_resources(&config,&limits,&runtime,NULL,NULL)==QAPLET_OK);
   char json[4097]={0};qaplet_result capabilities=QAPLET_RESULT_INIT;
@@ -499,6 +511,8 @@ static int node_execfile_limits(int held) {
   if(!code)code=qaplet_run(runtime,&drive,&diagnostic);
   int passed=!code && seen.observed==2 && drive.phase==QAPLET_PHASE_DONE;
   if(!passed)fprintf(stderr,"execFile %s: code=%d observed=%u %s\n",mode,code,seen.observed,message);
+  int reaped=!held || (seen.child.pid>0 && observe_native_retirement(&seen.child,0)==1);
+  CHECK(!close_barrier(runtime));
   qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
   qaplet_node_resource_snapshot after=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;
@@ -510,11 +524,10 @@ static int node_execfile_limits(int held) {
   if(!retired)fprintf(stderr,"execFile %s retirement: accepted=%llu processes=%llu retained=%llu helpers=%llu handoffs=%llu data=%llu backing=%llu/%llu listeners=%llu/%llu streams=%llu/%llu\n",
     mode,processes.accepted,processes.processes,processes.retained_results,processes.helper_threads,io.pending_handoffs,io.shared_data_bytes,
     after.backing_current_bytes,before.backing_current_bytes,after.listeners_current,before.listeners_current,after.stream_objects_current,before.stream_objects_current);
-  int reaped=!held || (seen.child.pid>0 && observe_native_retirement(&seen.child,0)==1);
-  CHECK(!finish(runtime));CHECK(!unlink(entry));
+  CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);CHECK(!unlink(entry));
   CHECK(passed && retired && reaped);
   puts(held ? "M3 execFile held: Abort callback kept partial output and a live owned child; quota refused until native reap: pass" :
-              "M3 execFile limits: atomic timer admission, separate capture ceilings, retained output accounting and final retirement: pass");
+              "M3 execFile limits: atomic timer and listener admission, separate capture ceilings, retained output accounting and final retirement: pass");
   return 0;
 }
 

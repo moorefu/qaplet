@@ -5,7 +5,7 @@
 **Blocked by:** [02 真实 npm 原包与离线依赖闭包](02-npm-offline-input-closure.md)、[13 包解析、条件与配置缓存](13-package-resolver-cache.md)、[14 ESM/CJS 双向互操作](14-esm-cjs-interop.md)、[18 活跃账本、总期限与 performance](18-active-budget-performance.md)、[27 异步文件与 FileHandle](27-async-files-filehandle.md)、[28 目录、元数据与文件变更](28-directory-metadata-mutation.md)、[31 util 与 console 实用闭环](31-util-console.md)、[34 readline 交互编辑与 keypress](34-readline-editing-keypress.md)、[35 保留信号身份的 CLI/SDK 路由](35-signal-routing.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q2、Q28、Q32、Q48
 **User stories:** US-128、US-129
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，已从 `7b2de11` 在 `codex/qaplet-m3-41` 独立领取。原包图在 Linux 与 Windows 通过静态导入探针。Linux 的真实 PTY 已取得输入重试、配置写入和恢复终端的探索性对照结果。

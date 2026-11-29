@@ -143,8 +143,10 @@ def main():
     if args.case == "execfile":
         modes = {
             "success": ("--pipe", "Binary stdout and stderr, callback and close order"),
+            "order": ("--pipe", "Prepended close listener precedes the execFile callback"),
             "missing": (None, "Actual executable lookup failure and callback error fields"),
             "abort": ("--cancel-output", "Abort while live, preserving acquired binary output"),
+            "pre-data": ("--cancel-output", "Prepended data abort comes before output capture"),
             "pre-abort": ("--hang", "Already aborted signal with one callback before close"),
             "timeout": ("--hang", "Timeout with actual SIGKILL, preserving partial output"),
             "completion": ("--pipe", "Natural exit before Abort and timeout"),
@@ -152,9 +154,15 @@ def main():
             "overflow": ("--flood", "Stdout overflow and exact binary prefix"),
             "stderr": ("--exec-output", "Stderr overflow and Oracle UTF-16 slicing"),
             "unicode": ("--exec-output", "Complete Unicode output and successful callback"),
+            "explicit-undefined": ("--exec-output", "Explicit undefined selects Buffer output"),
+            "mutated-encoding": ("--exec-output", "Changing only stdout stream encoding produces mixed callback types"),
+            "throwing-callback": ("--exec-output", "Callback exception reaches uncaughtException before later close listeners"),
             "zero": ("--exec-output", "Zero maxBuffer keeps an empty prefix"),
             "broken": ("--broken-input", "Actual broken child stdin with separate partial stdout"),
         }
+        if args.target == "linux-x64":
+            modes["timeout-abort"] = ("--exec-held", "Abort still reaches a live direct child after timeout sends SIGTERM")
+            modes["overflow-abort"] = ("--exec-held", "Abort still reaches a live direct child after maxBuffer sends SIGTERM")
         suite["cases"] = []
         for name, (mode, description) in modes.items():
             if mode is None:

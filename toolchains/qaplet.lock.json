@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "343984f4471e2745231f3eef9fd7df9eae2eacbc0da2b8dc1791f7b7f26065e2",
-      "size_bytes": 43409
+      "sha256": "806e12919a92328e6198b539f3162bb550ac11d6da36cc0669f99e3f8a13ba66",
+      "size_bytes": 43935
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075",
-      "size_bytes": 7594
+      "sha256": "b9157ad166409d89bf0924ae0ac5712a586c0b82f09211660169ff395cb50c5c",
+      "size_bytes": 8120
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -113,6 +113,11 @@
       "path": "third_party/quickjs/patches/0012-node-rejection-batches.patch",
       "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
       "size_bytes": 4109
+    },
+    {
+      "path": "third_party/quickjs/patches/0013-node-error-stack-capture.patch",
+      "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
+      "size_bytes": 6963
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -189,8 +194,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "5f1561ebedd31b1ba83865e34c8fa75092266f0e246eea8760487432014ae11d",
-      "patchset_sha256": "92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075"
+      "source_sha256": "42e1af81e081e92270ff49d6a7e35291c0b096ad8fdaf9dbb9277e2c3fe9a717",
+      "patchset_sha256": "b9157ad166409d89bf0924ae0ac5712a586c0b82f09211660169ff395cb50c5c"
     },
     "cosmocc": {
       "archive": {
