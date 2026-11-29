@@ -18,12 +18,14 @@ from workflow_support import identity, now, write_json
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 
+
 def run(command, log, case, cwd=None):
     started = now()
     inputs = [identity(arg) for arg in command if Path(arg).is_file()]
     master, slave = pty.openpty()
     child = None
     transcript = bytearray()
+    actions = []
 
     def controlling_terminal():
         os.setsid()
@@ -49,11 +51,13 @@ def run(command, log, case, cwd=None):
                 if case == 'resize':
                     for columns, rows in ((90, 31), (100, 33)):
                         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+                        actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
                 else:
                     raw = termios.tcgetattr(slave)
                     payload = UNICODE_PAYLOAD if case == 'unicode' else b'\x03'
                     for byte in payload:
-                        os.write(master, bytes([byte]))
+                        written = os.write(master, bytes([byte]))
+                        actions.append({'operation': 'write PTY master', 'byte': byte, 'written': written})
                         if case == 'unicode':
                             time.sleep(0.01)
             if child.poll() is not None:
@@ -88,6 +92,7 @@ def run(command, log, case, cwd=None):
                  if mode is not None else None for mode in (before, raw, after)]
         return {'argv': command, 'case': case, 'started_at': started, 'finished_at': now(),
                 'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
+                'actions': actions,
                 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,

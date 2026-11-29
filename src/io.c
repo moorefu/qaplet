@@ -252,7 +252,13 @@ static void close_endpoint_locked(qaplet_runtime *r,io_endpoint *e) {
           if(e->node_raw && !e->terminal_helpers){
             int error=input_mode(e,0);
             if(!error)e->node_raw=0;
-            else cleanup_locked(r,error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO);
+            else{
+              cleanup_locked(r,error,IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO);
+              /* A live application's close barrier cannot complete after a
+               * failed restore. Enter native cleanup with the lease retained. */
+              if(r->node.application==QAPLET_APP_RUNNING && r->snapshot.lifecycle==QAPLET_OPEN)
+                qaplet_control_failure_locked(r,error);
+            }
           }
           return;
         }
