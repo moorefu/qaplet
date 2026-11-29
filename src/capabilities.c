@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "io_internal.h"
 #include "cjs.h"
 #include "node_buffer.h"
@@ -11,6 +12,7 @@
 #include "node_process.h"
 #include "node_path_url.h"
 #include "node_util.h"
+#include "libc/dce.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -91,6 +93,12 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
       (unsigned long long)r->node_files_current,(unsigned long long)r->node_files_peak,
       (unsigned long long)r->node_resource_limits.file_descriptors,(unsigned long long)r->node_resource_limits.whole_file_bytes,
       r->node_os_file_error ? "errno" : "none",r->node_os_file_error);
+    if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
+  }
+  if(!code && r->node_enabled){
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"exec_file\":{\"stdout_bytes_limit\":%llu,\"stderr_bytes_limit\":%llu,\"default_kill_signal\":\"%s\"}}",
+      (unsigned long long)r->node_resource_limits.exec_stdout_bytes,(unsigned long long)r->node_resource_limits.exec_stderr_bytes,
+      IsWindows() ? "SIGKILL" : "SIGTERM");
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   pthread_mutex_unlock(&r->mutex);

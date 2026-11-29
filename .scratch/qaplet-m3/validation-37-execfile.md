@@ -1,0 +1,69 @@
+# M3 第 37 票 · execFile 验证
+
+产品源码固定为 `e1f954a39df8cc26df78c7a4c0d364612d217072`。SDK 和 CLI 由 Ubuntu 22.04 构建，Windows 使用同一批供应字节。以下测试子进程来自本仓库，运行夹具未加载 npm 包。
+
+## 行为与平台范围
+
+- `execFile` 使用托管 `ChildProcess` 入口和实例 stdio 路由。`pipe`、`inherit`、`ignore` 使用与 `spawn` 相同的映射和校验。固定 Node 的 `execFile` 始终建立三路 pipe。Qaplet 的混合路由补验单独观察实际继承的 stdout 和仍被捕获的 stderr。
+- Unix 的默认终止请求使用实际 SIGTERM。Windows 默认使用实际可用的强制 SIGKILL，显式 SIGTERM 以 `ERR_QAPLET_UNSUPPORTED` 拒绝。`killSignal` 用于 timeout 和输出溢出，Abort 沿用平台默认信号。Abort 的回调可以先于子进程物理终止。
+- 默认 stdout、stderr 分别按 1 MiB 计量。方法边界保留 Oracle 的二进制或 UTF-16 片段。低实例额度以 `RangeError` 和 `ERR_QAPLET_LIMIT` 拒绝超过上限的块，保留已接受的部分。`Infinity` 仍受实例捕获和 Buffer backing 额度约束。捕获的 Buffer 进入回调后继续由现有 backing 计量，释放引用后额度恢复。
+
+## 前置验证与失败记录
+
+- 第一个公开二进制输出夹具在固定 Node v24.21.0 通过。在已验 `ef332b1` Ubuntu CLI 上自然缺失 `execFile` 导出，返回 1。原始输出保存在根 `out/qaplet-m3/37-smoke-linux-x64-red/`。
+- Ubuntu 生成的定向 overlay 在 Linux 和普通 Windows 消费上下文分别通过 12 个固定 Node 夹具。包外 C overlay 在 Linux 通过额度、真实持有和五种终止路径，在 Windows 通过额度和五种终止路径。受限 Windows 进程启动旧供应和 overlay 都可超时，普通 Windows Job 捕获复验通过。原始 overlay 数据保存在 `out/qaplet-m3/37-overlay-7/` 及 `37-smoke-{linux-x64,win-x64}-37-overlay-7/`。
+- `85cf5fa` 的冻结构建在编译前拒绝能力摘要漂移。工作树的 CRLF JSON 与 Git 规范化后的 LF bytes 不同。`e1f954a` 使用固定提交的 LF bytes 重新生成摘要，并在冻结源码通过能力生成检查和 12 项能力合同测试。SDK 包外和标准 Host 验证入口也已按适用平台选择这批新用例。
+- `e1f954a` 首次锁定构建在 Host 链接耗尽 D 盘空间。保留失败的 workflow、SDK 和原始链接日志。恢复现有构建目录容量后，原样重试同一提交。
+
+## 固定供应与 CLI 验证
+
+从现有 Ubuntu 验证工作树运行 `python3 scripts/dev.py build-sdk --source-ref e1f954a39df8cc26df78c7a4c0d364612d217072 --output-dir out/37-sdk-e1f954a-retry`，复用仓库根 `.cache/`。源码、工具链、配方和 ZIP 成员身份均通过复核。配方 SHA-256 为 `519de91ea97353c9db95340559a7843b0ddc66908277d473a8b6b99a6f06e689`，SDK 内容身份为 `30231ae83776e8c316657e2010dc22e32c7fccde32442d8644b80d56c02db751`。
+
+- `scripts/node_child_process_acceptance.py --case execfile` 在 Linux x86_64 和 Windows x86_64 各匹配 12 条固定 Node v24.21.0 对照。实际子进程覆盖非零退出、启动错误、预先取消、运行时取消、timeout、完成先于取消、默认 1 MiB 边界、两路溢出、零边界、UTF-8 和断管。两端全部产品用例在监督器清理前的保留进程数均为零。签名 Oracle 取得原件 SHA-256 为 `35913d813f2b0edd0ac6e36140038640fa82316e751936faaae01b2f4dba5643`。
+- 独立夹具使用同一供应记录原始 Abort 信号。Linux 产品与 Oracle 均为 `SIGTERM`。Windows 产品为 `SIGKILL`，Oracle 为 `SIGTERM`。报告逐侧核对信号和退出，并记录实际清理。主差分套件校验两平台已声明的结果边界。
+- 两端使用同一 CLI 字节补验混合 stdio。子进程 stdout 的 `O` 实际写入继承的普通文件，回调 stdout 为空，stderr 捕获完整 `é漢🙂`。回调先于公开 `close`，监督器清理前两个用例的保留进程数均为零。
+- TypeScript 6.0.3 核验了实际供应的文本和 Buffer 回调重载、别名、错误类型以及 shell 与未选信号拒绝。应用级 `skipLibCheck` 通过，完整声明检查仍报告第 31 票已记录的 `node-buffer.d.ts` TS2430。独立 Ubuntu 合同套件执行 537 项，其中 289 项通过、248 项跳过。
+
+## 包外纯 C 验证
+
+- Ubuntu 从封存 ZIP 提取 SDK，在源码树外仅使用供给的公开 C Header、C Host 源码和静态库编译并执行 112 条用例，全部通过。新增额度用例同时检查超额 timer 在进程提交前被拒、输出上限与 `Infinity`、回调持有 Buffer 时 backing 仍计费，以及结束后的额度恢复。
+- Linux 真实子进程先安装 SIGTERM 忽略，再发出就绪字节。Abort 回调已经收到已捕获输出时，包外 Host 仍观察到该 PID 存活，唯一 child slot 的第二次提交返回 `ERR_QAPLET_LIMIT`。输入关闭后子进程自然退出，Host 确认 wait status 已收取及所有计数恢复。
+- Linux 与 Windows 的五条终止路径覆盖 unref 后的自然结束、显式退出、SDK stop、FAILED 和直接 close。前四条在 Context close 之前证实物理终止，直接 close 单独验证关闭前仍存活及关闭后回收。Windows 运行同一包外 Host 和 PE child，额度及终止两条新增用例、相邻三条托管 child 用例均通过，Job 监督器介入前保留进程为零。POSIX 持有夹具在 Windows 记录为 `not_run`。
+
+独立 Ubuntu `fault-consume` 从同一封存 SDK 重放 25 条包外受控 native 边界用例，全部通过。受控创建失败、物理执行者占用、混合终止的首因及清理验证保留单独报告。上面的 Linux 和 Windows 真实子进程结果来自普通运行用例。
+
+## 声明补验
+
+`d999cb5` 修正显式 `execFile<'buffer'>` 的两个重载，只有明确传入 `encoding: 'buffer'` 才承诺 Buffer。无 encoding 和显式 `undefined` 的选择仍推断为文本。该提交改变 `scripts/capabilities.py`、生成的 `types/node-child_process.d.ts` 和 `tests/fixtures/node-oracle/child-process-execfile-types.ts`。`scripts/sdk.py` 仅将该 TypeScript 夹具加入配方输入清单。原生产品源与生成能力头保持相同。
+
+用同一个回归夹具验证 `e1f954a` 原封存声明和仅替换 `node-child_process.d.ts` 的声明 overlay。原封存声明错误接受两种缺少 encoding 的显式 Buffer 调用，也错误推断 `encoding: undefined` 的文本回调。声明 overlay 的应用类型检查通过，TS2430 仍为既有全库检查问题。原生收据对应 `e1f954a`，声明 overlay 自身提供修复的类型结果。
+
+## 原始收据
+
+下列路径相对于 `C:/Users/moorefu/AppData/Local/Temp/qaplet-m3-validation-20261129/out/`。报告目录保留命令、原始输出、退出信息与清理事实。
+
+| 原件 | SHA-256 |
+| --- | --- |
+| `37-sdk-e1f954a-retry/workflow.json` | `aab996b30532196061e15712e3a54e43203969bd63bf42b81b38966a6cb70be0` |
+| `37-sdk-e1f954a-retry/sdk-build.json` | `214684e5a3ced24ec9fc58031ba99611a790410464fceb4f746680c4aa2b7127` |
+| `37-sdk-e1f954a-retry/source-snapshot.json` | `b009fff1d16f71630060e1ca4056f1d576a5aeb3f66dcb922259fd9726e5a3be` |
+| `37-sdk-e1f954a-retry/artifacts/qaplet-sdk.zip` | `51f94341e28aab0c71bea4f8bf9f75b86493abd170c3f468b964d1fc324b9df3` |
+| `37-sdk-e1f954a-retry/artifacts/qaplet.com` | `6b5fed1dcdd8743e1d418d1bcc5d36b02499241cd11cd0b8004c7112b0356226` |
+| `37-sdk-e1f954a-retry/artifacts/qaplet-host.com` | `3a47535eb4c252a8709196de3dbc60cd9666183c423d0782d2139078d3d54bee` |
+| `37-sdk-e1f954a-retry/artifacts/sdk/process-child.exe` | `790ee0a74734568c960fb52b8e50de0fa8850f9fce86173c92ae275d49ddda9d` |
+| `37-oracle-e1f954a-linux-v2/report.json` | `777a7fcaa4657ae10d7c89996e183fee0b2053c6b9c6b51b38d09344a7f81403` |
+| `37-oracle-e1f954a-windows/report.json` | `c63047df817719f54945c50a541064ddb1de2fe37b0f2d6f769984d8f2288bca` |
+| `37-signal-e1f954a-linux/report.json` | `6939894ab469a04318f5b2f8ddb1f6b7a53d6ceb260203c1998e2570442310c5` |
+| `37-signal-e1f954a-windows/report.json` | `01189114eb2545303a2ef51b530fa57870da6e4690dc93b04ffb191f8b516859` |
+| `37-stdio-e1f954a-linux/report.json` | `bc8167472fb934c48bb6b8715777153c3eaef11a42b878c16f7aad325f271a76` |
+| `37-stdio-e1f954a-windows/report.json` | `5c98d9b6f621255cb373d8ba26e1a219670ccabce0cd03a4feb1d83c3c3685b5` |
+| `37-package-e1f954a-linux/report.json` | `faae5ba26405222207e76a141cb70bd1f811edafdaf1bcc1a6be754e01f32f75` |
+| `37-package-e1f954a-linux/artifacts/qaplet-process-host.com` | `fd4d4c63348132711ba673a2cf074fef1cbf338664af87acfba014880475cf5e` |
+| `37-package-e1f954a-windows/report.json` | `71a583bb57922c8104d7371f0076040e356cfff0d4a6cfde04201bf5b85bc0ce` |
+| `37-fault-e1f954a-linux/report.json` | `e4e9a396a3747e7a11bae1cf32664f2f0d78d6fda24f0428723919b0f491b2b3` |
+
+根工作区 `out/qaplet-m3/37-types-e1f954a.json` 的 SHA-256 为 `41341e9702d9c73b3c55d4bdc8506b8c606e48411a4a1969ba39569d4dbe17bc`。`out/qaplet-m3/reviews/continuation-20261129/contracts-37-e1f954a-independent-store.log` 的 SHA-256 为 `cbe5a52f64aeae4f5271f9bcd86b75e4a126d8e6601476265b4d7da4f3f9f2f2`。
+
+声明回归原件为根工作区 `out/qaplet-m3/37-types-explicit-buffer-red-e1f954a-v2.json`（`fce83d3eee7745dd69b1adbe145efc1e41d5ab5d45564e83730e8e70c05a89ed`）和 `out/qaplet-m3/37-types-explicit-buffer-green-v2.json`（`c490bda426f8e37ad136607ec5d8a2bdf26b4b4003c5bb40b73e9ad04785b79b`）。生成声明 `types/node-child_process.d.ts` 的 SHA-256 为 `06024ac007971f837a81e2acade8a94fe21a50acbb0424e59882cc2353105a59`。
+
+本记录保留 Linux 和 Windows x86_64 实跑范围。其余原生 Host、实际 64 KiB 页和耐久门禁由后续验收票判定。
