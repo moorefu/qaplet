@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Validate standard streams through the published Embed SDK."""
+import json
 import os
 import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import ape_helpers
 from build_ape import audit, identity, publish_ape, run
+from foundation import ROOT
 from input_lock import consumption_purpose
 from node_package_acceptance import run as run_bounded
 from sdk_link import link_portable
@@ -16,6 +20,9 @@ NAME = 'qaplet-node-stdio'
 EXPECTED = b'A\x00\xc3\xa9\xff\nB\nborrowed handle intact\n'
 INPUT = b'\x00\xc3\xa9\xffA\x00\xe4\xb8\xad\n'
 FAULT_NAME = NAME + '-held'
+PROBE_NAME = 'qaplet-node-cli-stdio-probe'
+MARKER = b'QAPLET-STDIO-BUDGET\n'
+PROBE_SYMBOLS = ('write', 'WriteFile', 'ReadFile', 'CancelSynchronousIo', 'qaplet_close', 'qaplet_quiesce', 'qaplet_destroy')
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
@@ -38,10 +45,106 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
         publish_ape(work, output, name, helpers,
                     ape_helpers.source_cache(args.helper_source_cache.resolve(), consumption_purpose('build', args.controlled_probe)))
         report['artifacts'].append(audit(args, report, directory, tree, name, output))
+    probe = work / 'cli-probe'
+    (probe / 'tmp').mkdir(parents=True)
+    env = dict(environment, TMPDIR=str(probe / 'tmp'), BUILDLOG=str(output / f'{PROBE_NAME}.build-commands.log'))
+    sources = (ROOT / 'src/cli.c', sdk / 'node-cli-stdio-probe.c')
+    objects = []
+    for source in sources:
+        target = probe / (source.stem + '.o')
+        objects.append(target)
+        run(report, directory, f'{source.stem}-compile',
+            [tree / 'bin/cosmocc', '-Os', '-I' + str(sdk / 'include'), '-c', source, '-o', target],
+            args.compile_timeout, probe, env)
+    report['controlled_cli_stdio'] = {'sources': [identity(source) for source in sources],
+                                     'wrapped_symbols': list(PROBE_SYMBOLS)}
+    link_portable(args, report, directory, tree, helpers, PROBE_NAME, [*objects, archive], probe / f'{PROBE_NAME}.com',
+                  probe, env, libraries=(*('-Wl,--wrap=' + symbol for symbol in PROBE_SYMBOLS), '-lm', '-lpthread'))
+    publish_ape(probe, output, PROBE_NAME, helpers,
+                ape_helpers.source_cache(args.helper_source_cache.resolve(), consumption_purpose('build', args.controlled_probe)))
+    report['artifacts'].append(audit(args, report, directory, tree, PROBE_NAME, output))
     shutil.copytree(sdk / 'node-stdio', output / 'node-stdio')
 
 
-def run_supplied(args, report, directory, output, loader):
+def read_trace(path):
+    if not path.is_file():
+        return []
+    # Each complete line records one observation. The child may be writing another.
+    complete = path.read_bytes().split(b'\n')[:-1]
+    return [json.loads(line) for line in complete]
+
+
+def run_cli_cleanup(directory, cli, fixture, loader, mode, application_exit, timeout):
+    directory.mkdir()
+    stdout_path, stderr_path, trace_path = (directory / name for name in ('stdout.log', 'stderr.log', 'native.ndjson'))
+    stdin_path = directory / 'stdin.bin'
+    stdin_path.touch()
+    argv = list(map(str, [*loader, cli, 'run', '--compat=node', fixture, '--',
+                         'sync-pipe' if mode == 'sync-pipe' else 'budget', application_exit]))
+    env = dict(os.environ)
+    env.pop('QAPLET_NODE_CLI_STDIO_PROBE', None)
+    if mode != 'ordinary':
+        env['QAPLET_NODE_CLI_STDIO_PROBE'] = mode
+    allowed_exit = released = timed_out = False
+    with stdin_path.open('rb') as stdin, stdout_path.open('wb') as stdout, stderr_path.open('wb') as stderr:
+        process = subprocess.Popen(argv, cwd=directory, env=env, stdout=stdout, stderr=stderr,
+                                   stdin=subprocess.PIPE if mode == 'sync-pipe' else stdin)
+        deadline = time.monotonic() + timeout
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                operations = {row['operation'] for row in read_trace(trace_path)}
+                ready = {'budget': 'write-held' in operations, 'sync-pipe': 'pipe-read-enter' in operations,
+                         'ordinary': stdout_path.read_bytes() == MARKER}[mode]
+                if ready and not allowed_exit:
+                    (directory / 'allow-exit').touch()
+                    allowed_exit = True
+                if mode == 'sync-pipe' and not released and {'pipe-read-return', 'quiesce-enter'} <= operations:
+                    (directory / 'release-native').touch()
+                    released = True
+                time.sleep(.005)
+            timed_out = process.poll() is None
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            if process.stdin:
+                process.stdin.close()
+
+    rows = read_trace(trace_path)
+    by_operation = {row['operation']: row for row in rows}
+    app = by_operation.get('close', {})
+    before = by_operation.get('quiesce-enter', {})
+    after = by_operation.get('quiesce-return', {})
+    native = bool(app.get('application_explicitly_finished') and app['application_exit'] == application_exit
+                  and not app['termination_reason'] and before.get('observed') and after.get('observed')
+                  and before['operations'] == before['cancelled'] == 1 and before['bytes'] > 0 and before['helpers']
+                  and not before['completed'] and not after['completed'] and not after['code'])
+    output, errors = stdout_path.read_bytes(), stderr_path.read_bytes()
+    if mode == 'ordinary':
+        passed = process.returncode == application_exit and output == MARKER and not errors
+    elif mode == 'budget':
+        passed = (native and not output and b'native cleanup incomplete code=4' in errors and process.returncode == 1
+                  and after['timed_out'] and 4500 <= after['elapsed_ms'] <= 6500
+                  and after['operations'] == after['cancelled'] == 1 and after['bytes'] == len(MARKER)
+                  and after['helpers'] and 'write-released' not in by_operation and 'destroy' not in by_operation)
+    else:
+        returned = by_operation.get('pipe-read-return', {})
+        cancelled = any(row['operation'] == 'cancel-sync-io' and row['ok'] for row in rows)
+        passed = (native and not output and not errors and process.returncode == application_exit and released
+                  and not by_operation['pipe-read-enter']['overlapped'] and cancelled and returned.get('error') == 995
+                  and after['quiescent'] and not any(after[key] for key in ('operations', 'bytes', 'helpers'))
+                  and rows[-1]['operation'] == 'destroy')
+    passed = passed and allowed_exit and not timed_out
+    return {'case_id': directory.name, 'required': True, 'status': 'pass' if passed else 'fail',
+            'argv': argv, 'cwd': str(directory), 'application_exit': application_exit, 'os_exit': process.returncode,
+            'supervisor_timeout': timed_out, 'exit_gate_released': allowed_exit, 'native_gate_released': released,
+            'controlled_native_fixture': mode != 'ordinary', 'native_cleanup_complete': passed and mode != 'budget',
+            'artifact': identity(cli), 'fixture': identity(fixture),
+            'stdout': identity(stdout_path), 'stderr': identity(stderr_path),
+            'native_trace': identity(trace_path) if trace_path.is_file() else None, 'native_observations': rows}
+
+
+def run_supplied(args, report, directory, output, loader, cli):
     binary = output / f'{NAME}.com'
     fixtures = [output / 'node-stdio' / name for name in ('ignore.mjs', 'attach.mjs', 'exit.mjs', 'input.mjs')]
     command = run_bounded([*loader, binary, *fixtures], directory, '30-sdk-stdio', stdin_bytes=INPUT)
@@ -52,6 +155,16 @@ def run_supplied(args, report, directory, output, loader):
     report['cases'].append({'case_id': '30-sdk-stdio', 'required': True, 'status': 'pass' if passed else 'fail',
                             'commands': [command], 'artifact': identity(binary),
                             'fixtures': [identity(fixture) for fixture in fixtures],
+                            'native_cleanup_complete': passed})
+    case_id = '30-sdk-borrowed-pipe'
+    command = run_bounded([*loader, binary, '--borrowed-pipe', fixtures[1]], directory, case_id)
+    report['commands'].append(command)
+    passed = (not command['supervisor_reason'] and command['exit_code'] == 0 and
+              command['supervisor_cleanup']['complete'] and not command['stderr']['size_bytes'] and
+              b'borrowed stdout pipe bytes, Host reuse and flags verified; wrong-direction refused' in
+              Path(command['stdout_log']).read_bytes())
+    report['cases'].append({'case_id': case_id, 'required': True, 'status': 'pass' if passed else 'fail',
+                            'commands': [command], 'artifact': identity(binary), 'fixtures': [identity(fixtures[1])],
                             'native_cleanup_complete': passed})
     for mode in ('stop', 'close'):
         binary = output / f'{FAULT_NAME}.com'
@@ -65,3 +178,12 @@ def run_supplied(args, report, directory, output, loader):
         report['cases'].append({'case_id': case_id, 'required': True, 'status': 'pass' if passed else 'fail',
                                 'controlled_native_fixture': True, 'commands': [command], 'artifact': identity(binary),
                                 'fixtures': [identity(fixture)], 'native_cleanup_complete': passed})
+    fixture = output / 'node-stdio/cleanup.mjs'
+    probe = output / f'{PROBE_NAME}.com'
+    for code in (0, 17):
+        for mode, target in (('ordinary', cli), ('budget', probe)):
+            case = directory / f'30-cli-cleanup-{mode}-{code}'
+            report['cases'].append(run_cli_cleanup(case, target, fixture, loader, mode, code, args.timeout))
+    if os.name == 'nt':
+        report['cases'].append(run_cli_cleanup(directory / '30-cli-sync-pipe-cancel', probe, fixture, loader,
+                                               'sync-pipe', 17, args.timeout))

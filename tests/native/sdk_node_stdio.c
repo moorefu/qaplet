@@ -1,10 +1,22 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "qaplet.h"
+#include "libc/dce.h"
+#include "libc/nt/events.h"
+#include "libc/nt/ipc.h"
+#include "libc/nt/nt/file.h"
+#include "libc/nt/runtime.h"
+#include "libc/nt/struct/filemodeinformation.h"
+#include "libc/nt/struct/overlapped.h"
+#include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+extern int64_t CreateFile(const char16_t *, uint32_t, uint32_t, void *, uint32_t, uint32_t, int64_t);
+extern bool32 GetOverlappedResult(int64_t, struct NtOverlapped *, uint32_t *, bool32);
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "stdio line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
 
@@ -101,7 +113,93 @@ static int run(const char *fixture, enum route route) {
   return 0;
 }
 
+static int rejected_stdout(uint32_t domain, int error) {
+  qaplet_m3_config config = configuration();
+  config.stdio[1] = QAPLET_NODE_STDIO_ATTACH;
+  qaplet_runtime *runtime = NULL;
+  qaplet_m2_diagnostic detail = QAPLET_M2_DIAGNOSTIC_INIT;
+  CHECK(qaplet_create_m3_with_diagnostic(&config, &runtime, &detail, NULL) == QAPLET_UNSUPPORTED && !runtime);
+  CHECK(detail.primary_reason == QAPLET_UNSUPPORTED && detail.primary_error_domain == domain &&
+        detail.primary_error == error && !detail.cleanup_reason &&
+        detail.creation_rollback == QAPLET_ROLLBACK_COMPLETE && detail.native_state == QAPLET_NATIVE_QUIESCENT);
+  return 0;
+}
+
+static const char pipe_bytes[] = "A\0\xc3\xa9\xff\nB\nH";
+
+static int borrowed_posix_pipe(const char *fixture) {
+  int pair[2], saved = dup(STDOUT_FILENO);
+  CHECK(saved >= 0 && !pipe(pair));
+  int flags = fcntl(pair[1], F_GETFL);
+  CHECK(flags >= 0 && !fcntl(pair[1], F_SETFL, flags | O_NONBLOCK));
+  CHECK(dup2(pair[0], STDOUT_FILENO) == STDOUT_FILENO);
+  CHECK(!rejected_stdout(QAPLET_ERROR_DOMAIN_ERRNO, EBADF));
+  CHECK(dup2(pair[1], STDOUT_FILENO) == STDOUT_FILENO);
+  CHECK(!run(fixture, ATTACH));
+  CHECK(fcntl(STDOUT_FILENO, F_GETFL) == (flags | O_NONBLOCK));
+  CHECK(write(STDOUT_FILENO, "H", 1) == 1);
+  CHECK(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved) && !close(pair[1]));
+  char bytes[sizeof(pipe_bytes)];
+  size_t total = 0;
+  ssize_t actual;
+  while ((actual = read(pair[0], bytes + total, sizeof(bytes) - total)) > 0) {
+    total += actual;
+    CHECK(total < sizeof(bytes));
+  }
+  CHECK(actual == 0 && total == sizeof(pipe_bytes) - 1 && !memcmp(bytes, pipe_bytes, total));
+  CHECK(!close(pair[0]));
+  return 0;
+}
+
+static int borrowed_windows_pipe(const char *fixture) {
+  char name[128];
+  char16_t native_name[128];
+  snprintf(name, sizeof(name), "\\\\.\\pipe\\qaplet-node-stdio-%d", getpid());
+  for (size_t i = 0; i <= strlen(name); ++i) native_name[i] = (unsigned char)name[i];
+  const uint32_t overlapped_duplex = 3 | 0x40000000u;
+  int64_t writer = CreateNamedPipe(native_name, overlapped_duplex, 8, 1, 4096, 4096, 0, NULL);
+  CHECK(writer != -1);
+  int64_t reader = CreateFile(native_name, 0x80000000u, 0, NULL, 3, 0, 0);
+  CHECK(reader != -1);
+  struct NtOverlapped connected = {0};
+  CHECK(ConnectNamedPipe(writer, &connected) || GetLastError() == 535);
+  int64_t saved = GetStdHandle(-11);
+  CHECK(SetStdHandle(-11, 0));
+  CHECK(!rejected_stdout(QAPLET_ERROR_DOMAIN_WIN32, 6)); /* ERROR_INVALID_HANDLE */
+  CHECK(SetStdHandle(-11, reader));
+  CHECK(!rejected_stdout(QAPLET_ERROR_DOMAIN_WIN32, 5)); /* ERROR_ACCESS_DENIED */
+  struct NtIoStatusBlock status = {0};
+  struct NtFileModeInformation before = {0}, after = {0};
+  CHECK((int32_t)NtQueryInformationFile(writer, &status, &before, sizeof(before), kNtFileModeInformation) >= 0);
+  CHECK(SetStdHandle(-11, writer) && !run(fixture, ATTACH));
+  CHECK(GetStdHandle(-11) == writer);
+  CHECK((int32_t)NtQueryInformationFile(writer, &status, &after, sizeof(after), kNtFileModeInformation) >= 0);
+  CHECK(before.Mode == after.Mode);
+  uint32_t actual;
+  struct NtOverlapped own_write = {.hEvent = CreateEvent(NULL, true, false, NULL)};
+  CHECK(own_write.hEvent);
+  bool32 wrote = WriteFile(writer, "H", 1, &actual, &own_write);
+  if (!wrote && GetLastError() == 997) wrote = GetOverlappedResult(writer, &own_write, &actual, true);
+  CHECK(wrote && actual == 1);
+  char bytes[sizeof(pipe_bytes)];
+  uint32_t available = 0;
+  CHECK(PeekNamedPipe(reader, NULL, 0, NULL, &available, NULL) && available == sizeof(pipe_bytes) - 1);
+  size_t total = 0;
+  while (total < available) {
+    CHECK(ReadFile(reader, bytes + total, available - total, &actual, NULL) && actual);
+    total += actual;
+  }
+  CHECK(total == sizeof(pipe_bytes) - 1 && !memcmp(bytes, pipe_bytes, total));
+  CHECK(SetStdHandle(-11, saved) && CloseHandle(own_write.hEvent) && CloseHandle(writer) && CloseHandle(reader));
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--borrowed-pipe")) {
+    CHECK(!(IsWindows() ? borrowed_windows_pipe(argv[2]) : borrowed_posix_pipe(argv[2])));
+    puts("borrowed stdout pipe bytes, Host reuse and flags verified; wrong-direction refused");
+    return 0;
+  }
   CHECK(argc == 5);
   int flags = fcntl(STDOUT_FILENO, F_GETFL);
   CHECK(flags >= 0);

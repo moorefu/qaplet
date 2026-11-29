@@ -468,7 +468,10 @@ including NUL, and preserves the actual OS exit without normalization.
 
 Before entry execution the CLI explicitly attaches supported current standard
 routes. Regular files and verified overlapped Windows byte pipes use the SDK
-backends. Synchronous Windows pipes remain unsupported (`null` JS exports).
+backends. Node-mode CLI also supports inherited synchronous Windows byte pipes
+through cancellable native I/O helpers. Public SDK attachment accepts Windows
+byte pipes opened for overlapped I/O. Legacy eval and default run leave
+synchronous Windows pipe exports as `null` in `qaplet:stdio`.
 The CLI authorizes temporary shared `O_NONBLOCK` on POSIX pipes, saves the full
 flags, coordinates exclusive IO while running, and restores flags only after
 those native operations retire. Hosts sharing inherited open file descriptions
@@ -500,7 +503,11 @@ The pinned PE CRT enables `WINDOW_INPUT` and selects UTF-8 before `main`.
 Console checks record that startup effect separately, then compare complete
 mode restoration with the actual CLI-entry baseline. Restoration of the mode
 that existed before this fixed CRT ran is not claimed by these local checks.
-Ticket 22 separately closes the real signal/Ctrl+C and cleanup-budget matrix.
+Ticket 22 covers the real signal/Ctrl+C cleanup matrix. In Node mode the CLI
+shares a cumulative five-second active native wait budget across cleanup.
+On expiry it retains outstanding native operations and reports a cleanup
+failure with OS exit status 1 independently of the application exit code.
+Ticket 30 checks that outcome using an explicitly held stdio operation.
 
 `sdk.py cli-consume` extracts the selected SDK ZIP outside both checkouts,
 compiles its public CLI contrast/launcher, and executes raw-byte CLI contracts,
