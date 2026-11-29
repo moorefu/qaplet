@@ -178,6 +178,23 @@ static int deliver_resize(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   settle(r,function,status->error ? error_value(r->context,QAPLET_IO_ERROR,status->error_domain,status->error,0) : tty_value(r->context,status));
   JS_FreeValue(r->context,function);return 1;
 }
+static JSValue endpoint_raw(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  js_endpoint *e=JS_GetOpaque(self,endpoint_class);
+  if(!e || !e->node_standard || !e->terminal || e->writing)return fail(c,QAPLET_INVALID_HANDLE);
+  int raw=0;
+  qaplet_tty_status status=QAPLET_TTY_STATUS_INIT;
+  qaplet_code code=qaplet_io_node_raw(JS_GetContextOpaque(c),&e->token,argc ? JS_ToBool(c,argv[0]) : -1,&raw,&status);
+  if(!code)return argc ? JS_UNDEFINED : JS_NewBool(c,raw);
+  JSValue error=node_error_value(c,code,status.error_domain,status.error,0);
+  if(JS_IsException(error))return error;
+  if(status.error && (JS_SetPropertyStr(c,error,"syscall",JS_NewString(c,"setRawMode"))<0 ||
+      JS_DefinePropertyValueStr(c,error,"error",JS_NewInt32(c,status.error),JS_PROP_C_W_E)<0 ||
+      JS_DefinePropertyValueStr(c,error,"errorDomain",JS_NewUint32(c,status.error_domain),JS_PROP_C_W_E)<0)){
+    JS_FreeValue(c,error);
+    return JS_EXCEPTION;
+  }
+  return JS_Throw(c,error);
+}
 static JSValue endpoint_terminal(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,int action) {
   qaplet_runtime *r=JS_GetContextOpaque(c);js_endpoint *e=JS_GetOpaque(self,endpoint_class);if(!e)return fail(c,QAPLET_INVALID_HANDLE);
   if(action==4)return qaplet_js_terminal_acquire(c,&e->token,argc,argv);
@@ -337,6 +354,10 @@ static JSValue new_endpoint(qaplet_runtime *r,const qaplet_io_endpoint *token,in
   qaplet_tty_status terminal=QAPLET_TTY_STATUS_INIT;e->terminal=qaplet_get_tty_status(r,token,&terminal,NULL)==QAPLET_OK;
   if(promise_property(c,object,"closed",&e->resolve,&e->reject,node_standard)<0){JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;}
   if(node_standard && writing && JS_DefinePropertyValueStr(c,object,"prepare",JS_NewCFunctionMagic(c,endpoint_operation,"",1,JS_CFUNC_generic_magic,2),0)<0){
+    JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
+  }
+  if(node_standard && e->terminal && !writing &&
+     JS_DefinePropertyValueStr(c,object,"raw",JS_NewCFunction(c,endpoint_raw,"",1),0)<0){
     JS_FreeValue(c,e->resolve);JS_FreeValue(c,e->reject);JS_FreeValue(c,object);return JS_EXCEPTION;
   }
   ++e->refs;e->next=r->js_io_endpoints;r->js_io_endpoints=e;r->io_js_deliver=deliver_io;r->io_js_control_deliver=deliver_control;r->io_js_endpoint_retained=endpoint_retained;r->tty_js_deliver=deliver_resize;return object;

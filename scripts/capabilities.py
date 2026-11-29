@@ -86,7 +86,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:tty'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -124,8 +124,10 @@ def validate(matrix, root=ROOT):
         for name in ('default','pid','platform','arch','version','versions','release','env')}
     process_implemented.update({'cwd':('function','() => string'),'chdir':('function','(directory: string) => void'),'argv':('array','string[]'),'execPath':('string','string'),'nextTick':('function','(callback: (...args: any[]) => void, ...args: any[]) => void')})
     process_implemented.update({'exit':('function','(code?: number | string | null) => never'),'exitCode':('number','number | undefined')})
-    process_implemented.update({name: ('object', f'import("node:stream").{kind} & {{readonly isTTY?: true}}')
-                                for name, kind in (('stdin', 'Readable'), ('stdout', 'Writable'), ('stderr', 'Writable'))})
+    process_implemented.update({
+        name: ('object', f'import("node:tty").{terminal} | (import("node:stream").{stream} & {{readonly isTTY?: undefined}})')
+        for name, terminal, stream in (('stdin', 'ReadStream', 'Readable'), ('stdout', 'WriteStream', 'Writable'),
+                                       ('stderr', 'WriteStream', 'Writable'))})
     os_implemented = {name:('object','OS') if name=='default' else ('string','string') if name=='EOL' else ('function','() => string')
         for name in ('default','platform','arch','type','release','endianness','EOL','homedir','tmpdir')}
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual.update({('node:process',k):v for k,v in process_implemented.items()})
@@ -141,6 +143,8 @@ def validate(matrix, root=ROOT):
     actual.update(files_implemented)
     from node_stream_types import IMPLEMENTED as stream_implemented
     actual.update(stream_implemented)
+    from node_stream_types import TTY_IMPLEMENTED
+    actual.update({('node:tty', key): value for key, value in TTY_IMPLEMENTED.items()})
     from node_timers_types import IMPLEMENTED as timers_implemented
     actual.update(timers_implemented)
     found = {}
@@ -322,7 +326,9 @@ interface ImportMeta {
             lines.append('  }')
             for e in entries:lines.append('  export const '+e['path']+': '+e['declaration']+';')
             lines+=['  const defaultExport: '+interface+';','  export default defaultExport;','}']
-        if module=='process':lines.append('declare var process: import("node:process").Process;')
+        if module=='process':
+            lines.insert(0,'/// <reference path="./node-tty.d.ts" />')
+            lines.append('declare var process: import("node:process").Process;')
         result['types/node-'+module+'.d.ts']='\n'.join(lines)+'\n'
     from node_buffer_types import declarations as buffer_declarations
     result['types/node-buffer.d.ts']=buffer_declarations(matrix)
@@ -334,6 +340,8 @@ interface ImportMeta {
     result['types/node-fs.d.ts']=files_declarations()
     from node_stream_types import declarations as stream_declarations
     result['types/node-stream.d.ts']=stream_declarations(matrix)
+    from node_stream_types import tty_declarations
+    result['types/node-tty.d.ts']=tty_declarations(matrix)
     result['types/node-checkpoints.d.ts']='// Generated from compat/matrix.json; Node engine job queue.\ndeclare function queueMicrotask(callback: () => void): void;\n'
     from node_timers_types import declarations as timer_declarations
     result['types/node-timers.d.ts']=timer_declarations(matrix)

@@ -8,6 +8,7 @@
 qaplet_code qaplet_io_pipe(qaplet_runtime *,int,qaplet_io_endpoint *,int *,int64_t *,qaplet_process_status *);
 void qaplet_stdio_classify(uint32_t,qaplet_stdio_info *,int *,int64_t *,uint32_t *,int,int *);
 int qaplet_io_standard_locked(qaplet_runtime *,uint32_t,qaplet_io_endpoint *,qaplet_stdio_info *);
+qaplet_code qaplet_io_node_raw(qaplet_runtime *,const qaplet_io_endpoint *,int,int *,qaplet_tty_status *);
 /* Concrete managed-warning payload handoff. Owner only, Runtime mutex free.
  * prepare preflights metadata plus caller allocations and initializes only the
  * existing operation table. The transferred buffer must be a whole allocation

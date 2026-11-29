@@ -193,7 +193,9 @@ RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "s
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_resources.py",)
 RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
-           "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py", "types/node-stream.d.ts")
+           "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py",
+           "types/node-stream.d.ts", "types/node-tty.d.ts", "scripts/node_tty_pty.py",
+           "tests/fixtures/node-oracle/tty-raw.mjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)
@@ -1158,6 +1160,7 @@ def build(args, report, directory):
                     distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
     shutil.copyfile(ROOT / "types/node-stream.d.ts",distribution / "types/node-stream.d.ts")
+    shutil.copyfile(ROOT / "types/node-tty.d.ts",distribution / "types/node-tty.d.ts")
     shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
     shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
     shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")

@@ -378,8 +378,8 @@
     {
       "id": "node:tty",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "stream"
     },
     {
       "id": "node:url",
@@ -2294,6 +2294,11 @@
       "id": "24-duplex-budget",
       "source": "tests/native/sdk_node_duplex.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "32-tty-raw",
+      "source": "tests/fixtures/node-oracle/tty-raw.mjs",
+      "seam": "Public CLI and fixed Node on a controlling Linux PTY; raw Ctrl+C input and complete host restoration"
     }
   ],
   "entries": [
@@ -11456,7 +11461,7 @@
       "execution": "not_run",
       "shape": "object",
       "callable": false,
-      "declaration": "import(\"node:stream\").Readable & {readonly isTTY?: true}",
+      "declaration": "import(\"node:tty\").ReadStream | (import(\"node:stream\").Readable & {readonly isTTY?: undefined})",
       "cases": [
         "30-redirected-stdio",
         "30-pipe-tail",
@@ -11487,7 +11492,7 @@
       "execution": "not_run",
       "shape": "object",
       "callable": false,
-      "declaration": "import(\"node:stream\").Writable & {readonly isTTY?: true}",
+      "declaration": "import(\"node:tty\").WriteStream | (import(\"node:stream\").Writable & {readonly isTTY?: undefined})",
       "cases": [
         "30-redirected-stdio",
         "30-pipe-tail",
@@ -11518,7 +11523,7 @@
       "execution": "not_run",
       "shape": "object",
       "callable": false,
-      "declaration": "import(\"node:stream\").Writable & {readonly isTTY?: true}",
+      "declaration": "import(\"node:tty\").WriteStream | (import(\"node:stream\").Writable & {readonly isTTY?: undefined})",
       "cases": [
         "30-redirected-stdio",
         "30-pipe-tail",
@@ -15041,6 +15046,206 @@
       "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
       "cases": [
         "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-default",
+      "module": "node:tty",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "TTY",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-isatty",
+      "module": "node:tty",
+      "dimension": "export",
+      "path": "isatty",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number) => boolean",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "Only runtime-authorized standard descriptors are classified.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-ReadStream",
+      "module": "node:tty",
+      "dimension": "export",
+      "path": "ReadStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": false,
+      "declaration": "abstract new (...args: never[]) => ReadStream",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "Independent construction is unsupported; attached process.stdin is a ReadStream.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-WriteStream",
+      "module": "node:tty",
+      "dimension": "export",
+      "path": "WriteStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": false,
+      "declaration": "abstract new (...args: never[]) => WriteStream",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "Independent construction is unsupported; attached process outputs are WriteStreams.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-ReadStream.prototype.isTTY",
+      "module": "node:tty",
+      "dimension": "property",
+      "path": "ReadStream.prototype.isTTY",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "true",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-ReadStream.prototype.isRaw",
+      "module": "node:tty",
+      "dimension": "property",
+      "path": "ReadStream.prototype.isRaw",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-ReadStream.prototype.setRawMode",
+      "module": "node:tty",
+      "dimension": "method",
+      "path": "ReadStream.prototype.setRawMode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(mode: boolean | \"raw\") => this",
+      "cases": [
+        "32-tty-raw"
+      ],
+      "difference": "The standard input lease supports booleans and raw. IO mode is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "32-tty-WriteStream.prototype.isTTY",
+      "module": "node:tty",
+      "dimension": "property",
+      "path": "WriteStream.prototype.isTTY",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "boolean",
+      "callable": false,
+      "declaration": "true",
+      "cases": [
+        "32-tty-raw"
       ],
       "difference": "",
       "evidence": []

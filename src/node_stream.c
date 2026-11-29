@@ -167,18 +167,45 @@ void qaplet_node_stream_release(qaplet_runtime *r) {
   r->node_stream_value = JS_UNDEFINED;
 }
 
-JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->context, r->node_stream_value); }
+JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_GetPropertyStr(r->context, r->node_stream_value, "Stream"); }
+JSValue qaplet_node_tty_value(qaplet_runtime *r) { return JS_GetPropertyStr(r->context, r->node_stream_value, "tty"); }
 
 static int initialize(JSContext *context, JSModuleDef *module) {
   qaplet_runtime *r = JS_GetContextOpaque(context);
-  if (qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Writable") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Duplex") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Transform") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "PassThrough") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Readable") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Stream") < 0)
+  JSValue stream = qaplet_node_stream_value(r);
+  if (JS_IsException(stream)) return -1;
+  if (qaplet_node_builtin_set_export(context, module, stream, "Writable") < 0 ||
+      qaplet_node_builtin_set_export(context, module, stream, "Duplex") < 0 ||
+      qaplet_node_builtin_set_export(context, module, stream, "Transform") < 0 ||
+      qaplet_node_builtin_set_export(context, module, stream, "PassThrough") < 0 ||
+      qaplet_node_builtin_set_export(context, module, stream, "Readable") < 0 ||
+      qaplet_node_builtin_set_export(context, module, stream, "Stream") < 0) {
+    JS_FreeValue(context, stream);
     return -1;
-  return qaplet_node_builtin_set_default(context, module, qaplet_node_stream_value(r));
+  }
+  return qaplet_node_builtin_set_default(context, module, stream);
+}
+
+static int initialize_tty(JSContext *context, JSModuleDef *module) {
+  JSValue tty = qaplet_node_tty_value(JS_GetContextOpaque(context));
+  if (JS_IsException(tty)) return -1;
+  if (qaplet_node_builtin_set_export(context, module, tty, "isatty") < 0 ||
+      qaplet_node_builtin_set_export(context, module, tty, "ReadStream") < 0 ||
+      qaplet_node_builtin_set_export(context, module, tty, "WriteStream") < 0) {
+    JS_FreeValue(context, tty);
+    return -1;
+  }
+  return qaplet_node_builtin_set_default(context, module, tty);
+}
+
+JSModuleDef *qaplet_node_tty_load(qaplet_runtime *r) {
+  JSModuleDef *module = JS_NewCModule(r->context, "node:tty", initialize_tty);
+  if (!module || JS_AddModuleExport(r->context, module, "isatty") < 0 ||
+      JS_AddModuleExport(r->context, module, "ReadStream") < 0 ||
+      JS_AddModuleExport(r->context, module, "WriteStream") < 0 ||
+      JS_AddModuleExport(r->context, module, "default") < 0)
+    return NULL;
+  return module;
 }
 
 JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r) {

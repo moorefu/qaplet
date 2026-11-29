@@ -37,7 +37,7 @@ typedef struct io_endpoint {
   int64_t handle;
   io_operation *pending;
   qaplet_stdio_info standard_info;
-  int terminal,lease_active,restored,original_flags,terminal_helpers,resize_watch,resize_pending;
+  int terminal,lease_active,restored,original_flags,terminal_helpers,resize_watch,resize_pending,node_raw;
   struct termios original_mode;
   uint32_t console_mode;
   uint64_t terminal_device,terminal_inode,terminal_special,terminal_session;
@@ -127,6 +127,21 @@ static void fd_closed_locked(qaplet_runtime *r,int *fd) {
 static int same_mode(const struct termios *a,const struct termios *b) {
   return a->c_iflag==b->c_iflag && a->c_oflag==b->c_oflag && a->c_cflag==b->c_cflag && a->c_lflag==b->c_lflag &&
     !memcmp(a->c_cc,b->c_cc,sizeof(a->c_cc)) && cfgetispeed(a)==cfgetispeed(b) && cfgetospeed(a)==cfgetospeed(b);
+}
+static int input_mode(io_endpoint *e,int raw) {
+  if(IsWindows()){
+    uint32_t requested=raw ? (e->console_mode&~7u)|8u : e->console_mode,checked=0;
+    if(!SetConsoleMode(e->handle,requested) || !GetConsoleMode(e->handle,&checked))return GetLastError();
+    return checked==requested ? 0 : 13;
+  }
+  struct termios requested=e->lease_owner->original_mode,checked;
+  if(raw)cfmakeraw(&requested);
+  if(tcsetattr(e->fd,TCSANOW,&requested) || tcgetattr(e->fd,&checked))return errno;
+  if(IsXnu() && !(requested.c_lflag&PENDIN) && (checked.c_lflag&PENDIN)){
+    int available=0;
+    if(ioctl(e->fd,FIONREAD,&available) || tcgetattr(e->fd,&checked))return errno;
+  }
+  return same_mode(&requested,&checked) ? 0 : EIO;
 }
 static int restore_terminal_locked(qaplet_runtime *r,io_endpoint *e) {
   e=e->lease_owner ? e->lease_owner : e;
@@ -685,6 +700,33 @@ qaplet_code qaplet_get_tty_status(qaplet_runtime *r,const qaplet_io_endpoint *to
   if(!r->m2_enabled)code=QAPLET_UNSUPPORTED;else if(!e || !e->terminal)code=QAPLET_INVALID_HANDLE;
   else memcpy((char *)status+8,(char *)&e->tty_status+8,sizeof(*status)-8);
   pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
+}
+/* Node's input already holds the exclusive standard-terminal lease. Changing
+ * raw mode on that lease preserves its identity, flags and restoration owner. */
+qaplet_code qaplet_io_node_raw(qaplet_runtime *r,const qaplet_io_endpoint *token,int mode,int *raw,qaplet_tty_status *status) {
+  qaplet_code code=QAPLET_OK;
+  pthread_mutex_lock(&r->mutex);
+  io_endpoint *e=endpoint_locked(r,token);
+  if(mode<0)*raw=e && e->lease_active && !e->ended && e->node_raw;
+  else if(!e || !e->terminal || e->standard!=1)code=QAPLET_INVALID_HANDLE;
+  else if(!e->lease_active || e->ended || r->snapshot.lifecycle!=QAPLET_OPEN ||
+          r->snapshot.termination_reason || r->node_exit_requested)code=QAPLET_BAD_STATE;
+  else if(mode!=e->node_raw){
+    int error=input_mode(e,mode);
+    if(!error)e->node_raw=mode;
+    else{
+      status->error=error;
+      status->error_domain=IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO;
+      code=QAPLET_IO_ERROR;
+      int rollback=input_mode(e,e->node_raw);
+      if(rollback){
+        cleanup_locked(r,rollback,status->error_domain);
+        close_terminal_group_locked(r,e);
+      }
+    }
+  }
+  pthread_mutex_unlock(&r->mutex);
+  return code;
 }
 qaplet_code qaplet_tty_release(qaplet_runtime *r,const qaplet_io_endpoint *token,qaplet_tty_status *status,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;if(!code)code=qaplet_check_structure(token,sizeof(*token));if(!code)code=qaplet_check_structure(status,sizeof(*status));if(!code)code=qaplet_resource_owner(r);if(code)return qaplet_report(d,code);
