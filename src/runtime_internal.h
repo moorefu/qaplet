@@ -169,6 +169,10 @@ struct qaplet_runtime {
   unsigned node_module_url_active;
   unsigned node_format_warning_failed;
   JSValue node_util_value;
+  /* One coalescing bit per qaplet_signal, guarded by the acceptance mutex. */
+  unsigned node_pending_signals;
+  qaplet_signal node_last_signal;
+  JSAtom node_events_atom, node_signal_atoms[2];
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

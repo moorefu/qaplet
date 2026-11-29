@@ -33,3 +33,24 @@ Ubuntu 用 `scripts/dev.py build-sdk` 固定源提交，随后执行
 Windows `scripts/node_tty_console.py --case host --producer REPORT` 核对
 同一 Ubuntu 供应的 C 应用和脚本摘要，在系统 ConPTY 复跑并读取完整 Console mode。
 原始模式/flags 相等、原句柄仍可写和物理资源退役共同构成恢复证据。
+
+## Node 进程信号
+
+独立 CLI 将 Linux 的 `SIGINT`、`SIGTERM` 和 Windows 的 Console Ctrl+C 交给 owner。
+`process.on()` 与 `process.once()` 的信号监听收到信号名称和数值，不使应用保活。
+移除最后一个对应监听后，下一次该信号走默认应用终止路径。默认终止跳过
+`beforeExit` 和 `exit`，完成原生清理后，Linux 按实际信号结束，Windows Ctrl+C
+使用 `0xC000013A`。raw Ctrl+C 保持终端输入的 `0x03` 字节。
+
+嵌入宿主通过 `qaplet_post_signal()` 显式投递。宿主须将异步信号转交普通线程、
+保持目标 Runtime 存活并在 destroy 前退役投递者。SDK 不登记进程全局信号处理器。
+每种身份最多一个待派发标记，可合并且独立于业务队列。无监听时 SDK 记录
+`QAPLET_APP_REASON_SIGINT`／`QAPLET_APP_REASON_SIGTERM` 和应用码 130／143，
+由宿主决定进程后续行为。Windows 支持订阅及显式投递 SIGTERM，原生 Console
+投递范围为 Ctrl+C。
+
+`scripts/node_tty_pty.py --case signal-int` 和 `scripts/node_signals_console.py --case listen`
+分别使用控制 PTY 和私有 Console；相同 JS fixture 可用于固定 Node 对照。
+`scripts/sdk.py node-signals-consume` 在 Ubuntu 以封装 SDK 编译包外 Host，Windows 通过
+`scripts/sdk_node_signals.py --build-report` 消费同一 Host 字节。旧模式 CLI 的中断转协作 stop 由原
+`scripts/m2_cli_signal*` 入口独立验证。

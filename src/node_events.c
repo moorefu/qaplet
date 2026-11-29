@@ -111,6 +111,18 @@ int qaplet_node_events_has_listener(qaplet_runtime *r,JSValueConst object,const 
   for(uint32_t i=0;i<length && !found;++i){JSValue value=JS_GetPropertyUint32(c,list,i);found=JS_StrictEq(c,value,listener);JS_FreeValue(c,value);}
   JS_FreeValue(c,list);return found;
 }
+int qaplet_node_signal_listening(qaplet_runtime *r,qaplet_signal signal){
+  emitter *e=JS_GetOpaque(r->node_process_value,holder_class);
+  if(!e || JS_IsUndefined(e->state))return 0;
+  JSContext *c=r->context;
+  /* state is an internal own data object and events has a null prototype.
+   * The trusted emitter only stores nonempty lists. With interned atoms and
+   * no descriptor output these native lookups cannot allocate or enter JS. */
+  JSValue events=JS_GetProperty(c,e->state,r->node_events_atom);
+  int listening=JS_GetOwnProperty(c,NULL,events,r->node_signal_atoms[signal==QAPLET_SIGNAL_SIGTERM]);
+  JS_FreeValue(c,events);
+  return listening;
+}
 void qaplet_node_events_shutdown(qaplet_runtime *r){
   /* Freeing a state can finalize other emitters. Find a live state
    * again after each release rather than traversing potentially retired links. */
@@ -119,6 +131,10 @@ void qaplet_node_events_shutdown(qaplet_runtime *r){
 }
 qaplet_code qaplet_node_events_init(qaplet_runtime *r){
   JSContext *c=r->context;
+  r->node_events_atom=JS_NewAtom(c,"events");
+  r->node_signal_atoms[0]=JS_NewAtom(c,"SIGINT");
+  r->node_signal_atoms[1]=JS_NewAtom(c,"SIGTERM");
+  if(!r->node_events_atom || !r->node_signal_atoms[0] || !r->node_signal_atoms[1])return QAPLET_MEMORY_LIMIT;
   pthread_once(&once,allocate_class);
   if(!JS_IsRegisteredClass(r->engine,holder_class)){
     JSClassDef definition={"EventEmitterState",.finalizer=holder_finalizer,.gc_mark=holder_mark};
@@ -141,6 +157,8 @@ end:
 }
 JSValue qaplet_node_events_value(qaplet_runtime *r){return JS_DupValue(r->context,r->node_events_value);}
 void qaplet_node_events_release(qaplet_runtime *r){
+  JS_FreeAtom(r->context,r->node_events_atom);
+  for(unsigned i=0;i<2;++i)JS_FreeAtom(r->context,r->node_signal_atoms[i]);
   JS_FreeValue(r->context,r->node_events_value);r->node_events_value=JS_UNDEFINED;
 }
 static int initialize_events(JSContext *c,JSModuleDef *module){
