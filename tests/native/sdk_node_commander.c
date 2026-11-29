@@ -11,6 +11,8 @@
   return 1; \
 } } while (0)
 
+enum { WHOLE_FILE_LIMIT = 8 };
+
 static qaplet_string argument(const char *value) {
   return (qaplet_string){value, strlen(value)};
 }
@@ -18,6 +20,14 @@ static qaplet_string argument(const char *value) {
 static int absent(const char *path) {
   struct stat info;
   return stat(path, &info) < 0 && errno == ENOENT;
+}
+
+static int read_prefix(const char *path, unsigned char *prefix, size_t capacity) {
+  FILE *file = fopen(path, "rb");
+  if (!file) return -1;
+  const size_t count = fread(prefix, 1, capacity, file);
+  const int error = ferror(file);
+  return fclose(file) == 0 && !error ? (int)count : -1;
 }
 
 static int retire(qaplet_runtime *runtime) {
@@ -46,6 +56,7 @@ static int stack_budget(const char *binary, const char *mode, const char *entry,
   for (unsigned i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK);
+  CHECK(absent("stack-caught.txt") && absent("stack-completed.txt"));
 
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
@@ -67,6 +78,13 @@ static int stack_budget(const char *binary, const char *mode, const char *entry,
     CHECK(app.root_settled && app.application_reason == QAPLET_APP_REASON_NATURAL && app.exit_code == 0);
   }
   CHECK(retire(runtime) == 0);
+  CHECK(absent("stack-caught.txt"));
+  if (expect_limit) {
+    CHECK(absent("stack-completed.txt"));
+  } else {
+    unsigned char marker[6];
+    CHECK(read_prefix("stack-completed.txt", marker, sizeof(marker)) == 5 && !memcmp(marker, "done\n", 5));
+  }
   printf("Commander %s: heap ceiling honored, terminal cause preserved, resources retired\n", mode);
   return 0;
 }
@@ -76,11 +94,18 @@ int main(int argc, char **argv) {
   const char *mode = argv[1], *entry = argv[2];
   if (!strcmp(mode, "stack-fit") || !strcmp(mode, "stack-heap"))
     return stack_budget(argv[0], mode, entry, !strcmp(mode, "stack-heap"));
-  const int budget = !strcmp(mode, "budget"), stop = !strcmp(mode, "stop");
-  CHECK(budget || stop || !strcmp(mode, "missing"));
+  const int budget = !strcmp(mode, "budget"), fit = !strcmp(mode, "budget-fit"), stop = !strcmp(mode, "stop");
+  CHECK(budget || fit || stop || !strcmp(mode, "missing"));
 
-  const char *source = budget || stop ? "input.txt" : "missing.txt";
+  const char *source = budget || fit || stop ? "input.txt" : "missing.txt";
   const char *destination = "converted.txt";
+  unsigned char prefix[WHOLE_FILE_LIMIT + 1];
+  if (budget || fit || stop) {
+    const int size = read_prefix(source, prefix, sizeof(prefix));
+    CHECK(size == (fit ? WHOLE_FILE_LIMIT : WHOLE_FILE_LIMIT + 1));
+  } else {
+    CHECK(absent(source));
+  }
   CHECK(absent(destination));
   qaplet_string arguments[] = {
     argument(argv[0]), argument(entry), argument("--source"), argument(source),
@@ -90,9 +115,10 @@ int main(int argc, char **argv) {
   config.base.argc = sizeof(arguments) / sizeof(*arguments);
   config.base.argv = arguments;
   for (unsigned i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
+  config.stdio[2] = QAPLET_NODE_STDIO_ATTACH;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
   limits.file_descriptors = 1;
-  if (budget) limits.whole_file_bytes = 8;
+  if (budget || fit) limits.whole_file_bytes = WHOLE_FILE_LIMIT;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &runtime, NULL, NULL) == QAPLET_OK);
 
@@ -116,11 +142,16 @@ int main(int argc, char **argv) {
     CHECK(app.application_reason == QAPLET_APP_REASON_STOP && !app.root_settled);
   } else {
     CHECK(app.application_reason == QAPLET_APP_REASON_NATURAL && app.root_settled);
-    CHECK(app.exit_code == 2 && app.termination_reason == QAPLET_OK);
+    CHECK(app.exit_code == (fit ? 0 : 2) && app.termination_reason == QAPLET_OK);
   }
-  CHECK(absent(destination));
   CHECK(retire(runtime) == 0);
-  CHECK(absent(destination));
-  printf("Commander %s: destination absent, application finished, native resources retired, host alive\n", mode);
+  if (fit) {
+    CHECK(read_prefix(destination, prefix, sizeof(prefix)) == WHOLE_FILE_LIMIT);
+    CHECK(!memcmp(prefix, "ABCD123\n", WHOLE_FILE_LIMIT));
+  } else {
+    CHECK(absent(destination));
+  }
+  printf("Commander %s: destination %s, application finished, native resources retired, host alive\n",
+         mode, fit ? "matches" : "absent");
   return 0;
 }
