@@ -150,5 +150,69 @@ cleanup observations are adjacent to the reports. Replay scripts are in
 | `final-23fe288-win/types.json` | `5bd7fb36c9f13f1d5f71912f57ee2a0b01b81ec88def4ffd75b7f72d23df90b3` |
 | `types-23fe288/report.json` | `f2985e852d84aa4dabee13e472cc9412b68d1380b0ebdb90824ead3e5165dd15` |
 
+## Review follow-up and two-host replay
+
+Test source `c59daf6ef93dcba10a7539a34fb86d202134035c` uses the same SDK
+producer `23fe288`. The retained path mapping binds the original C-drive
+producer receipts and artifacts to their byte-identical D-drive copies.
+Ubuntu compiled the revised C consumer from its Git blob against the public
+headers and static archives extracted from the retained ZIP. The four
+ordinary cases and two controlled heap cases use the same new Host binary on
+both hosts. All 12 application cases also match on both hosts with the revised
+runner and unchanged CLI bytes.
+
+The older Host left stderr ignored. The new stderr assertions fail against
+that Host for both the missing and file-limit cases. The revised consumer
+opens the input to verify readability and that at least nine bytes are
+available before the over-limit run. Public stderr proves the budget case
+reported `ERR_QAPLET_LIMIT` for `input.txt` and the missing case reported
+`ENOENT` with syscall `open` for `missing.txt`. The matching control reads
+exactly eight bytes under the same limit, succeeds, and writes `ABCD123`
+followed by a newline. Stop after read admission preserves the absent
+destination. Each case retires the operation, engine and native resources.
+
+The controlled heap fixture attempts to write `stack-caught.txt` in a
+JavaScript catch block and `stack-completed.txt` on normal completion. The
+smaller workload produces only the completion marker. The over-limit case
+produces neither marker, preserves `QAPLET_MEMORY_LIMIT` through a later stop,
+and retires all resources before destroy. The control uses the same SDK as the
+ordinary C cases and has its own controlled evidence scope.
+
+The same raw `fs/promises` fixture records the rejection class/name and the
+presence and values of `code`, `errno`, `syscall`, `path` and `dest`. The cases
+use a missing source and a nested path beneath a regular source file, then a
+directory destination, a missing destination parent, and a read-only
+destination. The permission evidence covers a denied write and verifies
+unchanged destination bytes. Linux matches all five raw observations. In
+Windows each side is checked against the exact operand and its measured case
+directory. Node reports a drive-absolute path and Qaplet reports a rooted path
+without the drive. The nested-file read also differs as Node `ENOENT/-4058`
+and Qaplet `ENOTDIR/-4052`. Windows reports these as documented differences.
+The raw report retains each original field and confirms `dest` is absent for
+these single-path operations. The application keeps reporting the requested
+operand in its own diagnostic.
+
+The public CLI capability JSON, static C query, and C instance queries on both
+hosts bind the same sealed capability matrix. The stack method has Node mode,
+callable and TypeScript shape entries and is absent in the legacy runtime.
+
+| Review evidence relative to `out/qaplet-m3/40-commander/` | SHA-256 |
+| --- | --- |
+| `../fixed-23fe288-retained/path-mapping.json` | `c4a65dc4d564f59c692fc3b7887bbd3c2f6b30d803cfb4c72205f966a4ee28bf` |
+| `review-application-linux/report.json` | `98c1ef34fcd3bf838a6cd86b674cccee444d4013f644adcfb38f48b18612dad7` |
+| `review-application-win/report.json` | `fe5a3f384c7a14171e02b5e4856bb3d37fe5528912b4efff61da35ad477185b2` |
+| `fs-fields-exact-linux/report.json` | `14b6103b06ce85e737cd973466471f00aa9ec9395b4f2c081509d0498b5a0e88` |
+| `fs-fields-exact-win/report.json` | `b07f89e4d4017f6703901031ef332041347b8b6810a08997ee664ec4a1238b3e` |
+| `review-host-red-linux/report.json` | `ead841f86280d9c2ef7f2139ab294f44d530e9335ba88994fd37c4090502a61f` |
+| `review-host-red-win/report.json` | `2e1e54e8511be65b8f2d7f45c423b58693a719e12aa947166c7677c56bd82384` |
+| `review-sealed-host-c59daf6/sealed-inputs.json` | `e18e9c61dadbee36fe10818e6a1f660f7a357b6ed88d439e5cae2debc3545f4f` |
+| `review-sealed-host-c59daf6/commander-host.com` | `89ec9b326d065c6b3f02e93950db444decbbc16fcf325abc20f5ae315c60575d` |
+| `review-host-c59daf6-linux/report.json` | `7b84efcdbb36d50390f248f69a60de70a51bcd211fd4eb2e6922d284bc0ab799` |
+| `review-host-c59daf6-win/report.json` | `175d6558e74f1d592c278e1233f40f8eae39027e30d108dafcec710ed0d61595` |
+| `review-heap-c59daf6-linux/report.json` | `61ee3cfa4c500052ce33efe34c817f8f1c674b9d40fac65bdb32206e4851857e` |
+| `review-heap-c59daf6-win/report.json` | `05c6c249b7e7d92f75f583320259fcc5097c6fa764e4ea0ade7132cbdddc2641` |
+| `capabilities-23fe288-v2-posix/report.json` | `2b6651300eea8398b6210a99bcd6d7e2f2810a700ca9b6955ec6b16ba56920ca` |
+| `capabilities-23fe288-v2-nt/report.json` | `00722897e404edf2bd3d689872b0ee71cad8799238134bd8d8e64bfab47e3aed` |
+
 Other native targets, actual 64 KiB, endurance and formal M3 gates remain
 pending.
