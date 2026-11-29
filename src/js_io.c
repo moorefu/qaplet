@@ -99,6 +99,11 @@ static int promise_property(JSContext *c,JSValue object,const char *name,JSValue
   if(internal && JS_DefinePropertyValueStr(c,promise,"constructor",JS_UNDEFINED,0)<0){JS_FreeValue(c,promise);return -1;}
   return JS_DefinePropertyValueStr(c,object,name,promise,JS_PROP_ENUMERABLE);
 }
+static int endpoint_physical_pending(qaplet_runtime *r,js_endpoint *e,const qaplet_io_endpoint_status *status) {
+  if(status->ended && e->terminal && e->node_standard)
+    return qaplet_io_node_terminal_pending(r,&e->token);
+  return status->physical_pending;
+}
 static void refresh_closed(qaplet_runtime *r,js_endpoint *e) {
   if(e->closed)return;qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
   unsigned delivered=0;
@@ -106,7 +111,8 @@ static void refresh_closed(qaplet_runtime *r,js_endpoint *e) {
   /* Delivered tasks retain their native handoff until the surrounding jobs
    * checkpoint. finish() invoked by one of those jobs can settle closure in
    * that same execution, without creating user work during reclamation. */
-  if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL) || !status.ended || status.physical_pending || status.pending_handoffs>delivered)return;
+  if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL) || !status.ended ||
+     endpoint_physical_pending(r,e,&status) || status.pending_handoffs>delivered)return;
   e->closed=1;e->checkpoint=1;settle(r,e->resolve,JS_UNDEFINED);
   if(r->io_js_closed)r->io_js_closed(r,&e->token);
 }
@@ -133,9 +139,7 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     qaplet_io_endpoint_status status=QAPLET_IO_ENDPOINT_STATUS_INIT;
     if(qaplet_get_io_endpoint_status(r,&e->token,&status,NULL)){e->control=0;continue;}
     e->referenced=status.referenced;
-    int pending=status.physical_pending;
-    if(status.ended && e->terminal && e->node_standard)
-      pending=qaplet_io_node_terminal_pending(r,&e->token);
+    int pending=endpoint_physical_pending(r,e,&status);
     e->control=status.ended ? (!pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
   /* A Readable can ask for its next block while consuming this block. The

@@ -1065,6 +1065,7 @@ static int prepared_ready(qaplet_runtime *r,io_operation *o) {
 }
 static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operation *only) {
   unsigned progressed=0;pthread_mutex_lock(&r->mutex);qaplet_io_pool *p=r->io_pool;
+  if(!only)sample_node_resize_locked(r);
   if(p && p->operations && r->snapshot.lifecycle==QAPLET_OPEN)for(uint64_t i=0;i<r->m2_limits.operations && *budget;++i){
     io_operation *o=&p->operations[(p->cursor+i)%r->m2_limits.operations];
     if(only && o!=operation_locked(r,only))continue;
@@ -1207,7 +1208,6 @@ unsigned qaplet_io_handoff(qaplet_runtime *r,uint64_t max) {
     if(!delivered && r->execution_active && qaplet_execution_dispatch_locked(r)){e->resize_pending=1;break;}
     ++count;
   }
-  sample_node_resize_locked(r);
   if(p && p->node_resize_watches && r->tty_js_deliver)
     for(uint64_t i=0;i<r->m2_limits.native_handles && count<max;++i){
       io_endpoint *e=&p->endpoints[i];
