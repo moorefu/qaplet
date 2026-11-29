@@ -18065,11 +18065,12 @@
       "execution": "not_run",
       "shape": "profile",
       "callable": false,
-      "declaration": "boolean | number",
+      "declaration": "boolean | 0",
       "cases": [
-        "31-util-core"
+        "31-util-core",
+        "31-util-budget"
       ],
-      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "difference": "Boolean compact mode and numeric zero. Zero selects multiline layout like false. Other numeric modes raise ERR_QAPLET_UNSUPPORTED; arbitrary layout parity remains partial.",
       "evidence": []
     },
     {

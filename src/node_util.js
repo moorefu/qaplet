@@ -210,7 +210,7 @@
 
   const defaults = seal({__proto__: null, showHidden: false, depth: 2, colors: false,
     customInspect: true, showProxy: false, maxArrayLength: 100, maxStringLength: 10000,
-    breakLength: 80, compact: 3, sorted: false, getters: false, numericSeparator: false});
+    breakLength: 80, compact: true, sorted: false, getters: false, numericSeparator: false});
   const styles = {__proto__: null, special: 'cyan', number: 'yellow', bigint: 'yellow',
     boolean: 'yellow', undefined: 'grey', null: 'bold', string: 'green',
     symbol: 'green', date: 'magenta', regexp: 'red', module: 'underline'};
@@ -280,6 +280,9 @@
 
   function inspectValue(value, options) {
     if (options.showProxy) throw unsupported('showProxy');
+    const compactMode = options.compact;
+    if (compactMode !== undefined && compactMode !== 0 && typeof compactMode !== 'boolean')
+      throw unsupported('compact');
     const seen = new Set();
     const references = new Map();
     const stylize = (text, type) => {
@@ -414,7 +417,7 @@
           prefix = joinText(prefix, ' ');
         }
         if (!parts.length) return joinText(prefix, open, close);
-        if (options.compact !== false) {
+        if (compactMode !== false && compactMode !== 0) {
           const body = apply(join, parts, [', ']);
           const compact = joinText(prefix, open, ' ', body, ' ', close);
           const width = stripVTControlCharacters(compact).length + depth * 2;
@@ -567,7 +570,7 @@
               else if (type === 'bigint') text = bigint(value, options.numericSeparator);
               else if (value !== null && type === 'object' &&
                   (value.toString === objectTag || value.toString === undefined || isArray(value)))
-                text = inspectValue(value, {...options, depth: 0, colors: false, compact: 3});
+                text = inspectValue(value, {...options, depth: 0, colors: false, compact: true});
               else text = StringType(value);
               break;
             case 'd': case 'i': case 'f': {

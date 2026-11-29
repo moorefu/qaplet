@@ -87,6 +87,7 @@ cycle.self = cycle;
 const getter = {get word() { return 'read'; }};
 const options = {colors: true, sorted: true, numericSeparator: true};
 const customValue = {[inspect.custom](depth) { return 'custom:' + depth; }};
+const compactValue = { left: [1, 2], right: { child: [3, 4] } };
 const colors = [
   util.styleText('#aB0', 'rgb', {validateStream: false}),
   util.styleText(['bold', 'red'], 'red\x1b[39mplain', {validateStream: false}),
@@ -106,5 +107,7 @@ writeFileSync('result.json', JSON.stringify({
     inspect(customValue), inspect({z: 1234, a: 2}, options),
     inspect({nested: {a: 1}}, {depth: 0}), inspect('abcde', {maxStringLength: 3}),
     inspect(new Map([[1, 'one']])), inspect(new Set([1, 2])),
+    inspect(compactValue, {compact: false}), inspect(compactValue, {compact: 0}),
+    inspect(compactValue, {compact: true}),
   ],
 }) + '\n');

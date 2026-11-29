@@ -49,6 +49,7 @@ const error = new Error('123456789');
 Object.defineProperties(error, {name: {value: 'abcdef'}, stack: {value: undefined}});
 rejects(() => inspect(error));
 rejects(() => inspect({}, {showProxy: true}), 'ERR_QAPLET_UNSUPPORTED');
+rejects(() => inspect({}, {compact: 2}), 'ERR_QAPLET_UNSUPPORTED');
 rejects(() => console.log(emoji));
 
 console.log('ok');

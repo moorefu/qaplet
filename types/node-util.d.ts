@@ -13,7 +13,7 @@ declare module "node:util" {
     maxArrayLength?: number | null;
     maxStringLength?: number | null;
     breakLength?: number;
-    compact?: boolean | number;
+    compact?: boolean | 0;
     sorted?: boolean | ((left: string, right: string) => number);
     getters?: boolean | "get" | "set";
     numericSeparator?: boolean;
