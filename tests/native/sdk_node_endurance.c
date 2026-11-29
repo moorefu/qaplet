@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -79,6 +80,59 @@ static struct {
   void (__msabi *set_error)(uint32_t);
 } windows_observer;
 #endif
+
+/* Cosmopolitan cannot call libproc on x86-64 Darwin. Its APE loader has no
+ * dyld support. Use the XNU proc_info and thread_selfid syscall ABI on both
+ * Darwin slices so the same post-destroy barrier is measured on each.
+ * https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/syscalls.master
+ * https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h
+ */
+enum { xnu_proc_info = 336, xnu_thread_selfid = 372, xnu_pidinfo = 2,
+       xnu_list_fds = 1, xnu_task_info = 4, xnu_list_thread_ids = 28, xnu_sample_limit = 256 };
+struct darwin_task_info {
+  uint64_t virtual_size, resident_size, time_fields[4];
+  int32_t task_fields[12];
+};
+_Static_assert(sizeof(struct darwin_task_info) == 96, "XNU proc_taskinfo ABI");
+static struct {
+  uint64_t owner, cpu_microseconds, rss_bytes;
+  struct { int32_t fd; uint32_t type; } fds[xnu_sample_limit];
+  uint64_t tids[xnu_sample_limit];
+} darwin_observer;
+
+static int64_t darwin_call(long number, long a, long b, long c, long d, void *buffer, long size) {
+#if defined(__x86_64__)
+  long result = 0x2000000 | number;
+  register long arg4 asm("r10") = d;
+  register void *arg5 asm("r8") = buffer;
+  register long arg6 asm("r9") = size;
+  asm volatile("syscall\n\tjnc 1f\n\tneg %%rax\n1:"
+               : "+a"(result) : "D"(a), "S"(b), "d"(c), "r"(arg4), "r"(arg5), "r"(arg6)
+               : "rcx", "r11", "cc", "memory");
+  return result;
+#elif defined(__aarch64__)
+  register long arg0 asm("x0") = a;
+  register long arg1 asm("x1") = b;
+  register long arg2 asm("x2") = c;
+  register long arg3 asm("x3") = d;
+  register void *arg4 asm("x4") = buffer;
+  register long arg5 asm("x5") = size;
+  register long syscall_number asm("x16") = number;
+  asm volatile("svc #0x80\n\tb.cc 1f\n\tneg x0, x0\n1:"
+               : "+r"(arg0), "+r"(arg1) : "r"(arg2), "r"(arg3), "r"(arg4), "r"(arg5), "r"(syscall_number)
+               : "cc", "memory");
+  return arg0;
+#else
+#error Unsupported Darwin observation architecture
+#endif
+}
+
+static int64_t darwin_pidinfo(int flavor, void *buffer, size_t size) {
+  int64_t bytes = darwin_call(xnu_proc_info, xnu_pidinfo, getpid(), flavor, 0, buffer, size);
+  if (bytes < 0) errno = (int)-bytes;
+  return bytes;
+}
+
 static int initialize_observer(void) {
 #if defined(__x86_64__)
   if(IsWindows()) {
@@ -99,7 +153,14 @@ static int initialize_observer(void) {
     return 0;
   }
 #endif
-  CYCLE(!IsWindows());return 0;
+  if (IsXnu()) {
+    int64_t owner = darwin_call(xnu_thread_selfid, 0, 0, 0, 0, NULL, 0);
+    CYCLE(owner > 0);
+    darwin_observer.owner = owner;
+    return 0;
+  }
+  CYCLE(IsLinux());
+  return 0;
 }
 static unsigned native_pid(void) {
 #if defined(__x86_64__)
@@ -107,10 +168,11 @@ static unsigned native_pid(void) {
 #endif
   return getpid();
 }
-static unsigned native_tid(void) {
+static uint64_t native_tid(void) {
 #if defined(__x86_64__)
   if(IsWindows())return windows_observer.tid;
 #endif
+  if (IsXnu()) return darwin_observer.owner;
   return getpid(); /* The fixture owner is the process main thread. */
 }
 static int os_resources(uint64_t *handles,uint64_t *threads) {
@@ -145,7 +207,37 @@ static int os_resources(uint64_t *handles,uint64_t *threads) {
     }
     return 0;
   }
-  return 0; /* Other native targets need their explicit OS observer. */
+  CYCLE(IsXnu());
+  int64_t fd_bytes = darwin_pidinfo(xnu_list_fds, darwin_observer.fds, sizeof(darwin_observer.fds));
+  int64_t thread_bytes = darwin_pidinfo(xnu_list_thread_ids, darwin_observer.tids, sizeof(darwin_observer.tids));
+  size_t fd_stride = sizeof(darwin_observer.fds[0]), thread_stride = sizeof(darwin_observer.tids[0]);
+  CYCLE(fd_bytes > 0 && (uint64_t)fd_bytes < sizeof(darwin_observer.fds) && !(fd_bytes % fd_stride));
+  CYCLE(thread_bytes > 0 && (uint64_t)thread_bytes < sizeof(darwin_observer.tids) && !(thread_bytes % thread_stride));
+  *handles = fd_bytes / fd_stride;
+  *threads = thread_bytes / thread_stride;
+  bool owner_found = false;
+  for (size_t i = 0; i < *threads; ++i) owner_found |= darwin_observer.tids[i] == darwin_observer.owner;
+  CYCLE(owner_found);
+  struct darwin_task_info task = {0};
+  struct rusage usage;
+  CYCLE(darwin_pidinfo(xnu_task_info, &task, sizeof(task)) == sizeof(task) && task.resident_size > 0);
+  CYCLE(!getrusage(RUSAGE_SELF, &usage));
+  darwin_observer.rss_bytes = task.resident_size;
+  darwin_observer.cpu_microseconds = ((uint64_t)usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000 +
+      usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+  return 0;
+}
+
+static void darwin_resource_fields(uint64_t handles, uint64_t threads) {
+  if (!IsXnu()) return;
+  fputs(",\"file_descriptors\":[", barriers);
+  for (size_t i = 0; i < handles; ++i)
+    fprintf(barriers, "%s%" PRId32, i ? "," : "", darwin_observer.fds[i].fd);
+  fputs("],\"native_thread_ids\":[", barriers);
+  for (size_t i = 0; i < threads; ++i)
+    fprintf(barriers, "%s%" PRIu64, i ? "," : "", darwin_observer.tids[i]);
+  fprintf(barriers, "],\"rss_bytes\":%" PRIu64 ",\"cpu_microseconds\":%" PRIu64,
+          darwin_observer.rss_bytes, darwin_observer.cpu_microseconds);
 }
 
 static uint64_t monotonic_ms(void) {
@@ -325,7 +417,7 @@ static int stable_open(application *a, observation *o, unsigned tokens, const re
 }
 
 static void identity_fields(FILE *f, const application *a) {
-  fprintf(f, ",\"application_id\":%u,\"process_id\":%u,\"owner_thread_id\":%u", a ? a->id : 0,
+  fprintf(f, ",\"application_id\":%u,\"process_id\":%u,\"owner_thread_id\":%" PRIu64, a ? a->id : 0,
           native_pid(), native_tid());
 }
 
@@ -616,6 +708,7 @@ static int cycle(unsigned outcome, bool warmup, unsigned index, uint64_t *baseli
                     ",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64 ",\"elapsed_ms\":%" PRIu64,
           warmup ? "warmup" : "measured", index, outcome, handles, threads, monotonic_ms() - start);
   identity_fields(barriers, &a);
+  darwin_resource_fields(handles, threads);
   fputs("}\n", barriers);
   return 0;
 }
@@ -721,7 +814,7 @@ int main(int argc, char **argv) {
   CYCLE(only_lifecycle || measure_soak || !strcmp(argv[4], "mixed"));
   unsigned requested, phase_ms;
   CYCLE(!integer(argv[5], &requested) && requested && !integer(argv[6], &phase_ms));
-  CYCLE(measure_soak ? phase_ms >= 100 && phase_ms <= 10000 : phase_ms == 0);
+  CYCLE(measure_soak ? !IsXnu() && phase_ms >= 100 && phase_ms <= 10000 : phase_ms == 0);
   CYCLE(!initialize_observer());
 
   progress_file = fopen("progress.ndjson", "wb");
@@ -733,9 +826,13 @@ int main(int argc, char **argv) {
   for (unsigned i = 0; i < 3; ++i) CYCLE(!cycle(only_lifecycle ? simple : i, true, i + 1, NULL));
   uint64_t baseline[2];
   CYCLE(!os_resources(&baseline[0], &baseline[1]));
-  fprintf(barriers, "{\"type\":\"os-baseline\",\"source\":\"%s\",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64 "}\n",
-          IsWindows() ? "GetProcessHandleCount+Toolhelp32Threads" : IsLinux() ? "/proc/self/fd+/proc/self/task" : "unavailable",
-          baseline[0], baseline[1]);
+  const char *resource_source = IsWindows() ? "GetProcessHandleCount+Toolhelp32Threads" :
+      IsLinux() ? "/proc/self/fd+/proc/self/task" : "XNU proc_info(PROC_PIDLISTFDS+PROC_PIDLISTTHREADIDS+PROC_PIDTASKINFO)";
+  fprintf(barriers, "{\"type\":\"os-baseline\",\"source\":\"%s\",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64,
+          resource_source, baseline[0], baseline[1]);
+  if (IsXnu()) identity_fields(barriers, NULL);
+  darwin_resource_fields(baseline[0], baseline[1]);
+  fputs("}\n", barriers);
   if (measure_soak) {
     CYCLE(!soak(requested, phase_ms, baseline));
   } else {

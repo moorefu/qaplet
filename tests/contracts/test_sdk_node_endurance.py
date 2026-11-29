@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: MIT
 """Strict replay of public observations from the Node workload Host."""
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
+from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, PERSISTENT, QUIET, SOURCE, Barriers, check_open_identity,
-                                verify_cycle_batch_timing, verify_cycle_timings, verify_endurance_source,
-                                verify_finished, verify_open_end_clock, verify_outer_elapsed, verify_sequential_timings)
+                                verify_cycle_batch_timing, verify_cycle_timings, verify_darwin_command, verify_endurance_source,
+                                verify_finished, verify_logs, verify_open_end_clock, verify_outer_elapsed,
+                                verify_sequential_timings)
 from workflow_support import identity
 
 
@@ -60,6 +65,22 @@ class EnduranceTiming(unittest.TestCase):
         producer['fixture']['sha256'] = '1' * 64
         with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
             verify_endurance_source(producer)
+
+    def test_retained_workload_pairs_are_scoped_to_the_original_supply(self):
+        for source, files in (
+            ('48b9423453335ac6f687aa8d0cb4355dc42f77ce', (
+                ('042c2c6b474d9362f00694b2f67ad4d03690b1111dc3eaa75e3c67fb73e4aa60', 34355),
+                ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729))),
+            ('e559ef433e78275b27721786c6f25191239d3f6b', (
+                ('7fc68d26560ec0f09cdcd722e8e8e8b9ec9bea345d1cb27ee7dc49c394913223', 34361),
+                ('7653d6a037e41c66ae64b16173a091fbd66e12c6f57f5e16817356ebff970389', 3731))),
+        ):
+            with self.subTest(source=source):
+                host, fixture = (dict(sha256=sha, size_bytes=size) for sha, size in files)
+                producer = dict(source=source, host_source=host, fixture=fixture)
+                verify_endurance_source(producer)
+                with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
+                    verify_endurance_source(dict(producer, source='a' * 40))
 
     def test_nested_batch_must_fit_in_the_mixed_cycle_and_its_barriers(self):
         verify_cycle_batch_timing((20, 15, 25), 0, 30, 40, 40)
@@ -122,6 +143,84 @@ class OpenApplication(unittest.TestCase):
         check_open_identity(identity, observed)
         with self.assertRaisesRegex(ValueError, 'OPEN'):
             check_open_identity(identity, dict(observed, application=2, root_settled=1))
+
+
+class DarwinLifecycle(unittest.TestCase):
+    def test_darwin_supervisor_verifies_raw_process_group_retirement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Path(directory) / 'command-capture'
+            capture.mkdir()
+            group = dict(runner_pid=30)
+            for phase in ('before', 'after'):
+                output, errors = (capture / f'group-{phase}.{stream}.log' for stream in ('stdout', 'stderr'))
+                output.write_bytes(b'30 29 S\n42 42 Z\n')
+                errors.write_bytes(b'')
+                group[phase] = dict(argv=list(DARWIN_PS), exit_code=0,
+                                    logs=dict(stdout=identity(output), stderr=identity(errors)))
+            cleanup = dict(complete=True, retained_processes_before_cleanup=0, live_group_members_after=0,
+                           group_sigkill_sent=False, group_signal_errno=None, scope='owned POSIX process group',
+                           escaped_sessions_claimed=False, darwin_group=group)
+            command = dict(exit_code=0, timed_out=False, supervisor_reason=None, supervisor_cleanup=cleanup,
+                           cwd=directory, pid=42, parent_fstat_regular=[True] * 3, capture=dict(truncated=False))
+            verify_darwin_command(command, Path)
+
+            after = Path(group['after']['logs']['stdout']['path'])
+            after.write_bytes(b'30 29 S\n42 42 Z\n43 42 S\n')
+            group['after']['logs']['stdout'] = identity(after)
+            with self.assertRaisesRegex(ValueError, 'originals do not establish native exit'):
+                verify_darwin_command(command, Path)
+
+    def test_replay_requires_complete_native_inventory_at_every_retirement_barrier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw, progress, stdout = (Path(directory) / name for name in ('barriers', 'progress', 'stdout'))
+            stdout.write_bytes(b'')
+            identity = dict(process_id=42, owner_thread_id=2**35)
+            ready = dict(identity, type='ready', phase='lifecycle', completed=0, requested=1,
+                         application_id=0, at_ms=100, elapsed_ms=0)
+            final = dict(ready, type='final', phase='complete', completed=1, at_ms=112, elapsed_ms=12)
+            self.write_rows(progress, [ready, final])
+            baseline = dict(identity, type='os-baseline', application_id=0,
+                            source='XNU proc_info(PROC_PIDLISTFDS+PROC_PIDLISTTHREADIDS+PROC_PIDTASKINFO)',
+                            handles=5, threads=1, file_descriptors=[0, 1, 2, 3, 4], native_thread_ids=[2**35],
+                            rss_bytes=4096, cpu_microseconds=3)
+            rows = []
+            for app in range(1, 5):
+                quiet = dict.fromkeys(QUIET + PERSISTENT + ('tokens', 'engine', 'stream_objects', 'backing_bytes'), 0)
+                state = dict(quiet, **identity, application_id=app, application=2, application_reason=6,
+                             exit_code=0, started=1, ledger=0, accepted=1, consumed=1)
+                cycle = {key: value for key, value in baseline.items() if key != 'source'}
+                start = 100 + (app - 1) * 3
+                rows.extend([
+                    dict(state, type='finished', lifecycle=0, root_settled=1, hooks=['beforeExit', 'exit'], at_ms=start + 1),
+                    dict(state, type='quiescent', lifecycle=4, native_state=2, at_ms=start + 2),
+                    dict(cycle, type='cycle', application_id=app, phase='warmup' if app < 4 else 'measured',
+                         index=app if app < 4 else 1, outcome=3, elapsed_ms=3, cpu_microseconds=app),
+                ])
+                if app == 3:
+                    rows.append(baseline)
+            self.write_rows(raw, rows)
+            result = verify_logs(raw, progress, stdout, 'lifecycle', 1, 0, 'Darwin')
+            self.assertEqual(result['native_observations']['sample_count'], 5)
+
+            invalid_records = [
+                (-1, {'native_thread_ids': [41]}),
+                (-1, {'file_descriptors': [0, 1, 2, 3, 3]}),
+                (-1, {'file_descriptors': [0, 1, 2, 3], 'handles': 5}),
+                (-1, {'cpu_microseconds': 1}),
+                (-4, {'process_id': 41}),
+                (2, {'native_thread_ids': []}),
+            ]
+            for index, invalid in invalid_records:
+                with self.subTest(invalid=invalid):
+                    broken = list(rows)
+                    broken[index] = dict(broken[index], **invalid)
+                    self.write_rows(raw, broken)
+                    with self.assertRaisesRegex(ValueError, 'Darwin'):
+                        verify_logs(raw, progress, stdout, 'lifecycle', 1, 0, 'Darwin')
+
+    @staticmethod
+    def write_rows(path, rows):
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
 
 
 if __name__ == '__main__':

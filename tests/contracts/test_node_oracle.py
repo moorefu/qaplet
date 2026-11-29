@@ -3,6 +3,7 @@
 import json
 from contextlib import nullcontext
 import os
+import platform
 import shutil
 from pathlib import Path
 import subprocess
@@ -13,6 +14,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/node_oracle.py"
+sys.path.insert(0, str(CLI.parent))
+
+from node_oracle import compare
 
 
 class NodeOracleContracts(unittest.TestCase):
@@ -94,6 +98,24 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(data["cases"][0]["oracle"]["status"], "not_run")
             self.assertEqual(data["cases"][0]["product"]["status"], "not_run")
 
+    def test_cross_host_replay_normalizes_only_the_captured_working_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stderr = root / "stderr.log"
+            stderr.touch()
+            contract = {"contract": {"exit_code": 0, "stdout": "json", "stderr": "empty"},
+                        "normalizations": [{"kind": "cwd-root", "field": "/file"}]}
+            for first, second, separator in (("/capture/left", "/capture/right", "/"),
+                                             ("D:\\capture\\left", "D:\\capture\\right", "\\")):
+                observations = []
+                for name, cwd in (("left", first), ("right", second)):
+                    stdout = root / (name + ".log")
+                    stdout.write_text(json.dumps({"file": cwd + separator + "nested.txt"}), encoding="utf-8")
+                    observations.append({"command": {"cwd": cwd, "exit_code": 0, "stdout_log": str(stdout),
+                                                     "stderr_log": str(stderr)}})
+                with self.subTest(captured_cwd=first):
+                    self.assertEqual(compare(contract, *observations), [])
+
     def test_output_budget_failure_preserves_supervisor_reason(self):
         with tempfile.TemporaryDirectory() as temp:
             data = self.invoke_controlled(Path(temp), [sys.executable, "-c", "print('x' * 2000000)"],
@@ -130,7 +152,7 @@ class NodeOracleContracts(unittest.TestCase):
                 self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
                 self.assertNotIn(b'late-child-output', before[0])
 
-    @unittest.skipIf(os.name == 'nt', 'controlled POSIX observation filesystem; not a Windows platform claim')
+    @unittest.skipUnless(sys.platform.startswith("linux"), "controlled Linux /proc observation filesystem")
     def test_unknown_owned_group_completion_fails_without_cleanup_certainty(self):
         for fault in ('unavailable', 'inspection-refused'):
             for stdio in ('pipes', 'regular-files'):
@@ -169,6 +191,25 @@ class NodeOracleContracts(unittest.TestCase):
                     time.sleep(.5)
                     self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
                     self.assertNotIn(b'late-child-output', before[0])
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires an actual Darwin process group")
+    def test_darwin_process_group_retires_an_inherited_writer_and_retains_actual_samples(self):
+        for stdio in ("pipes", "regular-files"):
+            with self.subTest(stdio=stdio), tempfile.TemporaryDirectory() as temp:
+                writer = "import time,os;time.sleep(3);os.write(1,b'late-child-output')"
+                command = [sys.executable, "-c", "import subprocess,sys;"
+                           f"subprocess.Popen([sys.executable,'-c',{writer!r}]);print('leader done')"]
+                result = self.invoke_controlled(Path(temp), command, timeout=1, stdio=stdio)
+                product = result["cases"][0]["product"]
+                observed = product["command"]
+                cleanup = observed["supervisor_cleanup"]
+                self.assertEqual((product["status"], observed["supervisor_reason"]), ("run_failed", "timeout"), result)
+                self.assertEqual((cleanup["complete"], cleanup["live_group_members_after"]), (True, 0), result)
+                raw = cleanup["darwin_group"]
+                self.assertGreater(cleanup["retained_processes_before_cleanup"], 0, result)
+                self.assertNotEqual(Path(raw["before"]["logs"]["stdout"]["path"]).read_bytes(),
+                                    Path(raw["after"]["logs"]["stdout"]["path"]).read_bytes())
+                self.assertEqual(Path(observed["stdout_log"]).read_bytes(), b"leader done\n")
 
     def test_regular_capture_budget_does_not_change_fixture_file_semantics(self):
         with tempfile.TemporaryDirectory() as temp:

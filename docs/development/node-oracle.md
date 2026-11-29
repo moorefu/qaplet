@@ -105,10 +105,12 @@ The limit does not change fixture-created file semantics.
 
 Windows starts a new suspended process, assigns and verifies its membership in
 an owned non-breakaway kill-on-close Job, then resumes it. Inability to establish
-that fence rejects the execution before fixture instructions run. POSIX keeps
-its session leader unreaped until signalling the owned process group, so the
-group ID cannot be recycled first; Linux additionally observes live group
-members. Unavailable or refused process observation is unknown, never zero:
+that fence rejects the execution before fixture instructions run. On Linux and
+Darwin the session leader stays unreaped through the final group observation, so
+the group ID cannot be recycled first. Linux reads live members through `/proc`.
+Darwin retains native `ps` tables for the owned group. It omits the signal when
+the tables show that the leader has exited and no live group members remain.
+Unavailable or refused process observation is unknown:
 the run fails with `descendant_observation_unavailable`, and cleanup `complete`
 remains null if no reliable post-termination observation is available. Sending
 SIGKILL alone does not establish group retirement. Escaped POSIX sessions and reaping adopted descendants are outside that
@@ -134,9 +136,9 @@ fixed Oracle at both endpoints with distinct arguments. They prove the runner
 rejects specific result/error-field/order/range/file differences and accepts
 declared races; they do not prove Qaplet supports any Node API.
 
-POSIX controlled probes may supply `--controlled-proc-root DIRECTORY` to replace
+Linux controlled probes may supply `--controlled-proc-root DIRECTORY` to replace
 only the process-observation filesystem. The receipt labels that substitution;
-it requires `--controlled-probe` and is rejected on Windows. Missing observation
+it requires `--controlled-probe`. Missing observation
 and an actual refused stat read exercise a real supervised child without changing
 host `/proc`. These are tool fault probes, not executions on a product platform
 without `/proc`.
