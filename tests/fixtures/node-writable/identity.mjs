@@ -13,6 +13,5 @@ check(new Writable() instanceof Stream && new Stream() instanceof EventEmitter, 
 check(isBuiltin('stream') && isBuiltin('node:stream') && builtinModules.includes('stream'), 'registration');
 check(stream.Duplex === Duplex && stream.Transform === Transform && stream.PassThrough === PassThrough &&
   stream.Readable === Readable, 'composed Stream export identity');
-check(stream.pipeline === undefined && stream.prototype.pipe === undefined,
-  'deferred exports and methods stay absent');
+check(stream.prototype.pipe === undefined, 'legacy base pipe stays absent');
 writeSync(1, '22-stream-identity\n');
