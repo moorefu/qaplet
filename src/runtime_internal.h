@@ -174,6 +174,7 @@ struct qaplet_runtime {
   qaplet_signal node_last_signal;
   JSAtom node_events_atom, node_signal_atoms[2];
   uint32_t node_os_file_windows_error;
+  int32_t node_os_file_ntstatus;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

@@ -93,7 +93,7 @@ JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const cha
   JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,value,"path",qaplet_node_filename(r,path),JS_PROP_C_W_E);
-  qaplet_record_node_file_error(r,error.error,error.windows_error);
+  qaplet_record_node_file_error(r,error.error,error.windows_error,0);
   JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,value);r->module_exception_code=QAPLET_MODULE_LOAD;
   return JS_Throw(c,value);
 }
@@ -445,7 +445,7 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
     qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   } else length=(size_t)st.st_size;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
-    qaplet_record_node_file_error(r,error,open_error.windows_error);
+    qaplet_record_node_file_error(r,error,open_error.windows_error,0);
     reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
   }
   if(!present)length=0;

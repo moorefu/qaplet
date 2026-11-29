@@ -47,9 +47,9 @@ Node 源码使用 UTF-8 maximal-subpart replacement，与严格路径 UTF-8 分�
 额度共同约束。`qaplet_get_node_module_snapshot` 提供配置和 resolver 的公开 POD 当前量／峰值；
 静态和实例 capabilities 及生成的 ImportMeta 类型来自同一 matrix。
 
-私有 URL 服务边界执行实际 GC，退役其临时 encoder backing 的 storage metadata。
-这不淘汰固定配置或模块 job；用户仍持有的 Buffer 不会因此消失。native 已满时，
-可预检的 import 拒绝仍可由 await 捕获；相同的真实未处理拒绝仍使应用失败。
+私有 URL 服务把编码写入引擎堆计费的临时视图，并在服务边界让 GC 回收临时对象。
+存活的 Buffer、固定配置及模块 job 继续按其所有权计费。native 已满时，应用可以通过
+await 捕获 import 的预检拒绝。实际未处理的拒绝仍使应用失败。
 
 Windows libc 对实际 directory junction 返回 ENOLINK 时，私有 canonicalization 通过
 metadata-only CreateFile 和 GetFinalPathNameByHandleW 查询目标。输入、转换临时存储和
@@ -72,7 +72,7 @@ interop 见票 14。JSON 主线通过 `tests/fixtures/node-oracle/json-suite.jso
 
 `scripts/node_format_oracle_mutation.py` 从公开C消费者的实际源码取得相同driver与目标模块字节；显式公共环境桥接 `QAPLET_FORMAT_HOST` 选择原版Node的本地Host shim，原版三flags和四项环境清理保持不变，无自定义loader。成功／缺失配置固定、无效配置重试、CJS删除不清配置，以及parse／load修复和link／evaluation job固定分别实跑。repair driver的 `QAPLET_FORMAT_ORACLE=1` 只关闭产品独有的用户getter不读断言：原版Node读取所抛对象的name getter，Qaplet的安全typed诊断不读取；此受控差异不签发该getter case的parity，其余缓存和错误字段断言保持相同。
 
-模块 source open、stat 和读取在后续操作前捕获对应 errno／Win32 值。真实 access denied 为 Node EPERM，sharing violation 为 EBUSY，两者都可能有 libc errno 13。ESM／CJS 与同步 FS 共用 Node errno 身份表。`synchronous_files.last_native_error` 继续记录独立的 shim errno，`last_raw_native_error` 同步记录捕获的 Win32 原值或实际观察到的 errno。读出短于原先文件长度或出现额外字节时以 `EIO`／`read` 拒绝。前序读取错误保留为 JS 原因，close 失败另进 cleanup 诊断并持续占用未知 handle。Package 元数据继续遵循配置错误身份，realpath 失败与 source open 分开。真实 Windows ACL 夹具和已恢复读取由公开 CLI 对照，受控读写顺序和 Win32 拒绝使用独立证据。
+模块 source open、stat 和读取在后续操作前捕获对应 errno／Win32 值。真实 access denied 为 Node EPERM，sharing violation 为 EBUSY，两者都可能有 libc errno 13。ESM／CJS 与同步 FS 共用 Node errno 身份表。`synchronous_files.last_native_error` 继续记录独立的 shim errno，`last_raw_native_error` 同步记录捕获的 Win32 原值、有符号 NTSTATUS 或实际观察到的 errno。读出短于原先文件长度或出现额外字节时以 `EIO`／`read` 拒绝。前序读取错误保留为 JS 原因，close 失败另进 cleanup 诊断并持续占用未知 handle。Package 元数据继续遵循配置错误身份，realpath 失败与 source open 分开。真实 Windows ACL 夹具和已恢复读取由公开 CLI 对照，受控读写顺序和 Win32 拒绝使用独立证据。
 
 locked libc 的 realpath 输入／输出最多1023字节，调用方提供 PATH_MAX1024结果缓冲保持此合同，Windows junction／UNC 后备转换仍沿原路径预算。缓冲先按 Native 额度预检，再由原分配器取得；额度拒绝可恢复，实际 NULL 保留核心首因。OS 单独返回 ENOMEM 为可恢复文件错误，不据此认定分配失败。历史名 `12-c-allocation-realpath` 的新执行验证这一 OS 错误来源，旧成绩保持旧source身份。
 

@@ -30,6 +30,7 @@ enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30};
 typedef struct {
   uint32_t windows_error;
+  int32_t ntstatus;
   int observed,windows_access_denied;
 } file_error_origin;
 #define FILE_ERROR_ADAPTER ((file_error_origin){0})
@@ -59,16 +60,17 @@ static JSValue bad(JSContext *c,const char *code,int range){
   if(range)JS_ThrowRangeError(c,"File argument out of range");else JS_ThrowTypeError(c,"Invalid file argument");
   JSValue e=JS_GetException(c);if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}return JS_Throw(c,e);
 }
-void qaplet_record_node_file_error(qaplet_runtime *r,int error,uint32_t windows_error){
+void qaplet_record_node_file_error(qaplet_runtime *r,int error,uint32_t windows_error,int32_t ntstatus){
   pthread_mutex_lock(&r->mutex);
   r->node_os_file_error=error;
   r->node_os_file_windows_error=windows_error;
+  r->node_os_file_ntstatus=ntstatus;
   pthread_mutex_unlock(&r->mutex);
 }
 static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueConst path,JSValueConst dest,file_error_origin origin){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
   qaplet_node_os_identity(error,origin.windows_access_denied,&name,&number);
-  if(origin.observed)qaplet_record_node_file_error(r,error,origin.windows_error);
+  if(origin.observed)qaplet_record_node_file_error(r,error,origin.windows_error,origin.ntstatus);
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
   JS_DefinePropertyValueStr(c,e,"message",JS_NewString(c,"File operation failed"),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,name),JS_PROP_C_W_E);

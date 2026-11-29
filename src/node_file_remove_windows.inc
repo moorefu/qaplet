@@ -7,13 +7,6 @@
 /* Win32 entries are opened relative to their actual parent handles with
  * FILE_OPEN_REPARSE_POINT. Directory replacements and junctions cannot cause
  * an enumerated child handle to traverse a reparse point. */
-static int windows_remove_status(NtStatus native, file_error_origin *origin) {
-  SetLastError(RtlNtStatusToDosError(native));
-  int error=windows_error(origin);
-  if(origin)origin->windows_error=0;
-  return error;
-}
-
 static int windows_remove_close(qaplet_runtime *runtime, int64_t handle, file_error_origin *origin) {
   int closed = CloseHandle(handle);
   uint32_t native = closed ? 0 : GetLastError();
@@ -58,7 +51,7 @@ static qaplet_code windows_remove_open(qaplet_runtime *runtime, remove_directory
     struct NtIoStatusBlock io;
     NtStatus native = NtOpenFile(&frame->windows_handle, access, &attributes, &io, share,
                                 synchronous_nonalert | kNtFileFlagOpenReparsePoint);
-    if (native) *error = windows_remove_status(native, origin);
+    if (native) *error = windows_status_error(native, origin);
   } else {
     char16_t wide[PATH_MAX];
     if (__mkntpathat(AT_FDCWD, text, wide) < 0) *error = errno;
@@ -107,7 +100,7 @@ static int windows_remove_mark(int64_t handle, file_error_origin *origin) {
   struct NtIoStatusBlock io;
   uint8_t remove = 1;
   NtStatus native = NtSetInformationFile(handle, &io, &remove, sizeof(remove), kNtFileDispositionInformation);
-  return native ? windows_remove_status(native, origin) : 0;
+  return native ? windows_status_error(native, origin) : 0;
 }
 
 static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, const char *path,
@@ -157,7 +150,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
         continue;
       }
       if (RtlNtStatusToDosError(native) != kNtErrorNoMoreFiles) {
-        error = windows_remove_status(native, &origin);
+        error = windows_status_error(native, &origin);
         break;
       }
     }

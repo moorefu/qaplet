@@ -44,7 +44,7 @@ static qaplet_code entry(qaplet_runtime *r,const char *p,qaplet_progress *s){
  diagnostic.message=message;diagnostic.capacity=sizeof(message);
  qaplet_code c=qaplet_run_entry(r,p,strlen(p),s,&diagnostic);
  for(unsigned i=0;!c&&s->phase==QAPLET_PHASE_PENDING&&i<8;++i)c=qaplet_pump(r,s,&diagnostic);
- if(c)fprintf(stderr,"file entry %s: %u %s\n",p,c,message);
+ if(c && c!=QAPLET_EXECUTION_STOPPED)fprintf(stderr,"file entry %s: %u %s\n",p,c,message);
  return c;
 }
 static int isolation(const char *fixture){

@@ -2,6 +2,12 @@
 import { Buffer } from 'node:buffer';
 import { Writable } from 'node:stream';
 
+declare global {
+  interface QapletBuffer {
+    extension(): number;
+  }
+}
+
 const buffer = Buffer.from(new SharedArrayBuffer(16));
 const backing: ArrayBufferLike = buffer.buffer;
 const bytes: Uint8Array = buffer;
@@ -13,4 +19,5 @@ const output = new Writable({ write(_value, _encoding, callback) { callback(); }
 output.write(buffer);
 output.write(slice);
 output.write(alias);
-void [backing, bytes, offset, text];
+const extension: number = buffer.extension();
+void [backing, bytes, offset, text, extension];

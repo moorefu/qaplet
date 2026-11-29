@@ -489,8 +489,8 @@ qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,q
  * does not change that backing.
  * Instance data references the same matrix identity and reports actual mode,
  * configured standard streams, current attachment/native route and cleanup.
- * synchronous_files.last_raw_native_error preserves a captured Win32 error
- * or the observed errno. last_native_error retains the existing errno view.
+ * synchronous_files.last_raw_native_error preserves a captured Win32 error,
+ * signed NTSTATUS, or observed errno. last_native_error retains the errno view.
  * Its signal_injection array reports identities that may be posted to this
  * instance at the time of the query. It describes explicit Host routing.
  * Instance stdio helper_retained remains true until physical join, including

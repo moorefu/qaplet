@@ -45,6 +45,12 @@ static int windows_error(file_error_origin *origin){
   if(origin)*origin=(file_error_origin){.windows_error=raw,.observed=1,.windows_access_denied=raw==5};
   return errno;
 }
+static int windows_status_error(NtStatus status,file_error_origin *origin){
+  SetLastError(RtlNtStatusToDosError(status));
+  int error=windows_error(origin);
+  if(origin){origin->windows_error=0;origin->ntstatus=status;}
+  return error;
+}
 static int windows_extent(file_record *f,int64_t *size,file_error_origin *native){
   struct NtByHandleFileInformation info;
   if(!GetFileInformationByHandle(f->handle,&info)){windows_error(native);return -1;}
@@ -183,7 +189,7 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
     int status=NtReadVirtualMemory(GetCurrentProcess(),writing ? data : (char *)f->view+offset,
       writing ? (char *)f->view+offset : data,length,&copied);
     int error=0;file_error_origin origin=FILE_ERROR_NATIVE;
-    if(status){SetLastError(RtlNtStatusToDosError(status));error=windows_error(&origin);origin.windows_error=0;}
+    if(status)error=windows_status_error(status,&origin);
     if(!error && writing && !FlushViewOfFile(f->view,0))error=windows_error(&origin);
     file_error_origin unmap_origin=FILE_ERROR_NATIVE;
     int unmap_error=windows_unmap(r,f,&unmap_origin);if(!error){error=unmap_error;origin=unmap_origin;}
