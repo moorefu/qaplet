@@ -2521,6 +2521,41 @@
       "seam": "Public CLI and fixed Node. Native broken stdin pipe and partial stdout on cancellation"
     },
     {
+      "id": "37-execfile-order",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Prepended close and error listeners run before the execFile callback"
+    },
+    {
+      "id": "37-execfile-pre-data",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Prepended data listener aborts before the initial output is captured"
+    },
+    {
+      "id": "37-execfile-explicit-undefined",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. An explicitly undefined encoding selects Buffer"
+    },
+    {
+      "id": "37-execfile-mutated-encoding",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Changing one output stream encoding yields mixed callback types"
+    },
+    {
+      "id": "37-execfile-throwing-callback",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Ordinary callback failure precedes later public close delivery"
+    },
+    {
+      "id": "37-execfile-timeout-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Actual Linux SIGTERM is ignored and the still-live child accepts Abort after timeout"
+    },
+    {
+      "id": "37-execfile-overflow-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Actual Linux SIGTERM is ignored and the still-live child accepts Abort after maxBuffer"
+    },
+    {
       "id": "37-execfile-sdk-limits",
       "source": "tests/native/sdk_process.c",
       "seam": "Package-external C resource settings, atomic refusal and retained partial output"
@@ -17517,9 +17552,16 @@
         "37-execfile-broken",
         "37-execfile-sdk-limits",
         "37-execfile-sdk-held",
-        "37-execfile-sdk-retirement"
+        "37-execfile-sdk-retirement",
+        "37-execfile-order",
+        "37-execfile-pre-data",
+        "37-execfile-explicit-undefined",
+        "37-execfile-mutated-encoding",
+        "37-execfile-throwing-callback",
+        "37-execfile-timeout-abort",
+        "37-execfile-overflow-abort"
       ],
-      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement.",
+      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement. Ordered capture subscriptions consume instance listener capacity before native admission. Explicit undefined encoding selects Buffer, while omitting the option uses UTF-8. Changing the encoding of a returned output stream can change that side of the callback to string.",
       "evidence": []
     },
     {

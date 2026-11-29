@@ -13,7 +13,7 @@ declare module "node:child_process" {
     detached?: false;
   }
   export type ExecFileEncoding = "buffer" | "utf8" | "utf-8" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2" | "ascii" | "latin1" | "binary" | "hex" | "base64" | "base64url";
-  export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding> extends SpawnOptions {
+  export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding | undefined> extends SpawnOptions {
     encoding?: E;
     timeout?: number;
     maxBuffer?: number;
@@ -31,13 +31,18 @@ declare module "node:child_process" {
     spawnargs?: string[];
     cause?: unknown;
   }
+  /** Callback types describe the initial encoding. Calling setEncoding on an output stream can change that side to string. */
   export type ExecFileCallback<T = string> = (error: ExecFileError | null, stdout: T, stderr: T) => void;
-  type ExecFileCaptureOptions<E extends ExecFileEncoding | undefined> = ExecFileOptions<E> & ([E] extends ["buffer"] ? { encoding: "buffer" } : unknown);
+  type ExecFileOutput<E> = E extends "buffer" | undefined ? ReturnType<typeof Buffer.from> : string;
   export interface ExecFile {
     (file: string, callback?: ExecFileCallback): ChildProcess;
     (file: string, args: readonly string[], callback?: ExecFileCallback): ChildProcess;
-    <E extends ExecFileEncoding | undefined = "utf8">(file: string, options: ExecFileCaptureOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;
-    <E extends ExecFileEncoding | undefined = "utf8">(file: string, args: readonly string[], options: ExecFileCaptureOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;
+    <E extends ExecFileEncoding | undefined>(file: string, options: ExecFileOptions<E> & { encoding: E }, callback?: ExecFileCallback<ExecFileOutput<E>>): ChildProcess;
+    <E extends ExecFileEncoding | undefined>(file: string, args: readonly string[], options: ExecFileOptions<E> & { encoding: E }, callback?: ExecFileCallback<ExecFileOutput<E>>): ChildProcess;
+    (file: string, options: ExecFileOptions<never>, callback?: ExecFileCallback): ChildProcess;
+    (file: string, args: readonly string[], options: ExecFileOptions<never>, callback?: ExecFileCallback): ChildProcess;
+    (file: string, options: ExecFileOptions, callback?: ExecFileCallback<ExecFileOutput<ExecFileEncoding>>): ChildProcess;
+    (file: string, args: readonly string[], options: ExecFileOptions, callback?: ExecFileCallback<ExecFileOutput<ExecFileEncoding>>): ChildProcess;
   }
   export interface ChildProcess extends EventEmitter {
     pid: number | undefined;

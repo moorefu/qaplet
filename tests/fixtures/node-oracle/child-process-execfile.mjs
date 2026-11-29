@@ -8,33 +8,37 @@ function pass() {
   process.stdout.write('execFile: ' + mode + '\n');
 }
 
-if (mode === 'success') {
+if (mode === 'success' || mode === 'order') {
   check(childProcess.execFile === execFile, 'named/default identity');
-  let exited = false, calls = 0;
+  let exited = false, prepended = false, calls = 0;
   const child = execFile(file, args, { encoding: 'buffer' }, (error, stdout, stderr) => {
     check(exited && error?.code === 37 && ++calls === 1, 'exit before callback with status');
+    check(mode !== 'order' || prepended, 'prepended close precedes callback');
     check(Buffer.isBuffer(stdout) && String([...stdout]) === '73,0,255,78,10', 'captured stdout');
     check(Buffer.isBuffer(stderr) && String([...stderr]) === '69,0,254,82', 'independent stderr');
   });
   check(child instanceof ChildProcess, 'the managed ChildProcess is returned');
   child.stdin.end(Buffer.from([73, 0, 255, 78, 10]));
   child.on('exit', (code, signal) => { check(code === 37 && signal === null, 'exit status'); exited = true; });
+  if (mode === 'order') child.prependOnceListener('close', () => { check(!calls, 'callback ran before prepended close'); prepended = true; });
   child.on('close', () => { check(calls === 1, 'callback before public close'); pass(); });
-} else if (mode === 'abort' || mode === 'pre-abort') {
+} else if (mode === 'abort' || mode === 'pre-abort' || mode === 'pre-data') {
   const controller = new AbortController();
   const reason = new Error('stop requested');
   const preAborted = mode === 'pre-abort';
   if (preAborted) controller.abort(reason);
-  let failure, spawned = false, exited = false, emitted = false, calls = 0;
+  let failure, spawned = false, exited = false, emitted = false, prepended = false, calls = 0;
   const child = execFile(file, args, {signal: controller.signal, encoding: 'buffer'}, (error, stdout, stderr) => {
     check(spawned && !exited && !emitted && ++calls === 1, 'early single cancellation callback');
     check(error instanceof Error && error.name === 'AbortError' && error.code === 'ABORT_ERR' &&
           error.cause === reason && error.cmd.startsWith(file), 'AbortError fields');
-    check(String([...stdout]) === (preAborted ? '' : '82,0,1,255,84,10') && !stderr.length,
+    check(prepended, 'prepended error precedes callback');
+    check(String([...stdout]) === (mode === 'abort' ? '82,0,1,255,84,10' : '') && !stderr.length,
           'already-captured abort output');
     failure = error;
   });
   child.on('spawn', () => { spawned = true; });
+  child.prependOnceListener('error', error => { check(!calls && error.code === 'ABORT_ERR', 'callback ran before prepended error'); prepended = true; });
   child.on('error', error => { check(error === failure, 'callback and error share the error'); emitted = true; });
   child.on('exit', (code, signal) => {
     check(emitted && calls === 1 && code === null &&
@@ -42,7 +46,19 @@ if (mode === 'success') {
     exited = true;
   });
   child.on('close', () => { check(exited && emitted && calls === 1, 'Abort close order'); pass(); });
-  if (!preAborted) child.stdout.once('data', () => controller.abort(reason));
+  if (mode === 'pre-data') child.stdout.prependOnceListener('data', () => controller.abort(reason));
+  else if (!preAborted) child.stdout.once('data', () => controller.abort(reason));
+} else if (mode === 'timeout-abort' || mode === 'overflow-abort') {
+  const controller = new AbortController();
+  const timeout = mode === 'timeout-abort';
+  let calls = 0;
+  const options = timeout ? {timeout: 600} : {maxBuffer: 0};
+  const child = execFile(file, args, {...options, signal: controller.signal}, (error, stdout, stderr) => {
+    check(++calls === 1 && error?.code === 'ABORT_ERR' && stdout === (timeout ? 'R' : '') && stderr === '', 'live Abort after a termination request');
+  });
+  child.stdout.once('close', () => controller.abort());
+  child.on('error', () => child.stdin.end());
+  child.on('close', (code, signal) => { check(calls === 1 && code === 0 && signal === null, 'live child closed after Abort'); pass(); });
 } else if (mode === 'timeout') {
   const controller = new AbortController();
   let exited = false, calls = 0;
@@ -81,6 +97,26 @@ if (mode === 'success') {
       } else check(error?.code === 37 && stderr.toString() === 'RD', 'stderr has a separate maxBuffer');
     });
   child.on('close', () => { check(calls === 1, 'maxBuffer close order'); pass(); });
+} else if (mode === 'explicit-undefined' || mode === 'mutated-encoding') {
+  const mutates = mode === 'mutated-encoding';
+  let calls = 0;
+  const child = execFile(file, args, {encoding: mutates ? 'buffer' : undefined}, (error, stdout, stderr) => {
+    check(++calls === 1 && error === null && Buffer.isBuffer(stderr) && stderr.toString() === 'é漢🙂', 'explicit binary stderr');
+    check(mutates ? stdout === 'O' : Buffer.isBuffer(stdout) && stdout.toString() === 'O', 'stdout follows its encoding');
+  });
+  if (mutates) child.stdout.setEncoding('utf8');
+  child.stdout.once('data', () => child.stdin.end());
+  child.on('close', () => { check(calls === 1, 'encoding callback precedes close'); pass(); });
+} else if (mode === 'throwing-callback') {
+  const thrown = Error('ordinary execFile callback error');
+  let laterClose = false;
+  process.on('uncaughtException', error => { check(error === thrown && !laterClose, 'callback exception stops close delivery'); pass(); });
+  const child = execFile(file, args, (error, stdout, stderr) => {
+    check(error === null && stdout === 'O' && stderr === 'é漢🙂', 'output before exception');
+    throw thrown;
+  });
+  child.stdout.once('data', () => child.stdin.end());
+  child.on('close', () => { laterClose = true; });
 } else if (mode === 'stderr' || mode === 'zero' || mode === 'unicode') {
   const limits = mode === 'stderr' ? {maxBuffer: 3} : mode === 'zero' ? {maxBuffer: 0} : {};
   let calls = 0;
@@ -89,7 +125,7 @@ if (mode === 'success') {
     if (mode === 'unicode') {
       check(error === null && stdout === 'O' && stderr === 'é漢🙂', 'complete multibyte output');
     } else {
-      check(error instanceof RangeError && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', 'encoded maxBuffer');
+      check(error instanceof RangeError && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', 'encoded maxBuffer: ' + error?.code);
       if (mode === 'stderr') check(error.message.includes('stderr') && stdout === 'O' && stderr === 'é漢\ud83d',
                                    'stderr truncates in UTF-16 units after counting bytes');
       else check(error.message.includes('stdout') && stdout === '' && stderr === '', 'zero maxBuffer');
@@ -111,15 +147,16 @@ if (mode === 'success') {
   child.stdout.once('data', () => child.stdin.write('Z', error => { writes++; broken(error); }));
   child.on('close', () => { check(writes === 1 && errors === 1 && calls === 1, 'broken pipe outcomes'); pass(); });
 } else if (mode === 'missing') {
-  let failure, calls = 0;
+  let failure, calls = 0, prepended = false;
   const child = execFile(file, args, (error, stdout, stderr) => {
     check(error?.code === 'ENOENT' && error.errno === (process.platform === 'win32' ? -4058 : -2) &&
           error.syscall === 'spawn ' + file && error.path === file && String(error.spawnargs) === String(args) &&
-          error.cmd === file + ' literal' && stdout === '' && stderr === '' && ++calls === 1, 'startup failure fields');
+          error.cmd === file + ' literal' && stdout === '' && stderr === '' && ++calls === 1 && prepended, 'startup failure fields and order');
     failure = error;
   });
   child.on('spawn', () => { throw Error('missing child spawned'); });
   child.on('exit', () => { throw Error('missing child exited'); });
+  child.prependOnceListener('error', () => { check(!calls, 'startup callback ran before prepended error'); prepended = true; });
   child.on('error', error => { check(error === failure, 'startup error after callback'); });
   child.on('close', () => { check(calls === 1, 'startup close after callback'); pass(); });
 }

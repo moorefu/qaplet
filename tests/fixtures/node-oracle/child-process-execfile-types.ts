@@ -13,7 +13,8 @@ bare('owned', {encoding: 'buffer', maxBuffer: Infinity}, (error, stdout, stderr)
   void [outputs, errorCode];
 });
 execFile('owned', {}, (_error, stdout) => { stdout.toUpperCase(); });
-execFile('owned', [], {encoding: undefined}, (_error, stdout) => { stdout.toUpperCase(); });
+execFile('owned', [], {encoding: undefined}, (_error, stdout) => { stdout.readUInt8(0); });
+execFile('owned', {encoding: undefined}, (_error, stdout) => { stdout.readUInt8(0); });
 execFile<'buffer'>('owned', {encoding: 'buffer'}, (_error, stdout) => { stdout.readUInt8(0); });
 execFile('owned', ['unicode'], {encoding: 'buffer'}, (_error, stdout) => { stdout.readUInt8(0); });
 execFile('owned', () => {});
@@ -22,6 +23,10 @@ execFile('owned', []);
 execFile<'buffer'>('owned', {}, () => {});
 // @ts-expect-error Buffer output requires an explicit encoding in either options overload.
 execFile<'buffer'>('owned', [], {}, () => {});
+// @ts-expect-error Omitted encoding cannot select binary capture.
+execFile<undefined>('owned', {}, () => {});
+// @ts-expect-error Explicit undefined selects binary capture, including with strict optional property checks off.
+execFile<'utf8'>('owned', {encoding: undefined}, () => {});
 // @ts-expect-error execFile only launches a direct executable.
 execFile('owned', {shell: true});
 // @ts-expect-error SIGUSR1 is outside the selected child signal subset.
