@@ -66,7 +66,89 @@ finishes normally. The larger workload enters `QAPLET_MEMORY_LIMIT` and a later
 stop preserves the first cause. Both close and destroy with zero retained
 engine bytes and native operations/handles.
 
-The exploratory relink and C Host establish local behavior before the fixed
-Ubuntu SDK supply. Fixed supply and exact package-external C consumption remain
-pending. Other native targets, actual 64 KiB, endurance and formal M3 gates
-retain their existing scope.
+## Fixed Ubuntu supply and two-host replay
+
+Ubuntu built and sealed source `23fe2889f6ee42b1617dca7f9ad7b879b5c41562`
+from a clean snapshot. The SDK recipe is
+`10ec3f4d395048f6d85d8489551bb5216768782a069ae9a137011a10d4030682`
+and SDK content is
+`87dc84348848ba4139f21c7a4060622ae67cd54511ce340572f35382e0941efb`.
+The unified input ID is
+`3b637c113fd1ad2fb2ecef9ce6a45bdd30f9a8f1fdc7a0e290e47e52d3386f8c`.
+The locked engine amendment appends the stack-capture patch after the exact
+previous ordered manifest. Its source inventory changes only `quickjs.c` and
+`quickjs.h`. The Bellard repository, Commit, Tree, original file inventory and
+license agree with the prior engine selection.
+
+Linux x64 and Windows x64 consumed the same `qaplet.com` and each matched all
+12 Commander cases against the signed Node v24.21.0 Oracle. The cases cover
+long and short options, Unicode names and text, help/version, unknown and
+missing options, missing files and parent directories, a directory passed as an
+output path, a read-only destination, and original package/builtin identity.
+Actual pipes and regular files carry stdout and stderr. Both successful
+conversions produced SHA-256
+`a8e9a95cc3d5ccadae43511a8234ed74ac364b26bbc28164cb47fa4551ac6cbf`.
+Linux reports `EACCES` and Windows reports `EPERM` on the read-only file, in
+agreement with their respective Oracle. The reference bytes survive both
+failures. The supervisor observed zero retained product processes before cleanup
+in every application case.
+
+The locked npm inputs were materialized offline separately on both hosts. Both
+receipts bind npm lock
+`9a2d9aafbafe4fdb814114ce7fbebcd8298da28f7c4e809b968ab24886acdb95`
+and the original Commander 15.0.0 archive
+`632c1e039b31e98fa79c4fae5b10a5ffbbf9df0f21c9ffb3d74e95734b30696f`.
+The actual distribution is loaded from `node_modules`, including its original
+`node:child_process` import. The product has an empty `PATH` in these cases and
+reports the Qaplet/QuickJS identity. The Node interpreter is a separate Oracle
+process. The fixed Node-mode stack fixture and public legacy-mode absence check
+pass on both hosts.
+
+Ubuntu extracted checksum-verified public headers and archives from the sealed
+ZIP and compiled the independent C Host outside the source checkout. Both hosts
+ran the identical C artifact for 3 ordinary cases and 2 controlled heap cases.
+The ordinary cases prove missing-input and file-limit exit code 2, stop after
+read admission, an absent destination, and physical retirement before destroy.
+The controlled cases preserve the primary engine memory reason and retire the
+engine heap and native resources. TypeScript 6.0.3 reports zero diagnostics for
+the sealed stack declaration and a typed call-site fixture with both library-check
+settings. A separate full SDK declaration check passes with `skipLibCheck` and
+reports the existing `QapletBuffer` TS2430 when checking every library.
+
+### Retained original receipts
+
+The producer files below are under the Ubuntu build output
+`C:/Users/moorefu/AppData/Local/Temp/qaplet-m3-validation-20261129/out/37-40-sdk-23fe288/`.
+
+| Producer file | SHA-256 |
+| --- | --- |
+| `workflow.json` | `f5d3872e0dc42a85d98cac811295330f655b7a9c95933bd798787f53ee12b76f` |
+| `sdk-build.json` | `f8e2ed4eb073bf97e4001d284dc468d848651cbe265c8925cd69fb9c52aab1fe` |
+| `source-snapshot.json` | `a502e851a9a026518431949269366ce4b0dad5d21e3ed15136034c0e50287d8f` |
+| `artifacts/qaplet.com` | `222f7f0b4bd663dd49f0ad2eda3628222ee713d46fc66becacfa20b0247145f5` |
+| `artifacts/qaplet-sdk.zip` | `5884d73176589bb0d648f3b9b724b0840f376fb9b7fb842fcfcbee2a2f9a7345` |
+
+The following paths are under the main workspace `out/qaplet-m3/40-commander/`.
+Raw streams, Node identities, npm receipts, package data, case arguments and
+cleanup observations are adjacent to the reports. Replay scripts are in
+`commands/`.
+
+| Consumer file | SHA-256 |
+| --- | --- |
+| `final-23fe288-linux/commander.json` | `f0441dfacb682d864033ab6200133c8e92ee758b364d21bb9a69c400112e486d` |
+| `final-23fe288-win/commander.json` | `fa3a2b174aec241596c8d1245dce7dccd75c2d2f3a518f550a5a4a20cf23bbda` |
+| `final-23fe288-linux/stack.json` | `c661125748e25842542bd35b0779f2d8ed10f4e6f89af73a9c233f670a3a7a36` |
+| `final-23fe288-win/stack.json` | `0f1adfb3013fcdb449a498cebd751144307c2481d1a744b1d62d93b7001031fe` |
+| `final-23fe288-linux/legacy/report.json` | `1e7ac23a0867c69f38869a92e5d171d928cf0459b32622969ccd08e7b60154cb` |
+| `final-23fe288-win/legacy/report.json` | `84728b2f9c5fc1cbdc5277193446ba09c544c38a03f6e6718c312df16abccc9f` |
+| `sealed-host-23fe288/sealed-inputs.json` | `40511f1c7dfc0ee86ea64e4e225a997da157ebb3ae6f521849c5cf99ee389a7a` |
+| `sealed-host-23fe288/commander-host.com` | `27cd5289eb97591a0dc220a360a66d1a60f50b2f4750a058a9f9f02354b8dff9` |
+| `final-23fe288-linux/host/report.json` | `04662d492f8fd3ccf219c490126225498c12363f84649527fa3d3e87a5f44cac` |
+| `final-23fe288-win/host/report.json` | `c11e2a4029f258cc73bc7a5c5626d93959af1e4dbab6cb2a15482e58cd230347` |
+| `final-23fe288-linux/heap/report.json` | `c6948bd73b33c4073ac4463e3ec50557681a642698dd766ae99ea90e278aabf7` |
+| `final-23fe288-win/heap/report.json` | `586fbe45bc76f97614eedc7f0c8f8f737c4d271eac58ba4d4161e8248d146b85` |
+| `final-23fe288-win/types.json` | `5bd7fb36c9f13f1d5f71912f57ee2a0b01b81ec88def4ffd75b7f72d23df90b3` |
+| `types-23fe288/report.json` | `f2985e852d84aa4dabee13e472cc9412b68d1380b0ebdb90824ead3e5165dd15` |
+
+Other native targets, actual 64 KiB, endurance and formal M3 gates remain
+pending.
