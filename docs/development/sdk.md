@@ -64,6 +64,17 @@ a cleanup error. Recorded finite waits are cumulative active-wait budgets,
 not a hard limit on the entire close/quiesce/native-destructor call. A supervisor
 timeout is an incomplete execution, never proof of native cleanup.
 
+`scripts/sdk_node_mixed.py` builds the Node-mode C Host outside the source tree
+using a frozen Ubuntu `--supplier` report and its `--archive`. It runs a real
+child, file streams, stdio, timers, Host events and native work together.
+The cases exercise full-queue delivery, both stop/claim orders, strong exit,
+execution-budget failure, closing an unsettled entry and shared Work/I/O
+admission limits. Replay the audited Host
+on another platform with `--replay UBUNTU_OUT/report.json` and the same archive.
+Provide `--loader` on hosts that need the native APE loader and a fresh
+`--output-dir`. `--case` selects individual cases. The report separates child
+exit, Context close, physical worker join and SDK quiescence.
+
 M2 `qaplet_get_resource_snapshot` adds an independent, versioned POD alongside
 the existing snapshots. It reports the shared Work/I/O operation and data
 reservations, I/O endpoint/operation/data current values and peaks, and the
