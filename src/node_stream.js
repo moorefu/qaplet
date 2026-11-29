@@ -17,14 +17,14 @@
   const readInteger = parseInt;
   const ignore = () => {};
 
-  const CREATE = 0, CHECK = 1, ACCEPT = 2, RELEASE = 3, RETIRE = 4, REPLACE = 5;
+  const CREATE = 0, CHECK = 1, ACCEPT = 2, RELEASE = 3, RETIRE = 4, REPLACE = 5, CHECK_CHAIN = 6;
   const invalid = (code, message) => assign(new TypeErrorType(message), {code});
   const failure = (code, message) => assign(new ErrorType(message), {code});
   const destroyedError = () => failure('ERR_STREAM_DESTROYED', 'Stream is destroyed');
   const multipleCallback = () => failure('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 
   const streamConstruction = Symbol();
-  let closeObservers, readStatus, writeStatus;
+  let closeObservers, readStatus, writeStatus, connectPipe;
 
   function notifyClose(stream) {
     const observers = closeObservers(stream);
@@ -547,6 +547,7 @@
         state: stream.#state, finished: stream.#ended,
         closes: stream.#autoDestroy && stream.#emitClose,
       } : undefined;
+      connectPipe = (stream, destination, end) => stream.#connectPipe(destination, end, true);
     }
 
     constructor(options, duplex) {
@@ -912,7 +913,11 @@
     #flow() { while (this.#flowing && !this.#state.destroyed && this.read() !== null) {} }
 
     pipe(destination, options) {
-      const end = options?.end !== false;
+      this.#connectPipe(destination, options?.end !== false, false);
+      return destination;
+    }
+
+    #connectPipe(destination, end, deferred) {
       const connection = {destination, listeners: [], waiting: false, active: true};
       const disconnect = () => this.#unpipeConnection(connection);
       const drain = () => {
@@ -944,9 +949,18 @@
         if (!destination.listenerCount('error')) destination.emit('error', error);
       };
       const subscribe = (emitter, method, event, listener) => {
-        emitter[method](event, listener);
+        if (deferred && event === 'data') super.on(event, listener);
+        else emitter[method](event, listener);
         if (connection.active) apply(push, connection.listeners, [[emitter, event, listener]]);
         else emitter.removeListener(event, listener);
+      };
+      const activate = () => {
+        destination.emit('pipe', this);
+        if (this.#state.closed || destination.closed) disconnect();
+        else if (connection.active) {
+          if (destination.writableNeedDrain === true) waitForDrain();
+          else if (!this.#flowing) this.resume();
+        }
       };
 
       apply(push, this.#pipes, [connection]);
@@ -967,18 +981,13 @@
           destinationClose?.add(disconnect);
           subscribe(this, 'on', 'data', forward);
         }
-        destination.emit('pipe', this);
-        if (this.#state.closed || destination.closed) disconnect();
-        else if (connection.active) {
-          if (destination.writableNeedDrain === true) waitForDrain();
-          else if (!this.#flowing) this.resume();
-        }
+        if (!deferred) activate();
       } catch (error) {
         try { this.#unpipeConnection(connection, false); }
         catch { /* Keep the registration error if a removal listener throws. */ }
         throw error;
       }
-      return destination;
+      if (deferred) return {activate, rollback: () => this.#unpipeConnection(connection, false)};
     }
 
     unpipe(destination) {
@@ -1358,6 +1367,12 @@
     const length = streams.length;
     if (length < 2) throw invalid('ERR_MISSING_ARGS', 'Pipeline requires at least two streams');
     validateSignal(signal);
+    try { native(CHECK_CHAIN, length); }
+    catch (error) {
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      defer(() => callback(error));
+      return streams[length - 1];
+    }
 
     const stages = [];
     for (let index = 0; index < length; index++) {
@@ -1372,7 +1387,8 @@
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid pipeline stream');
       }
       const state = (source ?? destination).state;
-      if (writing && state.destroyed) throw failure('ERR_STREAM_UNABLE_TO_PIPE', 'Destination cannot be piped');
+      if (writing && (state.closed || state.destroyed))
+        throw failure('ERR_STREAM_UNABLE_TO_PIPE', 'Destination cannot be piped');
       apply(push, stages, [{stream, state, reading, writing, keepOpen: !reading && !end}]);
     }
 
@@ -1419,10 +1435,10 @@
       for (let i = 0; i < length; i++) {
         const stage = stages[i];
         stage.watch = watchFinished(stage.stream, {readable: stage.reading, writable: stage.writing}, error => {
-          stage.done = !error;
-          if (!stage.keepOpen) pending--;
           if (!error && stage.writing && stage.state.closed && !readStatus(stages[i - 1].stream).finished)
             error = prematureClose();
+          stage.done = !error;
+          if (!stage.keepOpen) pending--;
           if (error) fail(error);
           else finish();
         }, fail);
@@ -1437,15 +1453,15 @@
         if (readStatus(from).finished) {
           if (!to.keepOpen) defer(() => { if (!done && !to.state.destroyed) to.stream.end(); });
         } else {
-          from.pipe(to.stream, {end: !to.keepOpen});
-          apply(push, connected, [[from, to.stream]]);
+          apply(push, connected, [connectPipe(from, to.stream, !to.keepOpen)]);
         }
       }
+      for (const connection of connected) connection.activate();
       if (signal?.aborted) defer(abortPipeline);
     } catch (error) {
       done = true;
-      for (const [from, to] of connected) {
-        try { from.unpipe(to); }
+      for (const connection of connected) {
+        try { connection.rollback(); }
         catch { /* Preserve the startup error. */ }
       }
       for (const stage of stages) {
@@ -1470,6 +1486,38 @@
     streams.length--;
     return pipeStreams(streams, callback, undefined);
   }
+
+  function promisePipeline(...streams) {
+    return new PromiseType((resolve, reject) => {
+      const last = streams[streams.length - 1];
+      let options;
+      if (last && typeof last === 'object' && !readStatus(last) && !writeStatus(last) &&
+          typeof last[Symbol.iterator] !== 'function' && typeof last[Symbol.asyncIterator] !== 'function' &&
+          typeof last.getReader !== 'function' && typeof last.getWriter !== 'function') {
+        streams.length--;
+        options = last;
+      }
+      pipeStreams(streams, error => { if (error) reject(error); else resolve(); }, options?.signal,
+        options?.end !== false);
+    });
+  }
+
+  function promiseFinished(stream, options) {
+    const autoCleanup = options?.cleanup;
+    if (autoCleanup && typeof autoCleanup !== 'boolean')
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid cleanup option');
+    return new PromiseType((resolve, reject) => {
+      const cleanup = finished(stream, options, error => {
+        if (autoCleanup) cleanup();
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+
+  defineProperty(promisePipeline, 'name', {value: 'pipeline', configurable: true});
+  defineProperty(promiseFinished, 'name', {value: 'finished', configurable: true});
+  const promises = {finished: promiseFinished, pipeline: promisePipeline};
 
   function Readable(options) {
     return construct(ReadableStream, [options], new.target ?? Readable);
@@ -1625,5 +1673,6 @@
   defineProperty(Stream, 'PassThrough', {value: PassThrough, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'finished', {value: finished, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'pipeline', {value: pipeline, writable: true, configurable: true, enumerable: true});
-  return Stream;
+  defineProperty(Stream, 'promises', {get: () => promises, configurable: true, enumerable: true});
+  return {stream: Stream, promises};
 })

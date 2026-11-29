@@ -6,8 +6,11 @@
 #include "node_resources.h"
 #include "node_stream_source.h"
 #include "libc/dce.h"
+#include <string.h>
 
-enum stream_operation { STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE, STREAM_REPLACE };
+enum stream_operation {
+  STREAM_CREATE, STREAM_CHECK, STREAM_ACCEPT, STREAM_RELEASE, STREAM_RETIRE, STREAM_REPLACE, STREAM_CHECK_CHAIN
+};
 typedef struct {
   uint64_t bytes, items;
 } stream_queue;
@@ -99,6 +102,11 @@ static JSValue stream_operation(JSContext *context, JSValueConst self, int argc,
   int32_t operation;
   if (!argc || JS_ToInt32(context, &operation, argv[0])) return JS_EXCEPTION;
   if (operation == STREAM_CREATE) return make_stream(context, r);
+  if (operation == STREAM_CHECK_CHAIN) {
+    int64_t length;
+    if (argc < 2 || JS_ToInt64(context, &length, argv[1])) return JS_EXCEPTION;
+    return (uint64_t)length > r->node_resource_limits.stream_objects ? qaplet_node_limit_error(context) : JS_UNDEFINED;
+  }
   stream_record *stream = argc > 1 ? JS_GetOpaque(argv[1], record_class) : NULL;
   if (!stream) return JS_ThrowInternalError(context, "Invalid stream ownership");
   int32_t direction = 0;
@@ -158,33 +166,42 @@ void qaplet_node_stream_release(qaplet_runtime *r) {
   r->node_stream_value = JS_UNDEFINED;
 }
 
-JSValue qaplet_node_stream_value(qaplet_runtime *r) { return JS_DupValue(r->context, r->node_stream_value); }
-
-static int initialize(JSContext *context, JSModuleDef *module) {
-  qaplet_runtime *r = JS_GetContextOpaque(context);
-  if (qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Writable") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Duplex") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Transform") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "PassThrough") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Readable") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "pipeline") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "finished") < 0 ||
-      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Stream") < 0)
-    return -1;
-  return qaplet_node_builtin_set_default(context, module, qaplet_node_stream_value(r));
+JSValue qaplet_node_stream_value(qaplet_runtime *r, const char *name) {
+  return JS_GetPropertyStr(r->context, r->node_stream_value,
+                          !strcmp(name, "node:stream/promises") ? "promises" : "stream");
 }
 
-JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r) {
-  JSModuleDef *module = JS_NewCModule(r->context, "node:stream", initialize);
-  if (!module || JS_AddModuleExport(r->context, module, "Writable") < 0 ||
-      JS_AddModuleExport(r->context, module, "Duplex") < 0 ||
-      JS_AddModuleExport(r->context, module, "Transform") < 0 ||
-      JS_AddModuleExport(r->context, module, "PassThrough") < 0 ||
-      JS_AddModuleExport(r->context, module, "Readable") < 0 ||
-      JS_AddModuleExport(r->context, module, "pipeline") < 0 ||
-      JS_AddModuleExport(r->context, module, "finished") < 0 ||
-      JS_AddModuleExport(r->context, module, "Stream") < 0 ||
-      JS_AddModuleExport(r->context, module, "default") < 0)
-    return NULL;
+static const char *const names[] = {"Writable", "Duplex", "Transform", "PassThrough", "Readable",
+  "Stream", "pipeline", "finished", "promises", NULL};
+static const char *const promise_names[] = {"pipeline", "finished", NULL};
+
+static int initialize_exports(JSContext *context, JSModuleDef *module,
+                              const char *name, const char *const *exports) {
+  JSValue value = qaplet_node_stream_value(JS_GetContextOpaque(context), name);
+  if (JS_IsException(value)) return -1;
+  for (size_t i = 0; exports[i]; ++i) {
+    if (qaplet_node_builtin_set_export(context, module, value, exports[i]) < 0) {
+      JS_FreeValue(context, value);
+      return -1;
+    }
+  }
+  return qaplet_node_builtin_set_default(context, module, value);
+}
+
+static int initialize(JSContext *context, JSModuleDef *module) {
+  return initialize_exports(context, module, "node:stream", names);
+}
+
+static int initialize_promises(JSContext *context, JSModuleDef *module) {
+  return initialize_exports(context, module, "node:stream/promises", promise_names);
+}
+
+JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r, const char *name) {
+  int promises = !strcmp(name, "node:stream/promises");
+  const char *const *exports = promises ? promise_names : names;
+  JSModuleDef *module = JS_NewCModule(r->context, name, promises ? initialize_promises : initialize);
+  if (!module || JS_AddModuleExport(r->context, module, "default") < 0) return NULL;
+  for (size_t i = 0; exports[i]; ++i)
+    if (JS_AddModuleExport(r->context, module, exports[i]) < 0) return NULL;
   return module;
 }

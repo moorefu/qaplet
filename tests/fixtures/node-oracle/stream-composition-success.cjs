@@ -1,0 +1,54 @@
+'use strict';
+const stream = require('node:stream');
+const promises = require('stream/promises');
+const { writeFileSync } = require('node:fs');
+const { Readable, Writable, PassThrough, pipeline, finished } = stream;
+
+const events = ['end', 'finish', 'error', 'close'];
+const listeners = stream => events.map(event => stream.listenerCount(event));
+const source = () => new Readable({ read() { this.push('a'); this.push('b'); this.push(null); } });
+const sink = trace => new Writable({
+  highWaterMark: 1,
+  write(chunk, encoding, done) {
+    trace.push(['write', chunk.toString(), encoding]);
+    process.nextTick(done);
+  },
+});
+
+async function main() {
+  const trace = [];
+  const input = source(), output = sink(trace);
+  await new Promise((resolve, reject) => {
+    const cleanup = finished(output, function (...args) {
+      trace.push(['finished callback', args.length, this === output, output.writableFinished, output.closed]);
+      cleanup();
+    });
+    const returned = pipeline([input, new PassThrough(), output], error => {
+      if (error) reject(error);
+      else {
+        trace.push(['pipeline callback', returned === output, input.readableEnded, output.writableFinished]);
+        resolve();
+      }
+    });
+  });
+
+  for (const cleanup of [undefined, true]) {
+    const output = new Writable({ write(chunk, encoding, done) { done(); } });
+    const waiting = promises.finished(output, { cleanup });
+    trace.push(['finished listening', cleanup ?? false, listeners(output)]);
+    output.end('data');
+    await waiting;
+    trace.push(['finished fulfilled', cleanup ?? false, listeners(output), output.closed]);
+  }
+
+  const keptOpen = sink(trace);
+  trace.push(['promises identity', stream.promises === promises, promises === require('node:stream/promises')]);
+  const value = await promises.pipeline(source(), keptOpen, { end: false });
+  trace.push(['pipeline end option', value === undefined, keptOpen.writableEnded]);
+  keptOpen.end();
+  await promises.finished(keptOpen, { cleanup: true });
+  trace.push(['manual destination end', keptOpen.writableFinished]);
+  writeFileSync('result.json', JSON.stringify(trace) + '\n');
+}
+
+main();

@@ -330,8 +330,8 @@
     {
       "id": "node:stream/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "stream"
     },
     {
       "id": "node:stream/web",
@@ -2159,6 +2159,21 @@
       "id": "24-duplex-budget",
       "source": "tests/native/sdk_node_duplex.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "25-stream-composition-success",
+      "source": "tests/fixtures/node-oracle/stream-composition-success.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-cancellation",
+      "source": "tests/fixtures/node-oracle/stream-composition-cancellation.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-failures",
+      "source": "tests/fixtures/node-oracle/stream-composition-failures.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
     }
   ],
   "entries": [
@@ -11883,7 +11898,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Pipeline, finished and Web Streams are absent.",
+      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Web Streams are absent.",
       "evidence": []
     },
     {
@@ -14021,6 +14036,370 @@
       "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
       "cases": [
         "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-module",
+      "module": "node:stream/promises",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "Pipeline consumes Qaplet Node streams; iterable, function, and Web Stream stages are outside this subset.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-pipeline",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "pipeline",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "Pipeline",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-finished",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "finished",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "Finished",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "promises",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:stream/promises\").StreamPromises",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-default",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "StreamPromises",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-pipeline",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "pipeline",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PromisePipeline",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-finished",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "finished",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PromiseFinished",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PromiseFinishedOptions.cleanup",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PromiseFinishedOptions.cleanup",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "Default false; Abort removes listeners for the canceled wait regardless of cleanup.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.readable",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.writable",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.writable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.error",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.error",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.signal",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PipelineOptions.signal",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PipelineOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PipelineOptions.end",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PipelineOptions.end",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
       ],
       "difference": "",
       "evidence": []
