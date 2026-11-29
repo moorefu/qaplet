@@ -1,5 +1,6 @@
 // Generated from compat/matrix.json; implemented members only.
 declare module "node:child_process" {
+  import { Buffer } from "node:buffer";
   import { EventEmitter } from "node:events";
   import { Readable, Writable } from "node:stream";
   export type ChildSignal = "SIGTERM" | "SIGKILL" | 15 | 9;
@@ -10,6 +11,32 @@ declare module "node:child_process" {
     stdio?: StdioRoute | readonly (StdioRoute | null | undefined)[];
     shell?: false;
     detached?: false;
+  }
+  export type ExecFileEncoding = "buffer" | "utf8" | "utf-8" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2" | "ascii" | "latin1" | "binary" | "hex" | "base64" | "base64url";
+  export interface ExecFileOptions<E extends ExecFileEncoding = ExecFileEncoding> extends SpawnOptions {
+    encoding?: E;
+    timeout?: number;
+    maxBuffer?: number;
+    signal?: AbortSignal;
+    killSignal?: ChildSignal;
+  }
+  export interface ExecFileError extends Error {
+    cmd: string;
+    code?: string | number | null;
+    killed?: boolean;
+    signal?: string | null;
+    errno?: number;
+    syscall?: string;
+    path?: string;
+    spawnargs?: string[];
+    cause?: unknown;
+  }
+  export type ExecFileCallback<T = string> = (error: ExecFileError | null, stdout: T, stderr: T) => void;
+  export interface ExecFile {
+    (file: string, callback?: ExecFileCallback): ChildProcess;
+    (file: string, args: readonly string[], callback?: ExecFileCallback): ChildProcess;
+    <E extends ExecFileEncoding = "utf8">(file: string, options: ExecFileOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;
+    <E extends ExecFileEncoding = "utf8">(file: string, args: readonly string[], options: ExecFileOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;
   }
   export interface ChildProcess extends EventEmitter {
     pid: number | undefined;
@@ -26,7 +53,8 @@ declare module "node:child_process" {
   }
   export const ChildProcess: new () => ChildProcess;
   export const spawn: (file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess;
-  const defaultExport: { ChildProcess: typeof ChildProcess; spawn: typeof spawn };
+  export const execFile: ExecFile;
+  const defaultExport: { ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile };
   export default defaultExport;
 }
 declare module "child_process" { export * from "node:child_process"; export { default } from "node:child_process"; }

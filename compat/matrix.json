@@ -2461,6 +2461,81 @@
       "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
     },
     {
+      "id": "37-execfile-success",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Binary output on both streams, ChildProcess return and callback order"
+    },
+    {
+      "id": "37-execfile-missing",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Native startup failure and exact available error fields"
+    },
+    {
+      "id": "37-execfile-pre-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Already aborted signal, one callback before public error and native close"
+    },
+    {
+      "id": "37-execfile-abort",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Abort while a real child is still live, preserving previously read output"
+    },
+    {
+      "id": "37-execfile-timeout",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Timeout and native child termination while retaining output"
+    },
+    {
+      "id": "37-execfile-completion",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Natural exit precedes a later Abort and cancels the timeout"
+    },
+    {
+      "id": "37-execfile-boundary",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Full stdout maxBuffer with an independent stderr result"
+    },
+    {
+      "id": "37-execfile-overflow",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Stdout maxBuffer overflow preserving the exact binary prefix"
+    },
+    {
+      "id": "37-execfile-stderr",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Independent stderr limit and UTF-8 slice semantics"
+    },
+    {
+      "id": "37-execfile-unicode",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Complete Unicode output from a real native child"
+    },
+    {
+      "id": "37-execfile-zero",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Zero maxBuffer still settles with a partial empty result"
+    },
+    {
+      "id": "37-execfile-broken",
+      "source": "tests/fixtures/node-oracle/child-process-execfile.mjs",
+      "seam": "Public CLI and fixed Node. Native broken stdin pipe and partial stdout on cancellation"
+    },
+    {
+      "id": "37-execfile-sdk-limits",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C resource settings, atomic refusal and retained partial output"
+    },
+    {
+      "id": "37-execfile-sdk-held",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C observing a direct POSIX child held after Abort callback"
+    },
+    {
+      "id": "37-execfile-sdk-retirement",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external C with live child, application termination and native reap"
+    },
+    {
       "id": "31-console-pipe-pressure",
       "source": "tests/fixtures/node-oracle/console-pipe.cjs",
       "seam": "real redirected slow pipe and callback/drain observation"
@@ -17292,6 +17367,45 @@
       "evidence": []
     },
     {
+      "id": "node-child-process-execfile",
+      "module": "node:child_process",
+      "dimension": "export",
+      "path": "execFile",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ExecFile",
+      "cases": [
+        "37-execfile-success",
+        "37-execfile-missing",
+        "37-execfile-pre-abort",
+        "37-execfile-abort",
+        "37-execfile-timeout",
+        "37-execfile-completion",
+        "37-execfile-boundary",
+        "37-execfile-overflow",
+        "37-execfile-stderr",
+        "37-execfile-unicode",
+        "37-execfile-zero",
+        "37-execfile-broken",
+        "37-execfile-sdk-limits",
+        "37-execfile-sdk-held",
+        "37-execfile-sdk-retirement"
+      ],
+      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement.",
+      "evidence": []
+    },
+    {
       "id": "node-child-process-default",
       "module": "node:child_process",
       "dimension": "export",
@@ -17309,9 +17423,10 @@
       "execution": "not_run",
       "shape": "object",
       "callable": false,
-      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }",
+      "declaration": "{ ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile }",
       "cases": [
-        "36-spawn-flood"
+        "36-spawn-flood",
+        "37-execfile-success"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
