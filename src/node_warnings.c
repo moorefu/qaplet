@@ -23,7 +23,7 @@ static qaplet_code submit_warning(qaplet_runtime *r,warning_record *w){
   qaplet_io_endpoint endpoint=QAPLET_IO_ENDPOINT_INIT;
   pthread_mutex_lock(&r->mutex);int attached=qaplet_io_standard_locked(r,2,&endpoint,NULL);pthread_mutex_unlock(&r->mutex);
   if(!attached)return QAPLET_BAD_STATE;
-  r->bridge_active=1;qaplet_code code=qaplet_io_write_owned(r,&endpoint,w->text,w->bytes,&w->operation);r->bridge_active=0;
+  r->bridge_active=1;qaplet_code code=qaplet_io_write_owned(r,&endpoint,w->text,w->bytes,w->print_requested,&w->operation);r->bridge_active=0;
   if(!code){w->borrowed_text=w->text;w->text=NULL;w->active=1;}return code;
 }
 static void release_queued_data(qaplet_runtime *r,size_t bytes){
@@ -68,8 +68,8 @@ static qaplet_code queue_text(qaplet_runtime *r,JSValueConst warning,const unsig
   if(!w->text){JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w,sizeof(*w));release_queued_data(r,bytes);return QAPLET_MEMORY_LIMIT;}
   memcpy(w->text,text,bytes);w->borrowed_text=w->text;
   if(output && !r->node_warnings){
-    /* Pre-admit the first physical write before accepting the guest listener.
-     * Owner delivery runs before physical issue and can still suppress it. */
+    /* Reserve the first write before accepting the guest listener. A deferred
+     * warning can issue only after its default printer actually runs. */
     code=submit_warning(r,w);
     if(code && code!=QAPLET_BUSY){JS_FreeValue(r->context,w->warning);qaplet_native_free(r,w->text,bytes);qaplet_native_free(r,w,sizeof(*w));release_queued_data(r,bytes);return code;}
   }
@@ -113,8 +113,10 @@ static JSValue print_warning(JSContext *c,JSValueConst self,int argc,JSValueCons
   (void)self;qaplet_runtime *r=JS_GetContextOpaque(c);if(!argc || !JS_IsError(c,argv[0]))return JS_UNDEFINED;
   warning_record *current=r->node_warning_delivery;qaplet_code code=QAPLET_OK;
   if(current && JS_StrictEq(c,current->warning,argv[0])){
-    if(!current->print_requested)current->print_requested=1;
-    else code=queue_text(r,JS_UNDEFINED,current->borrowed_text,current->bytes,0);
+    if(!current->print_requested){
+      if(current->active)code=qaplet_io_start_owned_write(r,&current->operation);
+      if(!code)current->print_requested=1;
+    }else code=queue_text(r,JS_UNDEFINED,current->borrowed_text,current->bytes,0);
   }else{
     /* Manual calls to the real default listener accept branded Errors only.
      * Never invoke a getter, Proxy trap or user toString for diagnostics. */

@@ -18,9 +18,12 @@ uint64_t qaplet_io_node_resize_wait_locked(qaplet_runtime *,uint64_t);
  * existing operation table. The transferred buffer must be a whole allocation
  * from qaplet_native_alloc. Failure leaves it caller-owned; success transfers
  * ownership and its already-held operation-data reservation to the ordinary IO
- * physical-retirement path, with no second copy or second data charge. */
+ * physical-retirement path, with no second copy or second data charge.
+ * A disabled write claims the same resources at admission. The owner must
+ * start it before physical issue, or cancel it when output is suppressed. */
 qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
-qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,qaplet_io_operation *);
+qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,int enabled,qaplet_io_operation *);
+qaplet_code qaplet_io_start_owned_write(qaplet_runtime *,const qaplet_io_operation *);
 qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *,const qaplet_io_endpoint *,const void *,size_t,qaplet_io_operation *);
 qaplet_code qaplet_io_start_standard_write(qaplet_runtime *,const qaplet_io_operation *);
 /* Finish one internally owned write before exceptional application teardown.
