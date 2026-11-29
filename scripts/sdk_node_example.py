@@ -197,8 +197,8 @@ def main():
     report = {'scope': 'relocated-node-sdk', 'host': host_facts(), 'status': 'fail', 'commands': [], 'cases': [],
               'consumer_source': identity(Path(__file__)), 'package_reader_source': identity(ROOT / 'scripts/sdk.py')}
     try:
-        if os.name != 'nt' and (platform.system() != 'Linux' or platform.freedesktop_os_release().get('ID') != 'ubuntu'):
-            raise BuildError('Relocated Node SDK replay requires Ubuntu or Windows supervision', 'blocked')
+        if platform.system() not in ('Linux', 'Windows'):
+            raise BuildError('Relocated Node SDK replay requires Linux or Windows supervision', 'blocked')
         producer, built = read_json(args.build_report), read_json(args.host_report)
         if (producer['status'], producer['host']['os'], producer['sdk_recipe']['working_tree_dirty'],
                 built['status'], built['host']['os'], built['scope']) != ('pass', 'Linux', False, 'pass', 'Linux', 'node-example-consume'):
