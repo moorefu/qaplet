@@ -23,23 +23,25 @@ SEED = '/payload/resources/input.bin'
 OUT = 'path=output.bin'
 CHECKPOINT_HOST = 'qaplet-node-checkpoints'
 CHECKPOINT_SOURCE = 'sdk/host-node-checkpoints.c'
+TTY_HOST = 'qaplet-node-tty'
+TTY_SOURCE = 'sdk/host-node-tty.c'
 
 
-def compile_checkpoint_host(args):
+def compile_public_host(args, name, source_member, fixture_member):
     producer = json.loads(args.supplier.read_bytes())
     require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
             producer['sdk_recipe']['working_tree_dirty'] is False, 'Need the frozen Ubuntu SDK package')
     package = checked(args.distribution / producer['package']['file'], producer['package'])
     members = {row['file']: row for row in producer['package']['members']}
-    source = args.distribution / CHECKPOINT_SOURCE
-    fixture = args.distribution / 'sdk/node-checkpoints/exact.cjs'
-    checked(source, members[CHECKPOINT_SOURCE])
-    checked(fixture, members['sdk/node-checkpoints/exact.cjs'])
+    source = args.distribution / source_member
+    fixture = args.distribution / fixture_member
+    checked(source, members[source_member])
+    checked(fixture, members[fixture_member])
     directory = args.output.parent.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     report = {'status': 'fail', 'supplier': checked(args.supplier), 'archive': package, 'commands': []}
     try:
-        compile_host(producer, Path(package['path']), directory, report, name=CHECKPOINT_HOST,
+        compile_host(producer, Path(package['path']), directory, report, name=name,
                      source_path=source, fixture_path=fixture)
         report['status'] = 'pass'
     finally:
@@ -146,7 +148,7 @@ def replay(args, seed, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('compile-checkpoint', 'export', 'verify'))
+    parser.add_argument('operation', choices=('compile-checkpoint', 'compile-tty', 'export', 'verify'))
     parser.add_argument('--profile', choices=('mixed', 'checkpoint'), default='mixed')
     for name in ('supplier', 'distribution', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
@@ -157,13 +159,15 @@ def main():
     args = parser.parse_args()
     if args.operation == 'verify' and not (args.manifest and args.guest_report):
         parser.error('verify requires --manifest and --guest-report')
-    if args.operation != 'compile-checkpoint' and not args.host:
+    if args.operation in ('export', 'verify') and not args.host:
         parser.error('export and verify require an audited --host receipt')
     seed = (args.manifest or args.output).parent / 'input.bin'
     guard_evidence_outputs([args.output], [args.supplier, args.host, args.manifest, args.guest_report, args.paths], [args.distribution])
     require(not args.output.exists(), 'Choose a new mixed resource report path')
     if args.operation == 'compile-checkpoint':
-        return compile_checkpoint_host(args)
+        return compile_public_host(args, CHECKPOINT_HOST, CHECKPOINT_SOURCE, 'sdk/node-checkpoints/exact.cjs')
+    if args.operation == 'compile-tty':
+        return compile_public_host(args, TTY_HOST, TTY_SOURCE, 'sdk/node-tty/tty-sdk.mjs')
     if args.operation == 'export':
         export(args, seed)
         return 0

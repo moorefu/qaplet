@@ -87,7 +87,7 @@ def endurance_catalog(lane):
     if lane in LIFECYCLE_LANES:
         return [(lane + '-' + str(batch), 'lifecycle', 50) for batch in (1, 2)]
     if lane == 'mixed':
-        return [('mixed-' + str(batch), 'mixed', 50) for batch in (1, 2)]
+        return [('mixed-100', 'mixed', 100)]
     return [(mode, mode, count) for mode, count in COUNTS.items()]
 
 
