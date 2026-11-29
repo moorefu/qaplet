@@ -249,7 +249,8 @@ RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
-           "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts")
+           "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
+           "types/node-errors.d.ts")
 RECIPE += ("scripts/guest_observation.py",)
 RECIPE += ("scripts/sdk_signal.py", "scripts/m2_cli_signal.py", "scripts/m2_cli_signal_windows.py",
            "scripts/m2_cli_signal_budget.py", "scripts/m2_cli_signal_mixed.py", "scripts/m2_cli_signal_strong.py")
@@ -308,7 +309,7 @@ HOST_CASES = (
     ("m2-process-node-retirement", ["--m2-process-node-retirement", "{self}", "{launcher}"], "M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass\n"),
     ("m2-process-node-limits", ["--m2-process-node-limits", "{self}", "{launcher}"], "M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass\n"),
     ("m2-process-node-admission", ["--m2-process-node-admission", "{self}", "{launcher}"], "M3 child admission: full public listener budget; reachable managed child; stream close order and exact resource retirement: pass\n"),
-    ("m3-execfile-limits", ["--m3-execfile-limits", "{self}", "{launcher}"], "M3 execFile limits: atomic timer admission, separate capture ceilings, retained output accounting and final retirement: pass\n"),
+    ("m3-execfile-limits", ["--m3-execfile-limits", "{self}", "{launcher}"], "M3 execFile limits: atomic timer and listener admission, separate capture ceilings, retained output accounting and final retirement: pass\n"),
     ("m3-execfile-held", ["--m3-execfile-held", "{self}", "{launcher}"], "M3 execFile held: Abort callback kept partial output and a live owned child; quota refused until native reap: pass\n"),
     ("m3-execfile-retirement", ["--m3-execfile-retirement", "{self}", "{launcher}"], "M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass\n"),
     ("m2-stdio-c-close-js", ["--m2-stdio-c-close-js"], "M2 stdio C-close JS observation: no IO task; bounded completion/ref through full jobs; unref explicit pump; Runtime close suppresses pending user jobs; original handles and cleanup preserved: pass\n"),
@@ -1176,7 +1177,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts","node-child_process.d.ts","node-util.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts","node-child_process.d.ts","node-util.d.ts","node-errors.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
     for name in ("cjs.d.ts", "cjs-types.d.ts"):
         shutil.copyfile(ROOT / "types" / name, distribution / "types" / name)

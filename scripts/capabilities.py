@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Supply-time display cap only; no Runtime heap/native/queue limit is widened.
 STATIC_CAPABILITIES_LIMIT = 524288
+STACK_CAPTURE_DECLARATION = '(target: object, constructorOpt?: Function) => void'
 
 
 def read(path):
@@ -143,6 +144,7 @@ def validate(matrix, root=ROOT):
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
     actual[('global','queueMicrotask')]=('function','(callback: () => void) => void')
+    actual[('global', 'Error.captureStackTrace')] = ('function', STACK_CAPTURE_DECLARATION)
     actual.update({('node:perf_hooks','default'):('object','PerfHooks'),('node:perf_hooks','performance'):('object','Performance'),('node:perf_hooks','performance.now'):('function','() => number'),('global','performance'):('object','import("node:perf_hooks").Performance')})
     actual.update(buffer_implemented)
     from node_path_url_types import IMPLEMENTED as path_url_implemented
@@ -342,6 +344,11 @@ interface ImportMeta {
             lines.insert(0,'/// <reference path="./node-tty.d.ts" />')
             lines.append('declare var process: import("node:process").Process;')
         result['types/node-'+module+'.d.ts']='\n'.join(lines)+'\n'
+    capture = next(e['declaration'] for e in matrix['entries']
+                   if (e['module'], e['path']) == ('global', 'Error.captureStackTrace'))
+    result['types/node-errors.d.ts'] = (
+        '// Generated from compat/matrix.json; implemented Node-mode Error extension.\n'
+        'interface ErrorConstructor {\n  captureStackTrace: ' + capture + ';\n}\n')
     child=[entry for entry in matrix['entries'] if entry['module']=='node:child_process' and entry['declaration']]
     if child:
         lines=['// Generated from compat/matrix.json; implemented members only.',
@@ -359,7 +366,7 @@ interface ImportMeta {
                '    detached?: false;',
                '  }',
                '  export type ExecFileEncoding = "buffer" | "utf8" | "utf-8" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2" | "ascii" | "latin1" | "binary" | "hex" | "base64" | "base64url";',
-               '  export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding> extends SpawnOptions {',
+               '  export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding | undefined> extends SpawnOptions {',
                '    encoding?: E;',
                '    timeout?: number;',
                '    maxBuffer?: number;',
@@ -377,13 +384,18 @@ interface ImportMeta {
                '    spawnargs?: string[];',
                '    cause?: unknown;',
                '  }',
+               '  /** Callback types describe the initial encoding. Calling setEncoding on an output stream can change that side to string. */',
                '  export type ExecFileCallback<T = string> = (error: ExecFileError | null, stdout: T, stderr: T) => void;',
-               '  type ExecFileCaptureOptions<E extends ExecFileEncoding | undefined> = ExecFileOptions<E> & ([E] extends ["buffer"] ? { encoding: "buffer" } : unknown);',
+               '  type ExecFileOutput<E> = E extends "buffer" | undefined ? ReturnType<typeof Buffer.from> : string;',
                '  export interface ExecFile {',
                '    (file: string, callback?: ExecFileCallback): ChildProcess;',
                '    (file: string, args: readonly string[], callback?: ExecFileCallback): ChildProcess;',
-               '    <E extends ExecFileEncoding | undefined = "utf8">(file: string, options: ExecFileCaptureOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;',
-               '    <E extends ExecFileEncoding | undefined = "utf8">(file: string, args: readonly string[], options: ExecFileCaptureOptions<E>, callback?: ExecFileCallback<E extends "buffer" ? ReturnType<typeof Buffer.from> : string>): ChildProcess;',
+               '    <E extends ExecFileEncoding | undefined>(file: string, options: ExecFileOptions<E> & { encoding: E }, callback?: ExecFileCallback<ExecFileOutput<E>>): ChildProcess;',
+               '    <E extends ExecFileEncoding | undefined>(file: string, args: readonly string[], options: ExecFileOptions<E> & { encoding: E }, callback?: ExecFileCallback<ExecFileOutput<E>>): ChildProcess;',
+               '    (file: string, options: ExecFileOptions<never>, callback?: ExecFileCallback): ChildProcess;',
+               '    (file: string, args: readonly string[], options: ExecFileOptions<never>, callback?: ExecFileCallback): ChildProcess;',
+               '    (file: string, options: ExecFileOptions, callback?: ExecFileCallback<ExecFileOutput<ExecFileEncoding>>): ChildProcess;',
+               '    (file: string, args: readonly string[], options: ExecFileOptions, callback?: ExecFileCallback<ExecFileOutput<ExecFileEncoding>>): ChildProcess;',
                '  }',
                '  export interface ChildProcess extends EventEmitter {',
                '    pid: number | undefined;',

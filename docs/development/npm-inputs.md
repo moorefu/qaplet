@@ -74,3 +74,44 @@ Its bounded archive processing and structured errors belong to the input CLI.
 Reports retain `product_compatibility=not_run`: complete original input closure
 does not prove Commander/Clack compatibility, Oracle execution, native-platform
 support, or M3 completion.
+
+## Commander file conversion
+
+The repository includes a source application at
+[`examples/commander-transform.mjs`](../../examples/commander-transform.mjs).
+Materialize the pinned inputs offline, then place a copy of the application
+beside the unchanged `node_modules` tree in its own directory.
+
+```sh
+python3 scripts/npm_inputs.py materialize --cache .cache/npm-m3-02-reacquired \
+  --output out/commander/package-inputs --report out/commander/npm.json
+mkdir out/commander/app
+cp -R out/commander/package-inputs/node_modules out/commander/app/
+cp examples/commander-transform.mjs out/commander/app/
+cd out/commander/app
+/path/to/qaplet.com run --compat=node commander-transform.mjs -- \
+  --source input.txt --output uppercase.txt
+```
+
+Supply a UTF-8 input file at the requested path. The application reads it in
+full, uppercases the text, and writes the requested destination. Long and short
+options are equivalent. `--help` and `--version` exit with code 0, Commander
+argument errors exit with code 1, and file errors report the error code,
+operation, and requested operand on stderr and exit with code 2. Commander uses
+`exitOverride()` so queued output drains during natural application completion.
+
+The destination is opened after the input has been read. A read failure or stop
+before the write leaves the destination untouched. Once a direct write begins,
+the destination can be truncated or contain a prefix on failure or stop. Qaplet
+owns the async file operations and retires them through its normal close path.
+
+Run `python3 scripts/commander_acceptance.py --help` for the fixed Oracle and
+Ubuntu SDK differential. `tests/native/sdk_node_commander.c` is a separate
+package-external C consumer. Build it against the supplied `include/` and
+`lib/libqaplet.a` on Ubuntu, then run `missing`, `budget`, and `stop` from clean
+application directories with the original package input. The latter two cases
+use an `input.txt` larger than eight bytes.
+
+The same C consumer accepts `stack-fit` and `stack-heap` with the
+`tests/fixtures/node-commander/stack-budget.mjs` entry to exercise the engine heap
+boundary separately from file conversion.

@@ -1,0 +1,188 @@
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -7739,17 +7739,61 @@
+ 
+ #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
+ 
++static void append_backtrace_frames(JSContext *ctx, DynBuf *dbuf,
++                                    JSStackFrame *sf, BOOL skip_first)
++{
++    const char *func_name_str;
++    const char *str1;
++    JSObject *p;
++
++    for (; sf != NULL; sf = sf->prev_frame) {
++        if (sf->js_mode & JS_MODE_BACKTRACE_BARRIER)
++            break;
++        if (skip_first) {
++            skip_first = FALSE;
++            continue;
++        }
++        func_name_str = get_prop_string(ctx, sf->cur_func, JS_ATOM_name);
++        if (!func_name_str || func_name_str[0] == '\0')
++            str1 = "<anonymous>";
++        else
++            str1 = func_name_str;
++        dbuf_printf(dbuf, "    at %s", str1);
++        JS_FreeCString(ctx, func_name_str);
++
++        p = JS_VALUE_GET_OBJ(sf->cur_func);
++        if (js_class_has_bytecode(p->class_id)) {
++            JSFunctionBytecode *b;
++            const char *atom_str;
++            int line_num1, col_num1;
++
++            b = p->u.func.function_bytecode;
++            if (b->has_debug) {
++                line_num1 = find_line_num(ctx, b,
++                                          sf->cur_pc - b->byte_code_buf - 1, &col_num1);
++                atom_str = JS_AtomToCString(ctx, b->debug.filename);
++                dbuf_printf(dbuf, " (%s",
++                            atom_str ? atom_str : "<null>");
++                JS_FreeCString(ctx, atom_str);
++                if (line_num1 != 0)
++                    dbuf_printf(dbuf, ":%d:%d", line_num1, col_num1);
++                dbuf_putc(dbuf, ')');
++            }
++        } else {
++            dbuf_printf(dbuf, " (native)");
++        }
++        dbuf_putc(dbuf, '\n');
++    }
++}
++
+ /* if filename != NULL, an additional level is added with the filename
+    and line number information (used for parse error). */
+ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
+                             const char *filename, int line_num, int col_num,
+                             int backtrace_flags)
+ {
+-    JSStackFrame *sf;
+     JSValue str, error_obj;
+     DynBuf dbuf;
+-    const char *func_name_str;
+-    const char *str1;
+     JSObject *p;
+ 
+     if (!JS_IsObject(error_val))
+@@ -7779,44 +7823,8 @@
+             goto done;
+         }
+     }
+-    for(sf = ctx->rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
+-        if (sf->js_mode & JS_MODE_BACKTRACE_BARRIER)
+-            break;
+-        if (backtrace_flags & JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL) {
+-            backtrace_flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
+-            continue;
+-        }
+-        func_name_str = get_prop_string(ctx, sf->cur_func, JS_ATOM_name);
+-        if (!func_name_str || func_name_str[0] == '\0')
+-            str1 = "<anonymous>";
+-        else
+-            str1 = func_name_str;
+-        dbuf_printf(&dbuf, "    at %s", str1);
+-        JS_FreeCString(ctx, func_name_str);
+-
+-        p = JS_VALUE_GET_OBJ(sf->cur_func);
+-        if (js_class_has_bytecode(p->class_id)) {
+-            JSFunctionBytecode *b;
+-            const char *atom_str;
+-            int line_num1, col_num1;
+-
+-            b = p->u.func.function_bytecode;
+-            if (b->has_debug) {
+-                line_num1 = find_line_num(ctx, b,
+-                                          sf->cur_pc - b->byte_code_buf - 1, &col_num1);
+-                atom_str = JS_AtomToCString(ctx, b->debug.filename);
+-                dbuf_printf(&dbuf, " (%s",
+-                            atom_str ? atom_str : "<null>");
+-                JS_FreeCString(ctx, atom_str);
+-                if (line_num1 != 0)
+-                    dbuf_printf(&dbuf, ":%d:%d", line_num1, col_num1);
+-                dbuf_putc(&dbuf, ')');
+-            }
+-        } else {
+-            dbuf_printf(&dbuf, " (native)");
+-        }
+-        dbuf_putc(&dbuf, '\n');
+-    }
++    append_backtrace_frames(ctx, &dbuf, ctx->rt->current_stack_frame,
++                            backtrace_flags & JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL);
+     dbuf_putc(&dbuf, '\0');
+     if (dbuf_error(&dbuf))
+         str = JS_NULL;
+@@ -7833,6 +7841,61 @@
+     }
+  done:
+     JS_FreeValue(ctx, error_obj);
++}
++
++/* Enabled by the Node-mode embedder only. Keep the engine's stack format
++   and choose the cutoff using the actual function on the active stack. */
++static JSValue js_error_capture_stack_trace(JSContext *ctx, JSValueConst this_val,
++                                           int argc, JSValueConst *argv)
++{
++    JSValueConst target = argv[0], cutoff = argv[1];
++    JSStackFrame *sf = ctx->rt->current_stack_frame->prev_frame;
++    DynBuf dbuf;
++    JSValue stack;
++    int extensible;
++
++    if (!JS_IsObject(target))
++        return JS_ThrowTypeError(ctx, "stack trace target must be an object");
++    extensible = JS_IsExtensible(ctx, target);
++    if (extensible < 0)
++        return JS_EXCEPTION;
++    if (!extensible)
++        return JS_ThrowTypeError(ctx, "stack trace target must be extensible");
++    if (JS_IsFunction(ctx, cutoff)) {
++        while (sf && !(sf->js_mode & JS_MODE_BACKTRACE_BARRIER)) {
++            if (js_same_value(ctx, sf->cur_func, cutoff))
++                break;
++            sf = sf->prev_frame;
++        }
++        sf = sf && !(sf->js_mode & JS_MODE_BACKTRACE_BARRIER) ? sf->prev_frame : NULL;
++    }
++
++    js_dbuf_init(ctx, &dbuf);
++    append_backtrace_frames(ctx, &dbuf, sf, FALSE);
++    dbuf_putc(&dbuf, '\0');
++    stack = dbuf_error(&dbuf) ? JS_ThrowOutOfMemory(ctx) :
++        JS_NewString(ctx, (const char *)dbuf.buf);
++    dbuf_free(&dbuf);
++    if (JS_IsException(stack) ||
++        JS_DefinePropertyValue(ctx, target, JS_ATOM_stack, stack,
++                              JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_THROW) < 0)
++        return JS_EXCEPTION;
++    return JS_UNDEFINED;
++}
++
++int JS_AddIntrinsicErrorStackCapture(JSContext *ctx)
++{
++    JSValue error = JS_GetProperty(ctx, ctx->global_obj, JS_ATOM_Error);
++    int ret;
++
++    if (JS_IsException(error))
++        return -1;
++    JSValue capture = JS_NewCFunction(ctx, js_error_capture_stack_trace, "captureStackTrace", 2);
++    ret = JS_IsException(capture) ? -1 :
++        JS_DefinePropertyValueStr(ctx, error, "captureStackTrace", capture,
++                                 JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_THROW);
++    JS_FreeValue(ctx, error);
++    return ret < 0 ? -1 : 0;
+ }
+ 
+ /* Note: it is important that no exception is returned by this function */
+diff --git a/quickjs.h b/quickjs.h
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -422,6 +422,7 @@
+    save memory */
+ JSContext *JS_NewContextRaw(JSRuntime *rt);
+ int JS_AddIntrinsicBaseObjects(JSContext *ctx);
++int JS_AddIntrinsicErrorStackCapture(JSContext *ctx);
+ int JS_AddIntrinsicDate(JSContext *ctx);
+ int JS_AddIntrinsicEval(JSContext *ctx);
+ int JS_AddIntrinsicStringNormalize(JSContext *ctx);
