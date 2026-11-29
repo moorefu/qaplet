@@ -180,7 +180,8 @@ static int limits(const char *entry, const char *mode) {
   limits.stream_side_bytes = 8;
   limits.stream_queued_bytes = 10;
   if (!strcmp(mode, "read-close-limit")) limits.listeners_per_object = 2;
-  if (!strcmp(mode, "handle-close-throws")) limits.file_descriptors = 1;
+  if (!strcmp(mode, "handle-close-throws") || !strcmp(mode, "handle-close-promise-hooks"))
+    limits.file_descriptors = 1;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &runtime, NULL, NULL) == QAPLET_OK);
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
@@ -212,7 +213,7 @@ static int limits(const char *entry, const char *mode) {
 int main(int argc, char **argv) {
   CHECK(argc == 3);
   if (!strcmp(argv[1], "limits") || !strcmp(argv[1], "read-close-limit") ||
-      !strcmp(argv[1], "handle-close-throws")) {
+      !strcmp(argv[1], "handle-close-throws") || !strcmp(argv[1], "handle-close-promise-hooks")) {
     CHECK(limits(argv[2], argv[1]) == 0);
     printf("file stream %s: pass\n", argv[1]);
     return 0;
