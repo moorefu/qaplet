@@ -87,3 +87,47 @@ PTY 验证，同目录分别保存 Linux 与 Windows 原包静态导入探针。
 首次 Windows resize 缺少通知及随后实际 Console 复验。`out/clack-first/red-oracle-eof/` 保存原始
 未接应用 EOF 处理器时固定 Node 的退出值 13 与 unsettled top-level await。最终覆盖以 `clack-verified-*`
 为准。macOS、原生 ARM64、实际 64 KiB 与长期耐久保持 `not_run`。
+
+## 独立续审后的同供应复验
+
+续审修复的应用、驱动和包外 C 源固定为 `01a24ca270905a09f01b6c4999b0be72be892b1f`。
+同一 `23fe288` SDK ZIP 和 CLI 字节供 Linux 和 Windows 使用。包外构建独立从活动锁选择的
+`.cache/toolchains/cosmocc/` 核验归档、完整原树和派生视图，然后从原 ZIP 提取公开头和静态库。
+消费时按 ZIP、产品提交、当前 C 源、消费者 APE 验证绑定。Linux 执行前另按活动锁验证实际 loader 字节。
+供应根下的新消费者目录为 `41-review-final-consumer-23fe288/`；原始供应及上一版消费者报告仍可重放。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| 新 `consumer.json` | `76fc9134524e7976279c91d288687b78255a7d18f07e3d2c6f43e57838922a30` |
+| 新包外 `qaplet-clack.com` | `e8ea5ea998543776884dc5331673862d4cb9a66d5ecf50664fd16e16be910f6f` |
+| 新 `tests/native/sdk_node_clack.c` | `2bfa5bba10e3a4dc1b4b2bdc2c6134632c065b9ba739185448776685d5802a00` |
+| 实际 `cosmocc` | `e6176e65392c4fcfa0467f09d7f1d8c94dd20d0291641ff70af174951c46b565` |
+| 实际 Linux loader | `bf65f331e87544761b8ed3a2c03a61c1b61072c8776b689a67b06f50eefd546f` |
+| 新 `entry.mjs` | `0c44a09f27d0af55e1d5ef186b9a3a085bb647024f0f07b54a2fb3939be8f72b` |
+| 新 `sdk.mjs` | `0b83d6d84a096933a0fca732f504dbfe738f1851c50eec96fc326ef0e4b9e1a6` |
+| 新 `wizard.mjs` | `5e21807030c7c286d99c85e8e42a8c9df8c08e1719cd05cb4b02ad3db37208c5` |
+| `clack-review-final-linux/clack.json` | `0aedac2f2494c05e201dfc17d8fa3e8c24c3542b5baf2d1971a477448d3983c9` |
+| `clack-review-final-windows/clack.json` | `9f2115064b2c14d23f2ee750d17227271ce944bc3c4ab2f5e4df2ab46e21c428` |
+
+- Linux 9 个真实 PTY 差分及 12 个 C 路由通过；Windows 8 个适用的真实私有 Console 差分及 12 个 C 路由通过。
+  两端各自的 `long-wait/` 保留实际等待，Oracle／CLI 分别为 Linux `31.000095133`／`31.002497900` 秒，
+  Windows `31.015999999`／`31.015999999` 秒。Windows 的 OS SIGTERM 仍为 `not_run`。
+- `escape/` 在两端实际输入独立 Escape。应用同时核对提示返回值的 `isCancel` 和与原包 `CANCEL_SYMBOL`
+  的严格相等，确认没有最终配置。`decline/` 与 `raw-ctrl-c/` 各保留独立输入与结果。
+- `save-error/{oracle,cli}/clack-error.json` 和 `sdk/save-error/clack-error.json` 保留原始类、字段存在性及值。
+  两边均为 `Error`、`ENOENT`、`open` 和 `dest` 缺失。Linux 的 `errno` 为 `-2`，Windows 为 `-4058`。
+  Windows 两个 CLI 路径各含实测 `D:` 绝对 case root（`oracle` 或 `cli`）和应用 PID。Windows C 的相对
+  应用参数在实际 case cwd 下转换为绝对错误路径。原始 OS 子进程 PID 与应用 PID 分别保存；路径比较只
+  规范化这两个已核对的 case root 和应用 PID 后缀，原始字段在报告中保留。
+- `sdk/{host-exit,host-failed}/clack-sdk-raw.json` 记录 native raw mask 和在途 I/O。强退出在 Linux／Windows
+  分别见 mask `2608`／`504`、在途 `1`／`1`，应用结果为强退出 `17`。若退出后执行纯 JS `finally` 的循环，
+  该实例的总期限会触发失败。core FAILED 样例在 Linux／Windows 实测同样 raw mask、在途 `2`／`3`，
+  真实总期限触发 `DEADLINE_EXCEEDED`。两条路由检查首因、close/quiesce、mode 恢复和资源归零。
+- 终端脚本以同一 45 秒内层期限约束各阶段，给外层 Windows owned Job 保留清理时间。
+  `clack-repair-held-windows/{held-ready,report.job}.json` 保存真实 raw Console 测试。5 秒监督期限届满时
+  Job 已包含目标 `qaplet.com` 和另外三个活跃子进程；记录 `TerminateJobObject` 成功、最终活跃 `0`，
+  结果仍为超时失败。`clack-repair-held-linux/report.json` 保存真实 PTY raw 后的超时和所属进程组回收，
+  强杀路由保留未恢复的终端状态。普通 Windows 用例另有逐条 `report.job.json`。
+- `clack-repair-empty-windows/clack.json` 中仅选不适用 SIGTERM 的回放为 `not_run`；成功子集在
+  `clack-repair-probe-windows/clack.json` 中为 `partial`。`clack-repair-stale-windows/clack.json` 拒绝同 ZIP
+  的旧 C 源，`clack-repair-missing-loader/clack.json` 拒绝所选缓存缺少 loader。各对照命令均返回非零。
