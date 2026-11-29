@@ -171,7 +171,8 @@ def run(args):
                 receipt = read_json(result)
                 report['result'] = identity(result)
                 if args.lane == 'oracle':
-                    require(set(receipt['suite_statuses']) == set(ORACLE_SUITES), 'Oracle suite results incomplete')
+                    require(set(receipt['suite_statuses']) == set(ORACLE_SUITES) == set(receipt['suites']),
+                            'Oracle suite results incomplete')
                     verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
                     require(receipt['suite_statuses'] == dict.fromkeys(ORACLE_SUITES, 'pass'),
                             'At least one complete Oracle suite retained a nonpassing case')
@@ -224,7 +225,8 @@ def invoke(argv, report):
 def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     selection = output / 'selection.json'
     verified = output / 'matrix.json'
-    write_json(selection, {'handoff': identity(supply / LINEAGE), 'oracle_acquisition': identity(args.oracle_receipt),
+    write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
+                           'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
     acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
     roots = {lineage['workspace'], str(acquired_root)}
@@ -241,6 +243,9 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     require(not row.get('oracle_error') and not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,
             'Native Oracle original replay did not reproduce all selected public contracts')
+    suites = row['oracle']['replayed_suites']
+    require(set(suites) == set(ORACLE_SUITES) and all(cases and set(cases.values()) == {'pass'} for cases in suites.values()),
+            'Native Oracle original replay did not reproduce every suite case')
 
 
 def oracle_inputs(args):

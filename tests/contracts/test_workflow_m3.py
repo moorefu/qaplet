@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
 from ci_tiers import NATIVE
+from m3_native_matrix import evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
@@ -102,16 +103,29 @@ class M3WorkflowContract(unittest.TestCase):
             lineage = {'workspace': '/producer'}
             suite = m3_ci.ORACLE_SUITES[0]
             catalog = {'cases': {'required': {'applicable': ['linux-x64'], 'route': {'suite': suite}}}}
-            row = {'target': args.target, 'oracle': {'errors': {}}, 'cases': {'pass': [], 'nonpassing': {}}}
+            row = {'target': args.target, 'oracle': {'errors': {}, 'replayed_suites': {}},
+                   'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
 
             def write_replay(argv, _):
+                selection = Path(argv[argv.index('--selection') + 1])
+                schema_check = Path(argv[argv.index('--report') + 1]).with_name('schema-check.json')
+                self.assertEqual(evaluate(SimpleNamespace(selection=selection, report=schema_check, path_map=[],
+                                                          endurance_driver=None)), 1)
+                self.assertEqual(json.loads(schema_check.read_bytes())['status'], 'incomplete')
                 Path(argv[argv.index('--report') + 1]).write_text(json.dumps(replay), encoding='utf-8')
                 return 1
 
             with patch.object(m3_ci, 'invoke', side_effect=write_replay), patch.object(m3_ci, 'catalog', return_value=catalog):
                 with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                     m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
+                row['cases']['pass'] = ['required']
+                row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in m3_ci.ORACLE_SUITES}
+                row['oracle']['replayed_suites'][suite]['unmapped-raw-case'] = 'invalid'
+                second = root / 'invalid-unmapped-case'
+                second.mkdir()
+                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                    m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
 
 
 if __name__ == '__main__':

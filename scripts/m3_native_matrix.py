@@ -806,6 +806,8 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
     row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
                                     if name not in mapped}
+    row["oracle"]["replayed_suites"] = {suite: {name: item["status"] for name, item in cases.items()}
+                                        for suite, cases in suites.items()}
 
 
 def main():

@@ -108,8 +108,9 @@ an owned non-breakaway kill-on-close Job, then resumes it. Inability to establis
 that fence rejects the execution before fixture instructions run. On Linux and
 Darwin the session leader stays unreaped through the final group observation, so
 the group ID cannot be recycled first. Linux reads live members through `/proc`.
-Darwin retains native `ps` tables for the owned group and signals only when a
-live member remains. Unavailable or refused process observation is unknown:
+Darwin retains native `ps` tables for the owned group. It omits the signal when
+the tables show that the leader has exited and no live group members remain.
+Unavailable or refused process observation is unknown:
 the run fails with `descendant_observation_unavailable`, and cleanup `complete`
 remains null if no reliable post-termination observation is available. Sending
 SIGKILL alone does not establish group retirement. Escaped POSIX sessions and reaping adopted descendants are outside that
