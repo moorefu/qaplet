@@ -27,17 +27,31 @@ extern int __mkntpathat(int,const char *,char16_t *);
 extern int __winerr(void);
 
 static int windows_close_handle(int64_t handle){return CloseHandle(handle);}
-static int windows_error_source(int error,int native){
-  return IsWindows() && native && error==EACCES && GetLastError()==5 ? FILE_ERROR_WINDOWS_ACCESS_DENIED : native;
+static file_error_origin windows_error_source(int error,file_error_origin origin){
+  origin.windows_access_denied=IsWindows() && origin.observed && error==EACCES && GetLastError()==5;
+  return origin;
 }
-static int windows_error(int *native){uint32_t raw=GetLastError();__winerr();if(native)*native=raw==5 ? FILE_ERROR_WINDOWS_ACCESS_DENIED : FILE_ERROR_NATIVE;return errno;}
-static int windows_extent(file_record *f,int64_t *size,int *native){
+static void reset_windows_open_error(void){
+  if(IsWindows())SetLastError(0);
+}
+static file_error_origin windows_open_error(int error,file_error_origin origin){
+  if(IsWindows() && origin.observed)origin.windows_error=GetLastError();
+  origin.windows_access_denied=error==EACCES && origin.windows_error==5;
+  return origin;
+}
+static int windows_error(file_error_origin *origin){
+  uint32_t raw=GetLastError();
+  __winerr();
+  if(origin)*origin=(file_error_origin){.windows_error=raw,.observed=1,.windows_access_denied=raw==5};
+  return errno;
+}
+static int windows_extent(file_record *f,int64_t *size,file_error_origin *native){
   struct NtByHandleFileInformation info;
   if(!GetFileInformationByHandle(f->handle,&info)){windows_error(native);return -1;}
   *size=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
   f->directory=!!(info.dwFileAttributes&kNtFileAttributeDirectory);return 0;
 }
-static int windows_stat(file_record *f,struct stat *st,int *native){
+static int windows_stat(file_record *f,struct stat *st,file_error_origin *native){
   struct NtByHandleFileInformation info;
   if(!GetFileInformationByHandle(f->handle,&info)){windows_error(native);return -1;}
   int directory=info.dwFileAttributes&kNtFileAttributeDirectory;
@@ -62,7 +76,7 @@ static void windows_handle_created(qaplet_runtime *r,file_record *f){
 }
 /* Count successful native creations. An empty file never retains a section.
  * Resize reuses a successfully closed section's reserved slot. */
-static int windows_section(qaplet_runtime *r,file_record *f,int64_t size,int admitted,int *native){
+static int windows_section(qaplet_runtime *r,file_record *f,int64_t size,int admitted,file_error_origin *native){
   if(!admitted){
     pthread_mutex_lock(&r->mutex);int room=qaplet_native_handles_room_locked(r,1);
     if(room){++r->native_reserved_handles;++f->reserved_handles;}
@@ -76,12 +90,12 @@ static int windows_section(qaplet_runtime *r,file_record *f,int64_t size,int adm
   windows_handle_created(r,f);
   f->size=size;return 0;
 }
-static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,int *native){
+static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,file_error_origin *native){
   mode&=~__get_pib()->umask;
   uint32_t bits=f->windows_flags,access,attributes=kNtFileFlagBackupSemantics|kNtFileAttributeNormal;
   int kind=bits&NODE_ACCESS,disposition;
   /* Invalid access is selected before the remaining option checks in libuv. */
-  if(kind==NODE_ACCESS || ((bits&(NODE_SEQUENTIAL|NODE_RANDOM))==(NODE_SEQUENTIAL|NODE_RANDOM)) || ((bits&NODE_TRUNC)&&!(bits&NODE_CREAT))){*native=0;errno=EINVAL;return -1;}
+  if(kind==NODE_ACCESS || ((bits&(NODE_SEQUENTIAL|NODE_RANDOM))==(NODE_SEQUENTIAL|NODE_RANDOM)) || ((bits&NODE_TRUNC)&&!(bits&NODE_CREAT))){*native=FILE_ERROR_ADAPTER;errno=EINVAL;return -1;}
   if(bits&NODE_FILEMAP){if(kind==NODE_WRONLY || (bits&NODE_APPEND))kind=NODE_RDWR;}
   access=kind==NODE_RDONLY ? kNtFileGenericRead : kind==NODE_WRONLY ? kNtFileGenericWrite : kNtFileGenericRead|kNtFileGenericWrite;
   if((bits&NODE_APPEND) && !(bits&NODE_FILEMAP))access=(access&~kNtFileWriteData)|kNtFileAppendData;
@@ -96,7 +110,12 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
   if(__mkntpathat(AT_FDCWD,path,wide)<0)return -1;
   /* NULL security attributes create a non-inheritable native handle. */
   f->handle=CreateFile(wide,access,kNtFileShareRead|kNtFileShareWrite|kNtFileShareDelete,NULL,disposition,attributes,0);
-  if(f->handle==-1){if(GetLastError()==80 && (bits&NODE_CREAT) && !(bits&NODE_EXCL))errno=EISDIR;else windows_error(native);return -1;}
+  if(f->handle==-1){
+    if(GetLastError()==80 && (bits&NODE_CREAT) && !(bits&NODE_EXCL)){
+      *native=(file_error_origin){.windows_error=80,.observed=1};errno=EISDIR;
+    }else windows_error(native);
+    return -1;
+  }
   windows_handle_created(r,f);
   int64_t size;if(windows_extent(f,&size,native))return -1;
   if((bits&NODE_FILEMAP) && !f->directory && size){int code=windows_section(r,f,size,f->reserved_handles!=0,native);if(code)return code;}
@@ -107,7 +126,7 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
 }
 /* A failed unmap is not a release. Its pointer and charged virtual bytes stay
  * owned; no later operation or shutdown retries an uncertain native resource. */
-static int windows_unmap(qaplet_runtime *r,file_record *f,int *native){
+static int windows_unmap(qaplet_runtime *r,file_record *f,file_error_origin *native){
   if(!UnmapViewOfFile(f->view)){
     int error=windows_error(native);f->view_uncertain=1;f->uncertain=1;
     pthread_mutex_lock(&r->mutex);++r->native_retained;
@@ -120,15 +139,15 @@ static int windows_unmap(qaplet_runtime *r,file_record *f,int *native){
 /* Return -2 for an admission refusal, -1/errno for an actual operation error.
  * The mapping object itself consumes one handle. OS file cache storage remains
  * external; the actual rounded mapped address range consumes native storage. */
-static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,int *native){
+static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,file_error_origin *native){
   uint32_t bits=f->windows_flags;
-  if(f->directory){*native=0;errno=EISDIR;return -1;}
+  if(f->directory){*native=FILE_ERROR_ADAPTER;errno=EISDIR;return -1;}
   if(bits&NODE_FILEMAP){
-    if((writing && (bits&NODE_ACCESS)==NODE_RDONLY) || (!writing && (bits&NODE_ACCESS)==NODE_WRONLY)){*native=0;errno=EBADF;return -1;}
+    if((writing && (bits&NODE_ACCESS)==NODE_RDONLY) || (!writing && (bits&NODE_ACCESS)==NODE_WRONLY)){*native=FILE_ERROR_ADAPTER;errno=EBADF;return -1;}
     int64_t at=writing && (bits&NODE_APPEND) ? f->size : position==-1 ? f->cursor : position;
     if(!writing){if(at>=f->size)return 0;if((uint64_t)length>(uint64_t)(f->size-at))length=f->size-at;}
     if(!length)return 0;
-    if(at<0 || (uint64_t)at>INT64_MAX-length){*native=0;errno=EINVAL;return -1;}
+    if(at<0 || (uint64_t)at>INT64_MAX-length){*native=FILE_ERROR_ADAPTER;errno=EINVAL;return -1;}
     /* Windows allocation granularity is 64 KiB; views are page rounded. The
      * locked Windows x86_64 target has a 4 KiB page. */
     uint64_t offset=(uint64_t)at&65535,base=at-offset;
@@ -163,10 +182,11 @@ static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t len
     size_t copied=0;
     int status=NtReadVirtualMemory(GetCurrentProcess(),writing ? data : (char *)f->view+offset,
       writing ? (char *)f->view+offset : data,length,&copied);
-    int error=0,origin=FILE_ERROR_NATIVE;
-    if(status){SetLastError(RtlNtStatusToDosError(status));error=windows_error(&origin);}
+    int error=0;file_error_origin origin=FILE_ERROR_NATIVE;
+    if(status){SetLastError(RtlNtStatusToDosError(status));error=windows_error(&origin);origin.windows_error=0;}
     if(!error && writing && !FlushViewOfFile(f->view,0))error=windows_error(&origin);
-    int unmap_origin=FILE_ERROR_NATIVE,unmap_error=windows_unmap(r,f,&unmap_origin);if(!error){error=unmap_error;origin=unmap_origin;}
+    file_error_origin unmap_origin=FILE_ERROR_NATIVE;
+    int unmap_error=windows_unmap(r,f,&unmap_origin);if(!error){error=unmap_error;origin=unmap_origin;}
     if(error){*native=origin;errno=error;return -1;}
     if(position==-1)f->cursor=at+length;
     if(writing){struct NtFileTime now;GetSystemTimeAsFileTime(&now);SetFileTime(f->handle,NULL,NULL,&now);}
@@ -185,10 +205,12 @@ failed_before_view:
 #else
 /* Native development checks run on POSIX; the Windows branch is unreachable. */
 static int windows_close_handle(int64_t handle){(void)handle;return 0;}
-static int windows_error_source(int error,int native){(void)error;return native;}
-static int windows_error(int *native){(void)native;return ENOSYS;}
-static int windows_extent(file_record *f,int64_t *size,int *native){(void)f;(void)size;(void)native;errno=ENOSYS;return -1;}
-static int windows_stat(file_record *f,struct stat *st,int *native){(void)f;(void)st;(void)native;errno=ENOSYS;return -1;}
-static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,int *native){(void)r;(void)f;(void)path;(void)mode;(void)native;errno=ENOSYS;return -1;}
-static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,int *native){(void)r;(void)f;(void)data;(void)length;(void)position;(void)writing;(void)native;errno=ENOSYS;return -1;}
+static file_error_origin windows_error_source(int error,file_error_origin origin){(void)error;return origin;}
+static void reset_windows_open_error(void){}
+static file_error_origin windows_open_error(int error,file_error_origin origin){(void)error;return origin;}
+static int windows_error(file_error_origin *native){(void)native;return ENOSYS;}
+static int windows_extent(file_record *f,int64_t *size,file_error_origin *native){(void)f;(void)size;(void)native;errno=ENOSYS;return -1;}
+static int windows_stat(file_record *f,struct stat *st,file_error_origin *native){(void)f;(void)st;(void)native;errno=ENOSYS;return -1;}
+static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,file_error_origin *native){(void)r;(void)f;(void)path;(void)mode;(void)native;errno=ENOSYS;return -1;}
+static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,file_error_origin *native){(void)r;(void)f;(void)data;(void)length;(void)position;(void)writing;(void)native;errno=ENOSYS;return -1;}
 #endif

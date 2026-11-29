@@ -28,7 +28,12 @@ enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
   FILE_READDIR=23,FILE_MKDIR_RECURSIVE=24,FILE_RM=25,FILE_REALPATH=26,FILE_METADATA_ASYNC=27,
   FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30};
-enum file_error_source {FILE_ERROR_ADAPTER=0,FILE_ERROR_NATIVE=1,FILE_ERROR_WINDOWS_ACCESS_DENIED=2};
+typedef struct {
+  uint32_t windows_error;
+  int observed,windows_access_denied;
+} file_error_origin;
+#define FILE_ERROR_ADAPTER ((file_error_origin){0})
+#define FILE_ERROR_NATIVE ((file_error_origin){.observed=1})
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
   NODE_SHORT_LIVED=0x1000,NODE_SEQUENTIAL=0x20,NODE_RANDOM=0x10,
@@ -42,7 +47,8 @@ typedef struct file_record {
   int64_t handle,section,cursor,size;
   void *view;size_t view_bytes;
   JSValue stream_close_callback;
-  int close_error,close_origin;
+  int close_error;
+  file_error_origin close_origin;
 } file_record;
 typedef struct {file_record *head;uint64_t count,waiting_closes;int released;} node_files;
 /* Tokens are issued once in the process lifetime, never host descriptor values.
@@ -53,9 +59,16 @@ static JSValue bad(JSContext *c,const char *code,int range){
   if(range)JS_ThrowRangeError(c,"File argument out of range");else JS_ThrowTypeError(c,"Invalid file argument");
   JSValue e=JS_GetException(c);if(JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,code),JS_PROP_C_W_E)<0){JS_FreeValue(c,e);return JS_EXCEPTION;}return JS_Throw(c,e);
 }
-static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueConst path,JSValueConst dest,int native){
+void qaplet_record_node_file_error(qaplet_runtime *r,int error,uint32_t windows_error){
+  pthread_mutex_lock(&r->mutex);
+  r->node_os_file_error=error;
+  r->node_os_file_windows_error=windows_error;
+  pthread_mutex_unlock(&r->mutex);
+}
+static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueConst path,JSValueConst dest,file_error_origin origin){
   qaplet_runtime *r=JS_GetContextOpaque(c);const char *name="UNKNOWN";int number=-error;
-  qaplet_node_os_identity(error,native==FILE_ERROR_WINDOWS_ACCESS_DENIED,&name,&number);
+  qaplet_node_os_identity(error,origin.windows_access_denied,&name,&number);
+  if(origin.observed)qaplet_record_node_file_error(r,error,origin.windows_error);
   JSValue e=JS_NewError(c);if(JS_IsException(e))return e;
   JS_DefinePropertyValueStr(c,e,"message",JS_NewString(c,"File operation failed"),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,e,"code",JS_NewString(c,name),JS_PROP_C_W_E);
@@ -63,13 +76,10 @@ static JSValue file_os_error(JSContext *c,int error,const char *syscall,JSValueC
   JS_DefinePropertyValueStr(c,e,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
   if(!JS_IsUndefined(path))JS_DefinePropertyValueStr(c,e,"path",JS_DupValue(c,path),JS_PROP_C_W_E);
   if(!JS_IsUndefined(dest))JS_DefinePropertyValueStr(c,e,"dest",JS_DupValue(c,dest),JS_PROP_C_W_E);
-  /* Actual native errors stay in their native domain; ordinary OS refusals do
-   * not become a core first cause. Queries do not execute application getters. */
-  if(native){pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);}
   return JS_Throw(c,e);
 }
-static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,int native){
-  return file_os_error(c,error,syscall,path,JS_UNDEFINED,native);
+static JSValue os_error(JSContext *c,int error,const char *syscall,JSValueConst path,file_error_origin origin){
+  return file_os_error(c,error,syscall,path,JS_UNDEFINED,origin);
 }
 static int active(qaplet_runtime *r){if(!qaplet_execution_check(r))return 1;JS_ThrowInternalError(r->context,"Runtime execution has terminated");return 0;}
 static file_record *find(node_files *s,int token){for(file_record *f=s->head;f;f=f->next)if(f->token==token && !f->opening && !f->closing && (f->pending || !f->uncertain))return f;return NULL;}
@@ -90,13 +100,13 @@ static int numeric_flags(JSContext *c,int value,int *out){
   if(bits&NODE_EXCL)native|=O_EXCL;
   *out=native;return 0;
 }
-static int open_file(const char *path,int flags,unsigned mode,int numeric,int *native_error){
-  *native_error=1;
+static int open_file(const char *path,int flags,unsigned mode,int numeric,file_error_origin *native_error){
+  *native_error=FILE_ERROR_NATIVE;
   if(numeric && IsWindows()){
     /* libuv uses TRUNCATE_EXISTING without Cosmo's CREATE_ALWAYS fallback.
      * Windows rejects that disposition. This is an adapter refusal, not an
      * observed OS error; all ordinary admission has already completed. */
-    if((flags&O_ACCMODE)==O_ACCMODE || ((flags&O_TRUNC)&&!(flags&O_CREAT))){*native_error=0;errno=EINVAL;return -1;}
+    if((flags&O_ACCMODE)==O_ACCMODE || ((flags&O_TRUNC)&&!(flags&O_CREAT))){*native_error=FILE_ERROR_ADAPTER;errno=EINVAL;return -1;}
     if(!(flags&O_CREAT))flags&=~O_EXCL;
     /* Node RDONLY|APPEND grants READ_DATA plus APPEND_DATA. Cosmo's RDWR
      * with O_APPEND requests the same append-only write permission. */
@@ -133,7 +143,7 @@ static int flags(JSContext *c,JSValueConst value,int *out){
 static void unlink_record(qaplet_runtime *r,file_record *f){node_files *s=r->node_files_state;file_record **link=&s->head;while(*link!=f)link=&(*link)->next;*link=f->next;--s->count;pthread_mutex_lock(&r->mutex);--r->node_files_current;pthread_mutex_unlock(&r->mutex);qaplet_native_free(r,f,sizeof(*f));if(s->released && !s->head){r->node_files_state=NULL;qaplet_native_free(r,s,sizeof(*s));}}
 /* A failed close revokes authority but cannot prove physical retirement. Keep
  * the record and both finite resource responsibilities; never retry the raw fd. */
-static int close_physical(qaplet_runtime *r,file_record *f,int *native){
+static int close_physical(qaplet_runtime *r,file_record *f,file_error_origin *native){
   if(f->physically_closed)return 0;
   f->physically_closed=1;
   int error=0,uncertain=0,held=f->held_handles;
@@ -149,7 +159,7 @@ static int close_physical(qaplet_runtime *r,file_record *f,int *native){
   pthread_mutex_unlock(&r->mutex);
   return error;
 }
-static int close_record(qaplet_runtime *r,file_record *f,int *native){
+static int close_record(qaplet_runtime *r,file_record *f,file_error_origin *native){
   f->closing=1;
   if(f->pending)return 0;
   f->token=0;
@@ -164,7 +174,8 @@ static void retire_file_request(qaplet_runtime *r,file_record *file){
 }
 typedef struct {
   file_record *file;
-  int flags,numeric,failed,error,origin;
+  int flags,numeric,failed,error;
+  file_error_origin origin;
   unsigned mode;
 } file_open_request;
 
@@ -203,11 +214,12 @@ static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uin
 static void execute_open(qaplet_runtime *r,file_open_request *request,char *path,size_t length){
   file_record *file=request->file;
   physical_path(path,length);
-  int origin=FILE_ERROR_NATIVE,raw;
+  file_error_origin origin=FILE_ERROR_NATIVE;int raw;
   if(file->windows_flags)raw=windows_open(r,file,path,request->mode,&origin);
   else {
+    reset_windows_open_error();
     raw=open_file(path,request->flags|O_CLOEXEC,request->mode,request->numeric,&origin);
-    if(raw<0)origin=windows_error_source(errno,origin);
+    if(raw<0)origin=windows_open_error(errno,origin);
     file->fd=raw;
   }
   request->failed=raw<0;
@@ -276,7 +288,8 @@ static JSValue work_error(qaplet_runtime *r,qaplet_code code){
 
 typedef struct {
   file_record *file;
-  int operation,error,origin,stream;
+  int operation,error,stream;
+  file_error_origin origin;
   int64_t position;
   size_t offset,length,transferred;
 } file_io_request;
@@ -304,7 +317,8 @@ static int continue_io(qaplet_runtime *r,qaplet_work_context *work){
 
 static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request *request,unsigned char *data){
   file_record *f=request->file;
-  int writing=request->operation==FILE_WRITE,origin=FILE_ERROR_NATIVE;
+  int writing=request->operation==FILE_WRITE;
+  file_error_origin origin=FILE_ERROR_NATIVE;
   int64_t position=request->position;
   size_t length=request->length,done=0;
   if(!f->windows_flags && writing && position< -1 && IsWindows()){
@@ -445,7 +459,8 @@ void qaplet_node_files_issue_closes(qaplet_runtime *r){
 
 typedef struct {
   file_open_request open;
-  int operation,error,origin;
+  int operation,error;
+  file_error_origin origin;
   const char *syscall;
   int temporary;
   size_t path_length,input_length,used,capacity;
@@ -553,7 +568,8 @@ static void whole_file_worker(qaplet_work_context *work,qaplet_runtime *r,void *
     else write_whole(work,r,request,input);
   }
   if(request->temporary){
-    int origin=FILE_ERROR_NATIVE,error=close_physical(r,file,&origin);
+    file_error_origin origin=FILE_ERROR_NATIVE;
+    int error=close_physical(r,file,&origin);
     if(error && !request->error){request->error=error;request->origin=origin;request->syscall="close";}
   }
 }
@@ -633,7 +649,7 @@ static JSValue submit_whole(qaplet_runtime *r,int operation,JSValueConst *argv){
     int32_t token;
     if(JS_ToInt32(c,&token,argv[1]))goto invalid;
     request.open.file=find(r->node_files_state,token);
-    if(!request.open.file){os_error(c,EBADF,operation==FILE_WHOLE_READ ? "fstat" : "write",JS_UNDEFINED,0);goto invalid;}
+    if(!request.open.file){os_error(c,EBADF,operation==FILE_WHOLE_READ ? "fstat" : "write",JS_UNDEFINED,FILE_ERROR_ADAPTER);goto invalid;}
     input.key=request.open.file;
   }
   ++request.open.file->pending;
@@ -730,7 +746,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   /* Waiting here would block the owner that retires async work. Reject before
    * touching the shared cursor or revoking authority on a synchronous close. */
   if(!asynchronous && f->pending)return os_error(c,EBUSY,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
-  if(op==FILE_CLOSE){int origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
+  if(op==FILE_CLOSE){file_error_origin origin=FILE_ERROR_NATIVE;int error=close_record(r,f,&origin);if(error)return os_error(c,error,"close",JS_UNDEFINED,origin);return active(r) ? JS_UNDEFINED : JS_EXCEPTION;}
   if(!active(r))return JS_EXCEPTION;
   if(op==FILE_STREAM_CLOSE){
     /* A closing descriptor already owns the request storage. Prepare the
@@ -749,7 +765,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   if(op==FILE_REMAINING){
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
     if(code)return qaplet_node_limit_error(c);
-    struct stat status;int64_t extent=0;int native_error=FILE_ERROR_NATIVE;int failed=f->windows_flags ? windows_extent(f,&extent,&native_error) : fstat(f->fd,&status),error=failed ? errno : 0;
+    struct stat status;int64_t extent=0;file_error_origin native_error=FILE_ERROR_NATIVE;int failed=f->windows_flags ? windows_extent(f,&extent,&native_error) : fstat(f->fd,&status),error=failed ? errno : 0;
     if(!f->windows_flags&&failed)native_error=windows_error_source(error,native_error);
     if(!f->windows_flags && !failed)extent=status.st_size;
     off_t cursor=f->windows_flags ? (f->directory ? -1 : f->cursor) : !failed && S_ISREG(status.st_mode) ? lseek(f->fd,0,SEEK_CUR) : -1;

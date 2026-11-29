@@ -1,6 +1,7 @@
 // Generated from compat/matrix.json by scripts/capabilities.py.
 // Node mode only. Selected numeric methods share the managed Buffer backing.
-interface QapletBuffer extends Uint8Array {
+type QapletBuffer = QapletBufferMethods & Uint8Array;
+interface QapletBufferMethods {
   toString: (encoding?: string, start?: number, end?: number) => string;
   write: (text: string, offsetOrEncoding?: number | string, lengthOrEncoding?: number | string, encoding?: string) => number;
   fill: (value: string | number | Uint8Array, offsetOrEncoding?: number | string, endOrEncoding?: number | string, encoding?: string) => this;

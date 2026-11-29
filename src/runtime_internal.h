@@ -173,6 +173,7 @@ struct qaplet_runtime {
   unsigned node_pending_signals;
   qaplet_signal node_last_signal;
   JSAtom node_events_atom, node_signal_atoms[2];
+  uint32_t node_os_file_windows_error;
 };
 qaplet_code qaplet_check_structure(const void *, size_t);
 /* Work and I/O share one count/data reservation. Acceptance mutex required.

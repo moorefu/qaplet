@@ -4,7 +4,8 @@ typedef struct {
   qaplet_code code;
   size_t auxiliary_bytes, created;
   uint32_t mode;
-  int error, origin;
+  int error;
+  file_error_origin origin;
   union { directory_listing listing; file_realpath_result realpath; file_remove_result removal; } output;
 } file_metadata_request;
 

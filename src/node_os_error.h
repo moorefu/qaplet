@@ -3,6 +3,9 @@
 #define QAPLET_NODE_OS_ERROR_H
 #include <errno.h>
 #include "libc/dce.h"
+#include "qaplet.h"
+/* Retain the shim errno independently from an observed Win32 error. */
+void qaplet_record_node_file_error(qaplet_runtime *,int,uint32_t);
 /* Public Node identity is independent of the retained native errno. */
 static inline void qaplet_node_os_identity(int error,int windows_access_denied,const char **code,int *value) {
   const char *name="UNKNOWN";int number=-error;

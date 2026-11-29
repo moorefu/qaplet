@@ -77,7 +77,8 @@ def validate_codec_profiles(matrix,root):
 def declarations(matrix):
     lines=['// Generated from compat/matrix.json by scripts/capabilities.py.',
            '// Node mode only. Selected numeric methods share the managed Buffer backing.',
-           'interface QapletBuffer extends Uint8Array {']
+           'type QapletBuffer = QapletBufferMethods & Uint8Array;',
+           'interface QapletBufferMethods {']
     entries=[e for e in matrix['entries'] if e['module']=='node:buffer' and e['declaration']]
     for e in entries:
         if e['path'].startswith('Buffer.prototype.'):

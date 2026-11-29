@@ -14,7 +14,8 @@ typedef struct {
   remove_directory *failed_directory;
   size_t original_length;
   qaplet_code code;
-  int error, origin, nonrecursive_directory;
+  int error, nonrecursive_directory;
+  file_error_origin origin;
   const char *syscall;
   char failed_name[768];
 } file_remove_result;
@@ -86,7 +87,8 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
   remove_directory *current = NULL;
   const char *syscall = "scandir", *error_name = NULL;
   uint64_t visited = 1;
-  int error = 0, close_origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin close_origin = FILE_ERROR_NATIVE;
   qaplet_code code = remove_open_directory(runtime, NULL, path, &current, &error);
   while (current && !code && !error && file_work_running(runtime, work)) {
     errno = 0;

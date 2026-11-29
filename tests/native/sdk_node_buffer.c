@@ -92,8 +92,98 @@ static int stopped_conversion(const char *fixture,const char *leaf){
   CHECK(qaplet_get_node_resource_snapshot(r,&b,NULL)==QAPLET_OK && b.backing_current_bytes==o.last);
   CHECK(!finish(r));free(path);return 0;
 }
+
+typedef struct {
+  unsigned step;
+  uint64_t engine_peak;
+} alias_observation;
+
+static qaplet_code sample_aliases(qaplet_runtime *r, uint64_t call, size_t argc,
+                                  const qaplet_value *argv, void *data) {
+  (void)call;
+  alias_observation *trace = data;
+  static const uint64_t backing[] = {0, 16, 16, 16, 16, 0, 8, 0};
+  static const uint64_t queue[] = {0, 8, 16, 8, 0, 0, 0, 0};
+  static const uint64_t items[] = {0, 1, 2, 1, 0, 0, 0, 0};
+  const unsigned step = trace->step;
+  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE ||
+      step >= sizeof(backing) / sizeof(*backing) || argv[0].number != step)
+    return QAPLET_HOST_ERROR;
+
+  qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
+  if (qaplet_get_node_resource_snapshot(r, &state, NULL) != QAPLET_OK ||
+      qaplet_get_snapshot(r, &core, NULL) != QAPLET_OK)
+    return QAPLET_HOST_ERROR;
+
+  printf("Buffer and Stream sample %u: backing %llu/%llu, queue bytes %llu/%llu, "
+         "items %llu/%llu, engine bytes %llu/%llu\n", step,
+         (unsigned long long)state.backing_current_bytes, (unsigned long long)state.backing_peak_bytes,
+         (unsigned long long)state.stream_queued_current_bytes, (unsigned long long)state.stream_queued_peak_bytes,
+         (unsigned long long)state.stream_queued_current_items, (unsigned long long)state.stream_queued_peak_items,
+         (unsigned long long)core.engine_current_bytes, (unsigned long long)core.engine_peak_bytes);
+  if (state.backing_current_bytes != backing[step] || state.backing_peak_bytes != backing[step != 0] ||
+      state.stream_queued_current_bytes != queue[step] || state.stream_queued_peak_bytes != queue[step < 2 ? step : 2] ||
+      state.stream_queued_current_items != items[step] || state.stream_queued_peak_items != items[step < 2 ? step : 2] ||
+      core.lifecycle != QAPLET_OPEN || core.termination_reason != QAPLET_OK ||
+      core.engine_current_bytes < state.backing_current_bytes || core.engine_current_bytes > core.engine_peak_bytes ||
+      core.engine_peak_bytes < trace->engine_peak || core.engine_peak_bytes > core.limits.engine_heap_bytes)
+    return QAPLET_HOST_ERROR;
+  trace->engine_peak = core.engine_peak_bytes;
+  ++trace->step;
+  return QAPLET_OK;
+}
+
+static int stream_aliases(const char *fixture) {
+  qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
+  for (unsigned i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
+  qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  limits.buffer_bytes = limits.stream_side_bytes = 8;
+  limits.backing_bytes = limits.stream_queued_bytes = 16;
+  qaplet_runtime *r = NULL;
+  CHECK(qaplet_create_m3_with_resources(&config, &limits, &r, NULL, NULL) == QAPLET_OK);
+
+  alias_observation trace = {0};
+  qaplet_host_export export = QAPLET_HOST_EXPORT_INIT;
+  export.name = "sample";
+  export.name_length = sizeof("sample") - 1;
+  export.kind = QAPLET_HOST_FUNCTION;
+  export.function = sample_aliases;
+  export.userdata = &trace;
+  qaplet_host_module module = QAPLET_HOST_MODULE_INIT;
+  module.name = "host:backing";
+  module.name_length = sizeof("host:backing") - 1;
+  module.exports = &export;
+  module.export_count = 1;
+  CHECK(qaplet_register_host_module(r, &module, NULL) == QAPLET_OK);
+
+  qaplet_progress progress = QAPLET_PROGRESS_INIT;
+  qaplet_diagnostic diagnostic = QAPLET_DIAGNOSTIC_INIT;
+  char message[256] = {0};
+  diagnostic.message = message;
+  diagnostic.capacity = sizeof(message);
+  qaplet_code code = qaplet_run_entry(r, fixture, strlen(fixture), &progress, &diagnostic);
+  for (unsigned i = 0; code == QAPLET_OK && progress.phase == QAPLET_PHASE_PENDING && i < 32; ++i)
+    code = qaplet_pump(r, &progress, &diagnostic);
+  if (code != QAPLET_OK) fprintf(stderr, "Buffer and Stream entry: %u %s\n", code, message);
+  CHECK(code == QAPLET_OK && progress.phase == QAPLET_PHASE_DONE && trace.step == 8);
+
+  CHECK(qaplet_close(r, NULL) == QAPLET_OK);
+  qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK && core.lifecycle == QAPLET_CLOSED &&
+        core.termination_reason == QAPLET_OK && !core.engine_current_bytes && core.engine_peak_bytes >= trace.engine_peak);
+  CHECK(qaplet_get_node_resource_snapshot(r, &state, NULL) == QAPLET_OK &&
+        !state.backing_current_bytes && state.backing_peak_bytes == 16 &&
+        !state.stream_objects_current && !state.stream_queued_current_bytes && !state.stream_queued_current_items &&
+        state.stream_queued_peak_bytes == 16 && state.stream_queued_peak_items == 2);
+  CHECK(!finish(r));
+  return 0;
+}
+
 int main(int argc,char **argv){
   if(argc==3 && !strcmp(argv[1],"--metadata-budget"))return metadata_budget(argv[2]);
+  if(argc==3 && !strcmp(argv[1],"--stream-aliases"))return stream_aliases(argv[2]);
   CHECK(argc==2);
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   qaplet_node_resource_limits l=QAPLET_NODE_RESOURCE_LIMITS_INIT;l.buffer_bytes=8;l.backing_bytes=16;

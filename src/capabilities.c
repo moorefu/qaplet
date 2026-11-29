@@ -89,10 +89,12 @@ qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *r,qaplet_result *ou
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   if(!code && r->node_enabled){
-    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"synchronous_files\":{\"managed_current\":%llu,\"managed_peak\":%llu,\"managed_limit\":%llu,\"whole_file_bytes_limit\":%llu,\"owner_blocking\":true,\"last_native_error\":{\"domain\":\"%s\",\"value\":%d}}}",
+    --used;count=snprintf(bytes+used,sizeof(bytes)-used,",\"synchronous_files\":{\"managed_current\":%llu,\"managed_peak\":%llu,\"managed_limit\":%llu,\"whole_file_bytes_limit\":%llu,\"owner_blocking\":true,\"last_native_error\":{\"domain\":\"%s\",\"value\":%d},\"last_raw_native_error\":{\"domain\":\"%s\",\"value\":%llu}}}",
       (unsigned long long)r->node_files_current,(unsigned long long)r->node_files_peak,
       (unsigned long long)r->node_resource_limits.file_descriptors,(unsigned long long)r->node_resource_limits.whole_file_bytes,
-      r->node_os_file_error ? "errno" : "none",r->node_os_file_error);
+      r->node_os_file_error ? "errno" : "none",r->node_os_file_error,
+      r->node_os_file_windows_error ? "win32" : r->node_os_file_error ? "errno" : "none",
+      r->node_os_file_windows_error ? (unsigned long long)r->node_os_file_windows_error : (unsigned long long)r->node_os_file_error);
     if(count<0 || (size_t)count>=sizeof(bytes)-used)code=QAPLET_CONTROL_FAILURE;else used+=count;
   }
   if(!code && r->node_enabled){

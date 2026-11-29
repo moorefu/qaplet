@@ -234,17 +234,17 @@
     "whatwg-url/lib/encoding.js": {
       "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
       "counts": {
-        "calls": 2,
-        "reads": 0,
+        "calls": 4,
+        "reads": 1,
         "arrays": 0,
         "objects": 2,
         "forOf": 0,
         "spread": 0,
         "regex": 0,
-        "views": 0
+        "views": 1
       },
-      "input_sha256": "a63171ed7efc4bf570f07d06aab52ffcda1f0ee965a0bb0fca35e8be5ec3624d",
-      "output_sha256": "ab164c9fa9c7fabc816ec640c8ea55d09cbd90117dd46d96a59463a9a468b037"
+      "input_sha256": "3cc847cc289be11811af75ebdf91285a35bb25bca801c9d36b9dc8f2e283c99a",
+      "output_sha256": "8c0785a6490f48f25e7f30484fed350bd9d2d95d369be4b24114096cba40f73b"
     },
     "whatwg-url/lib/url-miscellaneous.js": {
       "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
@@ -399,10 +399,10 @@
   },
   "transformer_sha256": "93db5a0638c9831abb4a28661ab7ddf8f68e608d1d9ca91e7854e388056a9836",
   "adapter_sources": {
-    "src/node_url_intrinsics.js": "163dfad6281d64aa34a7d98db4193a5e64ac9f04656125b8cee68e58748ecec8",
+    "src/node_url_intrinsics.js": "ac84ebc6e505cd416d20b62c3e99184eb254d21ed22ba17051fa80a506f2f974",
     "src/node_url_facade.js": "f579f35ccfa05006b0bfeadb23d74248a6713ff9db8afff1553f11544d291b45",
-    "scripts/node_url_bundle.py": "ae0060b608dbaa3de532e6d7bb4afee511e81cc58019d5a972acca4e32e35150"
+    "scripts/node_url_bundle.py": "c820e093d93600f786c05b4ba4348b13939f20e3b378e3ecf9242c5402d5ecae"
   },
-  "bundle_sha256": "953d1727c647ca22bea1b784087a8066d7bb8a779ad92ddca970f816eb6d00df",
-  "bundle_bytes": 438655
+  "bundle_sha256": "a8ec497368bb6fd5aa7b38a6f277701182626925d2cb572a94ea9598413dac18",
+  "bundle_bytes": 438912
 }
