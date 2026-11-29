@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "id": "07-identity-current",
+      "api": "node:process, node:os, EventEmitter and stdio classes",
+      "option": "Explicit Node mode with the current process exit and stdio declaration",
+      "fixture": "current-process-identity.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

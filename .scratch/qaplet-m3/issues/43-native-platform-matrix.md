@@ -5,7 +5,7 @@
 **Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q49、Q50
 **User stories:** US-138、US-139
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29：固定 #42 供应的 Linux x64 和 Windows x64 分别完成 1,000 个 Node 生命周期和 100 个混合周期。原生平台矩阵严格重放为 `incomplete`。三个原生目标无原件，两个本地目标仍有合同差异及未运行路由。当前输入、原件及缺项见[本地进展](../validation-43-native-platform-matrix.md)。

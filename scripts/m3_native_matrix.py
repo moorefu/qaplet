@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Catalog and replay same-supply evidence for the five M3 native targets."""
+import argparse
+from collections import defaultdict
+from copy import deepcopy
+import hashlib
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+from types import SimpleNamespace
+import zipfile
+
+import node_oracle
+from evidence import read_json
+from foundation import host_facts
+from workflow_support import identity, write_json
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MATRIX = ROOT / "compat/matrix.json"
+TARGETS = {
+    "linux-x64": ("Linux", "x86_64"),
+    "win-x64": ("Windows", "x86_64"),
+    "darwin-x64": ("Darwin", "x86_64"),
+    "darwin-arm64": ("Darwin", "aarch64"),
+    "linux-arm64": ("Linux", "aarch64"),
+}
+WORKLOADS = {"lifecycle": 1000, "mixed": 100}
+SUITES = [
+    *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
+        "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
+        "interop-nul-boundary", "json", "stream-composition", "fs-async", "fs-stream",
+        "fs-stream-promise-hooks", "stdio", "util-console", "error-stack-capture",
+    )),
+    "tests/fixtures/node-duplex/suite.json",
+    "tests/fixtures/node-readline/oracle-suite.json",
+]
+BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
+INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
+PROCESS = "tests/fixtures/node-oracle/process-suite.json"
+CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
+SUPPLEMENT = {
+    "03-node-file-entry": ("AC-M3-01", "Explicit Node CLI file entry and application error"),
+    "03-sdk-entry-boundary": ("AC-M3-01", "Public external C one-entry ownership and legacy compatibility"),
+    "14-cjs-nul-boundary": ("AC-M3-02", "CommonJS static export name containing U+0000"),
+    "38-resource-termination": ("AC-M3-08", "Combined native resource stop, failure, and physical retirement"),
+    "39-typed-capabilities": ("AC-M3-07", "Type declarations, CLI and SDK capability projection"),
+    "41-clack-app": ("AC-M3-12", "Pinned Clack graph on actual terminal including long wait and restoration"),
+    "43-same-supply-relocated": ("GX-11", "Relocated CLI and package-external C product byte replay"),
+}
+BACKENDS = {
+    "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
+    "08-windows-current": ({"win-x64"}, "Actual Windows current directory and drive-relative paths"),
+    "26-windows-filemap": ({"win-x64"}, "Actual Windows mapped file"),
+    "26-windows-public-flags": ({"win-x64"}, "Actual Windows file flags"),
+    "28-metadata-permissions": ({"linux-x64", "linux-arm64"}, "Linux filesystem DAC"),
+    "28-unc-metadata-sync": ({"win-x64"}, "Actual Windows localhost UNC file"),
+    "35-console-sigint": ({"win-x64"}, "Windows private Console CTRL_C_EVENT"),
+    "35-posix-signals": ({"linux-x64"}, "Matrix-declared native Linux PTY and POSIX signals"),
+    "36-spawn-inherit-pipe-lease": (
+        set(TARGETS) - {"win-x64"}, "POSIX inherited pipe status flags",
+    ),
+    "37-execfile-timeout-abort": ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM"),
+    "37-execfile-overflow-abort": ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM"),
+}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def read(path):
+    return read_json(Path(path))
+
+
+def catalog():
+    matrix = read(MATRIX)
+    definitions = {case["id"]: case for case in matrix["cases"]}
+    declarations = defaultdict(dict)
+    for entry in matrix["entries"]:
+        targets = TARGETS if "all" in entry["platforms"] else entry["platforms"]
+        for case_id in entry["cases"]:
+            require(case_id in definitions, f"Unknown case in capability matrix: {case_id}")
+            for target in targets:
+                if target in TARGETS:
+                    declarations[case_id].setdefault(target, []).append(entry["id"])
+    oracle_cases = {}
+    for suite in SUITES:
+        for case in read(ROOT / suite)["cases"]:
+            require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
+            oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    oracle_cases["14-interop-manifest"] = {
+        "suite": INTEROP, "cases": [case["id"] for case in read(ROOT / INTEROP)["cases"]],
+    }
+    oracle_cases["03-node-file-entry"] = {
+        "suite": BOOTSTRAP, "cases": [case["id"] for case in read(ROOT / BOOTSTRAP)["cases"]],
+    }
+    oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
+    cases = {}
+    for case_id, declared in sorted(declarations.items()):
+        selected, reason = BACKENDS.get(case_id, (TARGETS, "Capability matrix platform selectors"))
+        cases[case_id] = {
+            **definitions[case_id], "declarations": declared,
+            "applicable": [target for target in TARGETS if target in declared and target in selected],
+            "applicability": reason, "route": oracle_cases.get(case_id),
+        }
+    for case_id, (acceptance, seam) in SUPPLEMENT.items():
+        cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
+                          "applicable": list(TARGETS), "applicability": "All native targets",
+                          "route": oracle_cases.get(case_id)}
+    return {
+        "schema": "qaplet-m3-native-catalog.v1", "matrix": identity(MATRIX),
+        "declarations": {entry["id"]: {key: entry[key] for key in ("status", "profiles", "difference")}
+                         for entry in matrix["entries"]},
+        "workloads": WORKLOADS, "cases": cases,
+        "native": [{"target": target, "os": os_name, "arch": arch, "status": "not_run",
+                    "case_ids": [case_id for case_id, case in cases.items()
+                                 if target in case["applicable"]]}
+                   for target, (os_name, arch) in TARGETS.items()],
+    }
+
+
+def same(actual, expected):
+    return all(actual[key] == expected[key] for key in ("sha256", "size_bytes"))
+
+
+def load_supply(path, cli):
+    handoff = read(path)
+    require(handoff["status"] == "pass", "Successful #42 handoff required")
+    supplied_cli, = [record for record in handoff["primary_artifacts"]
+                     if record["path"].replace("\\", "/").endswith("/qaplet.com")]
+    require(same(identity(cli), supplied_cli), "CLI bytes differ from selected #42 supply")
+    return handoff
+
+
+def native_host(host, target):
+    os_name, arch = TARGETS[target]
+    require((host["os"], host["cpu"], host["execution_arch"], host["execution_mode"])
+            == (os_name, arch, arch, "native"), f"{target}: native OS/CPU/execution identity required")
+    require(host["kernel"] and type(host["page_size"]) is int and host["page_size"] > 0,
+            f"{target}: actual kernel and OS page size required")
+    if os_name == "Darwin":
+        translation = host.get("translation", {})
+        translated = translation.get("sysctl.proc_translated", {})
+        arm_hardware = translation.get("hw.optional.arm64", {})
+        require(translated.get("stdout", "").strip() != "1" and
+                ((arm_hardware.get("exit_code") == 0 and arm_hardware.get("stdout", "").strip() == "1")
+                 if arch == "aarch64" else
+                 ("sysctl.proc_translated" in translation and "hw.optional.arm64" in translation
+                  and arm_hardware.get("stdout", "").strip() != "1")),
+                f"{target}: native Apple CPU and translation readback required")
+
+
+def collect_oracle(args):
+    handoff = load_supply(args.handoff, args.cli)
+    host = host_facts()
+    native_host(host, args.target)
+    require(bool(args.loader) == (args.target != "win-x64"),
+            "Select the Windows PE route or provide the native POSIX APE loader")
+    if args.target in handoff["replay"] and args.loader:
+        require(same(identity(args.loader), handoff["replay"][args.target]["loader"]),
+                "Loader differs from the audited #42 native replay")
+    output_dir = args.output_dir.resolve()
+    output_dir.mkdir(parents=True, exist_ok=False)
+    loader_prefix = [str(args.loader.resolve())] if args.loader else []
+    product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
+    executions = {}
+    for name in args.suite or SUITES:
+        suite = ROOT / name
+        report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
+        command = [*product_command, "--"] if name == PROCESS else product_command
+        result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
+        try:
+            node_oracle.differential(SimpleNamespace(
+                controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
+                product_command=command, product_inputs=args.handoff,
+                acquisition_report=args.acquisition, report=report, cache=args.cache,
+                timeout=args.timeout, max_output_bytes=args.max_output_bytes,
+            ), result)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            result.update(status="run_failed", error=str(error))
+        result["finished_at"] = node_oracle.now()
+        write_json(report, result)
+        executions[name] = identity(report)
+        print(args.target, name, result["status"], flush=True)
+    write_json(output_dir / "index.json", {"target": args.target, "host": host,
+               "handoff": identity(args.handoff), "cli": identity(args.cli),
+               "loader": identity(args.loader) if args.loader else None, "suites": executions})
+    return 0
+
+
+class Originals:
+    def __init__(self, maps):
+        self.maps = []
+        for mapping in maps:
+            source, separator, destination = mapping.partition("=")
+            require(separator and source and destination, "Path maps must be FROM=TO")
+            self.maps.append((source.replace("\\", "/").rstrip("/"), destination.rstrip("/\\")))
+        self.maps.sort(key=lambda pair: len(pair[0]), reverse=True)
+        self.cache = {}
+        self.archive_members = {}
+
+    def path(self, original):
+        normalized = original.replace("\\", "/")
+        for source, destination in self.maps:
+            if normalized == source or normalized.startswith(source + "/"):
+                return Path(destination + normalized[len(source):]).resolve(strict=True)
+        return Path(original).resolve(strict=True)
+
+    def file(self, record):
+        path = self.path(record["path"])
+        if path not in self.cache:
+            self.cache[path] = identity(path)
+        require(same(self.cache[path], record), f"Original digest or length changed: {path}")
+        return path
+
+    def read(self, record):
+        return read(self.file(record))
+
+    def oracle_executable(self, archive_record, executable, locked):
+        archive = self.file(archive_record)
+        self.file(executable)
+        filename = locked["archive"]
+        prefix = filename.removesuffix(".tar.xz").removesuffix(".zip")
+        member = f"{prefix}/{locked['binary']}"
+        key = archive, member
+        if key not in self.archive_members:
+            digest = hashlib.sha256()
+            size = 0
+            if filename.endswith(".zip"):
+                package = zipfile.ZipFile(archive)
+                open_member = package.open
+            else:
+                package = tarfile.open(archive, "r:xz")
+                open_member = package.extractfile
+            with package, open_member(member) as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+                    size += len(block)
+            self.archive_members[key] = {"sha256": digest.hexdigest(), "size_bytes": size}
+        require(same(self.archive_members[key], executable), "Node executable differs from the locked archive member")
+
+
+def check_command(originals, command, *, passed):
+    for stream in ("stdout", "stderr"):
+        log = command["logs"][stream]
+        require(command[stream + "_log"] == log["path"], f"{stream} raw path differs")
+        originals.file(log)
+    if command["stdin"]:
+        originals.file(command["stdin"])
+    if passed:
+        require(command["timed_out"] is False and command["supervisor_reason"] is None
+                and command["capture"]["truncated"] is False, "Execution timed out or required the supervisor")
+
+
+def raw_side(originals, side, case, expected, launcher, suffix):
+    require(side["status"] == "executed", "Both public fixtures must actually execute")
+    command = side["command"]
+    check_command(originals, command, passed=True)
+    require(side["pid"] == command["pid"] and type(side["pid"]) is int and side["pid"] > 0,
+            "Missing measured fixture process")
+    require(launcher == command["argv"][:len(launcher)], "Launcher/flags differ from selected route")
+    require(command["argv"][len(launcher)] == side["fixture"]["path"]
+            and command["argv"][len(launcher) + 1:] == [*suffix, *case.get("arguments", [])],
+            "Actual command did not select the declared fixture and arguments")
+    require(same(side["fixture"], expected) and same(side["fixture_after"], expected),
+            "Executed fixture differs from the catalog")
+    originals.file(side["fixture"])
+    originals.file(side["fixture_after"])
+    require(set(side["inputs"]) == set(case.get("inputs", [])), "Companion input catalog differs")
+    require(set(side["files"]) == set(case.get("files", [])), "Side-effect file catalog differs")
+    for relative, item in side["inputs"].items():
+        basis = identity(originals.file(expected).parent / relative)
+        require(same(item["source"], basis) and same(item["before"], basis),
+                "Companion bytes differ from the fixed input")
+        originals.file(item["source"])
+        if item["after"].get("exists") is not False:
+            originals.file(item["after"])
+    for item in side["files"].values():
+        if item.get("exists") is not False:
+            originals.file(item)
+    output = deepcopy(side)
+    for stream in ("stdout", "stderr"):
+        output["command"][stream + "_log"] = str(originals.file(command["logs"][stream]))
+    return output
+
+
+def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index):
+    receipt = originals.read(report_record)
+    require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
+            == ("qaplet.node-oracle.v1", "run", "public-cli-differential", target),
+            "Public native differential receipt required")
+    native_host(receipt["host"], target)
+    require(receipt["host"] == index["host"], "Oracle and product suite host differs from selected host")
+    require(same(receipt["product_inputs"], handoff_ref), "Differential ran against a different supply")
+    originals.file(receipt["product_inputs"])
+    suite = ROOT / suite_name
+    require(same(receipt["suite"], identity(suite)), "Oracle suite differs from checked-in catalog")
+    originals.file(receipt["suite"])
+    lock_path = node_oracle.LOCK
+    require(same(receipt["lock"], identity(lock_path)) and same(receipt["lock"], handoff["oracle"]["lock"]),
+            "Oracle lock differs from the supply and catalog")
+    originals.file(receipt["lock"])
+    lock = read(lock_path)
+    require(receipt["flags"] == lock["flags"] and receipt["profile"] == lock["profile"], "Wrong Oracle profile")
+    acquisition_ref = receipt["acquisition"]["report"]
+    require(same(acquisition_ref, handoff["oracle"]["signed_acquisition"]), "Wrong signature acquiring receipt")
+    acquisition = originals.read(acquisition_ref)
+    require(acquisition["status"] == "pass" and acquisition["signature"]["verification"] == "verified"
+            and acquisition["signature"] == receipt["acquisition"]["signature"], "Signed Oracle acquisition required")
+    originals.file(acquisition["checksums"])
+    originals.file(acquisition["signature"]["original"])
+    for source in receipt["supervisor_inputs"]:
+        originals.file(source)
+    oracle = receipt["oracle"]
+    require(oracle["archive"]["sha256"] == lock["targets"][target]["sha256"], "Wrong fixed Node archive")
+    originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
+    for source in oracle["profile_inputs"]:
+        originals.file(source)
+    check_command(originals, oracle["probe"], passed=True)
+    os_name, arch = target.split("-")
+    expected_probe = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
+                      "platform": "win32" if os_name == "win" else os_name, "arch": arch}
+    require(originals.read(oracle["probe"]["logs"]["stdout"]) == oracle["runtime"] == expected_probe
+            and oracle["probe"]["exit_code"] == 0
+            and oracle["probe"]["argv"][:1 + len(lock["flags"])] == [oracle["executable"]["path"], *lock["flags"]],
+            "Oracle runtime profile replay failed")
+    route = [index["loader"]["path"]] if index["loader"] else []
+    route.extend([index["cli"]["path"], "run", "--compat=node"])
+    suffix = ["--"] if suite_name == PROCESS else []
+    require(same(receipt["product_launcher"], index["loader"] or index["cli"])
+            and receipt["product_command"] == [*route, "{fixture}", *suffix],
+            "CLI or loader differs from selected route")
+    originals.file(receipt["product_launcher"])
+    expected_cases = {case["id"]: case for case in read(suite)["cases"]}
+    rows = receipt["cases"]
+    require(sorted(row["id"] for row in rows) == sorted(expected_cases),
+            "Complete unique differential suite responses required")
+    return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
+                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target)
+            for row in rows}
+
+
+def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target):
+    try:
+        require(row["platform"] == target, "Case platform differs")
+        expected = identity(suite.parent / case["fixture"])
+        require(same(row["fixture"], expected), "Wrong original fixture")
+        originals.file(row["fixture"])
+        for side_name in ("oracle", "product"):
+            observed = row[side_name]
+            if "command" in observed:
+                check_command(originals, observed["command"], passed=False)
+        if row["status"] in ("not_run", "run_failed"):
+            return {"status": row["status"], "observations": {
+                side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
+                for side in ("oracle", "product")}}
+        left = raw_side(originals, row["oracle"], case, expected, oracle, [])
+        right = raw_side(originals, row["product"], case, expected, cli, suffix)
+        try:
+            differences = node_oracle.compare(case, left, right)
+        except (ValueError, KeyError, TypeError) as error:
+            differences = ["observation:" + str(error)]
+        status = "mismatch" if differences else "match"
+        require(status == row["status"] and differences == row["differences"], "Raw differential result changed")
+        require(row["known_difference"] == (case.get("known_difference") if differences else None),
+                "Known difference differs from fixed case")
+        return {"status": "pass" if status == "match" else "fail", "differences": differences,
+                "known_difference": row["known_difference"]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {"status": "invalid", "reason": str(error)}
+
+
+def replay_workload(originals, record, mode, target, supply_ref, handoff, producer_ref, driver, maps):
+    source = originals.file(record)
+    run = read(source)
+    require(run["scope"] == "platform" and run["mode"] == mode
+            and type(run["requested"]) is int and run["requested"] >= WORKLOADS[mode],
+            "Wrong workload mode, scope, or minimum")
+    native_host(run["host"], target)
+    require(same(run["handoff"], supply_ref) and same(run["driver"], identity(driver)),
+            "Workload did not use the selected handoff and replay driver")
+    require(same(run["producer"], producer_ref), "Workload did not use the shared Ubuntu Host and fixtures")
+    originals.file(run["driver"])
+    if target == "win-x64":
+        require(run["loader"] is None, "Windows must execute portable PE bytes natively")
+    elif target in handoff["replay"]:
+        require(same(run["loader"], handoff["replay"][target]["loader"]), "Native workload loader differs")
+    else:
+        require(run["loader"], "A matching native POSIX loader is required")
+    with tempfile.TemporaryDirectory(prefix="qaplet-m3-matrix-") as temporary:
+        verified = Path(temporary) / "verified.json"
+        argv = [sys.executable, str(driver), "verify-run", "--run", str(source), "--report", str(verified),
+                "--expect-source", handoff["source"], "--expect-handoff", supply_ref["sha256"]]
+        for mapping in maps:
+            argv.extend(["--path-map", mapping])
+        process = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        require(process.returncode == 0, process.stderr.strip() or process.stdout.strip())
+        result = read(verified)
+        require(result["status"] == "pass" and result["final"]["completed"] == run["requested"],
+                "Workload replay did not establish actual completion")
+    return {"status": "pass", "completed": result["final"]["completed"], "host": run["host"],
+            "elapsed_ms": result["final"]["elapsed_ms"], "receipt": record,
+            "resource_baseline": result["resource_baseline"], "outcomes_including_warmup": result["workloads"]}
+
+
+def evaluate(args):
+    require(not args.report.exists(), "Refusing to overwrite an existing report")
+    selection = read(args.selection)
+    require(selection["schema"] == "qaplet-m3-native-selection.v1", "Unknown native selection schema")
+    require(set(selection["native"]) <= TARGETS.keys(), "Unknown mandatory native target")
+    originals = Originals(args.path_map)
+    inventory = catalog()
+    supply_ref = selection.get("handoff")
+    producer_ref = selection.get("endurance_producer")
+    evidence = dict(schema="qaplet-m3-native-evidence.v1", status="incomplete",
+                    selection=identity(args.selection), catalog=inventory["matrix"], handoff=supply_ref,
+                    endurance_producer=producer_ref, reader=identity(__file__), native=[])
+    handoff = None
+    try:
+        if supply_ref:
+            handoff = originals.read(supply_ref)
+            require(handoff["status"] == "pass", "Successful #42 handoff required")
+            for name in ("supplier", "archive", "provider_zip"):
+                originals.file(handoff[name])
+            require(same(identity(ROOT / "toolchains/qaplet.lock.json"), handoff["input_lock"]),
+                    "Toolchain lock differs from selected supply")
+            supplier = originals.read(handoff["supplier"])
+            require(supplier["status"] == "pass"
+                    and supplier["sdk_recipe"]["git_commit"] == handoff["source"]
+                    and supplier["sdk_recipe"]["sha256"] == handoff["recipe"],
+                    "SDK supplier status, source, or recipe differs from selected handoff")
+            supplied_matrix, = [item for item in supplier["sdk_recipe"]["files"]
+                                if item["path"] == "compat/matrix.json"]
+            require(same(supplied_matrix, inventory["matrix"]),
+                    "Capability matrix differs from the supplied product source")
+            originals.file(handoff["npm"]["lock"])
+            for package in handoff["npm"]["archives"].values():
+                originals.file(package)
+        require(handoff or not selection["native"], "Required #42 handoff reference missing")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        evidence["error"] = str(error)
+        handoff = None
+    driver = args.endurance_driver.resolve()
+    for slot in inventory["native"]:
+        target = slot["target"]
+        provided = selection["native"].get(target)
+        row = {key: slot[key] for key in ("target", "os", "arch", "status")}
+        row["workloads"] = {mode: {"status": "not_run", "minimum": minimum}
+                            for mode, minimum in WORKLOADS.items()}
+        row["cases"] = {"not_run": slot["case_ids"], "pass": [], "nonpassing": {}}
+        evidence["native"].append(row)
+        if not provided or not handoff:
+            row["reason"] = "No native receipt selected" if not provided else "Selected supply is unavailable"
+            continue
+        row["status"] = "incomplete"
+        for mode, record in provided.get("workloads", {}).items():
+            require(mode in WORKLOADS, "Unknown platform workload")
+            try:
+                require(producer_ref, "Missing common Ubuntu Host producer receipt")
+                row["workloads"][mode] = replay_workload(originals, record, mode, target, supply_ref, handoff,
+                                                           producer_ref, driver, args.path_map)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                row["workloads"][mode] = {"status": "invalid", "reason": str(error), "receipt": record}
+        if provided.get("oracle"):
+            try:
+                replay_target_oracle(originals, provided["oracle"], target, supply_ref, handoff, inventory, row)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                row["oracle_error"] = str(error)
+        if not row["cases"]["not_run"] and not row["cases"]["nonpassing"] and all(
+                item["status"] == "pass" for item in row["workloads"].values()):
+            row["status"] = "pass"
+    if all(row["status"] == "pass" for row in evidence["native"]):
+        evidence["status"] = "pass"
+    write_json(args.report, evidence)
+    return evidence["status"] != "pass"
+
+
+def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row):
+    index = originals.read(index_ref)
+    require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
+    native_host(index["host"], target)
+    load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))
+    require(bool(index["loader"]) == (target != "win-x64"), "Oracle index used a different OS launch route")
+    if index["loader"]:
+        originals.file(index["loader"])
+        if target in handoff["replay"]:
+            require(same(index["loader"], handoff["replay"][target]["loader"]), "Oracle loader differs from supply")
+    require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
+    row["oracle"] = {"receipt": index_ref, "host": index["host"], "errors": {}, "extra_cases": {}}
+    suites = {}
+    for suite_name, report in index["suites"].items():
+        try:
+            suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index)
+        except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
+            row["oracle"]["errors"][suite_name] = str(error)
+    required = row["cases"]
+    for case_id in required["not_run"][:]:
+        route = inventory["cases"][case_id]["route"]
+        if not route or route["suite"] not in suites:
+            continue
+        results = {name: suites[route["suite"]][name] for name in route["cases"]}
+        required["not_run"].remove(case_id)
+        if all(item["status"] == "pass" for item in results.values()):
+            required["pass"].append(case_id)
+        else:
+            required["nonpassing"][case_id] = results
+    mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
+    row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
+                                    if name not in mapped}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    inventory = sub.add_parser("catalog")
+    inventory.add_argument("--report", required=True, type=Path)
+    oracle = sub.add_parser("oracle")
+    oracle.add_argument("--target", required=True, choices=TARGETS)
+    for name in ("handoff", "cli", "cache", "acquisition", "output-dir"):
+        oracle.add_argument("--" + name, required=True, type=Path)
+    oracle.add_argument("--loader", type=Path)
+    oracle.add_argument("--suite", action="append", choices=SUITES)
+    oracle.add_argument("--timeout", type=float, default=30)
+    oracle.add_argument("--max-output-bytes", type=int, default=1024 * 1024)
+    replay = sub.add_parser("evaluate")
+    replay.add_argument("--selection", required=True, type=Path)
+    replay.add_argument("--report", required=True, type=Path)
+    replay.add_argument("--path-map", action="append", default=[])
+    replay.add_argument("--endurance-driver", type=Path,
+                        default=ROOT / "scripts/sdk_node_endurance.py")
+    args = parser.parse_args()
+    try:
+        if args.action == "catalog":
+            require(not args.report.exists(), "Catalog output already exists")
+            write_json(args.report, catalog())
+            return 0
+        if args.action == "evaluate":
+            return evaluate(args)
+        require(math.isfinite(args.timeout) and args.timeout > 0 and args.max_output_bytes > 0,
+                "Execution and output budgets must be positive")
+        return collect_oracle(args)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
