@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "snapshot": "20261031T234300Z",
+  "signature_status_sha256": "170d1ab018f4565a7be7f9573d6ddc59aeafab8b2049c6588665722879acc201",
+  "packages": {
+    "libc6": {
+      "version": "2.39-0ubuntu8.9",
+      "archive_path": "pool/main/g/glibc/libc6_2.39-0ubuntu8.9_arm64.deb",
+      "archive": {
+        "sha256": "ad109797c5f78a5eeb6d4c296bfbaae68b239111a0c9ac0eb97b8d430284ac45",
+        "size_bytes": 2776414
+      }
+    },
+    "libstdc++6": {
+      "version": "14.2.0-4ubuntu2~24.04.1",
+      "archive_path": "pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+      "archive": {
+        "sha256": "f84a05ac45a6884109b6527e911081a38263b89e042fc94a338cf975f61a330c",
+        "size_bytes": 750976
+      }
+    },
+    "libgcc-s1": {
+      "version": "14.2.0-4ubuntu2~24.04.1",
+      "archive_path": "pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+      "archive": {
+        "sha256": "5b191f79ad985a9a653dbba45214619f729f9178a9bdf92f7c68db06c50d070b",
+        "size_bytes": 61884
+      }
+    }
+  },
+  "members": {
+    "libm.so.6": {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libm.so.6",
+      "sha256": "5e0391562de36de323fb9cb0f2c1b6bd6d034c840b1dac018499f5fe4ded1b4a",
+      "size_bytes": 591800
+    },
+    "libdl.so.2": {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libdl.so.2",
+      "sha256": "1c16b2692a155191c97d7fdc5ce937d37c242435f05745046a794a9832b16af4",
+      "size_bytes": 67440
+    },
+    "libpthread.so.0": {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libpthread.so.0",
+      "sha256": "6f1ab9e7d7de142dc5e2feaf6d19faceff0a0f40d5e225c922899f5362b8c353",
+      "size_bytes": 67440
+    },
+    "libstdc++.so.6": {
+      "package": "libstdc++6",
+      "member": "./usr/lib/aarch64-linux-gnu/libstdc++.so.6",
+      "sha256": "6e3112d35cfc86db7ee85b27e1746f67408e2837ff8628b46386c3eabd5682a4",
+      "size_bytes": 2633224
+    },
+    "libgcc_s.so.1": {
+      "package": "libgcc-s1",
+      "member": "./usr/lib/aarch64-linux-gnu/libgcc_s.so.1",
+      "sha256": "f2d3ad2bf0b61f6bc944cc37d7b6ab7f88d2582b41ff989ca164803f56cc5f20",
+      "size_bytes": 133696
+    }
+  }
+}

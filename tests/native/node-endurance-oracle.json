@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "id": "mixed-public-projection",
+      "api": "Node file streams, timer, stdio and natural finish",
+      "option": "binary pipeline, typed missing file, asynchronous output and exit hook order",
+      "fixture": "node-endurance-oracle.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "output.bin",
+        "hooks.txt"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "raw",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "strong-exit",
+      "api": "process.exit",
+      "option": "signed application code and no catch/finally/beforeExit continuation",
+      "fixture": "../fixtures/node-exit/sync.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 31,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "uncaught-failure",
+      "api": "Node ESM unhandled exception",
+      "option": "ordinary process exit with an error diagnostic",
+      "fixture": "../fixtures/node-oracle/throw.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      }
+    }
+  ]
+}

@@ -5,7 +5,7 @@
 **Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q49、Q50
 **User stories:** US-139
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] 在实际ARM64 64K kernel运行当前供应产品/SDK/包外C及新Node合同；记录guest/native身份、实际页大小、loader/provider输入和完整命令。
-- [ ] 原生优先，缺口允许固定完整系统QEMU补充；qemu-user或仅静态ELF检查不算64K覆盖。
-- [ ] 至少1000次Node应用生命周期及100次混合资源，固定warmup基线、真实次数与最终native退休，无累积泄漏。
-- [ ] 覆盖适用模块/预算/强exit/active账本/晚完成/资源复用等新合同；真实backend不适用与必需未跑清晰区分，不用旧64K成绩外推。
-- [ ] Oracle运行平台/页信息单列，同fixture差分和产品64K证明各自真实；不能把4K Oracle信息替换成64K实跑身份。
-- [ ] 缺原件、坏摘要、外层timeout/强杀或未完成清理都不能通过；失败修复形成新输入后重跑受影响合同和循环。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] 在实际ARM64 64K kernel运行当前供应产品/SDK/包外C及新Node合同；记录guest/native身份、实际页大小、loader/provider输入和完整命令。
+- [x] 原生优先，缺口允许固定完整系统QEMU补充；qemu-user或仅静态ELF检查不算64K覆盖。
+- [x] 至少1000次Node应用生命周期及100次混合资源，固定warmup基线、真实次数与最终native退休，无累积泄漏。
+- [x] 覆盖适用模块/预算/强exit/active账本/晚完成/资源复用等新合同；真实backend不适用与必需未跑清晰区分，不用旧64K成绩外推。
+- [x] Oracle运行平台/页信息单列，同fixture差分和产品64K证明各自真实；不能把4K Oracle信息替换成64K实跑身份。
+- [x] 缺原件、坏摘要、外层timeout/强杀或未完成清理都不能通过；失败修复形成新输入后重跑受影响合同和循环。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -32,3 +32,7 @@
 ## Comments
 
 2026-11-08：恢复因磁盘空间中断的已确认48票发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29：固定 42 的 `e559ef4` 产品供应。Linux aarch64/65536 完整系统客体通过单进程 1000 生命周期及 100 混合资源，warmup 独立并保持 native/OS 基线。公开 Node、包外纯 C、实系统 PTY/权限/信号、原版 Commander/Clack 及独立同页 ARM64 Node Oracle 均留实际身份与原件。失败与严格拒绝见[验证记录](../validation-45-arm64-64k.md)，43 的独立正式原生行和父规格门禁另行跟进。
+
+2026-11-29：上列勾选指向 `e559ef4`。后续 warning 修订进入独立产品供应，需按新 source/recipe 重新构建包外消费者并实跑受影响门禁和循环。

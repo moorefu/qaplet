@@ -1,0 +1,276 @@
+"""The native matrix preserves every mandatory target and its open routes."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNNER = ROOT / "scripts/m3_native_matrix.py"
+sys.path.insert(0, str(RUNNER.parent))
+
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
+                              verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
+                              verify_suite_capture_uniqueness)
+from workflow_support import identity
+
+
+class OracleInvocationContract(unittest.TestCase):
+    def test_replay_binds_stdin_bytes_stdio_cwd_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "oracle"
+            capture = root / "oracle-capture"
+            cwd.mkdir()
+            capture.mkdir()
+            for name in ("stdout.log", "stderr.log"):
+                (capture / name).touch()
+            stdin = capture / "stdin.bin"
+            stdin.write_bytes(b"\x00\xff")
+            cleanup = {"scope": "owned POSIX process group", "complete": True,
+                       "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                       "group_sigkill_sent": True, "escaped_sessions_claimed": False,
+                       "descendants_reaped_by_runner": False}
+            command = {"cwd": str(cwd), "stdin": identity(stdin), "supervisor_cleanup": cleanup,
+                       "stdout_log": str(capture / "stdout.log"), "stderr_log": str(capture / "stderr.log")}
+            commands = {
+                "fed-pipe": ("prefilled pipe", "pipe", "pipe"),
+                "slow-pipes": ("regular file", "slow pipe", "pipe"),
+                "broken-output-pipe": ("regular file", "pipe with reader closed before start", "regular file"),
+            }
+            for profile, stdio in commands.items():
+                with self.subTest(profile=profile):
+                    case = {"stdin_bytes": [0, 255], "stdio": profile}
+                    command["stdio"] = dict(zip(("stdin", "stdout", "stderr"), stdio))
+                    check_invocation(Originals([]), command, case, "linux-x64", cwd)
+                    elsewhere = root / "stdout.log"
+                    elsewhere.touch()
+                    with self.assertRaisesRegex(ValueError, "stdout capture identity"):
+                        check_invocation(Originals([f"{capture / 'stdout.log'}={elsewhere}"]),
+                                         command, case, "linux-x64", cwd)
+                    reused = root / "stdin.bin"
+                    reused.write_bytes(stdin.read_bytes())
+                    for changes, reason in [
+                        ({"stdin": identity(reused)}, "stdin capture identity"),
+                        ({"cwd": str(root)}, "working directory"),
+                        ({"stdio": {**command["stdio"], "stdout": "tty"}}, "stdio profile"),
+                        ({"supervisor_cleanup": {**cleanup, "complete": False}}, "cleanup"),
+                    ]:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            check_invocation(Originals([]), {**command, **changes}, case, "linux-x64", cwd)
+                    with self.assertRaisesRegex(ValueError, "stdin bytes"):
+                        check_invocation(Originals([]), command, {**case, "stdin_bytes": [0, 254]}, "linux-x64", cwd)
+
+    def test_capture_and_fixture_files_do_not_share_physical_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def side(area, name):
+                cwd = area / name
+                cwd.mkdir()
+                for member in ('stdin.bin', 'stdout.log', 'stderr.log', 'fixture.mjs', 'post-link.cjs'):
+                    (cwd / member).write_bytes(b'same bytes')
+                sidecar = identity(cwd / 'post-link.cjs')
+                return {'command': {'cwd': str(cwd), 'stdin': identity(cwd / 'stdin.bin'),
+                                    'logs': {stream: identity(cwd / (stream + '.log')) for stream in ('stdout', 'stderr')}},
+                        'fixture': identity(cwd / 'fixture.mjs'), 'files': {'post-link.cjs': sidecar},
+                        'inputs': {'post-link.cjs': {'after': sidecar}}}
+
+            for label, owner, alias in (('streams', 'oracle/stdout.log', 'oracle/stderr.log'),
+                                        ('fixtures', 'oracle/fixture.mjs', 'product/fixture.mjs')):
+                with self.subTest(label=label):
+                    area = root / label
+                    area.mkdir()
+                    oracle, product = side(area, 'oracle'), side(area, 'product')
+                    verify_distinct_case_files(Originals([]), oracle, product)
+                    (area / alias).unlink()
+                    try:
+                        os.link(area / owner, area / alias)
+                    except OSError as error:
+                        self.skipTest(f'Temporary volume does not support hardlinks: {error}')
+                    with self.assertRaisesRegex(ValueError, 'same physical case file'):
+                        verify_distinct_case_files(Originals([]), oracle, product)
+
+    def test_each_case_requires_its_own_capture_even_if_a_later_capture_failed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / 'pass-capture', root / 'fail-capture'
+            for path in (first, second):
+                path.mkdir()
+                (path / 'stderr.log').touch()
+            commands = [{'stderr_log': str(first / 'stderr.log')},
+                        {'logs': {'stderr': identity(second / 'stderr.log')}}]
+            verify_suite_capture_uniqueness(Originals([]), commands)
+            (second / 'stderr.log').unlink()
+            try:
+                os.link(first / 'stderr.log', second / 'stderr.log')
+            except OSError as error:
+                self.skipTest(f'Temporary volume does not support hardlinks: {error}')
+            with self.assertRaisesRegex(ValueError, 'same physical case file'):
+                verify_suite_capture_uniqueness(Originals([]), commands)
+
+    def test_case_folded_path_equality_does_not_bind_a_different_leaf(self):
+        class WindowsStylePath(type(Path())):
+            def __eq__(self, other):
+                return str(self).casefold() == str(other).casefold()
+
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            expected = cwd / 'fixture.mjs'
+            sibling = cwd / 'FIXTURE.mjs'
+            expected.write_bytes(b'fixture')
+            sibling.write_bytes(b'fixture')
+            if expected.samefile(sibling):
+                self.skipTest('Temporary volume folds case in file names')
+            original = identity(expected)
+            originals = Originals([f'{expected}={sibling}'])
+            with patch.object(originals, 'file', return_value=WindowsStylePath(sibling)):
+                with self.assertRaisesRegex(ValueError, 'actual case directory'):
+                    verify_case_fixture(originals, original, cwd, expected.name)
+
+    def test_case_files_must_belong_to_the_actual_side_and_declared_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            product, oracle = root / "product", root / "oracle"
+            for side in (product, oracle):
+                side.mkdir()
+                (side / "observation.json").write_bytes(b"same output")
+            local = identity(product / "observation.json")
+            replay = {"inputs": {}, "files": {"observation.json": local}}
+            verify_case_files(Originals([]), replay, root, product)
+            replay["files"]["observation.json"] = identity(oracle / "observation.json")
+            with self.assertRaisesRegex(ValueError, "declared path"):
+                verify_case_files(Originals([]), replay, root, product)
+            replay["files"]["observation.json"] = {"exists": False}
+            with self.assertRaisesRegex(ValueError, "declared absent"):
+                verify_case_files(Originals([]), replay, root, product)
+
+    def test_oracle_probe_rejects_a_substitute_expression_or_empty_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            oracle = {"executable": {"path": "node"}, "profile_inputs": [],
+                      "probe": {"argv": ["node", "--fixed-profile", "-p", "a substitute"]}}
+            with self.assertRaisesRegex(ValueError, "profile argv"):
+                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+            oracle["probe"]["argv"][-1] = (
+                "JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
+                "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+            with self.assertRaisesRegex(ValueError, "profile input inventory"):
+                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+
+    def test_case_fixture_must_resolve_to_its_own_side_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "product"
+            cwd.mkdir()
+            expected = cwd / "fixture.mjs"
+            expected.write_bytes(b"tracked fixture")
+            outside = root / "fixture.mjs"
+            outside.write_bytes(expected.read_bytes())
+            original = identity(expected)
+            verify_case_fixture(Originals([]), original, cwd, expected.name)
+            with self.assertRaisesRegex(ValueError, "actual case directory"):
+                verify_case_fixture(Originals([f"{expected}={outside}"]), original, cwd, expected.name)
+
+    def test_probe_rejects_a_leaf_mapped_away_from_the_actual_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "oracle-profile"
+            package = cwd / "node_modules/qaplet-oracle-profile"
+            package.mkdir(parents=True)
+            files = {"addons.cjs": b"tampered", "fallback.cjs": b"module.exports = 'fallback';\n",
+                     "sync.mjs": b"export default 'module-sync';\n", "package.json": json.dumps({
+                         "name": "qaplet-oracle-profile", "exports": {"node-addons": "./addons.cjs",
+                                                                      "module-sync": "./sync.mjs", "default": "./fallback.cjs"}}).encode()}
+            for name, payload in files.items():
+                (package / name).write_bytes(payload)
+            pristine = root / "addons.cjs"
+            pristine.write_bytes(b"module.exports = 'node-addons';\n")
+            inputs = [identity(path) for path in sorted(package.iterdir())]
+            inputs[0] = {**identity(pristine), "path": str(package / "addons.cjs")}
+            expression = ("JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
+                          "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+            oracle = {"executable": {"path": "node"}, "profile_inputs": inputs,
+                      "probe": {"argv": ["node", "-p", expression]}}
+            originals = Originals([f"{package / 'addons.cjs'}={pristine}"])
+            with self.assertRaisesRegex(ValueError, "actual probe directory"):
+                verify_profile_probe(originals, oracle, [], "linux-x64", cwd)
+
+    def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            handoff, cli = root / "handoff.json", root / "qaplet.com"
+            cli.write_bytes(b"selected CLI")
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}),
+                               encoding="utf-8")
+            host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                    "kernel": "10", "page_size": 4096}
+            def observe(args, report):
+                report["status"] = args.suite.stem.removesuffix("-suite")
+
+            for status in ("run_failed", "mismatch", "not_run", "pass"):
+                args = SimpleNamespace(target="win-x64", handoff=handoff, cli=cli, loader=None,
+                                       output_dir=root / status, suite=[status + "-suite.json"],
+                                       acquisition=None, cache=None, timeout=1, max_output_bytes=1)
+                with patch("m3_native_matrix.host_facts", return_value=host), \
+                        patch("m3_native_matrix.node_oracle.differential", side_effect=observe):
+                    self.assertEqual(collect_oracle(args), int(status != "pass"))
+                self.assertTrue((args.output_dir / "index.json").is_file())
+
+
+class NativeM3MatrixContract(unittest.TestCase):
+    def test_catalog_keeps_five_mandatory_native_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            result = subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            catalog = json.loads(report.read_bytes())
+        self.assertEqual([row["target"] for row in catalog["native"]],
+                         ["linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64"])
+        self.assertTrue(all(row["status"] == "not_run" for row in catalog["native"]))
+        self.assertEqual(catalog["workloads"], {"lifecycle": 1000, "mixed": 100})
+        self.assertTrue(all("35-explicit-sdk-signals" in row["case_ids"] for row in catalog["native"]))
+        self.assertTrue(all("35-console-sigint" not in row["case_ids"]
+                            for row in catalog["native"] if row["target"] != "win-x64"))
+        self.assertEqual(catalog["cases"]["14-interop-manifest"]["route"]["suite"],
+                         "tests/fixtures/node-oracle/interop-suite.json")
+        self.assertGreater(len(catalog["cases"]["14-interop-manifest"]["route"]["cases"]), 1)
+        self.assertIn("43-same-supply-relocated", catalog["cases"])
+        self.assertIn("38-resource-termination", catalog["cases"])
+        self.assertIn("41-clack-app", catalog["cases"])
+
+    def test_evaluate_rejects_an_unreviewed_endurance_driver(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            driver = root / "sdk_node_endurance.py"
+            driver.write_text("raise RuntimeError('must never execute')\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(RUNNER), "evaluate", "--selection",
+                                     str(root / "absent.json"), "--report", str(root / "evaluation.json"),
+                                     "--endurance-driver", str(driver)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unreviewed endurance driver", result.stderr)
+
+    def test_incomplete_selection_does_not_issue_formal_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selection, report = root / "selection.json", root / "report.json"
+            selection.write_text('{"schema":"qaplet-m3-native-selection.v1","native":{}}',
+                                 encoding="utf-8")
+            result = subprocess.run([sys.executable, str(RUNNER), "evaluate", "--selection",
+                                     str(selection), "--report", str(report)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            evidence = json.loads(report.read_bytes())
+        self.assertEqual(evidence["status"], "incomplete")
+        self.assertEqual(len(evidence["native"]), 5)
+        self.assertTrue(all(row["status"] == "not_run" for row in evidence["native"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
