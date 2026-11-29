@@ -5,7 +5,7 @@
 **Blocked by:** [22 Writable 背压与有限队列](22-writable-backpressure.md)、[23 Readable 消费、解码与迭代](23-readable-decoding-iterator.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q23、Q30
 **User stories:** US-071、US-072、US-073、US-075、US-076、US-078
@@ -14,14 +14,14 @@
 
 ## Acceptance criteria
 
-- [ ] Duplex/Transform/PassThrough类与继承身份、自定义核心hooks、pipe/unpipe可组合真实Readable/Writable双向流。
-- [ ] 独立readable/writable objectMode/HWM与encoding/decodeStrings/defaultEncoding、allowHalfOpen、autoDestroy/emitClose/signal按声明验收。
-- [ ] 半关闭、转换错误、回调、end/drain/destroy的Node偏序和重复终结/解绑行为可差分，不将destroy记成排空。
-- [ ] 双侧硬队列与实例对象/字节/条目总额同时约束；一侧满或取消不泄漏另一侧队列/监听，接受前硬限拒绝不变core FAILED。
-- [ ] 共享backing/队列按实际持有计费，未退出原生操作保留必要引用；关闭后迟到数据不能运行JS或命中复用资源。
-- [ ] 全局/内建导出/Stream类型、相应选项与能力/类型同源，未选WebStream等面保持未支持。
-- [ ] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
-- [ ] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
+- [x] Duplex/Transform/PassThrough类与继承身份、自定义核心hooks、pipe/unpipe可组合真实Readable/Writable双向流。
+- [x] 独立readable/writable objectMode/HWM与encoding/decodeStrings/defaultEncoding、allowHalfOpen、autoDestroy/emitClose/signal按声明验收。
+- [x] 半关闭、转换错误、回调、end/drain/destroy的Node偏序和重复终结/解绑行为可差分，不将destroy记成排空。
+- [x] 双侧硬队列与实例对象/字节/条目总额同时约束；一侧满或取消不泄漏另一侧队列/监听，接受前硬限拒绝不变core FAILED。
+- [x] 共享backing/队列按实际持有计费，未退出原生操作保留必要引用；关闭后迟到数据不能运行JS或命中复用资源。
+- [x] 全局/内建导出/Stream类型、相应选项与能力/类型同源，未选WebStream等面保持未支持。
+- [x] 沿用Q5／Q47／Q53接缝，以公开CLI/包外纯C及适用固定Oracle验证外部结果、错误字段、偏序和实际资源责任，不绑定私有字段/分配次数/全文消息；真实OS与受控故障/引擎probe分开留证。
+- [x] 本票首次接入的资源同时执行B22有限预算、B20错误/首因、B21能力/类型及适用stop/close/物理退役合同；39/38是组合核验，不是延后实现这些责任的理由。
 
 ## Verification and handoff
 
@@ -52,3 +52,5 @@ Linux x64 和 Windows x64 使用 Ubuntu 生成的同一份 CLI APE，各匹配�
 独立回放也覆盖销毁后显式调用 `push(null)`。固定 Node 的 Duplex 和独立 Readable 均能把 UTF-8 尾部以替换字符读出。Qaplet 的 Duplex 延续销毁后拒绝迟到 EOF 的规则，只读到销毁前形成的文本。Qaplet 的独立 Readable 和固定 Node 的 Readable 结果一致。
 
 证据索引为 `out/qaplet-m3/24-review-repair-v2/evidence-index.json`，SHA256 `b979ebfa1493fd7dcb262a943e343dc2a8ca8defbfb0878bb65c4e3cdfa8bee6`。SDK recipe、SDK 聚合、CLI APE 和包外 C APE 身份分别为 `735422ffde031a8e2c5d3a7c533899ad62aed13af07287c9d9705fcf330dce80`、`997a96bebc9fc9252383c3667557e56c24fee4c09254364ab060ecd9b26511b1`、`c8647d0211f53f923929a3220e81b9a69545a40b8a77df08ada8a2c37bbb580e` 和 `9a160b1ba8cee5ae641f310310ef2095c2b232542a0a755e1be3c99adc1edd50`。本次修复没有 npm 输入。其他宿主、64 KiB guest 和新受控引擎注入保持未运行。修复交回独立审查与集成。
+
+2026-11-29，独立 Standards／Spec 审查均无阻塞项。两份固定材料位于 `out/qaplet-m3/reviews/continuation-20261129/24/`，复核了修复索引的 20 项原件及摘要。交接候选 `577bac50e16b14d07eabab821ecbf514459a5fdf` 在冻结产品 `08e601d93962204f6114dfd3ecf3cedf431f1a15` 上仅追加本票 Comments，经 `f1f1186aef93146fcd66c73ec78d44025be174db` 无快进合入，合入树与交接候选完全一致。双宿主 CLI 和包外纯 C 成绩归属冻结产品。包外 C 证明实际持有的 JS 队列及其预算和退役，Duplex 沿用现有 Stream 归属记录。声明本地范围已验收，第 25 票直接前置已满足。正式 M3、其余原生宿主、实际 64 KiB、耐久、严格证据、旧 M2 欠项及发布门禁待验。
