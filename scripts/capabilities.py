@@ -86,7 +86,7 @@ def validate(matrix, root=ROOT):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
-        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks'),('child_process','node:child_process')):
+        if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks'),('child_process','node:child_process'),('util','node:util')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
     from node_buffer_types import IMPLEMENTED as buffer_implemented, validate_codec_profiles
@@ -152,6 +152,8 @@ def validate(matrix, root=ROOT):
     actual.update(readline_implemented)
     from node_timers_types import IMPLEMENTED as timers_implemented
     actual.update(timers_implemented)
+    from node_util_types import IMPLEMENTED as util_implemented
+    actual.update(util_implemented)
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -383,6 +385,8 @@ interface ImportMeta {
     result['types/node-readline.d.ts']=readline_declarations(matrix)
     from node_timers_types import declarations as timer_declarations
     result['types/node-timers.d.ts']=timer_declarations(matrix)
+    from node_util_types import declarations as util_declarations
+    result['types/node-util.d.ts']=util_declarations(matrix)
     performance = {(e['module'], e['path']): e['declaration'] for e in matrix['entries']
                    if e['module'] == 'node:perf_hooks' or (e['module'], e['path']) == ('global', 'performance')}
     perf_module = 'node:perf_hooks'

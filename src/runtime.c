@@ -11,6 +11,7 @@
 #include "node_events.h"
 #include "node_process.h"
 #include "node_path_url.h"
+#include "node_util.h"
 #include "node_module_store.h"
 #include "node_warnings.h"
 #include "node_checkpoints.h"
@@ -470,6 +471,7 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_stream_value = runtime->node_stream_service = JS_UNDEFINED;
   runtime->node_readline_value = JS_UNDEFINED;
   runtime->node_stream_stdio = runtime->node_child_process_value = JS_UNDEFINED;
+  runtime->node_util_value = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
@@ -556,6 +558,7 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_stream_init(runtime);
   if (!code && node) code = qaplet_node_readline_init(runtime);
   if (!code && node) code = qaplet_node_child_process_init(runtime);
+  if (!code && node) code = qaplet_node_util_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
   if (!code && node) code = qaplet_node_files_init(runtime);
@@ -709,6 +712,7 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_node_readline_release(runtime);
     JS_FreeValue(runtime->context,runtime->node_child_process_value);
     runtime->node_child_process_value=JS_UNDEFINED;
+    qaplet_node_util_release(runtime);
     qaplet_node_stream_release(runtime);
     qaplet_node_buffer_dispose(runtime);
     qaplet_node_events_shutdown(runtime);

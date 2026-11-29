@@ -390,8 +390,8 @@
     {
       "id": "node:util",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "util"
     },
     {
       "id": "node:util/types",
@@ -2454,6 +2454,56 @@
       "id": "36-spawn-flood",
       "source": "tests/fixtures/node-oracle/child-process-flood.mjs",
       "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
+    },
+    {
+      "id": "31-console-pipe-pressure",
+      "source": "tests/fixtures/node-oracle/console-pipe.cjs",
+      "seam": "real redirected slow pipe and callback/drain observation"
+    },
+    {
+      "id": "31-console-pipe-observed",
+      "source": "tests/fixtures/node-oracle/console-pipe.cjs",
+      "seam": "closed reader and subscribed error delivery"
+    },
+    {
+      "id": "31-console-pipe-unobserved",
+      "source": "tests/fixtures/node-oracle/console-pipe.cjs",
+      "seam": "closed reader with only the console callback"
+    },
+    {
+      "id": "31-util-defaults",
+      "source": "tests/fixtures/node-util/defaults.mjs",
+      "seam": "public CLI limits and natural missing APIs"
+    },
+    {
+      "id": "31-util-budget",
+      "source": "tests/native/sdk_node_util.c",
+      "seam": "package-external configured text and stdio queue limits"
+    },
+    {
+      "id": "31-util-diagnostic",
+      "source": "tests/fixtures/node-util/diagnostic.mjs",
+      "seam": "package-external short safe diagnostic"
+    },
+    {
+      "id": "31-console-held",
+      "source": "tests/fixtures/node-util/held.mjs",
+      "seam": "package-external held native write, controlled boundary"
+    },
+    {
+      "id": "31-util-allocator",
+      "source": "tests/fixtures/node-util/allocator.mjs",
+      "seam": "package-external allocator NULL, controlled boundary"
+    },
+    {
+      "id": "31-util-core",
+      "source": "tests/fixtures/node-oracle/util-core.mjs",
+      "seam": "fixed Node and public CLI through selected Node builtins and Promise checkpoints"
+    },
+    {
+      "id": "31-util-format-and-console-routes",
+      "source": "tests/fixtures/node-oracle/util-console-routes.cjs",
+      "seam": "fixed Node and public CLI with real file stdout and stderr"
     }
   ],
   "entries": [
@@ -17233,6 +17283,893 @@
         "36-spawn-flood"
       ],
       "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-default",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Util",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console",
+      "module": "global",
+      "dimension": "export",
+      "path": "console",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "QapletConsole",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inspect.custom",
+      "module": "node:util",
+      "dimension": "property",
+      "path": "inspect.custom",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "symbol",
+      "callable": false,
+      "declaration": "unique symbol",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inspect.colors",
+      "module": "node:util",
+      "dimension": "property",
+      "path": "inspect.colors",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, [number, number]>",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inspect.styles",
+      "module": "node:util",
+      "dimension": "property",
+      "path": "inspect.styles",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "Record<string, string>",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inspect.defaultOptions",
+      "module": "node:util",
+      "dimension": "property",
+      "path": "inspect.defaultOptions",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "InspectOptions",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-promisify.custom",
+      "module": "node:util",
+      "dimension": "property",
+      "path": "promisify.custom",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "symbol",
+      "callable": false,
+      "declaration": "unique symbol",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-styleText",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "styleText",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(format: string | readonly string[], text: string, options?: StyleTextOptions) => string",
+      "cases": [
+        "31-util-format-and-console-routes"
+      ],
+      "difference": "ANSI style, including RGB hex, and explicit stream validation. Color depth for unmapped or specialized terminals is partial.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-stripVTControlCharacters",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "stripVTControlCharacters",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(text: string) => string",
+      "cases": [
+        "31-util-format-and-console-routes"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-format",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "format",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => string",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-util-core",
+        "31-util-defaults",
+        "31-util-budget",
+        "31-util-diagnostic",
+        "31-util-allocator"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inspect",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "inspect",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "((value: unknown, options?: InspectOptions | boolean, depth?: number | null, colors?: boolean) => string) & InspectProperties",
+      "cases": [
+        "31-util-core",
+        "31-util-defaults",
+        "31-util-budget"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-inherits",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "inherits",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(constructor: Function, superConstructor: Function) => void",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-promisify",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "promisify",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(<This, Args extends unknown[], Result>(original: (this: This, ...args: [...Args, (error: any, value: Result) => void]) => unknown) => (this: This, ...args: Args) => Promise<Result>) & PromisifyProperties",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-callbackify",
+      "module": "node:util",
+      "dimension": "export",
+      "path": "callbackify",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<This, Args extends unknown[], Result>(original: (this: This, ...args: Args) => Promise<Result>) => (this: This, ...args: [...Args, (this: This, error: any, value: Result) => void]) => void",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Declared util subset only. Format and inspect return bounded UTF-8 text; platform qualification is separate.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console.log",
+      "module": "global",
+      "dimension": "method",
+      "path": "console.log",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => void",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console.info",
+      "module": "global",
+      "dimension": "method",
+      "path": "console.info",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => void",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console.debug",
+      "module": "global",
+      "dimension": "method",
+      "path": "console.debug",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => void",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console.warn",
+      "module": "global",
+      "dimension": "method",
+      "path": "console.warn",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => void",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-global-console.error",
+      "module": "global",
+      "dimension": "method",
+      "path": "console.error",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(...args: unknown[]) => void",
+      "cases": [
+        "31-util-format-and-console-routes",
+        "31-console-pipe-pressure",
+        "31-console-pipe-observed",
+        "31-console-pipe-unobserved",
+        "31-util-budget",
+        "31-console-held"
+      ],
+      "difference": "Five global methods use the current Runtime mapped Writable streams. Text and Stream admission limits apply synchronously; mapped output may drain asynchronously.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-StyleTextOptions.validateStream",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "StyleTextOptions.validateStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "ANSI style, including RGB hex, and explicit stream validation. Color depth for unmapped or specialized terminals is partial.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-StyleTextOptions.stream",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "StyleTextOptions.stream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "import(\"node:stream\").Stream",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "ANSI style, including RGB hex, and explicit stream validation. Color depth for unmapped or specialized terminals is partial.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.showHidden",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.showHidden",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.depth",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.depth",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number | null",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.colors",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.colors",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.customInspect",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.customInspect",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.maxArrayLength",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.maxArrayLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number | null",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.maxStringLength",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.maxStringLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number | null",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.breakLength",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.breakLength",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.compact",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.compact",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean | number",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.sorted",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.sorted",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean | ((left: string, right: string) => number)",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.getters",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.getters",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean | \"get\" | \"set\"",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.numericSeparator",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.numericSeparator",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "31-util-core"
+      ],
+      "difference": "Selected inspect option. Output match for arbitrary object types and multiline layout is partial; showProxy is unsupported.",
+      "evidence": []
+    },
+    {
+      "id": "31-util-InspectOptions.showProxy",
+      "module": "node:util",
+      "dimension": "option",
+      "path": "InspectOptions.showProxy",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "31-util-budget"
+      ],
+      "difference": "Explicit showProxy: true throws ERR_QAPLET_UNSUPPORTED.",
+      "evidence": []
+    },
+    {
+      "id": "31-console-Console",
+      "module": "node:console",
+      "dimension": "export",
+      "path": "Console",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "absent",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "31-util-defaults"
+      ],
+      "difference": "The separate node:console builtin and Console constructor are outside the declared global subset.",
       "evidence": []
     }
   ],
