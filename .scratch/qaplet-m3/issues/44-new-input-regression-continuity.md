@@ -34,3 +34,5 @@
 2026-11-08：恢复因磁盘空间中断的已确认48票发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-29：用 #42 固定产品 `e559ef4` 重跑 Ubuntu/Windows x86_64 的 M0 probe、旧模式公开 SDK/CLI 和包外混合 C 合同。Windows 首次模块身份失败随 fixture 所在位置复现于历史 M2 和两个 M3 供应。D 盘上的 SDK ZIP 同字节 fixture 定向复跑通过。原失败、缺失目标、可选 symlink 拒绝和旧 M2 正式欠项见[本地验证记录](../validation-44-continuity.md)。必需正式平台仍缺，保留 `in_progress`。
+
+2026-11-29：同一供应在锁定实际 ARM64 64 KiB 完整系统来宾通过 M0 探针 17 项、普通旧 SDK 229 项和额外混合 C 12 项。三个原生目标及历史专项的其余组仍待验证，原件摘要和剩余范围见[64 KiB 补验](../validation-44-continuity.md#实际-arm64-64-kib-补验)。
