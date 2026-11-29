@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, replay_evidence,
+from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle, replay_evidence,
                            replay_transport, verify_oracle_library_inventory)
 from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
                                     verify_python_package_members)
@@ -118,6 +118,34 @@ class GuestNodeContract(unittest.TestCase):
         receipt['sha256'] = hashlib.sha256(b'alt runtime bytes').hexdigest()
         with self.assertRaisesRegex(ValueError, 'Signed ARM64 Python package member'):
             verify_python_package_members(package.getvalue(), [receipt])
+
+    def test_oracle_export_resolves_relative_provider_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = root / 'retained' / 'libm.so.6'
+            library.parent.mkdir()
+            library.write_bytes(b'library')
+            source = 'provider/libm.so.6'
+            paths = root / 'paths.json'
+            paths.write_text(json.dumps({'path_mappings': [{'source': 'provider', 'root': 'retained'}]}),
+                             encoding='utf-8')
+            acquisition = root / 'acquisition.json'
+            libraries = root / 'libraries.json'
+            for receipt in (acquisition, libraries):
+                receipt.write_text('{}', encoding='utf-8')
+            args = SimpleNamespace(output=root / 'manifest.json', oracle_acquisition=acquisition,
+                                   oracle_libraries=libraries, oracle_cache=root / 'cache', paths=paths)
+
+            def resolve(_args, evidence, *, allow_extract):
+                self.assertTrue(allow_extract)
+                self.assertEqual(evidence.read(source), b'library')
+                return [checked(evidence.resolve(source))], {}
+
+            with (patch('m3_guest_node.oracle_inputs', side_effect=resolve),
+                  patch('m3_guest_node.oracle_commands', return_value=[])):
+                export_oracle(args)
+            selected = json.loads(args.output.read_bytes())['files'][0]
+            self.assertEqual(selected, checked(library))
 
     def test_oracle_library_inventory_rejects_missing_packages_and_mislabeled_members(self):
         lock = json.loads(ORACLE_LIBRARY_LOCK.read_bytes())

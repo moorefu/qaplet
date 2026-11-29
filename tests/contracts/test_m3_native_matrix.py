@@ -14,7 +14,8 @@ RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
-                              verify_case_fixture, verify_distinct_case_files, verify_profile_probe)
+                              verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
+                              verify_suite_capture_uniqueness)
 from workflow_support import identity
 
 
@@ -93,6 +94,43 @@ class OracleInvocationContract(unittest.TestCase):
                         self.skipTest(f'Temporary volume does not support hardlinks: {error}')
                     with self.assertRaisesRegex(ValueError, 'same physical case file'):
                         verify_distinct_case_files(Originals([]), oracle, product)
+
+    def test_each_case_requires_its_own_capture_even_if_a_later_capture_failed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / 'pass-capture', root / 'fail-capture'
+            for path in (first, second):
+                path.mkdir()
+                (path / 'stderr.log').touch()
+            commands = [{'stderr_log': str(first / 'stderr.log')},
+                        {'logs': {'stderr': identity(second / 'stderr.log')}}]
+            verify_suite_capture_uniqueness(Originals([]), commands)
+            (second / 'stderr.log').unlink()
+            try:
+                os.link(first / 'stderr.log', second / 'stderr.log')
+            except OSError as error:
+                self.skipTest(f'Temporary volume does not support hardlinks: {error}')
+            with self.assertRaisesRegex(ValueError, 'same physical case file'):
+                verify_suite_capture_uniqueness(Originals([]), commands)
+
+    def test_case_folded_path_equality_does_not_bind_a_different_leaf(self):
+        class WindowsStylePath(type(Path())):
+            def __eq__(self, other):
+                return str(self).casefold() == str(other).casefold()
+
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            expected = cwd / 'fixture.mjs'
+            sibling = cwd / 'FIXTURE.mjs'
+            expected.write_bytes(b'fixture')
+            sibling.write_bytes(b'fixture')
+            if expected.samefile(sibling):
+                self.skipTest('Temporary volume folds case in file names')
+            original = identity(expected)
+            originals = Originals([f'{expected}={sibling}'])
+            with patch.object(originals, 'file', return_value=WindowsStylePath(sibling)):
+                with self.assertRaisesRegex(ValueError, 'actual case directory'):
+                    verify_case_fixture(originals, original, cwd, expected.name)
 
     def test_case_files_must_belong_to_the_actual_side_and_declared_name(self):
         with tempfile.TemporaryDirectory() as directory:

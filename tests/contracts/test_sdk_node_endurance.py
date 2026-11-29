@@ -28,6 +28,23 @@ class EnduranceTiming(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Cumulative cycle latency'):
             verify_cycle_timings(cycles, 1000, [(2, 1130, 99)])
 
+    def test_cycle_progress_cannot_publish_before_the_stopwatch_reaches_the_last_barrier(self):
+        cycles = [(10, 5, 10), (10, 95, 100)]
+        verify_cycle_timings(cycles, 0, [(2, 100, 95)])
+        with self.assertRaisesRegex(ValueError, 'one stopwatch origin'):
+            verify_cycle_timings(cycles, 0, [(2, 100, 70)])
+
+    def test_stopwatch_origin_accounts_for_prior_durations_and_progress_stamps(self):
+        cycles = [(20, 20, 20), (10, 25, 26), (5, 100, 105)]
+        with self.assertRaisesRegex(ValueError, 'one stopwatch origin'):
+            verify_cycle_timings(cycles, 0, [(3, 110, 95)])
+        completed = [(10, 5, 10), (10, 95, 100)]
+        verify_cycle_timings(completed, 0, [(1, 50, 45), (2, 100, 95)])
+        with self.assertRaisesRegex(ValueError, 'one stopwatch origin'):
+            verify_cycle_timings(completed, 0, [(1, 50, 45), (2, 100, 70)])
+        with self.assertRaisesRegex(ValueError, 'one stopwatch origin'):
+            verify_cycle_timings(completed[:1], 0, [(1, 50, 20), (1, 55, 21)])
+
     def test_cycles_cannot_overlap_between_recorded_barriers(self):
         with self.assertRaisesRegex(ValueError, 'Individual cycle latency'):
             verify_cycle_timings([(30, 10, 20), (30, 30, 40), (1, 50, 51)], 0, [(3, 100, 100)])
@@ -59,7 +76,7 @@ class EnduranceTiming(unittest.TestCase):
     def test_open_warmup_can_begin_only_after_completed_cycles_finish(self):
         cycles = [(110, 5, 109), (110, 114, 219), (111, 224, 329)]
         persistent = [(105, 430, 430), (5, 435, 435), (3, 440, 442)]
-        completed_end = verify_cycle_timings(cycles, 0, [(3, 430, 430)])
+        completed_end, _ = verify_sequential_timings(cycles, 0, 430, 'OPEN setup timing')
         self.assertEqual(completed_end, 331)
         verify_sequential_timings(persistent, 329, 443, 'OPEN warmup timing')
         with self.assertRaisesRegex(ValueError, 'OPEN warmup timing'):

@@ -290,9 +290,9 @@ def oracle_commands(lock):
 
 
 def export_oracle(args):
-    guard_evidence_outputs([args.output], [args.oracle_acquisition, args.oracle_libraries], [args.oracle_cache])
+    guard_evidence_outputs([args.output], [args.oracle_acquisition, args.oracle_libraries, args.paths], [args.oracle_cache])
     require(not args.output.exists(), 'Choose a fresh Oracle guest manifest path')
-    files, lock = oracle_inputs(args, Evidence({}, ROOT), allow_extract=True)
+    files, lock = oracle_inputs(args, replay_evidence(args.paths), allow_extract=True)
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': oracle_commands(lock),
                              **oracle_selection(args)})
 

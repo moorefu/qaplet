@@ -221,9 +221,10 @@ class Originals:
 
     def file(self, record):
         path = self.path(record["path"])
-        if path not in self.cache:
-            self.cache[path] = identity(path)
-        require(same(self.cache[path], record), f"Original digest or length changed: {path}")
+        key = str(path)
+        if key not in self.cache:
+            self.cache[key] = identity(path)
+        require(same(self.cache[key], record), f"Original digest or length changed: {path}")
         return path
 
     def read(self, record):
@@ -235,7 +236,7 @@ class Originals:
         filename = locked["archive"]
         prefix = filename.removesuffix(".tar.xz").removesuffix(".zip")
         member = f"{prefix}/{locked['binary']}"
-        key = archive, member
+        key = str(archive), member
         if key not in self.archive_members:
             digest = hashlib.sha256()
             size = 0
@@ -276,19 +277,40 @@ def distinct_file_ids(paths):
     return physical
 
 
+def same_actual_leaf(actual, expected):
+    # WindowsPath equality folds case even in a case-sensitive directory.
+    return actual == expected and actual.samefile(expected)
+
+
+def verify_suite_capture_uniqueness(originals, commands):
+    captures = []
+    for command in commands:
+        stdin = (command.get("stdin") or {}).get("path")
+        logs = command.get("logs", {})
+        streams = [command.get(name + "_log") or logs.get(name, {}).get("path") for name in ("stdout", "stderr")]
+        for path in (stdin, *streams):
+            if path:
+                try:
+                    captures.append(originals.path(path))
+                except FileNotFoundError:
+                    # The case-level replay diagnoses absent originals itself.
+                    continue
+    distinct_file_ids(captures)
+
+
 def verify_capture_paths(originals, command, cwd):
     cwd = recorded_path(cwd)
     require(recorded_path(command["cwd"]) == cwd, "Actual working directory differs from the fixture directory")
     capture = cwd.with_name(cwd.name + "-capture")
     actual_cwd = originals.path(str(cwd))
     actual_capture = actual_cwd.with_name(actual_cwd.name + "-capture")
-    require(originals.path(str(capture)) == actual_capture, "Capture directory is outside the actual case directory")
+    require(same_actual_leaf(originals.path(str(capture)), actual_capture), "Capture directory is outside the actual case directory")
     stdin = command["stdin"]
     children = []
     for name, path in (("stdin.bin", stdin["path"]), ("stdout.log", command["stdout_log"]),
                        ("stderr.log", command["stderr_log"])):
         resolved = originals.path(path)
-        require(recorded_path(path) == capture / name and resolved == actual_capture / name,
+        require(recorded_path(path) == capture / name and same_actual_leaf(resolved, actual_capture / name),
                 "Wrong " + name.split('.')[0] + " capture identity")
         children.append(resolved)
     distinct_file_ids(children)
@@ -340,7 +362,8 @@ def verify_case_files(originals, side, fixture_directory, cwd):
         if record == {"exists": False}:
             require(not (local / relative).is_file(), "Case file declared absent is present: " + relative)
         else:
-            require(recorded_path(record["path"]) == destination and originals.file(record) == local / relative,
+            require(recorded_path(record["path"]) == destination and
+                    same_actual_leaf(originals.file(record), local / relative),
                     "Case observation differs from its declared path: " + relative)
 
     for relative, item in side["inputs"].items():
@@ -388,12 +411,12 @@ def verify_profile_probe(originals, oracle, flags, target, cwd):
     require(len(inputs) == len(oracle["profile_inputs"]) and set(inputs) == {package / name for name in files},
             "Wrong Oracle profile input inventory")
     expected_directory = originals.path(str(cwd)) / 'node_modules' / 'qaplet-oracle-profile'
-    require(originals.path(str(package)) == expected_directory, "Oracle package is outside the actual probe directory")
+    require(same_actual_leaf(originals.path(str(package)), expected_directory), "Oracle package is outside the actual probe directory")
     require({path.name for path in expected_directory.iterdir()} == set(files),
             "Unexpected files in the Oracle profile package")
     for name, expected in files.items():
         actual = originals.file(inputs[package / name])
-        require(actual == expected_directory / name, "Oracle profile input is outside the actual probe directory: " + name)
+        require(same_actual_leaf(actual, expected_directory / name), "Oracle profile input is outside the actual probe directory: " + name)
         require(actual.read_bytes() == expected.encode(),
                 "Wrong Oracle profile input bytes: " + name)
     check_invocation(originals, probe, {"stdio": "regular-files"}, target, cwd)
@@ -403,7 +426,7 @@ def verify_profile_probe(originals, oracle, flags, target, cwd):
 def verify_case_fixture(originals, fixture, cwd, name):
     cwd = recorded_path(cwd)
     require(recorded_path(fixture["path"]) == cwd / name and
-            originals.file(fixture) == originals.path(str(cwd)) / name,
+            same_actual_leaf(originals.file(fixture), originals.path(str(cwd)) / name),
             "Fixture is outside its actual case directory")
 
 
@@ -471,6 +494,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
     report_path = recorded_path(report_record["path"])
     raw = report_path.with_name(report_path.stem + "-raw")
+    rows = receipt["cases"]
+    commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
+    verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
     verify_profile_probe(originals, oracle, lock["flags"], target, raw / "oracle-profile")
     os_name, arch = target.split("-")
     expected_probe = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
@@ -487,7 +513,6 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             "CLI or loader differs from selected route")
     originals.file(receipt["product_launcher"])
     expected_cases = {case["id"]: case for case in read(suite)["cases"]}
-    rows = receipt["cases"]
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
     return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,

@@ -239,14 +239,28 @@ def verify_cycle_batch_timing(timing, prior_ms, finished_ms, quiescent_ms, cycle
 
 
 def verify_cycle_timings(cycles, ready_ms, checkpoints):
-    offset, previous_end, previous_elapsed, earliest_end = 0, ready_ms, 0, ready_ms
-    for stop, sampled_ms, elapsed_ms in checkpoints:
-        earliest_end, total = verify_sequential_timings(cycles[offset:stop], previous_end, sampled_ms,
+    require(checkpoints, 'Progress did not enclose all measured cycles')
+    earliest_origin, latest_origin = ready_ms, checkpoints[0][1]
+    origin_reason = 'Cycle progress cannot share one stopwatch origin'
+    offset, previous_stamp, previous_elapsed = 0, ready_ms, 0
+    for index, (stop, sampled_ms, elapsed_ms) in enumerate(checkpoints):
+        segment = cycles[offset:stop]
+        earliest_end, total = verify_sequential_timings(segment, previous_stamp, sampled_ms,
                                                          'Individual cycle latency exceeds its monotonic window')
         require(total <= elapsed_ms - previous_elapsed, 'Cumulative cycle latency exceeds its progress window')
-        offset, previous_end, previous_elapsed = stop, sampled_ms, elapsed_ms
+        if index == 0:
+            # The shared stopwatch starts before the first cycle. Every prior
+            # duration also has to fit before the next cycle's latest start.
+            preceding_ms = 0
+            for duration, latest_start, _ in segment:
+                latest_origin = min(latest_origin, latest_start - preceding_ms)
+                preceding_ms += duration
+        # C samples elapsed after completing the segment and before stamping progress.
+        earliest_origin = max(earliest_origin, earliest_end - elapsed_ms)
+        latest_origin = min(latest_origin, sampled_ms - elapsed_ms)
+        require(earliest_origin <= latest_origin, origin_reason)
+        offset, previous_stamp, previous_elapsed = stop, sampled_ms, elapsed_ms
     require(offset == len(cycles), 'Progress did not enclose all measured cycles')
-    return earliest_end
 
 
 def verify_os_baseline(baseline, row):
@@ -427,8 +441,8 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     waits, measured, measured_ms = [], [], final['elapsed_ms']
     if mode == 'soak':
         opening = raw.peek()['at_ms']
-        checkpoints = [(len(cycle_timings), opening, opening - ready['at_ms'])]
-        completed_end = verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
+        completed_end, _ = verify_sequential_timings(cycle_timings, ready['at_ms'], opening,
+                                                       'OPEN setup cycle timing exceeds its sequential window')
         waits, open_batches, measured_ms = verify_open(raw, final, phase_ms, count, progress[1:-1], baseline,
                                                          completed_end)
         batches.extend(open_batches)
