@@ -23,6 +23,8 @@ SIGNAL_CASES = {
     'signal-term': ('SIGTERM', 'listen', False),
     'signal-default': ('SIGTERM', 'default', True),
     'signal-default-raw': ('SIGINT', 'default-raw', True),
+    'signal-busy-default': ('SIGTERM', 'busy-default', True),
+    'signal-busy-listener': ('SIGTERM', 'busy-listener', False),
     'signal-once': ('SIGINT', 'once', True),
     'signal-raw': ('SIGINT', 'raw', False),
     'signal-unref': (None, 'unref', False),
@@ -40,8 +42,9 @@ def run(command, log, case, cwd=None):
     if signal_case:
         name, route, default = signal_case
         exit_hook = log.resolve().with_suffix('.exit-hook')
-        if exit_hook.exists():
-            raise ValueError(f'Exit hook artifact already exists: {exit_hook}')
+        busy_gate = Path(str(exit_hook) + '.busy')
+        if exit_hook.exists() or busy_gate.exists():
+            raise ValueError(f'Signal case artifacts already exist for {exit_hook}')
         command = [*command, route, str(exit_hook)]
         signum = getattr(signal, name) if name else None
         marker = f'signals:received {name}'.encode()
@@ -72,7 +75,8 @@ def run(command, log, case, cwd=None):
         while time.monotonic() < deadline:
             capture()
             if signal_case:
-                if not ready and b'signals:ready' in transcript:
+                if (not ready and b'signals:ready' in transcript and
+                        (not route.startswith('busy-') or busy_gate.is_file())):
                     ready = True
                     if route in ('raw', 'default-raw'):
                         raw = termios.tcgetattr(slave)
@@ -121,8 +125,8 @@ def run(command, log, case, cwd=None):
         }
         if signal_case:
             checks['ready'] = ready
-            checks['signal_identity'] = (transcript.count(marker) == int(route in ('listen', 'once', 'raw')) and
-                                         transcript.count(b'signals:received') == int(route in ('listen', 'once', 'raw')))
+            received = int(route in ('listen', 'once', 'raw', 'busy-listener'))
+            checks['signal_identity'] = transcript.count(marker) == received and transcript.count(b'signals:received') == received
             checks['before_exit_hook'] = (b'signals:beforeExit' in transcript) != default
             checks['exit_hook'] = not exit_hook.exists() if default else (
                 exit_hook.is_file() and exit_hook.read_bytes() == b'signals:exit\n')
@@ -131,6 +135,9 @@ def run(command, log, case, cwd=None):
             if route == 'raw':
                 checks['raw_before_signal'] = (b'signals:raw 03' in transcript and marker in transcript and
                                                transcript.index(b'signals:raw 03') < transcript.index(marker))
+            if route == 'busy-listener':
+                checks['busy_callback_before_signal'] = (b'signals:busy-complete' in transcript and marker in transcript and
+                    transcript.index(b'signals:busy-complete') < transcript.index(marker))
         elif case == 'resize':
             checks['resize_observed'] = b'tty:resized 100x33' in transcript
         elif case == 'stream-close':
@@ -145,6 +152,7 @@ def run(command, log, case, cwd=None):
         return {'argv': command, 'case': case, 'started_at': started, 'finished_at': now(),
                 'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
                 'actions': actions, 'exit_hook': identity(exit_hook) if signal_case and exit_hook.is_file() else None,
+                'busy_gate': identity(busy_gate) if signal_case and busy_gate.is_file() else None,
                 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,

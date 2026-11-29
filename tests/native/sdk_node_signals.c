@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "qaplet.h"
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@ typedef struct {
   unsigned marks[8], count;
   pthread_mutex_t mutex;
   pthread_cond_t condition;
-  int hold_notify, notified, release;
+  int hold_notify, stop_after_claim, notified, release;
   qaplet_code posted, reentered;
 } trace;
 
@@ -30,6 +31,13 @@ static qaplet_code mark(qaplet_runtime *runtime, uint64_t call, size_t argc,
   if (!pthread_equal(pthread_self(), t->owner) || argc != 1 ||
       argv[0].type != QAPLET_VALUE_DOUBLE || t->count == 8) return QAPLET_HOST_ERROR;
   t->marks[t->count++] = (unsigned)argv[0].number;
+  if (t->stop_after_claim && argv[0].number == 6) {
+    pthread_mutex_lock(&t->mutex);
+    t->notified = 1;
+    pthread_cond_signal(&t->condition);
+    while (!t->release) pthread_cond_wait(&t->condition, &t->mutex);
+    pthread_mutex_unlock(&t->mutex);
+  }
   return QAPLET_OK;
 }
 
@@ -115,8 +123,21 @@ static void *post_term(void *userdata) {
   return NULL;
 }
 
+static void *stop_after_mark(void *userdata) {
+  trace *t = userdata;
+  pthread_mutex_lock(&t->mutex);
+  while (!t->notified) pthread_cond_wait(&t->condition, &t->mutex);
+  t->posted = qaplet_request_stop(t->runtime, NULL);
+  t->release = 1;
+  pthread_cond_signal(&t->condition);
+  pthread_mutex_unlock(&t->mutex);
+  return NULL;
+}
+
 #ifdef QAPLET_SIGNAL_WAKE_PROBE
 static int reject_wake;
+static _Thread_local trace *owner_wait;
+static int observed_wait_wake;
 ssize_t __real_send(int, const void *, size_t, int);
 ssize_t __wrap_send(int fd, const void *bytes, size_t count, int flags) {
   if (reject_wake && count == 1 && *(const char *)bytes == 'W') {
@@ -125,6 +146,48 @@ ssize_t __wrap_send(int fd, const void *bytes, size_t count, int flags) {
     return -1;
   }
   return __real_send(fd, bytes, count, flags);
+}
+
+int __real_poll(struct pollfd *,nfds_t,int);
+int __wrap_poll(struct pollfd *fds,nfds_t count,int timeout) {
+  trace *t = owner_wait;
+  if (!t || timeout == 0) return __real_poll(fds, count, timeout);
+  owner_wait = NULL;
+  pthread_mutex_lock(&t->mutex);
+  t->notified = 1;
+  pthread_cond_signal(&t->condition);
+  while (!t->release) pthread_cond_wait(&t->condition, &t->mutex);
+  pthread_mutex_unlock(&t->mutex);
+  int ready = __real_poll(fds, count, timeout < 0 || timeout > 1000 ? 1000 : timeout);
+  observed_wait_wake = ready > 0 && count && (fds[0].revents & POLLIN);
+  return ready;
+}
+
+static void *post_at_wait(void *userdata) {
+  trace *t = userdata;
+  pthread_mutex_lock(&t->mutex);
+  while (!t->notified) pthread_cond_wait(&t->condition, &t->mutex);
+  t->posted = qaplet_post_signal(t->runtime, QAPLET_SIGNAL_SIGTERM, NULL);
+  t->release = 1;
+  pthread_cond_signal(&t->condition);
+  pthread_mutex_unlock(&t->mutex);
+  return NULL;
+}
+
+static int wait_handoff(const char *fixture) {
+  trace waiting = {.mutex = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER};
+  CHECK(!start(&waiting, fixture, "listen"));
+  pthread_t worker;
+  CHECK(!pthread_create(&worker, NULL, post_at_wait, &waiting));
+  owner_wait = &waiting;
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(!qaplet_run(waiting.runtime, &drive, NULL));
+  CHECK(!pthread_join(worker, NULL) && !waiting.posted && observed_wait_wake);
+  CHECK(waiting.count == 3 && waiting.marks[0] == 7 && waiting.marks[1] == 3 && waiting.marks[2] == 4);
+  CHECK(!retire(waiting.runtime));
+  CHECK(!pthread_mutex_destroy(&waiting.mutex) && !pthread_cond_destroy(&waiting.condition));
+  puts("controlled owner wait handoff: signal posted after wake drain, native poll readable, owner callback completed");
+  return 0;
 }
 
 static int wake_fault(const char *fixture) {
@@ -149,6 +212,7 @@ static int wake_fault(const char *fixture) {
 int main(int argc, char **argv) {
 #ifdef QAPLET_SIGNAL_WAKE_PROBE
   if (argc == 3 && !strcmp(argv[2], "--wake-fault")) return wake_fault(argv[1]);
+  if (argc == 3 && !strcmp(argv[2], "--wait-handoff")) return wait_handoff(argv[1]);
 #endif
   CHECK(argc == 2);
   CHECK(signal(SIGINT, host_handler) != SIG_ERR && signal(SIGTERM, host_handler) != SIG_ERR);
@@ -194,6 +258,18 @@ int main(int argc, char **argv) {
         app.termination_reason == QAPLET_EXECUTION_STOPPED && !app.cleanup_reason);
   CHECK(!retire(stopped.runtime));
   puts("stop before claim: application stop and core first cause preserved with full queue");
+
+  trace claimed = {.mutex = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER, .stop_after_claim = 1};
+  CHECK(!start(&claimed, argv[1], "claim") && !fill(claimed.runtime));
+  CHECK(!qaplet_post_signal(claimed.runtime, QAPLET_SIGNAL_SIGINT, NULL));
+  CHECK(!pthread_create(&worker, NULL, stop_after_mark, &claimed));
+  CHECK(qaplet_run(claimed.runtime, &drive, NULL) == QAPLET_EXECUTION_STOPPED);
+  CHECK(!pthread_join(worker, NULL) && !claimed.posted && claimed.count == 1 && claimed.marks[0] == 6);
+  CHECK(!qaplet_get_m3_snapshot(claimed.runtime, &app, NULL) && app.application_reason == QAPLET_APP_REASON_STOP &&
+        app.termination_reason == QAPLET_EXECUTION_STOPPED && !app.cleanup_reason);
+  CHECK(!retire(claimed.runtime));
+  CHECK(!pthread_mutex_destroy(&claimed.mutex) && !pthread_cond_destroy(&claimed.condition));
+  puts("claim before stop: entered signal callback, then core stop prevented later JS and full queue delivery");
 
   trace closing = {.mutex = PTHREAD_MUTEX_INITIALIZER, .condition = PTHREAD_COND_INITIALIZER, .hold_notify = 1};
   CHECK(!start(&closing, argv[1], "listen"));

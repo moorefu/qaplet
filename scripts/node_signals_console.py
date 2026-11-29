@@ -58,6 +58,7 @@ def run(command, directory, case):
     check(handle not in (None, ctypes.c_void_p(-1).value))
     stdout, stderr = directory / 'stdout.bin', directory / 'stderr.bin'
     exit_hook = directory / 'exit-hook.bin'
+    busy_gate = directory / 'exit-hook.bin.busy'
     marker = b'signals:received SIGINT'
     actions = []
     child = None
@@ -89,6 +90,8 @@ def run(command, directory, case):
                             check(count.value == 1)
                             actions.append({'api': 'WriteConsoleInputW', 'character': 3, 'records': count.value})
                     first_ready = (b'signals:raw 03' if case == 'raw' else b'signals:ready') in output
+                    if case.startswith('busy-'):
+                        first_ready = first_ready and busy_gate.is_file()
                     should_send = (not sent and first_ready or sent == 1 and case == 'once' and marker in output)
                     if case != 'unref' and should_send:
                         pids = console_pids()
@@ -108,8 +111,8 @@ def run(command, directory, case):
     except (OSError, RuntimeError) as failure:
         error = str(failure)
     output = stdout.read_bytes()
-    default = case in ('default', 'default-raw', 'once')
-    count = int(case in ('listen', 'once', 'raw'))
+    default = case in ('default', 'default-raw', 'once', 'busy-default')
+    count = int(case in ('listen', 'once', 'raw', 'busy-listener'))
     checks = {
         'exit_status': child is not None and child.returncode == (0xc000013a if default else 0),
         'ready': b'signals:ready' in output,
@@ -122,18 +125,23 @@ def run(command, directory, case):
         checks['raw_observed'] = raw is not None and not raw[0] & 7
     if case == 'raw':
         checks['byte_before_signal'] = b'signals:raw 03' in output and marker in output and output.index(b'signals:raw 03') < output.index(marker)
+    if case == 'busy-listener':
+        checks['busy_callback_before_signal'] = (b'signals:busy-complete' in output and marker in output and
+                                                 output.index(b'signals:busy-complete') < output.index(marker))
     return {'status': 'pass' if error is None and all(checks.values()) else 'fail',
             'argv': command, 'host': host_facts(), 'case': case, 'error': error, 'actions': actions,
             'exit_code': child.returncode if child is not None else None, 'checks': checks,
             'modes_before_raw_after': [before, raw, after], 'stdout': identity(stdout), 'stderr': identity(stderr),
             'inputs': [identity(arg) for arg in command[:-2] if Path(arg).is_file()],
+            'busy_gate': identity(busy_gate) if busy_gate.is_file() else None,
             'exit_hook': identity(exit_hook) if exit_hook.is_file() else None}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--case', choices=('listen', 'default', 'once', 'raw', 'default-raw', 'unref'), required=True)
+    parser.add_argument('--case', choices=('listen', 'default', 'once', 'raw', 'default-raw', 'unref',
+                                           'busy-default', 'busy-listener'), required=True)
     parser.add_argument('--private', action='store_true')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()

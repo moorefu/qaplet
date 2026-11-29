@@ -20,7 +20,7 @@ function finish() {
   }
 }
 
-if (route !== 'default' && route !== 'default-raw') {
+if (!['default', 'default-raw', 'busy-default'].includes(route)) {
   process.once('SIGINT', receive('SIGINT', 2));
   process.once('SIGTERM', receive('SIGTERM', 15));
 }
@@ -31,4 +31,12 @@ if (route === 'raw' || route === 'default-raw') {
     process.stdout.write('signals:raw 03\n');
   });
 }
-process.stdout.write('signals:ready\n');
+process.stdout.write('signals:ready\n', () => {
+  if (route.startsWith('busy-')) writeFileSync(process.argv[3] + '.busy', 'busy\n');
+  if (route === 'busy-default') while (true) {}
+  if (route === 'busy-listener') {
+    const until = performance.now() + 300;
+    while (performance.now() < until) {}
+    process.stdout.write('signals:busy-complete\n');
+  }
+});
