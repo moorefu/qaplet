@@ -38,6 +38,7 @@ typedef struct {
   uint64_t generation;
   pthread_t thread;
   int active, accepted, ready, helper, finished, join_retired, released, terminating, identity_uncertain, js_handoff;
+  int node, windows_signal;
   pid_t pid;
   int64_t handle;
   qaplet_process_status status;
@@ -356,6 +357,10 @@ void qaplet_process_shutdown(qaplet_runtime *r) {
   if (pool->slots) for (uint64_t i=0;i<r->m2_limits.processes;++i) {
     process_slot *s=&pool->slots[i];
     if (!s->active) continue;
+    if(s->node && s->accepted && !s->released){
+      s->released=1;
+      --r->process_snapshot.retained_results;
+    }
     if (s->status.referenced) { s->status.referenced=0; --r->process_snapshot.referenced; }
     cancel_locked(r,s);
   }
@@ -392,7 +397,29 @@ static int close_child_directory(int directory,int acknowledgement) {
     }
   }
 }
-static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char **argv,char **env,const char *cwd,const qaplet_process_options *o,qaplet_process_status *failure) {
+static int exec_in_path(const char *file,char **argv,char **env,const char *search) {
+  if(!search){execve(file,argv,env);return errno;}
+  size_t file_size=strlen(file)+1;
+  char candidate[PATH_MAX];
+  int denied=0;
+  for(const char *entry=search;;){
+    const char *end=strchr(entry,':');
+    size_t length=end ? (size_t)(end-entry) : strlen(entry);
+    if(file_size<=sizeof(candidate) && length<sizeof(candidate)-file_size){
+      size_t at=length;
+      if(length){memcpy(candidate,entry,length);candidate[at++]='/';}
+      memcpy(candidate+at,file,file_size);
+      execve(candidate,argv,env);
+      int error=errno;
+      if(error==EACCES)denied=1;
+      else if(error!=ENOENT && error!=ENOTDIR) return error;
+    }
+    if(!end)break;
+    entry=end+1;
+  }
+  return denied ? EACCES : ENOENT;
+}
+static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char **argv,char **env,const char *cwd,const qaplet_process_options *o,const char *search,const int inherited[3],qaplet_process_status *failure) {
   struct rlimit limits={0};
   if (!IsXnu() && getrlimit(RLIMIT_NOFILE,&limits)) return errno;
   int directory=-1,io[2]={-1,-1},nulls[3]={-1,-1,-1},error=0;
@@ -420,7 +447,10 @@ static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char *
     if (!s->pid) {
       int fail=0;
       if (chdir(cwd)) fail=errno;
-      for (int i=0;i<3 && !fail;++i) if (nulls[i]>=0 && dup2(nulls[i],i)<0) fail=errno;
+      for (int i=0;i<3 && !fail;++i) {
+        int source=nulls[i]>=0 ? nulls[i] : inherited ? inherited[i] : -1;
+        if(source>=0 && dup2(source,i)<0)fail=errno;
+      }
       int closed=0;
       if (IsXnu()) closed=close_child_directory(directory,io[1]);
       else {
@@ -431,7 +461,7 @@ static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char *
         }
       }
       if (!fail) fail=closed;
-      if (!fail) { execve(path,argv,env); fail=errno; }
+      if (!fail) fail=exec_in_path(path,argv,env,search);
       ssize_t n; do { n=write(io[1],&fail,sizeof(fail)); } while (n<0 && errno==EINTR);
       _exit(127);
     }
@@ -447,7 +477,7 @@ static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char *
   }
   closed_fd(r,&io[0]); return error;
 }
-static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char **argv,char **env,const char *cwd,const qaplet_process_options *o,qaplet_process_status *failure) {
+static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char **argv,char **env,const char *cwd,const qaplet_process_options *o,const int64_t inherited[3],qaplet_process_status *failure) {
   size_t envchars=2;
   for (size_t i=0;env[i];++i) envchars+=strlen(env[i])+1;
   size_t chars=envchars+32768+2*PATH_MAX;
@@ -482,7 +512,9 @@ static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char
       fd=nulls[i]=open("/dev/null",(i ? O_WRONLY : O_RDONLY)|O_CLOEXEC);
       if (fd<0) { error=GetLastError(); goto done; } acquired(r);
     }
-    if (fd>=__get_pib()->fds.n || !DuplicateHandle(-1,__get_pib()->fds.p[fd].handle,-1,&handles[i],0,true,2)) { error=GetLastError(); goto done; }
+    int64_t source=inherited && o->stdio[i]==QAPLET_PROCESS_INHERIT ? inherited[i] :
+      fd<__get_pib()->fds.n ? __get_pib()->fds.p[fd].handle : 0;
+    if (!source || !DuplicateHandle(-1,source,-1,&handles[i],0,true,2)) { error=source ? GetLastError() : 6; goto done; }
     acquired(r); startup.StartupInfo.stdiofds[i]=handles[i];
   }
   startup.StartupInfo.cb=sizeof(startup); startup.StartupInfo.dwFlags=0x100;
@@ -497,14 +529,8 @@ static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char
   for (int i=0;i<3;++i) { pthread_mutex_lock(&r->mutex); closed_handle_locked(r,&handles[i]); pthread_mutex_unlock(&r->mutex); closed_fd(r,&nulls[i]); }
   qaplet_native_free(r,wide,storage); return error;
 }
-qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options *o,qaplet_process *out,qaplet_process_status *status,qaplet_diagnostic *diagnostic) {
-  qaplet_code code=qaplet_check_diagnostic(diagnostic);
-  if (!code) code=qaplet_check_structure(o,sizeof(*o));
-  if (!code) code=qaplet_check_structure(out,sizeof(*out));
-  if (!code) code=qaplet_check_structure(status,sizeof(*status));
-  if (!code) code=qaplet_resource_owner(r);
-  if (code) return qaplet_report(diagnostic,code);
-  qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
+static qaplet_code process_input_size(qaplet_runtime *r,const qaplet_process_options *o,int node,size_t *size) {
+  qaplet_code code=QAPLET_OK;
   if (!r->m2_enabled) code=QAPLET_UNSUPPORTED;
   else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
   else if (o->flags&~(uint64_t)QAPLET_PROCESS_REPLACE_ENV || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
@@ -515,8 +541,8 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   if (!code && (argc>r->m2_limits.process_arguments || envc>SIZE_MAX/sizeof(char *)-1)) code=QAPLET_RESOURCE_LIMIT;
   if (!code && (!add_size(&bytes,o->path.length+1,r->m2_limits.process_data_bytes) ||
       !add_size(&bytes,(o->cwd.length ? o->cwd.length : strlen(r->initial_cwd))+1,r->m2_limits.process_data_bytes))) code=QAPLET_RESOURCE_LIMIT;
-  if (!code && !absolute(o->path) && !add_size(&bytes,strlen(r->initial_cwd)+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
-  if (!code && o->cwd.length && !absolute(o->cwd) && !add_size(&bytes,strlen(r->initial_cwd)+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
+  if (!code && !node && !absolute(o->path) && !add_size(&bytes,strlen(r->initial_cwd)+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
+  if (!code && !node && o->cwd.length && !absolute(o->cwd) && !add_size(&bytes,strlen(r->initial_cwd)+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
   for (size_t i=0;i<o->argc && !code;++i) {
     code=text(o->argv[i],0);
     if (!code && !add_size(&bytes,o->argv[i].length+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
@@ -527,7 +553,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
     const char *equals=code ? NULL : memchr(e.data,'=',e.length);
     if (!code && (!equals || equals==e.data)) code=QAPLET_INVALID_ARGUMENT;
     if (!code && !add_size(&bytes,e.length+1,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
-    if (!code) for (size_t j=0;j<i;++j) {
+    if (!code && !node) for (size_t j=0;j<i;++j) {
       size_t key=equals-e.data;
       if (o->env[j].length>key && o->env[j].data[key]=='=' && !(IsWindows() ? strncasecmp(e.data,o->env[j].data,key) : memcmp(e.data,o->env[j].data,key))) { code=QAPLET_INVALID_ARGUMENT; break; }
     }
@@ -538,8 +564,35 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
     size_t encoded=bytes;
     if (!add_size(&encoded,r->process_pool->environment_data_bytes,r->m2_limits.process_data_bytes)) code=QAPLET_RESOURCE_LIMIT;
   }
-  for (int i=0;i<3 && !code;++i) if (o->stdio[i]==QAPLET_PROCESS_INHERIT && fcntl(i,F_GETFD)<0) {
-    code=QAPLET_PROCESS_ERROR; value.error_domain=QAPLET_ERROR_DOMAIN_ERRNO; value.error=errno;
+  *size=bytes;
+  return code;
+}
+
+qaplet_code qaplet_process_preflight_node(qaplet_runtime *r,const qaplet_process_options *o) {
+  size_t bytes;
+  return process_input_size(r,o,1,&bytes);
+}
+
+static qaplet_code spawn_process(qaplet_runtime *r,const qaplet_process_options *o,int node,const char *search,qaplet_process *out,qaplet_process_status *status,qaplet_diagnostic *diagnostic) {
+  qaplet_code code=qaplet_check_diagnostic(diagnostic);
+  if (!code) code=qaplet_check_structure(o,sizeof(*o));
+  if (!code) code=qaplet_check_structure(out,sizeof(*out));
+  if (!code) code=qaplet_check_structure(status,sizeof(*status));
+  if (!code) code=qaplet_resource_owner(r);
+  if (code) return qaplet_report(diagnostic,code);
+  qaplet_process_status value=QAPLET_PROCESS_STATUS_INIT;
+  size_t bytes,argc=o->argc ? o->argc : 1,envc=(o->flags&QAPLET_PROCESS_REPLACE_ENV) ? o->env_count : 0;
+  code=process_input_size(r,o,node,&bytes);
+  int inherited_fd[3]={-1,-1,-1};int64_t inherited_handle[3]={0,0,0};
+  for (int i=0;i<3 && !code;++i) if (o->stdio[i]==QAPLET_PROCESS_INHERIT) {
+    if(node){
+      pthread_mutex_lock(&r->mutex);
+      int available=qaplet_io_inherit_standard_locked(r,i,&inherited_fd[i],&inherited_handle[i]);
+      pthread_mutex_unlock(&r->mutex);
+      if(!available)code=QAPLET_UNSUPPORTED;
+    }else if(fcntl(i,F_GETFD)<0){
+      code=QAPLET_PROCESS_ERROR;value.error_domain=QAPLET_ERROR_DOMAIN_ERRNO;value.error=errno;
+    }
   }
   if (code) goto rejected;
   qaplet_process_collect(r);
@@ -576,8 +629,8 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   char *data=qaplet_native_alloc(r,bytes);
   if (!data) { code=QAPLET_MEMORY_LIMIT; goto rejected; }
   char **argv=(char **)data,**env=argv+argc+1;
-  char *cursor=(char *)(env+envc+1),*path=copy_path(&cursor,r->initial_cwd,o->path);
-  char *cwd=o->cwd.length ? copy_path(&cursor,r->initial_cwd,o->cwd) : copy_string(&cursor,(qaplet_string){r->initial_cwd,strlen(r->initial_cwd)});
+  char *cursor=(char *)(env+envc+1),*path=node ? copy_string(&cursor,o->path) : copy_path(&cursor,r->initial_cwd,o->path);
+  char *cwd=node ? copy_string(&cursor,o->cwd) : o->cwd.length ? copy_path(&cursor,r->initial_cwd,o->cwd) : copy_string(&cursor,(qaplet_string){r->initial_cwd,strlen(r->initial_cwd)});
   for (size_t i=0;i<argc;++i) argv[i]=copy_string(&cursor,o->argc ? o->argv[i] : o->path);
   argv[argc]=NULL;
   for (size_t i=0;i<envc;++i) env[i]=copy_string(&cursor,o->env[i]); env[envc]=NULL;
@@ -591,7 +644,7 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   if (!code && !slot) code=QAPLET_RESOURCE_LIMIT;
   if (code) { pthread_mutex_unlock(&r->mutex); qaplet_native_free(r,data,bytes); qaplet_driver_set(r,previous_driver); goto rejected; }
   uint64_t generation=slot->generation+1;
-  memset(slot,0,sizeof(*slot)); slot->generation=generation; slot->runtime=r; slot->pid=-1; slot->active=1; slot->status=(qaplet_process_status)QAPLET_PROCESS_STATUS_INIT;
+  memset(slot,0,sizeof(*slot)); slot->generation=generation; slot->runtime=r; slot->pid=-1; slot->active=1; slot->node=node; slot->status=(qaplet_process_status)QAPLET_PROCESS_STATUS_INIT;
   ++r->process_snapshot.processes; peak(r->process_snapshot.processes,&r->process_snapshot.processes_peak);
   pthread_attr_t attributes; int error=pthread_attr_init(&attributes);
   if (!error) { error=pthread_attr_setstacksize(&attributes,r->m2_limits.helper_stack_bytes); if (!error) error=pthread_create(&slot->thread,&attributes,wait_child,slot); pthread_attr_destroy(&attributes); }
@@ -606,7 +659,8 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   }
   pthread_mutex_unlock(&r->mutex);
   if (!error) {
-    error=IsWindows() ? spawn_windows(r,slot,path,argv,env,cwd,o,&value) : spawn_posix(r,slot,path,argv,env,cwd,o,&value);
+    error=IsWindows() ? spawn_windows(r,slot,path,argv,env,cwd,o,node ? inherited_handle : NULL,&value) :
+      spawn_posix(r,slot,path,argv,env,cwd,o,search,node ? inherited_fd : NULL,&value);
     pthread_mutex_lock(&r->mutex);
     slot->ready=1;
     if (error) {
@@ -635,6 +689,12 @@ qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options 
   value.code=code; memcpy((char *)status+8,(char *)&value+8,sizeof(value)-8);
   return qaplet_report(diagnostic,code);
 }
+qaplet_code qaplet_process_spawn(qaplet_runtime *r,const qaplet_process_options *o,qaplet_process *out,qaplet_process_status *status,qaplet_diagnostic *diagnostic) {
+  return spawn_process(r,o,0,NULL,out,status,diagnostic);
+}
+qaplet_code qaplet_process_spawn_node(qaplet_runtime *r,const qaplet_process_options *o,const char *search,qaplet_process *out,qaplet_process_status *status) {
+  return spawn_process(r,o,1,search,out,status,NULL);
+}
 qaplet_code qaplet_process_get_status(qaplet_runtime *r,const qaplet_process *token,qaplet_process_status *out,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);
   if (!code) code=qaplet_check_structure(token,sizeof(*token));
@@ -662,6 +722,46 @@ qaplet_code qaplet_get_process_status(qaplet_runtime *r,const qaplet_process *to
     else memcpy((char *)out+8,(char *)&s->status+8,sizeof(*out)-8);
   }
   pthread_mutex_unlock(&r->mutex); return qaplet_report(d,code);
+}
+int64_t qaplet_process_pid(qaplet_runtime *r,const qaplet_process *token) {
+  pthread_mutex_lock(&r->mutex);
+  process_slot *s=lookup_locked(r,token);
+  int64_t pid=s ? s->pid : 0;
+  pthread_mutex_unlock(&r->mutex);
+  return pid;
+}
+qaplet_code qaplet_process_signal(qaplet_runtime *r,const qaplet_process *token,int signal,qaplet_process_status *failure) {
+  if(signal!=SIGKILL && (signal!=SIGTERM || IsWindows()))return QAPLET_UNSUPPORTED;
+  pthread_mutex_lock(&r->mutex);
+  process_slot *s=lookup_locked(r,token);
+  qaplet_code code=QAPLET_OK;
+  if(!s || s->finished || s->status.reaped || s->identity_uncertain || s->terminating)code=QAPLET_ALREADY_COMPLETED;
+  else if(r->snapshot.lifecycle!=QAPLET_OPEN)code=QAPLET_BAD_STATE;
+  else if(s->handle){
+    if(TerminateProcess(s->handle,1))s->windows_signal=signal;
+    else{
+      failure->error=GetLastError();
+      failure->error_domain=QAPLET_ERROR_DOMAIN_WIN32;
+      code=WaitForSingleObject(s->handle,0)==0 ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+    }
+  }else if(kill(s->pid,signal)){
+    failure->error=errno;
+    failure->error_domain=QAPLET_ERROR_DOMAIN_ERRNO;
+    code=failure->error==ESRCH ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  return code;
+}
+int qaplet_process_node_signal(qaplet_runtime *r,const qaplet_process *token) {
+  pthread_mutex_lock(&r->mutex);
+  process_slot *s=lookup_locked(r,token);
+  int signal=0;
+  if(s && s->status.reaped){
+    signal=s->status.native_signal;
+    if(IsWindows() && s->status.native_exit_code==1)signal=s->windows_signal;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  return signal;
 }
 qaplet_code qaplet_process_set_ref(qaplet_runtime *r,const qaplet_process *token,uint32_t ref,qaplet_diagnostic *d) {
   qaplet_code code=qaplet_check_diagnostic(d);

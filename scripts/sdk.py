@@ -87,6 +87,7 @@ HOST_UNITS = (
     ("tests/native/sdk_node_readline.c", "host-node-readline.c", None, None),
     ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
     ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
+    ("tests/native/sdk_node_util.c", "host-node-util.c", None, None),
     ("tests/native/sdk_node_tty.c", "host-node-tty.c", None, None),
     ("tests/native/sdk_node_signals.c", "host-node-signals.c", None, None),
     ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
@@ -212,6 +213,12 @@ RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js",
            "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
            "types/node-readline.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readline").rglob("*")) if path.is_file())
+RECIPE += ("src/node_util.c", "src/node_util.h", "src/node_util.js", "src/node_util_source.h",
+           "scripts/embed_node_util.py", "scripts/node_util_types.py", "types/node-util.d.ts",
+           "tests/fixtures/node-oracle/util-console-suite.json", "tests/fixtures/node-oracle/util-console-routes.cjs",
+           "tests/fixtures/node-oracle/util-core.mjs", "tests/fixtures/node-oracle/util-json.cjs",
+           "tests/fixtures/node-oracle/console-pipe.cjs")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-util").glob("*.mjs")))
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_duplex.py",)
@@ -229,6 +236,11 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
+RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",
+           "tests/fixtures/node-oracle/child-process-flood.mjs", "tests/fixtures/node-oracle/child-process-context.mjs",
+           "tests/fixtures/node-oracle/child-process-stdio.mjs", "scripts/node_child_process_acceptance.py")
+RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs", "tests/fixtures/node-oracle/child-process-edges.mjs")
+RECIPE += ("tests/fixtures/node-oracle/child-process-inherit-pipe.mjs",)
 RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
 RECIPE += ("scripts/sdk_cjs.py", "scripts/sdk_node_path_url.py")
 RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.js", "src/node_path_source.h", "scripts/embed_node_path_url.py", "scripts/node_path_url_types.py", "scripts/node_path_url_matrix.py", "scripts/node_path_url_acceptance.py", "scripts/node_path_acquire.py", "types/node-path.d.ts", "third_party/node-path/path.js", "third_party/node-path/LICENSE", "third_party/node-path/source.lock.json", "docs/development/node-path-url.md")
@@ -292,6 +304,9 @@ HOST_CASES = (
     ("m2-process-js-finish-after", ["--m2-process-js-finish-after", "{self}", "{launcher}"], "M2 process JS bytes: default three pipes; copied binary write; concurrent stdout/stderr pull; BUSY; EOF; separate exit and close; automatic result retirement: pass\n"),
     ("m2-process-js-bytes", ["--m2-process-js-bytes", "{self}", "{launcher}"], "M2 process JS bytes: default three pipes; copied binary write; concurrent stdout/stderr pull; BUSY; EOF; separate exit and close; automatic result retirement: pass\n"),
     ("m2-process-js-basic", ["--m2-process-js-basic", "{self}", "{launcher}"], "M2 process JS basic: explicit spawn; owner exit/reap Promise; managed closure; result and cleanup: pass\n"),
+    ("m2-process-node-retirement", ["--m2-process-node-retirement", "{self}", "{launcher}"], "M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass\n"),
+    ("m2-process-node-limits", ["--m2-process-node-limits", "{self}", "{launcher}"], "M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass\n"),
+    ("m2-process-node-admission", ["--m2-process-node-admission", "{self}", "{launcher}"], "M3 child admission: full public listener budget; reachable managed child; stream close order and exact resource retirement: pass\n"),
     ("m2-stdio-c-close-js", ["--m2-stdio-c-close-js"], "M2 stdio C-close JS observation: no IO task; bounded completion/ref through full jobs; unref explicit pump; Runtime close suppresses pending user jobs; original handles and cleanup preserved: pass\n"),
     ("m2-stdio-js-errors", ["--m2-stdio-js-errors"], "M2 stdio ordinary JS error: callback code7 preserves OPEN and attached streams; later JS consumes EOF and returns42; terminal cleanup remains explicit: pass\n"),
     ("m2-stdio-classify", ["--m2-stdio-classify"], "M2 stdio inspect: default untouched; real stdin pipe/file/invalid classification; separate attach support: pass\n"),
@@ -502,8 +517,10 @@ def recipe():
     from embed_cjs_lexer import generate as cjs_lexer_source
     cjs_lexer_source(check=True)
     from embed_node_path_url import generate as path_url_source
+    from embed_node_util import generate as util_source
     from node_url_inputs import check as url_inputs
     path_url_source(check=True);url_inputs()
+    util_source(check=True)
     return [{"path": name, "sha256": sha256(ROOT / name), "size_bytes": (ROOT / name).stat().st_size}
             for name in RECIPE]
 
@@ -1153,7 +1170,7 @@ def build(args, report, directory):
     shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
     shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
     shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
-    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts"):
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts","node-child_process.d.ts","node-util.d.ts"):
         shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
     for name in ("cjs.d.ts", "cjs-types.d.ts"):
         shutil.copyfile(ROOT / "types" / name, distribution / "types" / name)
@@ -1173,6 +1190,7 @@ def build(args, report, directory):
     shutil.copytree(ROOT / "tests/fixtures/node-readline", distribution / "node-readline")
     shutil.copytree(ROOT / "tests/fixtures/node-duplex", distribution / "node-duplex")
     shutil.copytree(ROOT / "tests/fixtures/node-stdio", distribution / "node-stdio")
+    shutil.copytree(ROOT / "tests/fixtures/node-util", distribution / "node-util")
     shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
                     distribution / "node-writable/default-hard-limits.mjs")
     shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
@@ -1222,7 +1240,19 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c", ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c", ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c", ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c", ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([
+        ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c",
+        ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c",
+        ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_util.c",
+        ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c",
+        ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c",
+        ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c",
+        ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c",
+        ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c",
+        ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c",
+        ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c",
+        ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES),
+    ]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)

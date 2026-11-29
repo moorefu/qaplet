@@ -26,6 +26,7 @@ extern _Thread_local unsigned qaplet_in_notify;
 typedef struct {
   uint64_t started_ns, deadline_ns, dispatch_limit;
 } qaplet_execution_budget;
+enum { QAPLET_NODE_CLI_STDIO = 1u << 3 };
 struct qaplet_runtime {
   pthread_t owner;
   /* Central first-cause publication, read by the non-JS engine guard. Never reset.
@@ -72,6 +73,7 @@ struct qaplet_runtime {
   JSValue node_buffer_exports, node_buffer_arraybuffer, node_buffer_stream;
   JSValue node_stream_value, node_stream_service;
   JSValue node_readline_value;
+  JSValue node_stream_stdio, node_child_process_value;
   int node_buffer_initialized;
   void *node_files_state;
   JSValue node_files_value;
@@ -79,7 +81,8 @@ struct qaplet_runtime {
   uint64_t node_files_current,node_files_peak;
   /* Factory input exists only during synchronous initialization. */
   const qaplet_m3_config *node_factory;
-  int node_cli_stdio;
+  /* CLI marker plus one bit per temporarily nonblocking standard stream. */
+  unsigned node_cli_stdio;
   qaplet_string *node_env;
   qaplet_string node_host, node_launcher;
   uint64_t node_pause_ns;
@@ -165,6 +168,7 @@ struct qaplet_runtime {
    * URL service. Public user-URL/file helper errors keep their normal path. */
   unsigned node_module_url_active;
   unsigned node_format_warning_failed;
+  JSValue node_util_value;
   /* One coalescing bit per qaplet_signal, guarded by the acceptance mutex. */
   unsigned node_pending_signals;
   qaplet_signal node_last_signal;
@@ -190,6 +194,14 @@ JSModuleDef *qaplet_process_load(qaplet_runtime *);
 JSModuleDef *qaplet_stdio_load(qaplet_runtime *);
 void qaplet_js_async_checkpoint(qaplet_runtime *);
 void qaplet_js_async_shutdown(qaplet_runtime *);
+JSValue qaplet_node_child_process_value(qaplet_runtime *);
+JSModuleDef *qaplet_node_child_process_load(qaplet_runtime *);
+qaplet_code qaplet_node_child_process_init(qaplet_runtime *);
+int64_t qaplet_process_pid(qaplet_runtime *,const qaplet_process *);
+qaplet_code qaplet_process_preflight_node(qaplet_runtime *,const qaplet_process_options *);
+qaplet_code qaplet_process_spawn_node(qaplet_runtime *,const qaplet_process_options *,const char *,qaplet_process *,qaplet_process_status *);
+qaplet_code qaplet_process_signal(qaplet_runtime *,const qaplet_process *,int,qaplet_process_status *);
+int qaplet_process_node_signal(qaplet_runtime *,const qaplet_process *);
 void qaplet_js_io_checkpoint(qaplet_runtime *);
 /* Owner-only POD observation through public IO status, never under mutex. */
 void qaplet_js_io_poll(qaplet_runtime *);
