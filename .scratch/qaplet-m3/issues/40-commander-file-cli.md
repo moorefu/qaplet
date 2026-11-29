@@ -5,7 +5,7 @@
 **Blocked by:** [02 真实 npm 原包与离线依赖闭包](02-npm-offline-input-closure.md)、[13 包解析、条件与配置缓存](13-package-resolver-cache.md)、[14 ESM/CJS 双向互操作](14-esm-cjs-interop.md)、[27 异步文件与 FileHandle](27-async-files-filehandle.md)、[28 目录、元数据与文件变更](28-directory-metadata-mutation.md)、[31 util 与 console 实用闭环](31-util-console.md)、[36 Node spawn 与托管直接子进程](36-spawn-managed-child.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q2、Q28、Q48
 **User stories:** US-127
@@ -34,3 +34,5 @@
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
 
 2026-11-29，第 31、36 票完成声明本地验收，本票的直接前置均已满足，可从集成分支领取。见[第 31、36 票合入验收](../validation-31-36-merge.md)。
+
+2026-11-29，已从 `5d3944a` 在 `codex/qaplet-m3-40` 独立领取。原包文件转换的首个定向对照已通过。帮助和参数错误路径仍在验证。
