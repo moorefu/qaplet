@@ -6,8 +6,8 @@
  * automatic liveness rules and returns before the first independent delivery
  * can replace the completed entry result that the CLI must copy. */
 qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);
-/* The CLI authorizes its inherited synchronous Windows byte pipes. */
-qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *);
+/* The CLI authorizes synchronous Windows pipes and identifies temporary POSIX flags. */
+qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *,unsigned,qaplet_runtime **,qaplet_diagnostic *);
 /* Product-private strict input validation, shared with the SDK path boundary. */
 int qaplet_utf8_valid(const char *,size_t);
 #include <inttypes.h>
@@ -422,7 +422,7 @@ typedef struct {
   qaplet_io_endpoint pipes[3];
 } cli_stdio;
 
-static qaplet_code prepare_node_stdio(cli_stdio *host) {
+static qaplet_code prepare_node_stdio(cli_stdio *host,unsigned *leased) {
   if(IsWindows())return QAPLET_OK;
   for(int stream=0;stream<3;++stream){
     struct stat status;
@@ -432,10 +432,18 @@ static qaplet_code prepare_node_stdio(cli_stdio *host) {
       if(flags<0)return QAPLET_IO_ERROR;
       if(!(flags&O_NONBLOCK)){
         host->flags[stream]=flags;
-        if(fcntl(stream,F_SETFL,flags|O_NONBLOCK))return QAPLET_IO_ERROR;
-        host->changed[stream]=1;
+        *leased|=1u<<stream;
       }
     }
+  }
+  /* Observe all incoming flags before changing any: two redirections can
+   * share the same open file description and see each other's updates. */
+  for(int stream=0;stream<3;++stream)if(*leased&(1u<<stream)){
+    int flags=fcntl(stream,F_GETFL);
+    if(flags<0)return QAPLET_IO_ERROR;
+    if(flags&O_NONBLOCK)continue;
+    if(fcntl(stream,F_SETFL,flags|O_NONBLOCK))return QAPLET_IO_ERROR;
+    host->changed[stream]=1;
   }
   return QAPLET_OK;
 }
@@ -770,8 +778,9 @@ int main(int argc, char **argv) {
     if(!code){application=calloc(config.argc+2,sizeof(*application));if(!application)code=QAPLET_MEMORY_LIMIT;}
     if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
     if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
-    if(!code)code=prepare_node_stdio(&host);
-    if(!code)code=qaplet_create_m3_cli(&node,&runtime,&diagnostic);
+    unsigned leased_stdio=0;
+    if(!code)code=prepare_node_stdio(&host,&leased_stdio);
+    if(!code)code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
     free(raw_arguments);free(application);free(native_image);free(executable);free(entry);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}

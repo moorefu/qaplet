@@ -34,7 +34,7 @@ typedef struct io_operation io_operation;
 typedef struct io_endpoint {
   uint64_t generation, handoffs, prepared_writes;
   uint32_t write_chunk;
-  int active, writing, finishing, ended, detached, fd, referenced, standard, regular, sync_pipe;
+  int active, writing, finishing, ended, detached, fd, referenced, standard, regular, sync_pipe,child;
   int64_t handle;
   io_operation *pending;
   qaplet_stdio_info standard_info;
@@ -606,7 +606,7 @@ qaplet_code qaplet_io_pipe(qaplet_runtime *r,int writing,qaplet_io_endpoint *out
     failure->error=error;failure->error_domain=IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO;code=QAPLET_PROCESS_ERROR;
   } else {
     uint64_t generation=e->generation+1;
-    *e=(io_endpoint){.generation=generation,.active=1,.writing=writing,.fd=IsWindows() ? -1 : fd[writing ? 1 : 0],.handle=parent,.write_chunk=write_chunk};
+    *e=(io_endpoint){.generation=generation,.active=1,.writing=writing,.fd=IsWindows() ? -1 : fd[writing ? 1 : 0],.handle=parent,.write_chunk=write_chunk,.child=1};
     *out=(qaplet_io_endpoint){sizeof(*out),QAPLET_ABI_VERSION,r->runtime_id,index,generation};
     *child_fd=IsWindows() ? -1 : fd[writing ? 0 : 1];*child_handle=child;
     ++p->snapshot.endpoints;peak(p->snapshot.endpoints,&r->io_endpoints_peak);++r->reactor_registrations;peak(r->reactor_registrations,&r->reactor_registrations_peak);
@@ -624,6 +624,20 @@ int qaplet_io_standard_locked(qaplet_runtime *r,uint32_t stream,qaplet_io_endpoi
       if(info)*info=e->standard_info;return 1;
     }
   }return 0;
+}
+int qaplet_io_inherit_standard_locked(qaplet_runtime *r,uint32_t stream,int *fd,int64_t *handle) {
+  qaplet_io_endpoint token;
+  if(!qaplet_io_standard_locked(r,stream,&token,NULL))return 0;
+  io_endpoint *e=endpoint_locked(r,&token);
+  if(!e || e->ended || e->finishing || e->lease_active || e->terminal)return 0;
+  /* Child stdio uses native synchronous handles on Windows. Sharing an
+   * overlapped handle would require changing the child's I/O contract. */
+  if(IsWindows() && e->standard_info.kind==QAPLET_STDIO_PIPE && !e->sync_pipe)return 0;
+  /* A POSIX dup shares status flags. Child I/O must not see a blocking pipe
+   * as nonblocking merely because the CLI leased it for its reactor. */
+  if(r->node_cli_stdio&(1u<<stream))return 0;
+  *fd=e->fd;*handle=e->handle;
+  return IsWindows() ? *handle>0 : *fd>=0;
 }
 static const char *endpoint_backend(io_endpoint *e) {
   return e->terminal ? "terminal-lease" : e->fd>=0 ? "posix-fd" : e->sync_pipe ? "win-synchronous-pipe" : "win-handle";
@@ -1026,7 +1040,7 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed)code=QAPLET_BAD_STATE;
   else if(!e)code=QAPLET_INVALID_HANDLE;
   else if(e->writing!=writing || e->ended || e->finishing)code=QAPLET_BAD_STATE;
-  else if(prepared && !e->standard)code=QAPLET_INVALID_HANDLE;
+  else if(prepared && !e->standard && !e->child)code=QAPLET_INVALID_HANDLE;
   else if(!prepared && (e->pending || e->prepared_writes))code=QAPLET_BUSY;
   else if(IsWindows() && e->terminal && writing && !qaplet_utf8_valid(input,n))code=QAPLET_INVALID_UTF8;
   else if(r->operations_current>=r->m2_limits.operations || (!owned && n>r->m2_limits.operation_data_bytes-r->operation_data_current))code=QAPLET_RESOURCE_LIMIT;
@@ -1300,7 +1314,7 @@ static qaplet_code endpoint_control(qaplet_runtime *r,const qaplet_io_endpoint *
     e->finishing=1;
     if(!finish){
       if(e->pending)cancel_locked(r,e->pending);
-      if(e->standard && r->io_pool->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
+      if(e->prepared_writes && r->io_pool->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
         io_operation *o=&r->io_pool->operations[i];
         if(o->active && o->prepared && o->endpoint==e)cancel_locked(r,o);
       }

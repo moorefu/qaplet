@@ -12,6 +12,9 @@ typedef struct qaplet_process_context {
 } qaplet_process_context;
 qaplet_code qaplet_node_process_capture(qaplet_runtime *,qaplet_process_context **);
 void qaplet_node_process_capture_release(qaplet_runtime *,qaplet_process_context *);
+/* Instance-relative join without resolving symlinks or changing the Host cwd.
+ * Output points into caller-owned fixed scratch. */
+int qaplet_node_process_join(const qaplet_process_context *,const char *,const char *,char *,size_t);
 /* Semantic owner access; may call an application getter. Never use for diagnostics
  * or while holding the Runtime mutex. Returned value is an owned duplicate. */
 JSValue qaplet_node_process_public_environment(qaplet_runtime *);
