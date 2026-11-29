@@ -1,12 +1,25 @@
 import fs from 'node:fs';
 import { onEvent } from 'qaplet:events';
-import { observe, stopping } from 'host:file-streams';
+import { observe, mode } from 'host:file-streams';
 
-const source = fs.openSync('held.fifo', 'r');
+const aborting = mode === 'abort';
 const guard = fs.openSync('guard.txt', 'r');
 const controller = new AbortController();
-const active = fs.createReadStream(undefined, { fd: source, highWaterMark: 8, signal: controller.signal });
+const options = { highWaterMark: 8, signal: controller.signal };
+const active = aborting ? fs.createReadStream(undefined, { ...options, fd: fs.openSync('held.fifo', 'r') }) :
+  (await fs.promises.open('held.fifo')).createReadStream(options);
 const idle = fs.createReadStream(undefined, { fd: guard, highWaterMark: 0 });
+const forbidden = () => observe(-1);
+
+if (!aborting) {
+  active.on('data', forbidden);
+  for (const stream of [active, idle]) {
+    stream.on('error', forbidden);
+    stream.on('close', forbidden);
+  }
+  process.on('beforeExit', forbidden);
+  process.on('exit', forbidden);
+}
 
 const idleClosed = new Promise((resolve, reject) => {
   idle.on('error', reject);
@@ -27,7 +40,11 @@ const activeClosed = new Promise((resolve, reject) => {
 });
 
 onEvent(() => {
-  if (stopping) throw new Error('Stop unexpectedly delivered a host event');
+  if (mode === 'failed-held') {
+    process.nextTick(function exhaustDispatches() { process.nextTick(exhaustDispatches); });
+    return;
+  }
+  if (!aborting) { forbidden(); return; }
   controller.abort('held read');
   idle.destroy();
   observe(2);
