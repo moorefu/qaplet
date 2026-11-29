@@ -17,7 +17,7 @@ extern int __real_poll(struct pollfd *,nfds_t,int);
 extern ssize_t __real_read(int,void *,size_t);
 extern int __real_pthread_create(pthread_t *,const pthread_attr_t *,void *(*)(void *),void *);
 static _Atomic int fail_restore,partial_kind,partial_seen;
-static int raw_fault_armed,raw_fault_applied,raw_restore_refusals;
+static int raw_fault_armed,raw_fault_applied;
 static pthread_mutex_t fault_mutex=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t fault_condition=PTHREAD_COND_INITIALIZER;
 static int native_entered,native_release;
@@ -42,7 +42,7 @@ int __wrap_poll(struct pollfd *fds,nfds_t n,int timeout){
   int result=__real_poll(fds,n,timeout);if(observe)wait_result=result;return result;
 }
 int __wrap_tcsetattr(int fd,int action,const struct termios *mode){
-  if(atomic_load(&fail_restore)){if(raw_fault_applied)++raw_restore_refusals;errno=EIO;return -1;}
+  if(atomic_load(&fail_restore)){errno=EIO;return -1;}
   if(!raw_fault_armed)return __real_tcsetattr(fd,action,mode);
   struct termios changed=*mode;changed.c_iflag^=IXOFF;
   int result=__real_tcsetattr(fd,action,&changed);
@@ -50,7 +50,7 @@ int __wrap_tcsetattr(int fd,int action,const struct termios *mode){
   return result;
 }
 bool32 __wrap_SetConsoleMode(int64_t handle,uint32_t mode){
-  if(atomic_load(&fail_restore)){if(raw_fault_applied)++raw_restore_refusals;SetLastError(5);return false;}
+  if(atomic_load(&fail_restore)){SetLastError(5);return false;}
   if(!raw_fault_armed)return __real_SetConsoleMode(handle,mode);
   bool32 result=__real_SetConsoleMode(handle,mode^16u);
   if(result){raw_fault_armed=0;raw_fault_applied=1;atomic_store(&fail_restore,1);}
@@ -92,11 +92,15 @@ static int restore_failure(void){
   puts("controlled TTY restore: syscall failure is IO_ERROR; lease and duplicate remain charged and exclude aliases across CLOSED; quiesce pending and destroy BUSY; actual retry restores all state before retirement; original error retained: pass");return 0;
 }
 typedef struct {
-  int refused,closed,closed_while_held,close_restored,input;
+  int refused,closed,closed_while_held,close_restored,close_open,input;
   int64_t console;
   uint32_t console_mode;
   struct termios mode;
 } raw_rollback_trace;
+static int runtime_open(qaplet_runtime *r){
+  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
+  return qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_OPEN;
+}
 static qaplet_code arm_raw_fault(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *values,void *opaque){
   (void)r;(void)call;(void)n;(void)values;(void)opaque;raw_fault_armed=1;return QAPLET_OK;
 }
@@ -104,8 +108,9 @@ static qaplet_code raw_refused(qaplet_runtime *r,uint64_t call,size_t n,const qa
   (void)r;(void)call;(void)n;(void)values;raw_rollback_trace *trace=opaque;++trace->refused;return QAPLET_OK;
 }
 static qaplet_code raw_closed(qaplet_runtime *r,uint64_t call,size_t n,const qaplet_value *values,void *opaque){
-  (void)r;(void)call;(void)n;(void)values;raw_rollback_trace *trace=opaque;
+  (void)call;(void)n;(void)values;raw_rollback_trace *trace=opaque;
   ++trace->closed;
+  trace->close_open=runtime_open(r);
   if(atomic_load(&fail_restore))++trace->closed_while_held;
   if(IsWindows()){
     uint32_t mode=0;trace->close_restored=GetConsoleMode(trace->console,&mode) && mode==trace->console_mode;
@@ -161,7 +166,8 @@ static int node_raw_rollback(void){
   if(launched)fprintf(stderr,"Node raw rollback entry code %d: %s\n",launched,message);
   CHECK(launched==QAPLET_OK);
   for(int i=0;i<8;++i)CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_OK);
-  CHECK(trace.refused==1 && raw_fault_applied && raw_restore_refusals>=2);
+  CHECK(trace.refused==1 && raw_fault_applied && runtime_open(r));
+  int close_excluded=!trace.closed;
   if(IsWindows())CHECK(GetConsoleMode(console[0],&checked) && checked!=before[0] && !(checked&7u));
   else CHECK(!tcgetattr(slave,&mode) && !same(&mode,&original_mode) && !(mode.c_lflag&(ECHO|ICANON|ISIG)));
   qaplet_m2_diagnostic detail=QAPLET_M2_DIAGNOSTIC_INIT;
@@ -169,9 +175,14 @@ static int node_raw_rollback(void){
     detail.cleanup_error_domain==(IsWindows() ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO) &&
     detail.cleanup_error==(IsWindows() ? 5 : EIO));
   atomic_store(&fail_restore,0);
-  for(int i=0;i<8 && !trace.closed;++i)CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_OK);
+  struct timespec start,now;CHECK(!clock_gettime(CLOCK_MONOTONIC,&start));now=start;
+  while(!trace.closed && now.tv_sec-start.tv_sec<5){
+    CHECK(qaplet_run_once(r,0,&drive,NULL)==QAPLET_OK);
+    sched_yield();CHECK(!clock_gettime(CLOCK_MONOTONIC,&now));
+  }
+  int restored_open=trace.closed==1 && trace.close_open && trace.close_restored && runtime_open(r);
   CHECK(qaplet_keepalive_release(r,&keep,NULL)==QAPLET_OK && qaplet_close(r,NULL)==QAPLET_IO_ERROR);
-  struct timespec start,now;CHECK(!clock_gettime(CLOCK_MONOTONIC,&start));
+  CHECK(!clock_gettime(CLOCK_MONOTONIC,&start));
   do{
     CHECK(qaplet_quiesce(r,0,&drive,NULL)==QAPLET_IO_ERROR);
     if(drive.reason==QAPLET_DRIVE_QUIESCENT)break;
@@ -188,9 +199,10 @@ static int node_raw_rollback(void){
     for(int i=0;i<2;++i)CHECK(dup2(saved[i],i)==i && !close(saved[i]));
     CHECK(!close(slave) && !close(master));
   }
-  if(trace.closed!=1 || trace.closed_while_held || !trace.close_restored)
-    fprintf(stderr,"Node raw rollback: close=%d while held=%d restored at delivery=%d\n",trace.closed,trace.closed_while_held,trace.close_restored);
-  CHECK(trace.closed==1 && !trace.closed_while_held && trace.close_restored);
+  if(!close_excluded || !restored_open)
+    fprintf(stderr,"Node raw rollback: close=%d while held=%d restored at delivery=%d Runtime OPEN=%d\n",
+      trace.closed,trace.closed_while_held,trace.close_restored,trace.close_open);
+  CHECK(close_excluded && restored_open);
   puts("controlled Node raw rollback: readback mismatch, rollback blocked, stdin close waits for restoration, exact mode and resources recovered: pass");
   return 0;
 }

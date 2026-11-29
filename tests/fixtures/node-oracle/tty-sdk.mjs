@@ -21,7 +21,15 @@ if (route === 'stream-close') {
 }
 if (route === 'limits') {
   let bytes, objects;
-  try { stdin.push(Buffer.from([1, 2, 3])); } catch (error) { bytes = error.code; }
+  if (stdin.readableHighWaterMark !== 0 || stdin.readableLength !== 0) throw new Error('initial TTY queue');
+  stdin.push(Buffer.from([65]));
+  if (stdin.readableLength !== 1) throw new Error('below TTY queue limit');
+  stdin.push(Buffer.from([66]));
+  if (stdin.readableLength !== 2) throw new Error('exact TTY queue limit');
+  try { stdin.push(Buffer.from([67])); } catch (error) { bytes = error.code; }
+  if (stdin.readableLength !== 2 || stdin.read()?.toString() !== 'AB' ||
+      stdin.readableLength !== 0 || stdin.readableHighWaterMark !== 0)
+    throw new Error('over-limit write mutated the TTY queue');
   try { void process.stdout; } catch (error) { objects = error.code; }
   if (bytes !== 'ERR_QAPLET_LIMIT' || objects !== 'ERR_QAPLET_LIMIT')
     throw new Error('TTY limits ' + bytes + ' ' + objects);
