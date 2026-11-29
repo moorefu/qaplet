@@ -463,7 +463,7 @@ qaplet_code qaplet_create_internal_m3(const qaplet_config *config, const qaplet_
   runtime->node_files_value = JS_UNDEFINED;
   runtime->node_timers_value = JS_UNDEFINED;
   runtime->node_abort_service = JS_UNDEFINED;
-  runtime->node_stream_value = JS_UNDEFINED;
+  runtime->node_stream_value = runtime->node_stream_service = JS_UNDEFINED;
   runtime->node_url_value = JS_UNDEFINED;
   runtime->node_default_max_listeners = 10;
   runtime->node_factory = node;
