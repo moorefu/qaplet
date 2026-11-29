@@ -1,5 +1,12 @@
-import { spawn, ChildProcess } from 'node:child_process';
+import childProcess, { spawn, ChildProcess } from 'node:child_process';
+import { createRequire, isBuiltin } from 'node:module';
 import { Readable, Writable } from 'node:stream';
+
+const require = createRequire(import.meta.url);
+if (!isBuiltin('child_process') || !isBuiltin('node:child_process') ||
+    require('child_process') !== childProcess || require('node:child_process').spawn !== spawn) {
+  throw Error('child_process builtin identity');
+}
 
 const [file, ...args] = process.argv.slice(2);
 const child = spawn(file, args);

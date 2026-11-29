@@ -259,6 +259,7 @@ static JSValue start_process(qaplet_runtime *r,const qaplet_process_options *o,i
     if(JS_IsException(endpoint) || JS_DefinePropertyValueStr(c,object,names[i],endpoint,JS_PROP_ENUMERABLE)<0)code=QAPLET_MEMORY_LIMIT;
   }
   if(!code && node && JS_DefinePropertyValueStr(c,object,"pid",JS_NewInt64(c,qaplet_process_pid(r,&p->token)),0)<0)code=QAPLET_MEMORY_LIMIT;
+  if(!code && node && JS_DefinePropertyValueStr(c,object,"startupError",JS_UNDEFINED,0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code && node && JS_DefinePropertyValueStr(c,object,"kill",JS_NewCFunctionMagic(c,process_method,"",1,JS_CFUNC_generic_magic,4),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code)return object;
   qaplet_process_cancel(r,&p->token,NULL);

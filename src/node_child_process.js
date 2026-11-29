@@ -67,7 +67,7 @@
           status => defer(() => {
             child.signalCode = status.signal === 15 ? 'SIGTERM' : status.signal === 9 ? 'SIGKILL' : null;
             child.exitCode = child.signalCode ? null : status.exitCode;
-            child.stdin?.destroy();
+            streams[0]?.destroy();
             apply(emit, child, ['exit', child.exitCode, child.signalCode]);
             // After exit, discard unconsumed output so its pipes can reach EOF.
             for (let i = 1; i < streams.length; ++i) {
@@ -113,7 +113,7 @@
     options ??= {__proto__: null};
     for (const key of ['detached', 'shell', 'windowsVerbatimArguments', 'windowsHide'])
       if (options[key] !== undefined && options[key] !== false) unsupported(key);
-    for (const key of ['uid', 'gid', 'timeout', 'killSignal', 'signal'])
+    for (const key of ['argv0', 'uid', 'gid', 'timeout', 'killSignal', 'signal'])
       if (options[key] !== undefined) unsupported(key);
     const cwd = options.cwd;
     if (cwd != null && typeof cwd !== 'string') invalid('ERR_INVALID_ARG_TYPE', 'Spawn cwd must be a string');

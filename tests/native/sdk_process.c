@@ -122,13 +122,17 @@ static int node_child_retirement(void) {
     "observe(child.pid);\n"
     "if(route==='exit')process.exit(17);\n"
     "if(route==='failed'){const next=()=>process.nextTick(next);next()}\n";
-  char entry[PATH_MAX],native_executable[PATH_MAX];
+  char entry[PATH_MAX],entry_node[PATH_MAX],native_executable[PATH_MAX];
   CHECK(snprintf(entry,sizeof(entry),"%s/node-child.mjs",cwd)<sizeof(entry));
   int module=open(entry,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
   CHECK(module>=0 && write(module,source,sizeof(source)-1)==sizeof(source)-1 && !close(module));
-  if(IsWindows())
+  if(IsWindows()){
+    CHECK(snprintf(entry_node,sizeof(entry_node),"%s\\node-child.mjs",native_cwd)<sizeof(entry_node));
     CHECK(snprintf(native_executable,sizeof(native_executable),"%s\\子程序 空格.exe",native_cwd)<sizeof(native_executable));
-  else strcpy(native_executable,executable);
+  }else{
+    strcpy(entry_node,entry);
+    strcpy(native_executable,executable);
+  }
   const char *routes[]={"natural","exit","stop","failed","close"};
   for(unsigned route=0;route<sizeof(routes)/sizeof(*routes);++route){
     qaplet_process_options launch;
@@ -137,7 +141,6 @@ static int node_child_retirement(void) {
     memcpy(argv+2,launch.argv+1,(launch.argc-1)*sizeof(*argv));
     qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
     config.base.argv=argv;config.base.argc=launch.argc+1;
-    config.base.cwd=cwd;config.base.cwd_length=strlen(cwd);
     config.native.limits.processes=1;
     if(route==3)config.base.limits.execution_dispatches=32;
     for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
@@ -154,7 +157,7 @@ static int node_child_retirement(void) {
     char message[256]={0};
     qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
     diagnostic.message=message;diagnostic.capacity=sizeof(message);
-    qaplet_code code=qaplet_run_entry(runtime,entry,strlen(entry),&progress,&diagnostic);
+    qaplet_code code=qaplet_run_entry(runtime,entry_node,strlen(entry_node),&progress,&diagnostic);
     if(!code && route!=1 && route!=4)code=qaplet_run(runtime,&drive,&diagnostic);
     qaplet_code expected=route==2 ? QAPLET_EXECUTION_STOPPED : route==3 ? QAPLET_DISPATCH_LIMIT : QAPLET_OK;
     if(code!=expected || !seen.pid)fprintf(stderr,"Node child route=%s code=%d pid=%d %s\n",routes[route],code,seen.pid,message);
