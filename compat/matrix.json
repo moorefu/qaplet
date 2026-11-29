@@ -456,6 +456,26 @@
   ],
   "cases": [
     {
+      "id": "36-spawn-missing",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public spawn error fields and close order for a missing native executable"
+    },
+    {
+      "id": "36-spawn-eof",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public output EOF before native exit and child close"
+    },
+    {
+      "id": "36-spawn-epipe",
+      "source": "tests/fixtures/node-oracle/child-process-edges.mjs",
+      "seam": "Public write callback, error event and actual native EPIPE for a live child"
+    },
+    {
+      "id": "36-sdk-retirement",
+      "source": "tests/native/sdk_process.c",
+      "seam": "Package-external public SDK, actual OS child still occupies configured slot after unref and retires on the owner lifecycle routes"
+    },
+    {
       "id": "36-spawn-context",
       "source": "tests/fixtures/node-oracle/child-process-context.mjs",
       "seam": "Public CLI and fixed Node with native executable lookup, instance cwd/env and exact argv"
@@ -2460,9 +2480,13 @@
         "36-spawn-flood",
         "36-spawn-context",
         "36-spawn-inherit",
-        "36-spawn-pipe"
+        "36-spawn-pipe",
+        "36-spawn-missing",
+        "36-spawn-eof",
+        "36-spawn-epipe",
+        "36-sdk-retirement"
       ],
-      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
       "evidence": []
     },
     {

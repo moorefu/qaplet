@@ -15,6 +15,7 @@ API(int,ReadFile,(H,void *,U32,U32 *,void *));
 API(int,WriteFile,(H,const void *,U32,U32 *,void *));
 API(void,ExitProcess,(U32));
 API(int,CloseHandle,(H));
+API(void,Sleep,(U32));
 struct FileInfo { U32 attributes,times[6],volume,size_high,size_low,links,index_high,index_low; };
 API(int,GetFileInformationByHandle,(H,struct FileInfo *));
 static int equal(const U16 *a,const U16 *b) { while (*a && *a==*b) { ++a;++b; } return *a==*b; }
@@ -32,6 +33,10 @@ void entry(void) {
     ExitProcess(WriteFile(GetStdHandle(-12u),"D",1,&amount,0) && amount==1 ? 37 : 98);
   }
   if(equal(argv[1],u"--closed-input")){int ok=CloseHandle(GetStdHandle(-10u)) && WriteFile(GetStdHandle(-11u),"R",1,&amount,0) && amount==1;ExitProcess(ok ? 37 : 98);}
+  if(equal(argv[1],u"--broken-input")){
+    if(!CloseHandle(GetStdHandle(-10u)) || !WriteFile(GetStdHandle(-11u),"R",1,&amount,0) || amount!=1)ExitProcess(98);
+    for(;;)Sleep(100);
+  }
   if(equal(argv[1],u"--partial-input")){
     unsigned char data[4096];U32 total=0,n=0;
     WriteFile(GetStdHandle(-11u),"R",1,&n,0);

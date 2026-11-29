@@ -214,7 +214,7 @@ RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h"
 RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",
            "tests/fixtures/node-oracle/child-process-flood.mjs", "tests/fixtures/node-oracle/child-process-context.mjs",
            "tests/fixtures/node-oracle/child-process-stdio.mjs", "scripts/node_child_process_acceptance.py")
-RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs",)
+RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs", "tests/fixtures/node-oracle/child-process-edges.mjs")
 RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
 RECIPE += ("scripts/sdk_cjs.py", "scripts/sdk_node_path_url.py")
 RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.js", "src/node_path_source.h", "scripts/embed_node_path_url.py", "scripts/node_path_url_types.py", "scripts/node_path_url_matrix.py", "scripts/node_path_url_acceptance.py", "scripts/node_path_acquire.py", "types/node-path.d.ts", "third_party/node-path/path.js", "third_party/node-path/LICENSE", "third_party/node-path/source.lock.json", "docs/development/node-path-url.md")

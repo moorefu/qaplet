@@ -33,7 +33,7 @@ def main():
     parser.add_argument("--acquisition-report", type=Path)
     parser.add_argument("--target", choices=("linux-x64", "win-x64"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal"), default="flood")
+    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal", "edges"), default="flood")
     args = parser.parse_args()
     if (args.target == "linux-x64") != bool(args.loader):
         parser.error("The Linux target requires the locked APE loader")
@@ -93,6 +93,17 @@ def main():
     if args.case == "signal":
         case["arguments"] = [*prefix, *child_prefix, "--hang", "unused"] if prefix else [str(child), "--hang"]
         case["option"] = "Signal requested after a ready byte and confirmed by native termination"
+    if args.case == "edges":
+        def child_args(mode):
+            return [*prefix, *child_prefix, mode, "unused"] if prefix else [str(child), mode]
+        suite["cases"] = [
+            dict(case, id="36-spawn-missing", arguments=["missing", str(out/"missing-executable"), "literal"],
+                 option="Actual executable lookup failure, error fields and close"),
+            dict(case, id="36-spawn-eof", arguments=["eof", *child_args("--eof-before-exit")],
+                 option="Both output descriptors close while child still waits for stdin EOF"),
+            dict(case, id="36-spawn-epipe", arguments=["broken", *child_args("--broken-input")],
+                 option="Native EPIPE while a direct child remains alive without a stdin reader"),
+        ]
     suite_file = out / "suite.json"
     suite_file.write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
     product_inputs = out / "inputs.json"

@@ -1254,6 +1254,10 @@ static int child(int argc,char **argv) {
     return write(2,"D",1)==1 ? 37 : 98;
   }
   if(!strcmp(mode,"--closed-input")){CHECK(!close(0) && write(1,"R",1)==1);return 37;}
+  if(!strcmp(mode,"--broken-input")){
+    CHECK(!close(0) && write(1,"R",1)==1);
+    for(;;)pause();
+  }
   if(!strcmp(mode,"--partial-input")){
     unsigned char data[4096];size_t total=0;
     /* Bound this actual Linux producer/consumer fixture below the request.
