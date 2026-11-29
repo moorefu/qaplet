@@ -22,6 +22,8 @@ def catalog(host):
     """Expected behavior comes from the same public-process contract as run."""
     result = []
     for suffix, arguments, output in sdk.HOST_CASES:
+        if suffix == "m3-execfile-held" and host.get("os") == "Windows":
+            continue
         if suffix == "facts":
             output = json.dumps({"probe": "qaplet-host", "arch": host["execution_arch"],
                                  "page_size": host["page_size"]}, separators=(",", ":")) + "\n"

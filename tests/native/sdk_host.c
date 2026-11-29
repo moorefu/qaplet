@@ -268,7 +268,13 @@ int main(int argc, char **argv) {
     puts("scalar: 42; closed: true");
     return 0;
   }
-  if (argc > 1 && !strncmp(argv[1], "--m2-process", 12)) { extern int sdk_process(int,char **); return sdk_process(argc,argv); }
+  if (argc > 1 && (!strncmp(argv[1], "--m2-process", 12) ||
+                   !strcmp(argv[1], "--m3-execfile-limits") ||
+                   !strcmp(argv[1], "--m3-execfile-held") ||
+                   !strcmp(argv[1], "--m3-execfile-retirement"))) {
+    extern int sdk_process(int, char **);
+    return sdk_process(argc, argv);
+  }
   if (argc > 1 && !strncmp(argv[1], "--m2-stdio", 10)) { extern int sdk_stdio(int,char **); return sdk_stdio(argc,argv); }
   if (argc > 1 && !strncmp(argv[1], "--m2-tty", 8)) { extern int sdk_tty(int,char **); return sdk_tty(argc,argv); }
   if (argc != 2) return 2;
