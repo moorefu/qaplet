@@ -87,6 +87,8 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
         check=lambda out, err: 'controlled capability helper exit:' in out and 'pass' in out)
     raw = (modules.parent / 'compat/matrix.json').read_bytes()
     expected = {**json.loads(raw), 'matrix_sha256': hashlib.sha256(raw).hexdigest()}
+    registered = [item['id'][5:] if item['bare'] else item['id']
+                  for item in expected['builtins'] if item['registered']]
     execute('04-cli-static', [*loader, cli, 'capabilities', '--json'],
         check=lambda out, err: json.loads(out) == expected and not err)
     execute('04-cli-version', [*loader,cli,'--version'],
@@ -108,7 +110,8 @@ def run_supplied(args, report, directory, output, loader, cli, modules):
                          ('wrong', ['capabilities', '--text'])):
         execute('04-cli-' + suffix, [*loader, cli, *argv], 2, check=lambda out, err: not out and bool(err))
     for name in ('node-builtin-discovery.mjs', 'node-builtin-missing-observer.mjs', 'node-builtin-rejection.mjs', 'node-builtin-relative.mjs'):
-        execute('04-cli-' + name, [*loader, cli, 'run', '--compat=node', modules / name],
+        arguments = ['--', json.dumps(registered, separators=(',', ':'))] if name == 'node-builtin-discovery.mjs' else []
+        execute('04-cli-' + name, [*loader, cli, 'run', '--compat=node', modules / name, *arguments],
             check=lambda out, err: not out and not err)
     execute('04-cli-default-absent', [*loader, cli, 'run', '--compat=node', modules / 'node-builtin-default-missing.mjs'],
         1, check=lambda out, err: not out and bool(err))

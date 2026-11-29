@@ -36,6 +36,16 @@ exports.percentEncodeAfterEncoding=(encoding,input,set)=>{if(encoding!=="utf-8")
             for old,new in replacements:
                 if source.count(old)!=1:raise ValueError('URL adaptation drift '+old)
                 source=source.replace(old,new)
+        if key=='whatwg-url/lib/encoding.js':
+            # Module URL parsing owns temporary byte views within the engine
+            # heap. They never escape to application code as managed backing.
+            marker='  return utf8Encoder.encode(string);'
+            if source.count(marker)!=1:
+                raise ValueError('Module URL encoding adaptation drift')
+            source=source.replace(marker,'''  if (!useModuleScratch()) return utf8Encoder.encode(string);
+  const scratch = new Uint8Array(string.length * 3);
+  const { written } = utf8Encoder.encodeInto(string, scratch);
+  return scratch.subarray(0, written);''')
         modules[key]=source
         refs=re.findall(r'\brequire\s*\(\s*[\x22\x27]([^\x22\x27]+)[\x22\x27]\s*\)',source) if key.endswith('.js') else []
         if len(refs)!=len(re.findall(r'\brequire\s*\(',source)):raise ValueError('Nonstatic private require '+key)

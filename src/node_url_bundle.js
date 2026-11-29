@@ -1,4 +1,4 @@
-(function(path, bounded, isWindows, setModuleService) {
+(function(path, bounded, isWindows, setModuleService, useModuleScratch) {
   'use strict';
   const apply=Reflect.apply,nativeDefine=Object.defineProperty,nativeDescriptors=Object.getOwnPropertyDescriptors,create=Object.create,getProto=Object.getPrototypeOf,setProto=Object.setPrototypeOf,ownKeys=Reflect.ownKeys;
   function define(object,key,desc){return nativeDefine(object,key,setProto(desc,null));}
@@ -1805,7 +1805,10 @@ const utf8Encoder = new (TextEncoder)();
 const utf8Decoder = new (TextDecoder)("utf-8",_qObject({ ignoreBOM: true }));
 
 function utf8Encode(string) {
-  return _qMember(utf8Encoder,"encode",false)(string);
+  if (!useModuleScratch()) return _qMember(utf8Encoder,"encode",false)(string);
+  const scratch = _qView(new (Uint8Array)(_qGet(string,"length",false) * 3));
+  const { written } = _qMember(utf8Encoder,"encodeInto",false)(string,scratch);
+  return _qMember(scratch,"subarray",false)(0,written);
 }
 
 function utf8DecodeWithoutBOM(bytes) {

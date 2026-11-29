@@ -7,12 +7,7 @@
 /* Win32 entries are opened relative to their actual parent handles with
  * FILE_OPEN_REPARSE_POINT. Directory replacements and junctions cannot cause
  * an enumerated child handle to traverse a reparse point. */
-static int windows_remove_status(NtStatus native, int *origin) {
-  SetLastError(RtlNtStatusToDosError(native));
-  return windows_error(origin);
-}
-
-static int windows_remove_close(qaplet_runtime *runtime, int64_t handle, int *origin) {
+static int windows_remove_close(qaplet_runtime *runtime, int64_t handle, file_error_origin *origin) {
   int closed = CloseHandle(handle);
   uint32_t native = closed ? 0 : GetLastError();
   int error = closed ? 0 : windows_error(origin);
@@ -23,7 +18,7 @@ static int windows_remove_close(qaplet_runtime *runtime, int64_t handle, int *or
 
 static qaplet_code windows_remove_open(qaplet_runtime *runtime, remove_directory *parent, const char *text,
                                       struct NtUnicodeString *name, unsigned directory_hint,
-                                      remove_directory **out, int *error, int *origin) {
+                                      remove_directory **out, int *error, file_error_origin *origin) {
   enum { synchronous_nonalert = 0x20 };
   size_t prefix = parent ? parent->length + 1 : 0;
   size_t length = prefix + strlen(text);
@@ -56,7 +51,7 @@ static qaplet_code windows_remove_open(qaplet_runtime *runtime, remove_directory
     struct NtIoStatusBlock io;
     NtStatus native = NtOpenFile(&frame->windows_handle, access, &attributes, &io, share,
                                 synchronous_nonalert | kNtFileFlagOpenReparsePoint);
-    if (native) *error = windows_remove_status(native, origin);
+    if (native) *error = windows_status_error(native, origin);
   } else {
     char16_t wide[PATH_MAX];
     if (__mkntpathat(AT_FDCWD, text, wide) < 0) *error = errno;
@@ -74,7 +69,7 @@ static qaplet_code windows_remove_open(qaplet_runtime *runtime, remove_directory
     if (GetFileInformationByHandle(frame->windows_handle, &status)) frame->windows_attributes = status.dwFileAttributes;
     else {
       *error = windows_error(origin);
-      int cleanup_origin;
+      file_error_origin cleanup_origin;
       windows_remove_close(runtime, frame->windows_handle, &cleanup_origin);
     }
   }
@@ -101,11 +96,11 @@ static int windows_remove_entry_name(const struct NtFileDirectoryInformation *en
   return 1;
 }
 
-static int windows_remove_mark(int64_t handle, int *origin) {
+static int windows_remove_mark(int64_t handle, file_error_origin *origin) {
   struct NtIoStatusBlock io;
   uint8_t remove = 1;
   NtStatus native = NtSetInformationFile(handle, &io, &remove, sizeof(remove), kNtFileDispositionInformation);
-  return native ? windows_remove_status(native, origin) : 0;
+  return native ? windows_status_error(native, origin) : 0;
 }
 
 static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, const char *path,
@@ -113,7 +108,8 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
   remove_directory *current = NULL;
   uint64_t visited = 1;
   const char *syscall = "scandir";
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   qaplet_code code = windows_remove_open(runtime, NULL, path, NULL, 1, &current, &error, &origin);
   union { uint64_t alignment; unsigned char bytes[sizeof(struct NtFileDirectoryInformation) + 512]; } buffer;
   struct NtFileDirectoryInformation *entry = (void *)buffer.bytes;
@@ -154,7 +150,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
         continue;
       }
       if (RtlNtStatusToDosError(native) != kNtErrorNoMoreFiles) {
-        error = windows_remove_status(native, &origin);
+        error = windows_status_error(native, &origin);
         break;
       }
     }
@@ -180,7 +176,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
   while (current) {
     remove_directory *parent = current->parent;
     if (current->windows_handle != -1) {
-      int cleanup_origin;
+      file_error_origin cleanup_origin;
       windows_remove_close(runtime, current->windows_handle, &cleanup_origin);
     }
     if (current != result->failed_directory) file_data_free(runtime, current, current->bytes);

@@ -88,10 +88,10 @@ static void release_file_paths(qaplet_runtime *runtime, file_paths paths) {
   qaplet_native_free(runtime, paths.path, paths.bytes);
 }
 
-static qaplet_code windows_lstat_link(qaplet_runtime *, const char *, struct stat *, int *, int *);
+static qaplet_code windows_lstat_link(qaplet_runtime *, const char *, struct stat *, int *, file_error_origin *);
 
 static qaplet_code read_file_stat(qaplet_runtime *runtime, enum file_operation operation, const char *path,
-                                  struct stat *status, int *error, int *origin) {
+                                  struct stat *status, int *error, file_error_origin *origin) {
   if (operation == FILE_STAT ? stat(path, status) : lstat(path, status)) {
     *error = errno;
     *origin = windows_error_source(*error, FILE_ERROR_NATIVE);
@@ -108,7 +108,8 @@ static JSValue file_stat(JSContext *context, qaplet_runtime *runtime, enum file_
 
   struct stat status;
   int running = active(runtime);
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   qaplet_code code = QAPLET_OK;
   if (running) code = read_file_stat(runtime, operation, paths.path, &status, &error, &origin);
   release_file_paths(runtime, paths);
@@ -143,7 +144,8 @@ static JSValue file_mutation(JSContext *context, qaplet_runtime *runtime, enum f
   file_paths paths;
   if (copy_file_paths(context, runtime, arguments[1], arguments[3], &paths)) return JS_EXCEPTION;
   int running = active(runtime);
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   if (running && simple_file_call(operation, paths, mode)) {
     error = errno;
     origin = windows_error_source(error, origin);
@@ -167,7 +169,7 @@ static size_t mkdir_path_root(const char *path) {
 /* Walk backward to an existing or creatable ancestor, then create the missing
  * descendants in their original spelling. Only one bounded path is retained. */
 static qaplet_code mkdir_parents(qaplet_runtime *runtime, qaplet_work_context *work, char *path, uint32_t mode,
-                                 size_t *created, int *failure, int *origin) {
+                                 size_t *created, int *failure, file_error_origin *origin) {
   size_t root = mkdir_path_root(path), full = strlen(path), end = full;
   uint64_t depth = 0, visited = 0;
   qaplet_code code = QAPLET_OK;
@@ -184,7 +186,7 @@ static qaplet_code mkdir_parents(qaplet_runtime *runtime, qaplet_work_context *w
     path[end] = 0;
     int status = mkdir(path, mode);
     int error = status ? errno : 0;
-    int current_origin = windows_error_source(error, FILE_ERROR_NATIVE);
+    file_error_origin current_origin = windows_error_source(error, FILE_ERROR_NATIVE);
     if (error == EEXIST) {
       struct stat attributes;
       if (!stat(path, &attributes) && S_ISDIR(attributes.st_mode)) error = 0;
@@ -236,7 +238,8 @@ static JSValue file_mkdir_recursive(JSContext *context, qaplet_runtime *runtime,
   file_paths paths;
   if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
   size_t created = 0;
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   qaplet_code code = mkdir_parents(runtime, NULL, paths.path, permissions, &created, &error, &origin);
   JSValue result = JS_UNDEFINED;
   if (!active(runtime)) result = JS_EXCEPTION;

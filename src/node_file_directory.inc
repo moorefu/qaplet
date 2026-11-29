@@ -68,7 +68,7 @@ static void temporary_file_close_complete(qaplet_runtime *runtime, int error, ui
   pthread_mutex_unlock(&runtime->mutex);
 }
 
-static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR **out, int *error, int *origin) {
+static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR **out, int *error, file_error_origin *origin) {
   if (!temporary_file_reserve(runtime)) return QAPLET_RESOURCE_LIMIT;
   *out = opendir(path);
   if (!*out) {
@@ -79,7 +79,7 @@ static qaplet_code directory_open(qaplet_runtime *runtime, const char *path, DIR
   return QAPLET_OK;
 }
 
-static int directory_close(qaplet_runtime *runtime, DIR *directory, int *origin) {
+static int directory_close(qaplet_runtime *runtime, DIR *directory, file_error_origin *origin) {
   int error = closedir(directory) ? (errno ? errno : EIO) : 0;
   if (error) *origin = windows_error_source(error, FILE_ERROR_NATIVE);
   temporary_file_close_complete(runtime, error, QAPLET_ERROR_DOMAIN_ERRNO);
@@ -150,7 +150,8 @@ typedef struct {
   size_t items, name_bytes;
   unsigned flags;
   qaplet_code code;
-  int error, origin;
+  int error;
+  file_error_origin origin;
   const char *syscall;
 } directory_listing;
 
@@ -158,7 +159,8 @@ static void read_directory_chunk(qaplet_runtime *runtime, qaplet_work_context *w
                                  unsigned flags, const directory_entry *parent, size_t item_limit,
                                  size_t name_limit, directory_listing *listing) {
   DIR *directory = NULL;
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   const char *syscall = "scandir";
   qaplet_code code = directory_open(runtime, path, &directory, &error, &origin);
   directory_entry *entries = NULL;
@@ -226,7 +228,7 @@ static void read_directory_chunk(qaplet_runtime *runtime, qaplet_work_context *w
     name_bytes += visible_bytes;
   }
   if (directory) {
-    int close_origin;
+    file_error_origin close_origin;
     int close_error = directory_close(runtime, directory, &close_origin);
     if (!code && !error && close_error) {
       error = close_error;

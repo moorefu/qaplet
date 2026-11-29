@@ -2774,7 +2774,7 @@
       "cases": [
         "04-discovery"
       ],
-      "difference": "The frozen list contains Qaplet registered providers only, initially module. Node Oracle has a larger list.",
+      "difference": "The frozen list contains Qaplet registered providers only. Node Oracle has a larger list.",
       "evidence": []
     },
     {

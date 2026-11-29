@@ -39,7 +39,14 @@ static int register_host(qaplet_runtime *r,observed *o,int token){
 }
 static int finish(qaplet_runtime *r){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_close(r,NULL)==QAPLET_OK);CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);return 0;}
 static char *leaf(const char *path,const char *name){char *p=malloc(strlen(path)+64);if(!p)return NULL;strcpy(p,path);char *a=strrchr(p,'/'),*b=strrchr(p,'\\');if(b&&(!a||b>a))a=b;strcpy(a?a+1:p,name);return p;}
-static qaplet_code entry(qaplet_runtime *r,const char *p,qaplet_progress *s){qaplet_code c=qaplet_run_entry(r,p,strlen(p),s,NULL);for(unsigned i=0;!c&&s->phase==QAPLET_PHASE_PENDING&&i<8;++i)c=qaplet_pump(r,s,NULL);return c;}
+static qaplet_code entry(qaplet_runtime *r,const char *p,qaplet_progress *s){
+ char message[256]={0};qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+ diagnostic.message=message;diagnostic.capacity=sizeof(message);
+ qaplet_code c=qaplet_run_entry(r,p,strlen(p),s,&diagnostic);
+ for(unsigned i=0;!c&&s->phase==QAPLET_PHASE_PENDING&&i<8;++i)c=qaplet_pump(r,s,&diagnostic);
+ if(c && c!=QAPLET_EXECUTION_STOPPED)fprintf(stderr,"file entry %s: %u %s\n",p,c,message);
+ return c;
+}
 static int isolation(const char *fixture){
  qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  qaplet_runtime *a=NULL,*b=NULL;CHECK(qaplet_create_m3(&c,&a,NULL)==QAPLET_OK);CHECK(qaplet_create_m3(&c,&b,NULL)==QAPLET_OK);

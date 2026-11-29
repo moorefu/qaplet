@@ -44,6 +44,11 @@ static JSValue module_service(JSContext *c,JSValueConst self,int argc,JSValueCon
   if(argc!=1||!JS_IsFunction(c,argv[0]))return JS_ThrowInternalError(c,"Invalid internal URL service");
   JS_FreeValue(c,r->node_url_can_parse_service);r->node_url_can_parse_service=JS_DupValue(c,argv[0]);return JS_UNDEFINED;
 }
+static JSValue use_module_scratch(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)self;(void)argc;(void)argv;
+  qaplet_runtime *r=JS_GetContextOpaque(c);
+  return JS_NewBool(c,r->node_module_url_active);
+}
 qaplet_code qaplet_node_path_url_init(qaplet_runtime *r){
   JSContext *c=r->context;r->node_url_can_parse_service=JS_UNDEFINED;JSValue factory=JS_Eval(c,node_path_source,sizeof(node_path_source)-1,"node:path",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
@@ -54,9 +59,12 @@ qaplet_code qaplet_node_path_url_init(qaplet_runtime *r){
   if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;r->node_path_value=value;
   factory=JS_Eval(c,node_url_source,sizeof(node_url_source)-1,"node:url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
-  JSValue url_args[]={JS_DupValue(c,value),JS_NewCFunction(c,bounded,"",1),JS_NewBool(c,IsWindows()),JS_NewCFunction(c,module_service,"",1)};
-  value=JS_EXCEPTION;if(!JS_IsException(url_args[1])&&!JS_IsException(url_args[3]))value=JS_Call(c,factory,JS_UNDEFINED,4,url_args);
-  JS_FreeValue(c,factory);for(unsigned i=0;i<4;++i)JS_FreeValue(c,url_args[i]);
+  JSValue url_args[]={JS_DupValue(c,value),JS_NewCFunction(c,bounded,"",1),JS_NewBool(c,IsWindows()),
+    JS_NewCFunction(c,module_service,"",1),JS_NewCFunction(c,use_module_scratch,"",0)};
+  value=JS_EXCEPTION;
+  if(!JS_IsException(url_args[1])&&!JS_IsException(url_args[3])&&!JS_IsException(url_args[4]))
+    value=JS_Call(c,factory,JS_UNDEFINED,5,url_args);
+  JS_FreeValue(c,factory);for(unsigned i=0;i<5;++i)JS_FreeValue(c,url_args[i]);
   if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;r->node_url_value=value;
   JSValue global=JS_GetGlobalObject(c);
   const char *constructors[]={"URL","URLSearchParams"};int failed=0;

@@ -93,7 +93,7 @@ JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const cha
   JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,value,"syscall",JS_NewString(c,syscall),JS_PROP_C_W_E);
   JS_DefinePropertyValueStr(c,value,"path",qaplet_node_filename(r,path),JS_PROP_C_W_E);
-  pthread_mutex_lock(&r->mutex);r->node_os_file_error=error.error;pthread_mutex_unlock(&r->mutex);
+  qaplet_record_node_file_error(r,error.error,error.windows_error,0);
   JS_FreeValue(c,r->module_exception);r->module_exception=JS_DupValue(c,value);r->module_exception_code=QAPLET_MODULE_LOAD;
   return JS_Throw(c,value);
 }
@@ -129,8 +129,8 @@ static JSValue call_url_service(qaplet_runtime *r,JSValue input,JSValue base,qap
   for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
 }
 JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *base,qaplet_module_url_mode mode) {
-  /* URL parsing owns temporary encoder backings. Retire their actual storage
-   * around this closed service; fixed jobs and package snapshots are roots. */
+  /* Retire the private URL parser's engine scratch around this closed
+   * service; fixed jobs and package snapshots remain roots. */
   JS_RunGC(r->engine);
   JSContext *c=r->context;JSValue value=JS_NewString(c,input);
   JSValue parent=base?JS_NewString(c,base):JS_UNDEFINED;
@@ -436,15 +436,16 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
   qaplet_node_os_error open_error;int fd=qaplet_node_source_open(path,&open_error),error=open_error.error,present=fd>=0;
   struct stat st;size_t length=0;
   qaplet_source_open_complete(r,fd>=0);
+  if(fd>=0)source_error_reset();
   if(fd<0){}
-  else if(fstat(fd,&st)){error=errno;qaplet_source_close(r,fd,NULL);fd=-1;}
+  else if(fstat(fd,&st)){open_error=source_error_snapshot();error=open_error.error;qaplet_source_close(r,fd,NULL);fd=-1;}
   else if(!S_ISREG(st.st_mode)){error=EISDIR;qaplet_source_close(r,fd,NULL);fd=-1;present=0;}
   else if(st.st_size<0 || (uint64_t)st.st_size>r->node_resource_limits.package_json_bytes ||
           (uint64_t)st.st_size>SIZE_MAX-base-1) {
     qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   } else length=(size_t)st.st_size;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
-    pthread_mutex_lock(&r->mutex);r->node_os_file_error=error;pthread_mutex_unlock(&r->mutex);
+    qaplet_record_node_file_error(r,error,open_error.windows_error,0);
     reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
   }
   if(!present)length=0;

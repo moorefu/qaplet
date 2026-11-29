@@ -34,3 +34,13 @@ def run_supplied(args,report,directory,output,loader):
         'artifact':identity(output/'qaplet-node-buffer.com'),
         'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},
         'platform_scope':report['host']['os'],'native_cleanup_complete':passed})
+    fixture=output/'node-buffer/stream-aliases.mjs'
+    for case_id,mode in (('39-buffer-stream-aliases','--stream-aliases'),('39-buffer-owning-heap','--heap-queue')):
+        command,stdout,stderr=run(report,directory,case_id,
+            [*loader,output/'qaplet-node-buffer.com',mode,fixture],args.timeout,expected=None)
+        passed=command['exit_code']==0 and not command['timed_out'] and stdout.count('Buffer and Stream sample ')==9 and not stderr
+        report['cases'].append({'case_id':case_id,'required':True,
+            'status':'pass' if passed else 'fail','commands':[command],
+            'artifact':identity(output/'qaplet-node-buffer.com'),
+            'actual':{'stdout':stdout,'stderr':stderr,'exit_code':command['exit_code']},
+            'platform_scope':report['host']['os'],'native_cleanup_complete':passed})

@@ -66,9 +66,14 @@ static qaplet_code report(qaplet_runtime *r,uint64_t call,size_t argc,const qapl
   (void)call;(void)argc;(void)argv;(void)data;qaplet_m2_snapshot current=QAPLET_M2_SNAPSHOT_INIT;
   if(qaplet_get_m2_snapshot(r,&current,NULL)!=QAPLET_OK||current.native_handles!=before.native_handles||
      current.native_handles_peak!=before.native_handles_peak)bad=1;
-  if(!canonical){char bytes[4096],expected[100];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes);
-    snprintf(expected,sizeof(expected),"\"last_native_error\":{\"domain\":\"errno\",\"value\":%d}",windows_error==8 ? ENOMEM : EACCES);
+  if(!canonical){
+    char bytes[4096]={0},expected[100];qaplet_result result=QAPLET_RESULT_INIT;result.buffer=bytes;result.capacity=sizeof(bytes)-1;
+    const int shim_error=windows_error==8 ? ENOMEM : EACCES;
+    snprintf(expected,sizeof(expected),"\"last_native_error\":{\"domain\":\"errno\",\"value\":%d}",shim_error);
     if(qaplet_get_instance_capabilities(r,&result,NULL)!=QAPLET_OK||!strstr(bytes,expected))bad=1;
+    snprintf(expected,sizeof(expected),"\"last_raw_native_error\":{\"domain\":\"%s\",\"value\":%d}",
+             windows_error ? "win32" : "errno",windows_error ? windows_error : shim_error);
+    if(!strstr(bytes,expected))bad=1;
   }
   ++reported;return QAPLET_OK;
 }

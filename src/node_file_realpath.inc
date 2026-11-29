@@ -17,7 +17,7 @@ static void realpath_name_init(void) {
 }
 
 static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path, struct stat *status,
-                                    int *error, int *origin) {
+                                    int *error, file_error_origin *origin) {
   char16_t wide[PATH_MAX];
   if (__mkntpathat(AT_FDCWD, path, wide) < 0) {
     *error = errno;
@@ -42,7 +42,7 @@ static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path,
 }
 
 static qaplet_code windows_realpath(qaplet_runtime *runtime, const char *path, char16_t *input,
-                                   char16_t *output, uint32_t units, char *text, int *error, int *origin) {
+                                   char16_t *output, uint32_t units, char *text, int *error, file_error_origin *origin) {
   pthread_once(&realpath_name_once, realpath_name_init);
   if (!realpath_name) { *error = ENOSYS; return QAPLET_OK; }
   size_t length = strlen(path);
@@ -88,13 +88,13 @@ static qaplet_code windows_realpath(qaplet_runtime *runtime, const char *path, c
 }
 #else
 static qaplet_code windows_lstat_link(qaplet_runtime *runtime, const char *path, struct stat *status,
-                                    int *error, int *origin) {
+                                    int *error, file_error_origin *origin) {
   (void)runtime; (void)path; (void)status; (void)error; (void)origin;
   return QAPLET_OK;
 }
 #endif
 
-static void realpath_failure_path(char *path, int *error, int *origin) {
+static void realpath_failure_path(char *path, int *error, file_error_origin *origin) {
   if (*error == ENOENT || *error == ENOTDIR || *error == EACCES) {
     size_t root = mkdir_path_root(path);
     for (char *separator = path + root; *separator; ++separator) {
@@ -116,7 +116,8 @@ typedef struct {
   const char *text;
   size_t bytes, length;
   qaplet_code code;
-  int error, origin;
+  int error;
+  file_error_origin origin;
 } file_realpath_result;
 
 static void read_realpath(qaplet_runtime *runtime, qaplet_work_context *work, char *path, file_realpath_result *out) {
@@ -124,7 +125,8 @@ static void read_realpath(qaplet_runtime *runtime, qaplet_work_context *work, ch
   size_t bytes = IsWindows() ? units * (2 * sizeof(char16_t) + 3) + 1 : PATH_MAX;
   void *memory;
   qaplet_code code = file_data_allocate(runtime, bytes, &memory);
-  int error = 0, origin = FILE_ERROR_NATIVE;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
   char *text = memory;
   if (!code && file_work_running(runtime, work)) {
 #if defined(__COSMOPOLITAN__) && defined(__x86_64__)
