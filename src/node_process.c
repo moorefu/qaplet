@@ -87,6 +87,13 @@ JSValue qaplet_node_process_exit_hook(qaplet_runtime *r, qaplet_application_reas
   JSValue unsettled=JS_NewBool(r->context,reason==QAPLET_APP_REASON_UNSETTLED_ENTRY);
   return call_process_hook(r,"finalExit",1,&unsettled);
 }
+JSValue qaplet_node_process_signal(qaplet_runtime *r, const char *name, int number){
+  JSValue args[]={JS_NewString(r->context,name),JS_NewInt32(r->context,number)};
+  if(JS_IsException(args[0]))return JS_EXCEPTION;
+  JSValue result=call_process_hook(r,"signal",2,args);
+  JS_FreeValue(r->context,args[0]);
+  return result;
+}
 JSValue qaplet_node_process_uncaught(qaplet_runtime *r, JSValueConst error, int from_promise){
   JSValueConst args[]={error,JS_NewBool(r->context,from_promise)};
   return call_process_hook(r,"uncaughtException",2,args);

@@ -221,9 +221,36 @@ void qaplet_execution_rejection(qaplet_runtime *r, int late, uint64_t cutoff) {
   JS_FreeValue(context, reason);
 }
 
+static void finish_signal_locked(qaplet_runtime *runtime, qaplet_signal signal) {
+  runtime->node_pending_signals &= ~signal;
+  runtime->event_accepting = 0;
+  runtime->node_exit_requested = 1;
+  runtime->node.application = QAPLET_APP_FINISHED;
+  runtime->node.application_reason = signal == QAPLET_SIGNAL_SIGINT ? QAPLET_APP_REASON_SIGINT : QAPLET_APP_REASON_SIGTERM;
+  runtime->node.exit_code = signal == QAPLET_SIGNAL_SIGINT ? 130 : 143;
+}
+
 static int interrupt_handler(JSRuntime *engine, void *opaque) {
-  (void)engine;
-  return qaplet_execution_check(opaque) != QAPLET_OK;
+  qaplet_runtime *runtime=opaque;
+  int application_signal=0;
+  pthread_mutex_lock(&runtime->mutex);
+  if(runtime->node_pending_signals && !runtime->snapshot.termination_reason &&
+     !runtime->execution_code && runtime->event_accepting && runtime->node.application==QAPLET_APP_RUNNING){
+    /* Only the owner reads the private listener lists. A subscribed signal
+     * stays pending for an ordinary callback boundary and its checkpoint.
+     * Default termination may unwind the engine here without invoking JS. */
+    unsigned pending=runtime->node_pending_signals;
+    if((pending&QAPLET_SIGNAL_SIGINT) && qaplet_node_signal_listening(runtime,QAPLET_SIGNAL_SIGINT)==0)
+      application_signal=QAPLET_SIGNAL_SIGINT;
+    else if((pending&QAPLET_SIGNAL_SIGTERM) && qaplet_node_signal_listening(runtime,QAPLET_SIGNAL_SIGTERM)==0)
+      application_signal=QAPLET_SIGNAL_SIGTERM;
+    if(application_signal)finish_signal_locked(runtime,application_signal);
+  }
+  qaplet_code code=execution_check_locked(runtime);
+  pthread_mutex_unlock(&runtime->mutex);
+  /* The locked engine checks the lifetime latch immediately after this poll. */
+  if(application_signal)JS_RequestTermination(engine,JS_TERMINATION_APPLICATION);
+  return code!=QAPLET_OK;
 }
 static JSTerminationReason termination_handler(JSRuntime *engine,void *opaque){
   (void)engine;
@@ -506,6 +533,49 @@ qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,
   return code;
 }
 
+static qaplet_code deliver_signal(qaplet_runtime *runtime, unsigned *claimed) {
+  pthread_mutex_lock(&runtime->mutex);
+  unsigned pending = runtime->node.application == QAPLET_APP_RUNNING ? runtime->node_pending_signals : 0;
+  pthread_mutex_unlock(&runtime->mutex);
+  if (!pending) return QAPLET_OK;
+
+  if (!runtime->execution_active) {
+    qaplet_execution_budget budget;
+    qaplet_code code = qaplet_execution_prepare(runtime, NULL, &budget);
+    if (!code) code = qaplet_execution_begin(runtime, &budget);
+    if (code) return code;
+    runtime->module_execution = 0;
+  }
+  qaplet_signal signal = (pending & QAPLET_SIGNAL_SIGTERM) &&
+      (!(pending & QAPLET_SIGNAL_SIGINT) || runtime->node_last_signal == QAPLET_SIGNAL_SIGINT) ?
+      QAPLET_SIGNAL_SIGTERM : QAPLET_SIGNAL_SIGINT;
+  const char *name = signal == QAPLET_SIGNAL_SIGINT ? "SIGINT" : "SIGTERM";
+  int number = signal == QAPLET_SIGNAL_SIGINT ? 2 : 15;
+  int listening = qaplet_node_signal_listening(runtime, signal);
+  pthread_mutex_lock(&runtime->mutex);
+  qaplet_code code = qaplet_execution_dispatch_locked(runtime);
+  if (!code) {
+    runtime->node_pending_signals &= ~signal;
+    runtime->node_last_signal = signal;
+    runtime->snapshot.phase = QAPLET_PHASE_RUNNING;
+    *claimed = 1;
+    if (!listening) finish_signal_locked(runtime, signal);
+  }
+  pthread_mutex_unlock(&runtime->mutex);
+  if (code || !listening) return code;
+
+  qaplet_node_checkpoint_delivery(runtime);
+  JSContext *context = runtime->context;
+  JSValue result = listening < 0 ? JS_EXCEPTION : qaplet_node_process_signal(runtime, name, number);
+  if (JS_IsException(result)) {
+    JSValue exception = JS_GetException(context);
+    qaplet_execution_capture_callback_exception(runtime, exception);
+    JS_FreeValue(context, exception);
+  }
+  JS_FreeValue(context, result);
+  return runtime->execution_code;
+}
+
 qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress,
                              qaplet_diagnostic *diagnostic, qaplet_pump_mode mode) {
   qaplet_code code = QAPLET_OK;
@@ -566,6 +636,18 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
       code = qaplet_execution_checkpoint(runtime, progress, progressed);
       if (runtime->node_exit_requested || code || JS_IsJobPending(runtime->engine) || node_checkpoint_held || (runtime->node_enabled && qaplet_node_checkpoint_pending(runtime))) break;
       if (mode == QAPLET_PUMP_ENTRY && !runtime->execution_active) break;
+    }
+    if (runtime->node_enabled && deliveries < 32) {
+      unsigned claimed = 0;
+      code = deliver_signal(runtime, &claimed);
+      deliveries += claimed;
+      progressed |= claimed;
+      if (code || runtime->node_exit_requested) {
+        if (code) runtime->execution_code = code;
+        code = qaplet_execution_checkpoint(runtime, progress, progressed);
+        break;
+      }
+      if (claimed) continue;
     }
     if (mode == QAPLET_PUMP_CHECKPOINT) {
       progress->phase = runtime->snapshot.phase;

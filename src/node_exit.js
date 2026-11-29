@@ -54,6 +54,9 @@
   };
   return {
     __proto__: null,
+    signal(name, number) {
+      process.emit(name,name,number);
+    },
     unhandledRejection(reason, promise) {
       return process.emit('unhandledRejection',reason,promise);
     },
