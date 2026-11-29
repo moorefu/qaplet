@@ -2,7 +2,24 @@
 """Strict replay of public observations from the Node workload Host."""
 import unittest
 
-from sdk_node_endurance import check_open_identity
+from sdk_node_endurance import check_open_identity, verify_outer_elapsed
+
+
+class EnduranceTiming(unittest.TestCase):
+    def test_monotonic_host_capture_must_fit_the_supervisor_and_its_own_span(self):
+        ready = {'at_ms': 11000}
+        final = {'at_ms': 14100, 'elapsed_ms': 3000}
+        verify_outer_elapsed({'ready': ready, 'final': final}, 3125, rounding_ms=1)
+        with self.assertRaisesRegex(ValueError, 'outer observation'):
+            verify_outer_elapsed({'ready': ready, 'final': final}, 3050, rounding_ms=1)
+        with self.assertRaisesRegex(ValueError, 'Host monotonic span'):
+            verify_outer_elapsed({'ready': ready, 'final': dict(final, elapsed_ms=3200)}, 3500, rounding_ms=1)
+
+    def test_guest_outer_wall_seconds_allow_only_timestamp_rounding(self):
+        observed = {'ready': {'at_ms': 11000}, 'final': {'at_ms': 14999, 'elapsed_ms': 3998}}
+        verify_outer_elapsed(observed, 3000, rounding_ms=1000)
+        with self.assertRaisesRegex(ValueError, 'outer observation'):
+            verify_outer_elapsed(observed, 2000, rounding_ms=1000)
 
 
 class OpenApplication(unittest.TestCase):

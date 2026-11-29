@@ -6,15 +6,14 @@ from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
-import sys
 import tarfile
-import tempfile
 from types import SimpleNamespace
 import zipfile
 
 import node_oracle
+import sdk_node_endurance
 from evidence import read_json
 from foundation import host_facts
 from workflow_support import identity, write_json
@@ -30,6 +29,11 @@ TARGETS = {
     "linux-arm64": ("Linux", "aarch64"),
 }
 WORKLOADS = {"lifecycle": 1000, "mixed": 100}
+# 67740cf captured the four historical #43 workloads for the e559ef4 handoff.
+HISTORICAL_DRIVER_SHA = "0e30da5858a5432ef9b988f5e6f9d83e748d67e33373dd6f7e64fe832c5ffc6f"
+HISTORICAL_SOURCE = "e559ef433e78275b27721786c6f25191239d3f6b"
+HISTORICAL_HANDOFF_SHA = "3508f82a089dc674586a5b30084b1f53035b0c229d11a80ea37e20c3399afc5c"
+HISTORICAL_PRODUCER_SHA = "65aef981a0c5fa114332a6b526409c23ebcf45548724ce00d3c0a8ffc48503ea"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -169,7 +173,7 @@ def collect_oracle(args):
     output_dir.mkdir(parents=True, exist_ok=False)
     loader_prefix = [str(args.loader.resolve())] if args.loader else []
     product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
-    executions = {}
+    executions, statuses = {}, {}
     for name in args.suite or SUITES:
         suite = ROOT / name
         report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
@@ -187,11 +191,13 @@ def collect_oracle(args):
         result["finished_at"] = node_oracle.now()
         write_json(report, result)
         executions[name] = identity(report)
+        statuses[name] = result["status"]
         print(args.target, name, result["status"], flush=True)
     write_json(output_dir / "index.json", {"target": args.target, "host": host,
                "handoff": identity(args.handoff), "cli": identity(args.cli),
-               "loader": identity(args.loader) if args.loader else None, "suites": executions})
-    return 0
+               "loader": identity(args.loader) if args.loader else None, "suites": executions,
+               "suite_statuses": statuses})
+    return int(any(status != "pass" for status in statuses.values()))
 
 
 class Originals:
@@ -258,16 +264,65 @@ def check_command(originals, command, *, passed):
                 and command["capture"]["truncated"] is False, "Execution timed out or required the supervisor")
 
 
-def raw_side(originals, side, case, expected, launcher, suffix):
+def recorded_path(path):
+    return PurePosixPath(str(path).replace("\\", "/"))
+
+
+def check_invocation(originals, command, case, target, cwd):
+    cwd = recorded_path(cwd)
+    require(recorded_path(command["cwd"]) == cwd, "Actual working directory differs from the fixture directory")
+    capture = cwd.with_name(cwd.name + "-capture")
+    for stream in ("stdout", "stderr"):
+        require(recorded_path(command[stream + "_log"]) == capture / (stream + ".log"),
+                "Wrong " + stream + " capture identity")
+    stdin = command["stdin"]
+    require(recorded_path(stdin["path"]) == capture / "stdin.bin", "Wrong stdin capture identity")
+    expected = bytes(case.get("stdin_bytes", []))
+    require(originals.file(stdin).read_bytes() == expected, "Actual stdin bytes differ from the fixture")
+    profile = case.get("stdio", "pipes")
+    pipes = {
+        "pipes": ("pipe", "pipe"), "fed-pipe": ("pipe", "pipe"), "slow-pipes": ("slow pipe", "pipe"),
+        "regular-files": ("regular file", "regular file"),
+        "broken-output-pipe": ("pipe with reader closed before start", "regular file"),
+    }
+    stdout, stderr = pipes[profile]
+    input_kind = "prefilled pipe" if profile == "fed-pipe" else "regular file" if expected else "empty regular file"
+    require(command["stdio"] == {"stdin": input_kind, "stdout": stdout, "stderr": stderr},
+            "Actual stdio profile differs from the fixture")
+    if profile == "regular-files":
+        descriptors = command["parent_fstat_regular"]
+        require(len(descriptors) == 3 and all(value is True for value in descriptors),
+                "Three measured regular stdio files are required")
+    cleanup = command["supervisor_cleanup"]
+    retained = cleanup["retained_processes_before_cleanup"]
+    require(cleanup["complete"] is True and type(retained) is int and retained == 0,
+            "Complete supervisor cleanup without retained processes is required")
+    if target == "win-x64":
+        require(cleanup["scope"] == "owned non-breakaway Job" and cleanup["leader_pid"] == command["pid"]
+                and cleanup["created_suspended"] is True and cleanup["assigned_before_resume"] is True
+                and cleanup["terminate_owned_job"] is True and cleanup["live_job_members_before_cleanup"] == []
+                and type(cleanup["active_processes"]) is int and cleanup["active_processes"] == 0,
+                "Complete Windows Job cleanup is required")
+    else:
+        require(cleanup["scope"] == "owned POSIX process group" and cleanup["group_sigkill_sent"] is True
+                and cleanup["escaped_sessions_claimed"] is False and cleanup["descendants_reaped_by_runner"] is False
+                and type(cleanup["live_group_members_after"]) is int and cleanup["live_group_members_after"] == 0,
+                "Complete POSIX process-group cleanup is required")
+
+
+def raw_side(originals, side, case, expected, launcher, suffix, target, cwd):
     require(side["status"] == "executed", "Both public fixtures must actually execute")
     command = side["command"]
     check_command(originals, command, passed=True)
+    check_invocation(originals, command, case, target, cwd)
     require(side["pid"] == command["pid"] and type(side["pid"]) is int and side["pid"] > 0,
             "Missing measured fixture process")
     require(launcher == command["argv"][:len(launcher)], "Launcher/flags differ from selected route")
     require(command["argv"][len(launcher)] == side["fixture"]["path"]
             and command["argv"][len(launcher) + 1:] == [*suffix, *case.get("arguments", [])],
             "Actual command did not select the declared fixture and arguments")
+    require(recorded_path(side["fixture"]["path"]) == cwd / recorded_path(expected["path"]).name and
+            side["fixture"]["path"] == side["fixture_after"]["path"], "Fixture path differs from actual cwd")
     require(same(side["fixture"], expected) and same(side["fixture_after"], expected),
             "Executed fixture differs from the catalog")
     originals.file(side["fixture"])
@@ -315,7 +370,12 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             and acquisition["signature"] == receipt["acquisition"]["signature"], "Signed Oracle acquisition required")
     originals.file(acquisition["checksums"])
     originals.file(acquisition["signature"]["original"])
-    for source in receipt["supervisor_inputs"]:
+    supervisors = ["node_oracle.py"]
+    if target == "win-x64":
+        supervisors += ["oracle_windows_process.py", "svc_job_windows.py"]
+    require(len(receipt["supervisor_inputs"]) == len(supervisors), "Exact supervisor inputs required")
+    for source, filename in zip(receipt["supervisor_inputs"], supervisors):
+        require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
         originals.file(source)
     oracle = receipt["oracle"]
     require(oracle["archive"]["sha256"] == lock["targets"][target]["sha256"], "Wrong fixed Node archive")
@@ -323,6 +383,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     for source in oracle["profile_inputs"]:
         originals.file(source)
     check_command(originals, oracle["probe"], passed=True)
+    report_path = recorded_path(report_record["path"])
+    raw = report_path.with_name(report_path.stem + "-raw")
+    check_invocation(originals, oracle["probe"], {"stdio": "regular-files"}, target, raw / "oracle-profile")
     os_name, arch = target.split("-")
     expected_probe = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
                       "platform": "win32" if os_name == "win" else os_name, "arch": arch}
@@ -342,11 +405,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
     return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
-                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target)
+                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target, raw / row["id"])
             for row in rows}
 
 
-def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target):
+def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory):
     try:
         require(row["platform"] == target, "Case platform differs")
         expected = identity(suite.parent / case["fixture"])
@@ -360,8 +423,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target)
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
-        left = raw_side(originals, row["oracle"], case, expected, oracle, [])
-        right = raw_side(originals, row["product"], case, expected, cli, suffix)
+        left = raw_side(originals, row["oracle"], case, expected, oracle, [], target, directory / "oracle")
+        right = raw_side(originals, row["product"], case, expected, cli, suffix, target, directory / "product")
         try:
             differences = node_oracle.compare(case, left, right)
         except (ValueError, KeyError, TypeError) as error:
@@ -376,34 +439,33 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target)
         return {"status": "invalid", "reason": str(error)}
 
 
-def replay_workload(originals, record, mode, target, supply_ref, handoff, producer_ref, driver, maps):
+def replay_workload(originals, record, mode, target, supply_ref, handoff, producer_ref, driver):
     source = originals.file(record)
     run = read(source)
     require(run["scope"] == "platform" and run["mode"] == mode
             and type(run["requested"]) is int and run["requested"] >= WORKLOADS[mode],
             "Wrong workload mode, scope, or minimum")
     native_host(run["host"], target)
-    require(same(run["handoff"], supply_ref) and same(run["driver"], identity(driver)),
-            "Workload did not use the selected handoff and replay driver")
+    require(same(run["handoff"], supply_ref) and same(run["driver"], driver),
+            "Workload did not use the selected handoff and recorded driver")
+    historical = driver["sha256"] == HISTORICAL_DRIVER_SHA
+    if historical:
+        require(target in ("linux-x64", "win-x64") and handoff["source"] == HISTORICAL_SOURCE
+                and supply_ref["sha256"] == HISTORICAL_HANDOFF_SHA
+                and producer_ref["sha256"] == HISTORICAL_PRODUCER_SHA,
+                "Historical endurance driver is scoped to the e559ef4 Linux and Windows x64 platform runs")
     require(same(run["producer"], producer_ref), "Workload did not use the shared Ubuntu Host and fixtures")
-    originals.file(run["driver"])
     if target == "win-x64":
         require(run["loader"] is None, "Windows must execute portable PE bytes natively")
     elif target in handoff["replay"]:
         require(same(run["loader"], handoff["replay"][target]["loader"]), "Native workload loader differs")
     else:
         require(run["loader"], "A matching native POSIX loader is required")
-    with tempfile.TemporaryDirectory(prefix="qaplet-m3-matrix-") as temporary:
-        verified = Path(temporary) / "verified.json"
-        argv = [sys.executable, str(driver), "verify-run", "--run", str(source), "--report", str(verified),
-                "--expect-source", handoff["source"], "--expect-handoff", supply_ref["sha256"]]
-        for mapping in maps:
-            argv.extend(["--path-map", mapping])
-        process = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-        require(process.returncode == 0, process.stderr.strip() or process.stdout.strip())
-        result = read(verified)
-        require(result["status"] == "pass" and result["final"]["completed"] == run["requested"],
-                "Workload replay did not establish actual completion")
+    result = sdk_node_endurance.inspect_run(source, originals.path, expected_source=handoff["source"],
+                                            expected_handoff=supply_ref["sha256"],
+                                            historical_driver=run["driver"] if historical else None)
+    require(result["status"] == "pass" and result["final"]["completed"] == run["requested"],
+            "Workload replay did not establish actual completion")
     return {"status": "pass", "completed": result["final"]["completed"], "host": run["host"],
             "elapsed_ms": result["final"]["elapsed_ms"], "receipt": record,
             "resource_baseline": result["resource_baseline"], "outcomes_including_warmup": result["workloads"]}
@@ -411,6 +473,9 @@ def replay_workload(originals, record, mode, target, supply_ref, handoff, produc
 
 def evaluate(args):
     require(not args.report.exists(), "Refusing to overwrite an existing report")
+    local_driver = identity(sdk_node_endurance.__file__)
+    driver = identity(args.endurance_driver.resolve(strict=True)) if args.endurance_driver else local_driver
+    require(same(driver, local_driver) or driver["sha256"] == HISTORICAL_DRIVER_SHA, "Unreviewed endurance driver")
     selection = read(args.selection)
     require(selection["schema"] == "qaplet-m3-native-selection.v1", "Unknown native selection schema")
     require(set(selection["native"]) <= TARGETS.keys(), "Unknown mandatory native target")
@@ -420,7 +485,8 @@ def evaluate(args):
     producer_ref = selection.get("endurance_producer")
     evidence = dict(schema="qaplet-m3-native-evidence.v1", status="incomplete",
                     selection=identity(args.selection), catalog=inventory["matrix"], handoff=supply_ref,
-                    endurance_producer=producer_ref, reader=identity(__file__), native=[])
+                    endurance_producer=producer_ref, reader=identity(__file__), endurance_reader=local_driver,
+                    selected_collection_driver=driver, native=[])
     handoff = None
     try:
         if supply_ref:
@@ -446,7 +512,6 @@ def evaluate(args):
     except (OSError, ValueError, KeyError, TypeError) as error:
         evidence["error"] = str(error)
         handoff = None
-    driver = args.endurance_driver.resolve()
     for slot in inventory["native"]:
         target = slot["target"]
         provided = selection["native"].get(target)
@@ -464,8 +529,8 @@ def evaluate(args):
             try:
                 require(producer_ref, "Missing common Ubuntu Host producer receipt")
                 row["workloads"][mode] = replay_workload(originals, record, mode, target, supply_ref, handoff,
-                                                           producer_ref, driver, args.path_map)
-            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                                                           producer_ref, driver)
+            except (OSError, ValueError, KeyError, TypeError) as error:
                 row["workloads"][mode] = {"status": "invalid", "reason": str(error), "receipt": record}
         if provided.get("oracle"):
             try:
@@ -532,8 +597,7 @@ def main():
     replay.add_argument("--selection", required=True, type=Path)
     replay.add_argument("--report", required=True, type=Path)
     replay.add_argument("--path-map", action="append", default=[])
-    replay.add_argument("--endurance-driver", type=Path,
-                        default=ROOT / "scripts/sdk_node_endurance.py")
+    replay.add_argument("--endurance-driver", type=Path, help="Select a reviewed original collection driver")
     args = parser.parse_args()
     try:
         if args.action == "catalog":

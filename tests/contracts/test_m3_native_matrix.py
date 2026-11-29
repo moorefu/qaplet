@@ -4,11 +4,77 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
+sys.path.insert(0, str(RUNNER.parent))
+
+from m3_native_matrix import Originals, check_invocation, collect_oracle
+from workflow_support import identity
+
+
+class OracleInvocationContract(unittest.TestCase):
+    def test_replay_binds_stdin_bytes_stdio_cwd_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "oracle"
+            capture = root / "oracle-capture"
+            capture.mkdir()
+            stdin = capture / "stdin.bin"
+            stdin.write_bytes(b"\x00\xff")
+            cleanup = {"scope": "owned POSIX process group", "complete": True,
+                       "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                       "group_sigkill_sent": True, "escaped_sessions_claimed": False,
+                       "descendants_reaped_by_runner": False}
+            command = {"cwd": str(cwd), "stdin": identity(stdin), "supervisor_cleanup": cleanup,
+                       "stdout_log": str(capture / "stdout.log"), "stderr_log": str(capture / "stderr.log")}
+            commands = {
+                "fed-pipe": ("prefilled pipe", "pipe", "pipe"),
+                "slow-pipes": ("regular file", "slow pipe", "pipe"),
+                "broken-output-pipe": ("regular file", "pipe with reader closed before start", "regular file"),
+            }
+            for profile, stdio in commands.items():
+                with self.subTest(profile=profile):
+                    case = {"stdin_bytes": [0, 255], "stdio": profile}
+                    command["stdio"] = dict(zip(("stdin", "stdout", "stderr"), stdio))
+                    check_invocation(Originals([]), command, case, "linux-x64", cwd)
+                    reused = root / "stdin.bin"
+                    reused.write_bytes(stdin.read_bytes())
+                    for changes, reason in [
+                        ({"stdin": identity(reused)}, "stdin capture identity"),
+                        ({"cwd": str(root)}, "working directory"),
+                        ({"stdio": {**command["stdio"], "stdout": "tty"}}, "stdio profile"),
+                        ({"supervisor_cleanup": {**cleanup, "complete": False}}, "cleanup"),
+                    ]:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            check_invocation(Originals([]), {**command, **changes}, case, "linux-x64", cwd)
+                    with self.assertRaisesRegex(ValueError, "stdin bytes"):
+                        check_invocation(Originals([]), command, {**case, "stdin_bytes": [0, 254]}, "linux-x64", cwd)
+
+    def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            handoff, cli = root / "handoff.json", root / "qaplet.com"
+            cli.write_bytes(b"selected CLI")
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}))
+            host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                    "kernel": "10", "page_size": 4096}
+            def observe(args, report):
+                report["status"] = args.suite.stem.removesuffix("-suite")
+
+            for status in ("run_failed", "mismatch", "not_run", "pass"):
+                args = SimpleNamespace(target="win-x64", handoff=handoff, cli=cli, loader=None,
+                                       output_dir=root / status, suite=[status + "-suite.json"],
+                                       acquisition=None, cache=None, timeout=1, max_output_bytes=1)
+                with patch("m3_native_matrix.host_facts", return_value=host), \
+                        patch("m3_native_matrix.node_oracle.differential", side_effect=observe):
+                    self.assertEqual(collect_oracle(args), int(status != "pass"))
+                self.assertTrue((args.output_dir / "index.json").is_file())
 
 
 class NativeM3MatrixContract(unittest.TestCase):
@@ -32,6 +98,17 @@ class NativeM3MatrixContract(unittest.TestCase):
         self.assertIn("43-same-supply-relocated", catalog["cases"])
         self.assertIn("38-resource-termination", catalog["cases"])
         self.assertIn("41-clack-app", catalog["cases"])
+
+    def test_evaluate_rejects_an_unreviewed_endurance_driver(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            driver = root / "sdk_node_endurance.py"
+            driver.write_text("raise RuntimeError('must never execute')\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(RUNNER), "evaluate", "--selection",
+                                     str(root / "absent.json"), "--report", str(root / "evaluation.json"),
+                                     "--endurance-driver", str(driver)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unreviewed endurance driver", result.stderr)
 
     def test_incomplete_selection_does_not_issue_formal_pass(self):
         with tempfile.TemporaryDirectory() as directory:

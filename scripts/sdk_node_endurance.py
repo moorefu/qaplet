@@ -3,6 +3,7 @@
 """Build and verify a package-external Node lifecycle and OPEN endurance Host."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 
@@ -102,11 +103,12 @@ def ndjson(path):
 
 
 class Barriers:
-    def __init__(self, rows, identity):
+    def __init__(self, rows, identity, last_ms):
         self.rows = iter(rows)
         self.next = next(self.rows, None)
         self.identity = identity
-        self.time = 0
+        self.time = identity['at_ms']
+        self.last_ms = last_ms
 
     def peek(self):
         return self.next or {}
@@ -119,7 +121,8 @@ class Barriers:
             require(values(row, PROCESS) == values(self.identity, PROCESS) and row['application_id'] == application,
                     f'{kind} barrier changed application identity')
         if 'at_ms' in row:
-            require(row['at_ms'] >= self.time, 'Barrier clocks regressed')
+            require(type(row['at_ms']) is int and self.time <= row['at_ms'] <= self.last_ms,
+                    'Barrier clock regressed or fell outside the Host monotonic span')
             self.time = row['at_ms']
         return row
 
@@ -238,6 +241,7 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
             require(values(row, ('round', 'phase', 'batches')) == (round_no, phase, len(batches) - before_count),
                     'Wrong phase order or batch total')
             require(previous_end <= row['start_ms'] <= label['at_ms'] <= row['end_ms'] and
+                    label['elapsed_ms'] == row['start_ms'] - start and
                     row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['dispatches'] >= dispatches,
                     'OPEN phase clocks or active ledger regressed')
             if phase == 'idle':
@@ -332,8 +336,9 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     require(all(values(row, PROCESS) == values(ready, PROCESS) and row['requested'] == count for row in progress),
             'Host process, owner, or requested count changed')
     clocks = [row['at_ms'] for row in progress]
-    require(clocks == sorted(clocks), 'Progress clocks regressed')
-    raw = Barriers(ndjson(barriers_path), ready)
+    require(all(type(clock) is int and clock >= 0 for clock in clocks) and clocks == sorted(clocks),
+            'Invalid or regressing Host monotonic clocks')
+    raw = Barriers(ndjson(barriers_path), ready, final['at_ms'])
     batches = []
     for i in range(3):
         _, row = verify_cycle(raw, i + 1, i + 1, 'warmup', 3 if mode == 'lifecycle' else i)
@@ -360,12 +365,25 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
                 batches.append(row)
             measured.append(cycle)
     raw.end()
+    progress_times = [row['elapsed_ms'] for row in progress]
+    require(all(type(row['elapsed_ms']) is int and 0 <= row['elapsed_ms'] <= row['at_ms'] - ready['at_ms']
+                for row in progress) and progress_times == sorted(progress_times),
+            'Progress elapsed clocks disagree with the Host monotonic span')
     require(stdout_path.read_bytes() == b'stdio\n' * len(batches), 'STDOUT differs from acknowledged native writes')
     return dict(mode=mode, count=len(measured), measured_ms=measured_ms, batches=len(batches),
                 workloads={phase: sum(row['phase'] == phase for row in batches) for phase in ('load', 'cancel', 'error')},
                 latency_ms={stat: function(row['elapsed_ms'] for row in measured)
                             for stat, function in (('minimum', min), ('maximum', max))},
                 resource_baseline=baseline, idle_waits=waits, ready=ready, final=final)
+
+
+def verify_outer_elapsed(result, outer_ms, *, rounding_ms):
+    measured_ms = result['final']['elapsed_ms']
+    span_ms = result['final']['at_ms'] - result['ready']['at_ms']
+    require(type(measured_ms) is int and 0 <= measured_ms <= span_ms,
+            'Reported workload duration exceeds the Host monotonic span')
+    require(math.isfinite(outer_ms) and 0 <= outer_ms and span_ms <= outer_ms + rounding_ms,
+            'Host monotonic span exceeds the outer observation')
 
 
 def inspect_idle_samples(command, waits, ready, allow_short):
@@ -450,7 +468,8 @@ def loader_route(receipt, supplier, resolve):
 
 
 
-def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expected_handoff=None):
+def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expected_handoff=None, *,
+                historical_driver=None):
     receipt = read_json(run_path)
     require(values(receipt, ('schema', 'status')) == ('qaplet-node-endurance-run.v1', 'observed'),
             'Incomplete or failed workload')
@@ -468,7 +487,7 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
             'Workload launch failed or required supervisor intervention')
     producer_path = selected_file(receipt['producer'], resolve)
     producer = read_json(producer_path)
-    driver = receipt.get('driver_snapshot')
+    driver = receipt.get('driver_snapshot') or historical_driver
     driver_path = selected_file(driver, resolve) if driver else producer_path.parent / 'run-driver.py'
     require_identity(driver_path, receipt['driver'])
     handoff = read_json(selected_file(receipt['handoff'], resolve))
@@ -510,6 +529,10 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
         require(raw['output'] and raw['output'].read_bytes() == expected_output,
                 'Final output differs from the final file workload')
     result = verify_logs(raw['barriers'], raw['progress'], raw['stdout'], mode, count, phase_ms, receipt['host']['os'])
+    process_seconds, observer_seconds = values(command, ('process_elapsed_seconds', 'elapsed_seconds'))
+    require(all(type(seconds) in (int, float) and math.isfinite(seconds) for seconds in (process_seconds, observer_seconds))
+            and 0 < process_seconds <= observer_seconds, 'Invalid supervisor monotonic clock observations')
+    verify_outer_elapsed(result, process_seconds * 1000, rounding_ms=1)
     require(result['ready']['process_id'] == command['pid'] == command['target_pid'],
             'The sampled process identity differs from the actual native Host')
     if mode == 'soak':

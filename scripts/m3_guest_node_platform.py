@@ -86,12 +86,12 @@ def app_sources(args, evidence):
     return {**sources, **APP_FILES}, checked_graph
 
 
-def selected_inputs(args, bundle, evidence):
+def selected_inputs(args, bundle, evidence, *, allow_extract=False):
     producer = evidence.json(checked(args.supplier))
     require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
             producer['sdk_recipe']['working_tree_dirty'] is False, 'A successful frozen Ubuntu supply is required')
     members = {row['file']: row for row in producer['package']['members']}
-    oracle, lock = oracle_inputs(args, evidence)
+    oracle, lock = oracle_inputs(args, evidence, allow_extract=allow_extract)
     runtime = evidence.json(checked(args.python_report))
     require(runtime['status'] == 'pass', 'Signed ARM64 Python test tools are missing or nonpassing')
     for group in runtime['metadata']:
@@ -126,24 +126,31 @@ def selected_inputs(args, bundle, evidence):
     return files, commands(lock['flags'], args.side), producer, lock
 
 
+def platform_selection(args, producer):
+    return {'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
+            'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']}
+
+
 def export(args, bundle, evidence):
-    args.output.parent.mkdir(parents=True, exist_ok=True)
+    inputs = args.output.parent / 'inputs'
+    require(all(not path.exists() and not path.is_symlink() for path in (bundle, inputs)),
+            'Choose fresh POSIX guest input and app bundle paths')
     sources, _ = app_sources(args, evidence)
-    require(not bundle.exists(), 'Choose a new app bundle path')
+    inputs.mkdir(parents=True)
     with tarfile.open(bundle, 'x:gz') as archive:
         for name, path in sorted(sources.items()):
             archive.add(path, arcname=name, recursive=False)
-    files, catalog, producer, _ = selected_inputs(args, bundle, evidence)
+    files, catalog, producer, _ = selected_inputs(args, bundle, evidence, allow_extract=True)
     for row in files:
         original = Path(row['path'])
         if original.is_relative_to(ROOT):
-            retained = args.output.parent / 'inputs' / row['guest_path'].removeprefix('/payload/')
+            retained = inputs / row['guest_path'].removeprefix('/payload/')
             retained.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(original, retained)
+            with original.open('rb') as source, retained.open('xb') as destination:
+                shutil.copyfileobj(source, destination)
             row.update(checked(retained, row))
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': catalog,
-                             'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
-                             'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']})
+                             **platform_selection(args, producer)})
 
 
 def verified_pair(domain, name, product, oracle, guest):
@@ -178,16 +185,22 @@ def verified_pair(domain, name, product, oracle, guest):
                 'Native path permissions or file effects differ')
 
 
-def replay(args, bundle, evidence, report):
-    sources, npm = app_sources(args, evidence)
+def verify_app_bundle(bundle, sources):
     with tarfile.open(bundle, 'r:gz') as archive:
         members = archive.getmembers()
         require(len(members) == len(sources) and {entry.name for entry in members} == set(sources), 'Guest app bundle inventory differs')
         for member in members:
             require(member.isfile() and archive.extractfile(member).read() == sources[member.name].read_bytes(),
                     'Guest app bundle changed original bytes: ' + member.name)
+
+
+def replay(args, bundle, evidence, report):
+    sources, npm = app_sources(args, evidence)
+    verify_app_bundle(bundle, sources)
     files, catalog, producer, lock = selected_inputs(args, bundle, evidence)
-    guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, catalog)
+    selections = platform_selection(args, producer)
+    guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, catalog,
+                                    selections=selections)
     if args.side == 'sdk':
         observed = {}
         for name in ('general', 'readline'):
@@ -209,9 +222,11 @@ def replay(args, bundle, evidence, report):
     if args.side == 'product':
         require(args.oracle_manifest and args.oracle_guest_report, 'A separately completed Oracle POSIX capture is required')
         other = argparse.Namespace(**{**vars(args), 'side': 'oracle'})
-        oracle_files, oracle_catalog, _, _ = selected_inputs(other, args.oracle_manifest.parent / 'apps.tar.gz', evidence)
+        oracle_bundle = args.oracle_manifest.parent / 'apps.tar.gz'
+        verify_app_bundle(oracle_bundle, sources)
+        oracle_files, oracle_catalog, _, _ = selected_inputs(other, oracle_bundle, evidence)
         oracle_guest, other_cases = replay_transport(evidence, report, args.oracle_guest_report, args.oracle_manifest,
-                                                    oracle_files, oracle_catalog)
+                                                    oracle_files, oracle_catalog, selections=selections)
         cases.update(other_cases)
     observations = {}
     for domain, names in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
@@ -258,7 +273,7 @@ def main():
                                           args.oracle_acquisition, args.manifest, args.guest_report, args.oracle_manifest,
                                           args.oracle_guest_report, args.paths], [args.distribution])
     require(not args.output.exists(), 'Choose a new POSIX guest output')
-    bundle = (args.manifest or args.output).parent / 'apps.tar.gz'
+    bundle = (args.output if args.operation == 'export' else args.manifest).parent / 'apps.tar.gz'
     evidence = replay_evidence(args.paths)
     if args.operation == 'export':
         export(args, bundle, evidence)
@@ -267,7 +282,7 @@ def main():
               'started_at': now(), 'status': 'fail', 'evidence_verified': False, 'release_ready': False}
     try:
         replay(args, bundle, evidence, report)
-    except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
+    except (BuildError, KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
         report.update(reason=str(error))
     report.update(finished_at=now(), evidence_index=list(evidence.index.values()))
     write_evidence_report(args.output, report)

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+"""Read-only input and output contracts for the M3 ARM64 guest runner."""
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+from m3_guest_node import cached_oracle_binary, checked, replay_evidence, replay_transport
+from m3_guest_node_platform import export, replay as replay_platform
+
+
+class GuestNodeContract(unittest.TestCase):
+    def test_transport_rejects_wrong_schema_page_size_or_selected_supplier_before_raw_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            supplier = root / "supplier.json"
+            supplier.write_text("{}")
+            manifest, guest = root / "manifest.json", root / "guest.json"
+            selected = {"supplier": checked(supplier)}
+            expected = {"schema_version": 1, "page_size": 65536, "files": [], "commands": [], **selected}
+            for field, value in (("schema_version", 2), ("page_size", 4096),
+                                 ("supplier", {**selected["supplier"], "sha256": "0" * 64})):
+                with self.subTest(field=field):
+                    manifest.write_text(json.dumps({**expected, field: value}))
+                    guest.write_text(json.dumps({"schema_version": 1, "report_kind": "arm64-guest", "status": "fail",
+                                                 "guest": {"page_size": 65536}, "qemu": {"protocol": {"version": 2}},
+                                                 "manifest": checked(manifest)}))
+                    with patch("m3_guest_node.verify_guest_transport", side_effect=AssertionError("must reject before raw replay")):
+                        with self.assertRaisesRegex(ValueError, "manifest schema|manifest selection"):
+                            replay_transport(replay_evidence(None), {}, guest, manifest, [], [], selections=selected,
+                                             failed_exits={"example": 137})
+
+    def test_read_only_oracle_selection_requires_a_retained_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "node"
+            binary.write_bytes(b"locked executable")
+            archive = root / "node-original.tar.xz"
+            with tarfile.open(archive, "w:xz") as package:
+                package.add(binary, arcname="node-original/bin/node")
+            target = {"archive": archive.name, "binary": "bin/node", "sha256": checked(archive)["sha256"]}
+            with self.assertRaises(OSError):
+                cached_oracle_binary(root, target)
+            self.assertFalse((root / "executables").exists())
+            retained = root / "executables/linux-arm64/node"
+            retained.parent.mkdir(parents=True)
+            retained.write_bytes(binary.read_bytes())
+            self.assertEqual(cached_oracle_binary(root, target)[0], retained)
+            retained.write_bytes(b"stale executable!")
+            with self.assertRaisesRegex(ValueError, "differs from the locked archive"):
+                cached_oracle_binary(root, target)
+            self.assertEqual(retained.read_bytes(), b"stale executable!")
+
+    def test_export_does_not_replace_occupied_inputs_or_create_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            original = inputs / "original"
+            original.write_bytes(b"retained bytes")
+            args = SimpleNamespace(output=root / "manifest.json")
+            bundle = root / "apps.tar.gz"
+            with patch("m3_guest_node_platform.app_sources", side_effect=AssertionError("must reject before reading inputs")):
+                with self.assertRaisesRegex(ValueError, "fresh POSIX guest input"):
+                    export(args, bundle, None)
+            self.assertFalse(bundle.exists())
+            self.assertFalse(args.output.exists())
+            self.assertEqual(original.read_bytes(), b"retained bytes")
+
+    def test_paired_replay_rejects_changed_oracle_package_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locked = root / "index.mjs"
+            locked.write_bytes(b"original bytes")
+            product, oracle = root / "product", root / "oracle"
+            name = "node_modules/example/index.mjs"
+            for side, data in ((product, b"original bytes"), (oracle, b"changed binary")):
+                side.mkdir()
+                member = side / "package.mjs"
+                member.write_bytes(data)
+                with tarfile.open(side / "apps.tar.gz", "w:gz") as tar:
+                    tar.add(member, arcname=name)
+            args = SimpleNamespace(side="product", manifest=product / "manifest.json", guest_report=product / "guest.json",
+                                   oracle_manifest=oracle / "manifest.json", oracle_guest_report=oracle / "guest.json")
+            with (patch("m3_guest_node_platform.app_sources", return_value=({name: locked}, {})),
+                  patch("m3_guest_node_platform.selected_inputs", return_value=([], [], {}, {})),
+                  patch("m3_guest_node_platform.platform_selection", return_value={}),
+                  patch("m3_guest_node_platform.replay_transport", return_value=({}, {})) as transport):
+                with self.assertRaisesRegex(ValueError, "Guest app bundle changed original bytes"):
+                    replay_platform(args, product / "apps.tar.gz", None, {})
+                self.assertEqual(transport.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

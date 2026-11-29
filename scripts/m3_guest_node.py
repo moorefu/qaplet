@@ -4,9 +4,11 @@
 
 import argparse
 import base64
+import hashlib
 import json
 from pathlib import Path
 import shlex
+import tarfile
 import tempfile
 import uuid
 
@@ -182,16 +184,43 @@ def fixture_inputs():
     return [payload('/payload/fixtures/' + name, checked(FIXTURES / name)) for name in sorted(fixtures)]
 
 
+def supplier_selection(args, producer, **inputs):
+    return {'supplier': checked(args.supplier), **{name: checked(path) for name, path in inputs.items()},
+            'source': producer['sdk_recipe']['git_commit'], 'recipe': producer['sdk_recipe']['sha256']}
+
+
+def oracle_selection(args):
+    return {'oracle_lock': checked(ORACLE_LOCK), 'oracle_acquisition': checked(args.oracle_acquisition),
+            'oracle_libraries': checked(args.oracle_libraries)}
+
+
 def export_contracts(args):
     guard_evidence_outputs([args.output], [args.supplier, args.example_report, args.example_host], [args.distribution])
     require(not args.output.exists(), 'Choose a fresh guest manifest path')
     files, producer = contract_inputs(args)
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': contract_commands(),
-                             'supplier': checked(args.supplier), 'example_report': checked(args.example_report),
-                             'source': producer['sdk_recipe']['git_commit'], 'recipe': producer['sdk_recipe']['sha256']})
+                             **supplier_selection(args, producer, example_report=args.example_report)})
 
 
-def oracle_inputs(args, evidence):
+def cached_oracle_binary(cache, target):
+    archive = cache / target['archive']
+    original = checked(archive)
+    require(original['sha256'] == target['sha256'], 'Selected Oracle archive differs from the lock')
+    binary = cache / 'executables' / ORACLE_TARGET / Path(target['binary']).name
+    executable = checked(binary)
+    member_name = f"{archive.name.removesuffix('.tar.xz')}/{target['binary']}"
+    with tarfile.open(archive, 'r:xz') as package:
+        member = package.getmember(member_name)
+        require(member.isfile() and member.size == executable['size_bytes'], 'Wrong locked Oracle archive member')
+        digest = hashlib.sha256()
+        with package.extractfile(member) as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+    require(digest.hexdigest() == executable['sha256'], 'Cached Oracle executable differs from the locked archive')
+    return binary, original, executable
+
+
+def oracle_inputs(args, evidence, *, allow_extract=False):
     lock = evidence.json(checked(ORACLE_LOCK))
     acquired = evidence.json(checked(args.oracle_acquisition))
     libraries = evidence.json(checked(args.oracle_libraries))
@@ -203,7 +232,10 @@ def oracle_inputs(args, evidence):
             'Fixed signed original ARM64 Node acquisition required')
     require(libraries['status'] == 'pass' and {Path(row['path']).name for row in libraries['members']} == ORACLE_LIBRARIES and
             len(libraries['members']) == len(ORACLE_LIBRARIES), 'Incomplete ARM64 Oracle library acquisition')
-    oracle, archive, executable = oracle_binary(args.oracle_cache, ORACLE_TARGET, lock)
+    if allow_extract:
+        oracle, archive, executable = oracle_binary(args.oracle_cache, ORACLE_TARGET, lock)
+    else:
+        oracle, archive, executable = cached_oracle_binary(args.oracle_cache, lock['targets'][ORACLE_TARGET])
     require(same(archive, target), 'Selected Oracle archive differs from signed acquisition')
     guest_lock = json.loads((ROOT / 'guests/arm64.lock.json').read_bytes())
     require('[GNUPG:] VALIDSIG ' + guest_lock['signer_fingerprint'] + ' ' in libraries['signature_stdout'] and
@@ -231,10 +263,9 @@ def oracle_commands(lock):
 def export_oracle(args):
     guard_evidence_outputs([args.output], [args.oracle_acquisition, args.oracle_libraries], [args.oracle_cache])
     require(not args.output.exists(), 'Choose a fresh Oracle guest manifest path')
-    files, lock = oracle_inputs(args, Evidence({}, ROOT))
+    files, lock = oracle_inputs(args, Evidence({}, ROOT), allow_extract=True)
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': oracle_commands(lock),
-                             'oracle_lock': checked(ORACLE_LOCK), 'oracle_acquisition': checked(args.oracle_acquisition),
-                             'oracle_libraries': checked(args.oracle_libraries)})
+                             **oracle_selection(args)})
 
 
 def export_endurance(args):
@@ -246,8 +277,7 @@ def export_endurance(args):
         stream.write(SEED)
     files, producer = endurance_inputs(args, seed)
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': endurance_commands(args.lane),
-                             'supplier': checked(args.supplier), 'endurance': checked(args.endurance),
-                             'source': producer['sdk_recipe']['git_commit'], 'recipe': producer['sdk_recipe']['sha256']})
+                             **supplier_selection(args, producer, endurance=args.endurance)})
 
 
 def capture(raw, expected):
@@ -317,7 +347,8 @@ def examples(mode, raw, matrix):
     return trace
 
 
-def replay_transport(evidence, report, path, manifest, files, commands, *, failed_exits=None, long_lifecycle=False):
+def replay_transport(evidence, report, path, manifest, files, commands, *, selections, failed_exits=None,
+                     long_lifecycle=False):
     if failed_exits:
         guest = evidence.json(checked(path))
         require(guest['schema_version'] == 1 and guest['report_kind'] == 'arm64-guest' and guest['status'] == 'fail',
@@ -328,6 +359,18 @@ def replay_transport(evidence, report, path, manifest, files, commands, *, faile
     require(guest['qemu'].get('protocol', {}).get('version') == 2, 'Sealed guest evidence journal is required')
     require(same(guest['manifest'], checked(manifest)), 'Guest ran a different input manifest')
     selection = evidence.json(guest['manifest'])
+    require(type(selection.get('schema_version')) is int and selection['schema_version'] == 1 and
+            type(selection.get('page_size')) is int and selection['page_size'] == 65536 and
+            set(selection) == {'schema_version', 'page_size', 'files', 'commands', *selections},
+            'Original manifest schema or page size differs')
+    for name, expected in selections.items():
+        declared = selection[name]
+        if isinstance(expected, dict):
+            require(isinstance(declared, dict) and type(declared.get('size_bytes')) is int and same(declared, expected),
+                    'Original manifest selection differs: ' + name)
+            evidence.read(declared)
+        else:
+            require(declared == expected, 'Original manifest selection differs: ' + name)
     expected_files = {row['guest_path']: row for row in files}
     manifest_files = {row['guest_path']: row for row in selection['files']}
     require(selection['commands'] == commands and len(selection['files']) == len(manifest_files) and
@@ -376,6 +419,7 @@ def verify_endurance(args, evidence, report):
     failed_exits = {'m3-lifecycle': 137} if original_mixed else None
     report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files,
                                                endurance_commands(args.lane), failed_exits=failed_exits,
+                                               selections=supplier_selection(args, producer, endurance=args.endurance),
                                                long_lifecycle=args.lane == 'single-lifecycle')
     report['lane'] = args.lane
     report['reader'] = checked(Path(sdk_node_endurance.__file__))
@@ -393,6 +437,10 @@ def verify_endurance(args, evidence, report):
                 (Path(temporary) / filename).write_bytes(raw)
             result = sdk_node_endurance.verify_logs(Path(temporary) / 'barriers.ndjson', Path(temporary) / 'progress.ndjson',
                                                    Path(temporary) / 'capture.stdout', mode, count, 0, 'Linux')
+        start, end = interval(case)
+        # The sealed PID 1 journal logs whole wall-clock seconds around the
+        # launch and capture. Either endpoint can lose a fractional second.
+        sdk_node_endurance.verify_outer_elapsed(result, (end - start).total_seconds() * 1000, rounding_ms=1000)
         report['workloads'][name] = result
     return producer
 
@@ -419,7 +467,8 @@ def verify_lifecycle_batches(args, evidence, report):
 
 def verify_contracts(args, evidence, report):
     files, producer = contract_inputs(args)
-    report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, contract_commands())
+    report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, contract_commands(),
+                                               selections=supplier_selection(args, producer, example_report=args.example_report))
     matrix_file = next(item for item in producer['package']['members'] if item['file'] == MATRIX)
     expected = {**evidence.json(checked(args.distribution / MATRIX, matrix_file)), 'matrix_sha256': matrix_file['sha256']}
     require(json.loads(evidence.read(cases['m3-cli-capabilities']['stdout_log'])) == expected,
@@ -435,7 +484,8 @@ def verify_differential(args, evidence, report):
     producer = verify_contracts(argparse.Namespace(**{**vars(args), 'manifest': args.product_manifest,
                                                        'guest_report': args.product_report}), evidence, report)
     files, lock = oracle_inputs(args, evidence)
-    oracle_guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, oracle_commands(lock))
+    oracle_guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, oracle_commands(lock),
+                                           selections=oracle_selection(args))
     runtime = json.loads(evidence.read(cases['m3-oracle-identity']['stdout_log']))
     require(runtime == {'version': lock['version'], 'platform': 'linux', 'arch': 'arm64', 'moduleSync': True},
             'Actual Oracle runtime identity/profile differs from the fixed executable')
@@ -480,7 +530,7 @@ def replay(args, verify):
             report['guest_report'] = checked(args.guest_report)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
-    except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
+    except (OSError, ValueError, KeyError, TypeError, ImportError, tarfile.TarError) as error:
         report.update(reason=str(error))
     report.update(finished_at=now(), evidence_index=list(evidence.index.values()))
     write_evidence_report(args.output, report)

@@ -109,9 +109,11 @@ def export(args, seed):
 def replay(args, seed, report):
     evidence = replay_evidence(args.paths)
     try:
+        selections = {'supplier': checked(args.supplier), 'host': checked(args.host)}
         if args.profile == 'checkpoint':
             files, commands, producer, host = checkpoint_inputs(args)
-            guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands)
+            guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands,
+                                            selections=selections)
             report.update(status='pass', evidence_verified=True, guest=guest, sdk=producer['sdk'],
                           source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
                           abi_host=host['host_artifact'], guest_report=checked(args.guest_report),
@@ -120,7 +122,8 @@ def replay(args, seed, report):
                                  for name, row in cases.items()})
             return
         files, commands, producer, host = selected_inputs(args, seed)
-        guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands)
+        guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands,
+                                            selections=selections)
         checks = {}
         controlled = {'stop-before-claim', 'stop-after-claim', 'strong-exit', 'core-failure', 'pending-close'}
         for name in CASES:
