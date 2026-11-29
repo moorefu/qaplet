@@ -36,3 +36,5 @@
 2026-11-29：用 #42 固定产品 `e559ef4` 重跑 Ubuntu/Windows x86_64 的 M0 probe、旧模式公开 SDK/CLI 和包外混合 C 合同。Windows 首次模块身份失败随 fixture 所在位置复现于历史 M2 和两个 M3 供应。D 盘上的 SDK ZIP 同字节 fixture 定向复跑通过。原失败、缺失目标、可选 symlink 拒绝和旧 M2 正式欠项见[本地验证记录](../validation-44-continuity.md)。必需正式平台仍缺，保留 `in_progress`。
 
 2026-11-29：同一供应在锁定实际 ARM64 64 KiB 完整系统来宾通过 M0 探针 17 项、普通旧 SDK 229 项和额外混合 C 12 项。三个原生目标及历史专项的其余组仍待验证，原件摘要和剩余范围见[64 KiB 补验](../validation-44-continuity.md#实际-arm64-64-kib-补验)。
+
+2026-11-29，固定 `48b9423` 重跑普通旧模式目录、混合 C 和旧 C9。实际 ARM64 64 KiB 新增十项直接 CLI 信号回归全部通过。三个原生目标及旧故障、TTY、受控信号和 backend／ABI 的其余组待验证。执行状态为 `in_progress`。[当前供件和原件](../validation-48b9423-platform.md)

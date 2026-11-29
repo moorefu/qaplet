@@ -5,7 +5,7 @@
 **Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q49、Q50
 **User stories:** US-139
@@ -36,3 +36,5 @@
 2026-11-29：固定 42 的 `e559ef4` 产品供应。Linux aarch64/65536 完整系统客体通过单进程 1000 生命周期及 100 混合资源，warmup 独立并保持 native/OS 基线。公开 Node、包外纯 C、实系统 PTY/权限/信号、原版 Commander/Clack 及独立同页 ARM64 Node Oracle 均留实际身份与原件。失败与严格拒绝见[验证记录](../validation-45-arm64-64k.md)，43 的独立正式原生行和父规格门禁另行跟进。
 
 2026-11-29：上列勾选指向 `e559ef4`。后续 warning 修订进入独立产品供应，需按新 source/recipe 重新构建包外消费者并实跑受影响门禁和循环。
+
+2026-11-29，`48b9423` 的实际 ARM64 64 KiB 门槛已验收。当前独立包外 Host 实际完成 1,000 次生命周期和 100 次混合资源，公开 Node／Oracle、SDK、终端后端及原版应用均有对应当前原件。执行状态为 `completed`。第 43 票另有独立的原生 ARM64 行。[当前供件和原件](../validation-48b9423-platform.md)
