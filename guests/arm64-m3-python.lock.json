@@ -18,7 +18,8 @@
       "index": {
         "sha256": "080189be0ca7d2d305d5fb0a5db5f988177e339055d974a934000e1627cbb711",
         "size_bytes": 1461744
-      }
+      },
+      "signature_status_sha256": "170d1ab018f4565a7be7f9573d6ddc59aeafab8b2049c6588665722879acc201"
     },
     {
       "release": {
@@ -28,7 +29,8 @@
       "index": {
         "sha256": "4a1901e6124fb0a111f5dffc8f5c14474f449e2ecfa71f2eaf0b29917edb53f9",
         "size_bytes": 1376632
-      }
+      },
+      "signature_status_sha256": "fa4b86ea217f1926da38838d2a937b94733f623291cd67dec2f949e5f99e1e1c"
     }
   ],
   "packages": [

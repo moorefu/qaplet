@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read-only input and output contracts for the M3 ARM64 guest runner."""
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -12,7 +13,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from m3_guest_node import cached_oracle_binary, checked, export_endurance, replay_evidence, replay_transport
-from m3_guest_node_platform import export, replay as replay_platform, verified_python_runtime
+from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
+                                    verify_python_package_members)
 from m3_guest_node_resources import export as export_resources
 
 
@@ -79,16 +81,14 @@ class GuestNodeContract(unittest.TestCase):
             root = Path(directory)
             bundle = root / "apps.tar.gz"
             seed = root / "input.bin"
-            for name, execute in (
-                (bundle, lambda: export(SimpleNamespace(output=bundle), bundle, None)),
-                (seed, lambda: export_endurance(SimpleNamespace(output=seed))),
-                (seed, lambda: export_resources(SimpleNamespace(output=seed, profile="mixed"), seed)),
-            ):
-                with self.subTest(name=name):
-                    with self.assertRaisesRegex(ValueError, "reserved .* path"):
-                        execute()
-                    self.assertFalse(name.exists())
-                    self.assertFalse((root / "inputs").exists())
+            for name in (bundle, root / 'APPS.TAR.GZ'):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "reserved .* path"):
+                    export(SimpleNamespace(output=name), bundle, None)
+            for name in (seed, root / 'INPUT.BIN'):
+                for method in (export_endurance, lambda args: export_resources(args, seed)):
+                    with self.subTest(name=name, method=method), self.assertRaisesRegex(ValueError, "reserved .* path"):
+                        method(SimpleNamespace(output=name, profile="mixed"))
+            self.assertEqual(list(root.iterdir()), [])
 
     def test_python_observer_cannot_choose_its_own_archive(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,6 +101,22 @@ class GuestNodeContract(unittest.TestCase):
                                                 "bundle": checked(archive)}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Locked ARM64 Python"):
                 verified_python_runtime(replay_evidence(None), python_report)
+
+    def test_python_bundle_member_must_match_its_source_in_the_signed_package(self):
+        import hashlib
+
+        package = BytesIO()
+        with tarfile.open(fileobj=package, mode='w') as archive:
+            member = tarfile.TarInfo('./usr/bin/python3.12')
+            data = b'archived original'
+            member.size = len(data)
+            archive.addfile(member, BytesIO(data))
+        receipt = {'source': './usr/bin/python3.12', 'target': 'bin/python3.12',
+                   'size_bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        verify_python_package_members(package.getvalue(), [receipt])
+        receipt['sha256'] = hashlib.sha256(b'alt runtime bytes').hexdigest()
+        with self.assertRaisesRegex(ValueError, 'Signed ARM64 Python package member'):
+            verify_python_package_members(package.getvalue(), [receipt])
 
     def test_paired_replay_rejects_changed_oracle_package_member(self):
         with tempfile.TemporaryDirectory() as directory:

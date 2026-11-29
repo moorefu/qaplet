@@ -21,6 +21,13 @@ SOURCE = ROOT / 'tests/native/sdk_node_endurance.c'
 FIXTURE = ROOT / 'tests/native/node-endurance.mjs'
 HOST = 'qaplet-node-endurance'
 DATA = b'node soak\0bytes\n'
+# The e559ef4 originals differ from the checked-in fixtures only in trailing
+# newlines and CRLF in the last few lines. Replay accepts that exact pair.
+LEGACY_WORKLOAD_SOURCE = 'e559ef433e78275b27721786c6f25191239d3f6b'
+LEGACY_WORKLOAD_FILES = (
+    ('7fc68d26560ec0f09cdcd722e8e8e8b9ec9bea345d1cb27ee7dc49c394913223', 34361),
+    ('7653d6a037e41c66ae64b16173a091fbd66e12c6f57f5e16817356ebff970389', 3731),
+)
 MODE_LIMITS = {'lifecycle': 1000, 'mixed': 10000, 'soak': 3600}
 PLATFORM_LIMITS = {'lifecycle': 1000, 'mixed': 100}
 
@@ -82,6 +89,13 @@ def require(condition, message):
 
 def values(row, keys):
     return tuple(row[key] for key in keys)
+
+
+def verify_endurance_source(producer):
+    expected = tuple(values(identity(path), ('sha256', 'size_bytes')) for path in (SOURCE, FIXTURE))
+    supplied = tuple(values(producer[name], ('sha256', 'size_bytes')) for name in ('host_source', 'fixture'))
+    require(supplied == expected or (producer['source'] == LEGACY_WORKLOAD_SOURCE and supplied == LEGACY_WORKLOAD_FILES),
+            'Producer must use the reviewed endurance Host source and JavaScript fixture')
 
 
 def unique_pairs(entries):
@@ -194,22 +208,23 @@ def verify_cycle(raw, app, index, phase, outcome, baseline=None):
     return row, mixed, (row['elapsed_ms'], first_ms, raw.time)
 
 
+def verify_sequential_timings(operations, start_ms, end_ms, reason):
+    """Check that non-overlapping operations could contain their observed barriers."""
+    earliest_end, total = start_ms, 0
+    for elapsed, first, last in operations:
+        require(type(elapsed) is int and elapsed >= 0 and earliest_end <= first <= last, reason)
+        earliest_end = max(last, earliest_end + elapsed)
+        require(earliest_end <= min(first + elapsed, end_ms), reason)
+        total += elapsed
+    return total
+
+
 def verify_cycle_timings(cycles, ready_ms, checkpoints):
-    # The fixture writes each latency after destroy. Timed barriers inside the
-    # cycle give a lower bound, and adjacent cycles or progress bound its end.
     offset, previous_end, previous_elapsed = 0, ready_ms, 0
     for stop, sampled_ms, elapsed_ms in checkpoints:
-        group_start, group_total = previous_end, 0
-        for index in range(offset, stop):
-            elapsed, first, last = cycles[index]
-            enclosing_end = cycles[index + 1][1] if index + 1 < stop else sampled_ms
-            require(type(elapsed) is int and previous_end <= first <= last <= enclosing_end and
-                    last - first <= elapsed <= enclosing_end - previous_end,
-                    'Individual cycle latency exceeds its monotonic window')
-            group_total += elapsed
-            previous_end = last
-        require(group_total <= min(elapsed_ms - previous_elapsed, sampled_ms - group_start),
-                'Cumulative cycle latency exceeds its progress window')
+        total = verify_sequential_timings(cycles[offset:stop], previous_end, sampled_ms,
+                                          'Individual cycle latency exceeds its monotonic window')
+        require(total <= elapsed_ms - previous_elapsed, 'Cumulative cycle latency exceeds its progress window')
         offset, previous_end, previous_elapsed = stop, sampled_ms, elapsed_ms
     require(offset == len(cycles), 'Progress did not enclose all measured cycles')
 
@@ -257,13 +272,17 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
                     values(label, ('type', 'application_id', 'phase', 'completed')) ==
                     ('progress', app, phase, round_no), 'Phase start reused an application or changed order')
             before_count = len(batches)
+            timings = []
             if phase == 'idle':
                 waits.append(verify_wait(raw, app, baseline, round_no, phase_ms))
             else:
                 # Each productive phase has a first batch; additional batches are bounded and individually verified.
                 expected = 'cancel' if phase == 'cancel' else 'load-or-error'
                 while True:
-                    batches.append(verify_batch(raw, app, expected, len(batches) + 1, 1, baseline))
+                    first_ms = raw.peek()['at_ms']
+                    batch = verify_batch(raw, app, expected, len(batches) + 1, 1, baseline)
+                    batches.append(batch)
+                    timings.append((batch['elapsed_ms'], first_ms, batch['at_ms']))
                     if raw.peek()['type'] == 'phase':
                         break
             row = raw.take('phase', app)
@@ -278,15 +297,12 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline):
                     'OPEN phase clocks or active ledger regressed')
             if phase == 'idle':
                 wait = waits[-1]
-                require(phase_start <= wait['start_ms'] < wait['end_ms'] <= wait['at_ms'] <= row['at_ms'] and
+                require(label['at_ms'] <= wait['start_ms'] < wait['end_ms'] <= wait['at_ms'] <= row['at_ms'] and
                         row['dispatches'] == dispatches, 'Idle window dispatched work or fell outside the recorded phase')
             else:
-                observed = batches[before_count:]
-                require(row['dispatches'] > dispatches and
-                        all(phase_start <= batch['at_ms'] <= row['at_ms'] and
-                            type(batch['elapsed_ms']) is int and batch['elapsed_ms'] >= 0 for batch in observed) and
-                        sum(batch['elapsed_ms'] for batch in observed) <= phase_end - phase_start,
-                        'Mixed work timing did not fit inside its phase')
+                require(row['dispatches'] > dispatches, 'Mixed work did not dispatch inside its phase')
+                verify_sequential_timings(timings, label['at_ms'], row['at_ms'],
+                                          'OPEN batch timing exceeds its sequential phase window')
             dispatches, previous_end = row['dispatches'], row['end_ms']
     end = raw.take('open-end', app)
     open_state(end, 1, baseline)
@@ -310,6 +326,7 @@ def run_host(args):
     if (producer['schema'], producer['status'], producer['host']['os'],
             producer['host_artifact']['audit']['status']) != ('qaplet-node-endurance-build.v1', 'pass', 'Linux', 'pass'):
         raise ValueError('A successful Ubuntu portable Host build is required')
+    verify_endurance_source(producer)
     host = require_identity(selection.parent / (HOST + '.com'), producer['host_artifact'])
     fixture = require_identity(selection.parent / FIXTURE.name, producer['fixture'])
     source = require_identity(selection.parent / SOURCE.name, producer['host_source'])
@@ -541,6 +558,7 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     require((producer['schema'], producer['status'], producer['host']['os'],
              producer['host_artifact']['audit']['status']) == expected and handoff['status'] == 'pass',
             'Missing audited Ubuntu supply')
+    verify_endurance_source(producer)
     for label, expected_input in (('archive', handoff['archive']), ('cli', producer['cli']),
                                   ('host_artifact', producer['host_artifact']), ('host_source', producer['host_source']),
                                   ('fixture', producer['fixture']), ('supplier', handoff['supplier'])):

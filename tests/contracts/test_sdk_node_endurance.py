@@ -2,8 +2,10 @@
 """Strict replay of public observations from the Node workload Host."""
 import unittest
 
-from sdk_node_endurance import (check_open_identity, verify_cycle_timings, verify_open_end_clock,
-                                verify_outer_elapsed)
+from sdk_node_endurance import (FIXTURE, SOURCE, check_open_identity, verify_cycle_timings,
+                                verify_endurance_source, verify_open_end_clock, verify_outer_elapsed,
+                                verify_sequential_timings)
+from workflow_support import identity
 
 
 class EnduranceTiming(unittest.TestCase):
@@ -25,6 +27,22 @@ class EnduranceTiming(unittest.TestCase):
             verify_cycle_timings([(29, 1020, 1050), cycles[1]], 1000, [(2, 1130, 125)])
         with self.assertRaisesRegex(ValueError, 'Cumulative cycle latency'):
             verify_cycle_timings(cycles, 1000, [(2, 1130, 99)])
+
+    def test_cycles_cannot_overlap_between_recorded_barriers(self):
+        with self.assertRaisesRegex(ValueError, 'Individual cycle latency'):
+            verify_cycle_timings([(30, 10, 20), (30, 30, 40), (1, 50, 51)], 0, [(3, 100, 100)])
+
+    def test_open_batch_must_fit_after_its_phase_label_and_prior_batch(self):
+        verify_sequential_timings([(10, 20, 20), (10, 28, 29)], 10, 40, 'OPEN batch timing')
+        with self.assertRaisesRegex(ValueError, 'OPEN batch timing'):
+            verify_sequential_timings([(20, 18, 18), (5, 25, 28)], 10, 40, 'OPEN batch timing')
+
+    def test_producer_cannot_declare_a_different_workload_fixture(self):
+        producer = {'source': 'a' * 40, 'host_source': identity(SOURCE), 'fixture': identity(FIXTURE)}
+        verify_endurance_source(producer)
+        producer['fixture']['sha256'] = '1' * 64
+        with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
+            verify_endurance_source(producer)
 
     def test_open_end_cannot_occur_after_its_barrier_even_inside_outer_span(self):
         end = {'at_ms': 4002, 'end_ms': 4001}

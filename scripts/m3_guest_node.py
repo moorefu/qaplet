@@ -101,6 +101,8 @@ def endurance_commands(lane):
 
 
 def endurance_inputs(args, seed):
+    from sdk_node_endurance import SOURCE, verify_endurance_source
+
     producer = json.loads(args.supplier.read_bytes())
     host = json.loads(args.endurance.read_bytes())
     recipe = producer['sdk_recipe']
@@ -112,6 +114,8 @@ def endurance_inputs(args, seed):
     require(host['source'] == recipe['git_commit'] and host['recipe'] == recipe['sha256'] and
             same(host['archive'], producer['package']) and same(host['supplier'], checked(args.supplier)),
             'External endurance Host and selected supplier differ')
+    verify_endurance_source(host)
+    checked(args.endurance.parent / SOURCE.name, host['host_source'])
     require(seed.read_bytes() == SEED, 'Unexpected mixed binary input')
     capture = ROOT / 'tests/fixtures/sdk/m3-guest-node.sh'
     files = [payload(CAPTURE, checked(capture)),
@@ -269,7 +273,9 @@ def export_oracle(args):
 
 
 def require_distinct_export_output(output, sidecar, label):
-    require(output.resolve() != sidecar.resolve(), f'Manifest output collides with the reserved {label} path')
+    output, sidecar = output.resolve(), sidecar.resolve()
+    require(output != sidecar and (output.parent != sidecar.parent or output.name.casefold() != sidecar.name.casefold()),
+            f'Manifest output collides with the reserved {label} path')
 
 
 def export_endurance(args):

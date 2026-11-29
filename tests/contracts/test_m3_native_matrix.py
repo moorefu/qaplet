@@ -84,6 +84,30 @@ class OracleInvocationContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "profile input inventory"):
                 verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
 
+    def test_probe_rejects_a_leaf_mapped_away_from_the_actual_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "oracle-profile"
+            package = cwd / "node_modules/qaplet-oracle-profile"
+            package.mkdir(parents=True)
+            files = {"addons.cjs": b"tampered", "fallback.cjs": b"module.exports = 'fallback';\n",
+                     "sync.mjs": b"export default 'module-sync';\n", "package.json": json.dumps({
+                         "name": "qaplet-oracle-profile", "exports": {"node-addons": "./addons.cjs",
+                                                                      "module-sync": "./sync.mjs", "default": "./fallback.cjs"}}).encode()}
+            for name, payload in files.items():
+                (package / name).write_bytes(payload)
+            pristine = root / "addons.cjs"
+            pristine.write_bytes(b"module.exports = 'node-addons';\n")
+            inputs = [identity(path) for path in sorted(package.iterdir())]
+            inputs[0] = {**identity(pristine), "path": str(package / "addons.cjs")}
+            expression = ("JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
+                          "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+            oracle = {"executable": {"path": "node"}, "profile_inputs": inputs,
+                      "probe": {"argv": ["node", "-p", expression]}}
+            originals = Originals([f"{package / 'addons.cjs'}={pristine}"])
+            with self.assertRaisesRegex(ValueError, "actual probe directory"):
+                verify_profile_probe(originals, oracle, [], "linux-x64", cwd)
+
     def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
         from types import SimpleNamespace
 

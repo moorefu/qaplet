@@ -365,10 +365,14 @@ def verify_profile_probe(originals, oracle, flags, target, cwd):
     inputs = {recorded_path(item["path"]): item for item in oracle["profile_inputs"]}
     require(len(inputs) == len(oracle["profile_inputs"]) and set(inputs) == {package / name for name in files},
             "Wrong Oracle profile input inventory")
-    require({path.name for path in originals.path(str(package)).iterdir()} == set(files),
+    expected_directory = originals.path(str(cwd)) / 'node_modules' / 'qaplet-oracle-profile'
+    require(originals.path(str(package)) == expected_directory, "Oracle package is outside the actual probe directory")
+    require({path.name for path in expected_directory.iterdir()} == set(files),
             "Unexpected files in the Oracle profile package")
     for name, expected in files.items():
-        require(originals.file(inputs[package / name]).read_bytes() == expected.encode(),
+        actual = originals.file(inputs[package / name])
+        require(actual == expected_directory / name, "Oracle profile input is outside the actual probe directory: " + name)
+        require(actual.read_bytes() == expected.encode(),
                 "Wrong Oracle profile input bytes: " + name)
     check_command(originals, probe, passed=True)
     check_invocation(originals, probe, {"stdio": "regular-files"}, target, cwd)

@@ -10,6 +10,7 @@ import json
 import lzma
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import uuid
 
@@ -31,6 +32,7 @@ DRIVER = '/payload/platform/run.sh'
 RUNTIME = '/payload/platform/python.tar.gz'
 APPS = '/payload/platform/apps.tar.gz'
 PYTHON_LOCK = ROOT / 'guests/arm64-m3-python.lock.json'
+UBUNTU_KEYRING = Path('/usr/share/keyrings/ubuntu-archive-keyring.gpg')
 APP_FILES = {'commander-transform.mjs': ROOT / 'examples/commander-transform.mjs',
              'commander-original-imports.mjs': FIXTURES / 'node-oracle/commander-original-imports.mjs',
              'file-error-fields.mjs': FIXTURES / 'node-commander/file-error-fields.mjs',
@@ -90,15 +92,19 @@ def app_sources(args, evidence):
     return {**sources, **APP_FILES}, checked_graph
 
 
-def verify_python_packages(evidence, metadata, packages, guest_lock):
+def verify_python_packages(evidence, metadata, packages, signer, keyring):
     wanted = {(item['name'], item['version']): item for item in packages}
     available = set()
     for group in metadata:
-        release = evidence.read(group['release']).decode('utf-8')
+        release = evidence.read(group['release'])
+        verification = subprocess.run(['gpgv', '--status-fd=1', '--keyring', str(keyring), '-'],
+                                      input=release, capture_output=True, timeout=30)
+        valid = [line.split()[2] for line in verification.stdout.splitlines() if line.startswith(b'[GNUPG:] VALIDSIG ')]
+        require(verification.returncode == 0 and valid == [signer.encode()],
+                'Locked ARM64 Python release signature failed Ubuntu archive key verification')
         index = evidence.read(group['index'])
         expected = [group['index']['sha256'], str(len(index)), 'main/binary-arm64/Packages.xz']
-        require(any(line.split() == expected for line in release.splitlines()) and
-                '[GNUPG:] VALIDSIG ' + guest_lock['signer_fingerprint'] + ' ' in group['signature'],
+        require(any(line.split() == expected for line in release.decode('utf-8').splitlines()),
                 'Locked ARM64 Python index must match its signed Ubuntu release')
         for stanza in lzma.decompress(index).decode('utf-8').split('\n\n'):
             fields = dict(line.split(': ', 1) for line in stanza.splitlines() if ': ' in line and not line[0].isspace())
@@ -109,11 +115,20 @@ def verify_python_packages(evidence, metadata, packages, guest_lock):
                         package['filename'], package['sha256'], str(package['size_bytes'])):
                     available.add(key)
     require(available == wanted.keys(), 'Locked ARM64 Python packages must belong to the signed Ubuntu indexes')
-    for package in packages:
-        evidence.read(package)
 
 
-def verified_python_runtime(evidence, python_report):
+def verify_python_package_members(package_tar, members):
+    with tarfile.open(fileobj=BytesIO(package_tar), mode='r:') as archive:
+        for member in members:
+            source = archive.extractfile(member['source'])
+            require(source is not None, 'Signed ARM64 Python package member is missing: ' + member['source'])
+            with source:
+                data = source.read()
+            require(len(data) == member['size_bytes'] and hashlib.sha256(data).hexdigest() == member['sha256'],
+                    'Signed ARM64 Python package member differs from the deployed bundle: ' + member['target'])
+
+
+def verified_python_runtime(evidence, python_report, keyring=UBUNTU_KEYRING):
     runtime = evidence.json(checked(python_report))
     lock = evidence.json(checked(PYTHON_LOCK))
     guest_lock = evidence.json(checked(ROOT / 'guests/arm64.lock.json'))
@@ -123,17 +138,25 @@ def verified_python_runtime(evidence, python_report):
             'Locked ARM64 Python observer receipt and bundle required')
     evidence.read(runtime['source'])
     metadata = runtime['metadata']
-    require(len(metadata) == len(lock['metadata']) and all(
-        same(record[key], pinned[key]) for record, pinned in zip(metadata, lock['metadata']) for key in ('release', 'index')),
-        'Locked ARM64 Python metadata inventory differs')
+    require(len(metadata) == len(lock['metadata']), 'Locked ARM64 Python metadata inventory differs')
+    for record, pinned in zip(metadata, lock['metadata']):
+        require(all(same(record[key], pinned[key]) for key in ('release', 'index')) and
+                hashlib.sha256(record['signature'].encode()).hexdigest() == pinned['signature_status_sha256'],
+                'Locked ARM64 Python metadata or original signature status differs')
     packages = runtime['packages']
     require([{key: value for key, value in package.items() if key != 'path'} for package in packages] == lock['packages'],
             'Locked ARM64 Python package inventory differs')
-    verify_python_packages(evidence, metadata, packages, guest_lock)
     members = runtime['members']
     inventory = json.dumps(members, sort_keys=True, separators=(',', ':')).encode()
     require(len(members) == lock['members']['count'] and hashlib.sha256(inventory).hexdigest() == lock['members']['inventory_sha256'],
             'Locked ARM64 Python member inventory differs')
+    evidence.read(checked(keyring))
+    verify_python_packages(evidence, metadata, packages, guest_lock['signer_fingerprint'], keyring.resolve())
+    for package in packages:
+        original = evidence.read(package)
+        process = subprocess.run(['dpkg-deb', '--fsys-tarfile', '-'], input=original, capture_output=True, timeout=60)
+        require(process.returncode == 0, 'Cannot read locked ARM64 Python package: ' + package['name'])
+        verify_python_package_members(process.stdout, [item for item in members if item['package'] == package['name']])
     expected = {member['target']: member for member in members}
     bundle = runtime['bundle']
     with tarfile.open(fileobj=BytesIO(evidence.read(bundle)), mode='r:gz') as archive:
@@ -155,7 +178,7 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
             producer['sdk_recipe']['working_tree_dirty'] is False, 'A successful frozen Ubuntu supply is required')
     members = {row['file']: row for row in producer['package']['members']}
     oracle, lock = oracle_inputs(args, evidence, allow_extract=allow_extract)
-    runtime = verified_python_runtime(evidence, args.python_report)
+    runtime = verified_python_runtime(evidence, args.python_report, args.ubuntu_keyring)
     observer = 'm3-guest-node-terminal-host.py' if args.side == 'sdk' else 'm3-guest-node-platform.py'
     files = [payload(DRIVER, checked(FIXTURES / 'sdk/m3-guest-node-platform.sh')),
              payload(RUNTIME, runtime),
@@ -191,6 +214,7 @@ def platform_selection(args, producer):
 def export(args, bundle, evidence):
     inputs = args.output.parent / 'inputs'
     require_distinct_export_output(args.output, bundle, 'app bundle')
+    require_distinct_export_output(args.output, inputs, 'inputs')
     require(not args.output.resolve().is_relative_to(inputs.resolve()), 'Manifest output collides with the reserved inputs path')
     require(all(not path.exists() and not path.is_symlink() for path in (bundle, inputs)),
             'Choose fresh POSIX guest input and app bundle paths')
@@ -321,6 +345,7 @@ def main():
     parser.add_argument('--oracle-guest-report', type=Path)
     parser.add_argument('--tty-host', type=Path)
     parser.add_argument('--paths', type=Path)
+    parser.add_argument('--ubuntu-keyring', type=Path, default=UBUNTU_KEYRING)
     args = parser.parse_args()
     if args.operation == 'verify' and not (args.manifest and args.guest_report):
         parser.error('verify requires --manifest and --guest-report')
@@ -330,7 +355,7 @@ def main():
         parser.error('SDK terminal validation requires the audited --tty-host receipt')
     guard_evidence_outputs([args.output], [args.supplier, args.npm_report, args.python_report, args.oracle_libraries,
                                           args.oracle_acquisition, args.manifest, args.guest_report, args.oracle_manifest,
-                                          args.oracle_guest_report, args.paths], [args.distribution])
+                                          args.oracle_guest_report, args.paths], [args.distribution], files=[args.ubuntu_keyring])
     require(not args.output.exists(), 'Choose a new POSIX guest output')
     bundle = (args.output if args.operation == 'export' else args.manifest).parent / 'apps.tar.gz'
     evidence = replay_evidence(args.paths)
@@ -341,7 +366,7 @@ def main():
               'started_at': now(), 'status': 'fail', 'evidence_verified': False, 'release_ready': False}
     try:
         replay(args, bundle, evidence, report)
-    except (BuildError, KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+    except (BuildError, KeyError, OSError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         report.update(reason=str(error))
     report.update(finished_at=now(), evidence_index=list(evidence.index.values()))
     write_evidence_report(args.output, report)
