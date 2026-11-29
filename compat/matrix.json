@@ -330,8 +330,8 @@
     {
       "id": "node:stream/promises",
       "bare": true,
-      "registered": false,
-      "provider": ""
+      "registered": true,
+      "provider": "stream"
     },
     {
       "id": "node:stream/web",
@@ -1706,6 +1706,51 @@
       "seam": "Identical fixed Node mapped-file access, positioned/current cursor, growth, append and temporary lifetime"
     },
     {
+      "id": "29-file-stream-controlled",
+      "source": "tests/native/sdk_node_file_stream_faults.c",
+      "seam": "Separately linked package-only C with controlled OS short-write error and SDK allocator failure, external callbacks and first-cause assertions"
+    },
+    {
+      "id": "29-file-stream-budgets",
+      "source": "tests/fixtures/node-fs-stream/limits.mjs",
+      "seam": "Public package-only C limits test over regular files, with queue refusal before admission, data recovery, and sub-block native I/O"
+    },
+    {
+      "id": "29-file-stream-physical-retirement",
+      "source": "tests/native/sdk_node_file_streams.c",
+      "seam": "Package-only C and real Ubuntu FIFO verify Abort, stream close under operation saturation, and file handle retirement after SDK stop, direct Runtime close, and dispatch-limit failure"
+    },
+    {
+      "id": "29-file-stream-unsupported",
+      "source": "tests/fixtures/node-oracle/fs-stream-unsupported.mjs",
+      "seam": "Product-only option rejection before opening any file"
+    },
+    {
+      "id": "29-file-stream-read",
+      "source": "tests/fixtures/node-oracle/fs-stream-read.mjs",
+      "seam": "Public CLI and fixed Node read stream highWaterMark, event order, byte range, logical cursor and ownership"
+    },
+    {
+      "id": "29-file-stream-write",
+      "source": "tests/fixtures/node-oracle/fs-stream-write.mjs",
+      "seam": "Public CLI and fixed Node positioned write, backpressure and write/end/finish/close partial order"
+    },
+    {
+      "id": "29-file-stream-handle",
+      "source": "tests/fixtures/node-oracle/fs-stream-handle.mjs",
+      "seam": "Public CLI and fixed Node FileHandle factories, incremental encoding, suppressed close events and close following accepted I/O"
+    },
+    {
+      "id": "29-file-stream-close",
+      "source": "tests/fixtures/node-oracle/fs-stream-close.mjs",
+      "seam": "Public CLI and fixed Node explicit close and Abort event/callback order"
+    },
+    {
+      "id": "29-guest-promise-constructor-and-file-close",
+      "source": "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs",
+      "seam": "Public Linux CLI and fixed Node with an attached ReadStream and a throwing Promise constructor getter"
+    },
+    {
       "id": "27-async-open",
       "source": "tests/fixtures/node-oracle/fs-async-open.mjs",
       "seam": "Identical public CLI and fixed original Node callback open followed by descriptor read and close"
@@ -2294,6 +2339,26 @@
       "id": "24-duplex-budget",
       "source": "tests/native/sdk_node_duplex.c",
       "seam": "package-only C header/archive"
+    },
+    {
+      "id": "25-stream-composition-success",
+      "source": "tests/fixtures/node-oracle/stream-composition-success.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-cancellation",
+      "source": "tests/fixtures/node-oracle/stream-composition-cancellation.mjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-failures",
+      "source": "tests/fixtures/node-oracle/stream-composition-failures.cjs",
+      "seam": "public file CLI and fixed raw Oracle"
+    },
+    {
+      "id": "25-stream-composition-budget",
+      "source": "tests/native/sdk_node_composition.c",
+      "seam": "package-only C header/archive with public Node resource snapshots"
     },
     {
       "id": "32-tty-raw",
@@ -9498,6 +9563,543 @@
       "evidence": []
     },
     {
+      "id": "29-fs-createReadStream",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "createReadStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CreateReadStream",
+      "cases": [
+        "29-file-stream-read",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-ReadStream",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "ReadStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "ReadStreamConstructor",
+      "cases": [
+        "29-file-stream-read",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-promises-FileHandle.prototype.createReadStream",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.createReadStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CreateHandleReadStream",
+      "cases": [
+        "29-file-stream-read",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-createWriteStream",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "createWriteStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "CreateWriteStream",
+      "cases": [
+        "29-file-stream-write",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-WriteStream",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "WriteStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "WriteStreamConstructor",
+      "cases": [
+        "29-file-stream-write",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-promises-FileHandle.prototype.createWriteStream",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.createWriteStream",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(options?: Omit<WriteStreamOptions, \"fd\"> | null) => WriteStream",
+      "cases": [
+        "29-file-stream-write",
+        "29-file-stream-handle",
+        "29-file-stream-close"
+      ],
+      "difference": "Uses bounded logical descriptors and shared native work. File source is consumed through the public byte stream with default autoClose and emitClose. Explicit close drains accepted writes and awaits retirement.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-fd",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.fd",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number | import(\"node:fs/promises\").FileHandle | null",
+      "cases": [
+        "29-file-stream-handle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-flags",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.flags",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string | number",
+      "cases": [
+        "29-file-stream-write"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-mode",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.mode",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string | number",
+      "cases": [
+        "29-file-stream-write"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-autoClose",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.autoClose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "29-file-stream-read"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-emitClose",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.emitClose",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "29-file-stream-handle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-highWaterMark",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.highWaterMark",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "29-file-stream-read"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-start",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.start",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "29-file-stream-read"
+      ],
+      "difference": "The offset follows byte positions and preserves the original descriptor cursor when explicitly supplied.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-FileStreamOptions-signal",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "29-file-stream-close"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-ReadStreamOptions-encoding",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "ReadStreamOptions.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string | null",
+      "cases": [
+        "29-file-stream-handle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-ReadStreamOptions-end",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "ReadStreamOptions.end",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "number",
+      "cases": [
+        "29-file-stream-read"
+      ],
+      "difference": "The offset follows byte positions and preserves the original descriptor cursor when explicitly supplied.",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-WriteStreamOptions-encoding",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "WriteStreamOptions.encoding",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "string | null",
+      "cases": [
+        "29-file-stream-handle"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-fs-WriteStreamOptions-flush",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "WriteStreamOptions.flush",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "false",
+      "cases": [
+        "29-file-stream-write"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "29-files-unsupported-stream-fs",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.fs",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
+      "difference": "Custom filesystem objects and platform handles are outside the file stream subset.",
+      "evidence": []
+    },
+    {
+      "id": "29-files-unsupported-stream-windowsHandle",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "FileStreamOptions.windowsHandle",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
+      "difference": "Custom filesystem objects and platform handles are outside the file stream subset.",
+      "evidence": []
+    },
+    {
+      "id": "29-files-unsupported-stream-flush",
+      "module": "node:fs",
+      "dimension": "option",
+      "path": "WriteStreamOptions.flush:true",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "unsupported",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "29-file-stream-unsupported"
+      ],
+      "difference": "File write stream flush accepts false. Flush requesting fsync is outside the supported subset.",
+      "evidence": []
+    },
+    {
       "id": "27-files-open",
       "module": "node:fs",
       "dimension": "export",
@@ -9796,6 +10398,33 @@
       ],
       "difference": "Bounded Runtime-owned logical fd; native completion delivered on the owner.",
       "evidence": []
+    },
+    {
+      "id": "29-filehandle-close-promise-hooks",
+      "module": "node:fs/promises",
+      "dimension": "profile",
+      "path": "FileHandle.prototype.close.promiseHooks",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "linux-x64"
+      ],
+      "status": "partial",
+      "execution": "fail",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "29-guest-promise-constructor-and-file-close"
+      ],
+      "difference": "With an attached ReadStream and a throwing Promise.prototype.constructor getter, fixed Node v24.21.0 invokes the getter and rejects the close Promise. Qaplet uses the intrinsic species for private completion and fulfills the close Promise without invoking the getter. Both close the stream and retire the descriptor.",
+      "evidence": [
+        ".scratch/qaplet-m3/29-promise-hooks-evidence.json"
+      ]
     },
     {
       "id": "27-fs-readFile",
@@ -12928,7 +13557,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Pipeline, finished and Web Streams are absent.",
+      "difference": "Stream classes share the instance object cap; Duplex sides have independent queue limits. Web Streams are absent.",
       "evidence": []
     },
     {
@@ -15066,6 +15695,380 @@
       "declaration": "(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void",
       "cases": [
         "24-transform-flow"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-module",
+      "module": "node:stream/promises",
+      "dimension": "module",
+      "path": "",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "module",
+      "callable": false,
+      "declaration": "",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
+      ],
+      "difference": "Pipeline consumes Qaplet Node streams; iterable, function, and Web Stream stages are outside this subset.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-pipeline",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "pipeline",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "Pipeline",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
+      ],
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages. The chain length is bounded by the configured Stream object limit.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-finished",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "finished",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "Finished",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises",
+      "module": "node:stream",
+      "dimension": "export",
+      "path": "promises",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "import(\"node:stream/promises\").StreamPromises",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-default",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "default",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "StreamPromises",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-pipeline",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "pipeline",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PromisePipeline",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
+      ],
+      "difference": "Routes Qaplet Node streams and excludes iterable, function, and Web Stream stages. The chain length is bounded by the configured Stream object limit.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-finished",
+      "module": "node:stream/promises",
+      "dimension": "export",
+      "path": "finished",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "PromiseFinished",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation",
+        "25-stream-composition-failures",
+        "25-stream-composition-budget"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PromiseFinishedOptions.cleanup",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PromiseFinishedOptions.cleanup",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "Default false; Abort removes listeners for the canceled wait regardless of cleanup.",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.readable",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.readable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.writable",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.writable",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.error",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.error",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-FinishedOptions.signal",
+      "module": "node:stream",
+      "dimension": "option",
+      "path": "FinishedOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PipelineOptions.signal",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PipelineOptions.signal",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "AbortSignal",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
+      ],
+      "difference": "",
+      "evidence": []
+    },
+    {
+      "id": "25-stream-promises-PipelineOptions.end",
+      "module": "node:stream/promises",
+      "dimension": "option",
+      "path": "PipelineOptions.end",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "profile",
+      "callable": false,
+      "declaration": "boolean",
+      "cases": [
+        "25-stream-composition-success",
+        "25-stream-composition-cancellation"
       ],
       "difference": "",
       "evidence": []

@@ -5,7 +5,7 @@
 **Blocked by:** [30 Node 标准流与真实重定向](30-stdio-redirection.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q32
 **User stories:** US-120、US-121、US-122
@@ -32,3 +32,5 @@
 ## Comments
 
 2026-11-07：用户确认48张拆分后发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29，第 30 票完成本地验收，从当时的集成基线 `5285d54` 在 `codex/qaplet-m3-33` 独立工作树领取。

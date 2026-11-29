@@ -37,6 +37,10 @@ METHODS={
  'Dirent':'typeof Dirent',
  'realpathSync':'RealpathSync',
  'realpath':'RealpathAsync',
+ 'createReadStream':'CreateReadStream',
+ 'createWriteStream':'CreateWriteStream',
+ 'ReadStream':'ReadStreamConstructor',
+ 'WriteStream':'WriteStreamConstructor',
  'promises':'import("node:fs/promises").PromiseFS',
  'default':'FS'}
 PROMISES={'stat':'(path: PathLike, options?: StatAsyncOptions) => Promise<Stats>',
@@ -57,12 +61,24 @@ FILE_HANDLE={'fd':('number','number'),
  'read':('function','{ (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; }'),
  'write':('function','{ <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; }'),
  'stat':('function','(options?: { bigint?: false }) => Promise<Stats>'),
- 'close':('function','() => Promise<void>')}
+ 'close':('function','() => Promise<void>'),
+ 'createReadStream':('function','CreateHandleReadStream'),
+ 'createWriteStream':('function','(options?: Omit<WriteStreamOptions, "fd"> | null) => WriteStream')}
+STREAM_OPTIONS={
+ 'FileStreamOptions': {
+  'fd':'number | import("node:fs/promises").FileHandle | null',
+  'flags':'string | number', 'mode':'string | number', 'autoClose':'boolean',
+  'emitClose':'boolean', 'highWaterMark':'number', 'start':'number', 'signal':'AbortSignal'},
+ 'ReadStreamOptions': {'encoding':'string | null','end':'number'},
+ 'WriteStreamOptions': {'encoding':'string | null','flush':'false'}}
 IMPLEMENTED={('node:fs',k):('object' if k in ('default','promises','constants') else 'function',v) for k,v in METHODS.items()}
 IMPLEMENTED.update({('node:fs/promises',k):('object' if k=='default' else 'function',v) for k,v in PROMISES.items()})
 IMPLEMENTED.update({('node:fs/promises','FileHandle.prototype.'+k):v for k,v in FILE_HANDLE.items()})
+IMPLEMENTED.update({('node:fs',f'{name}.{key}'):('profile',value)
+ for name,options in STREAM_OPTIONS.items() for key,value in options.items()})
 def declarations():
- lines=['/// <reference path="./node-abort.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','// Generated from compat/matrix.json; logical files.', 'declare module "node:fs" {',
+ lines=['/// <reference path="./node-abort.d.ts" />','/// <reference path="./node-buffer.d.ts" />','/// <reference path="./node-url.d.ts" />','/// <reference path="./node-stream.d.ts" />','// Generated from compat/matrix.json; logical files.', 'declare module "node:fs" {',
+ '  import type { Readable, ReadableByteChunk, ReadableByteOutput, StreamCallback, Writable } from "node:stream";',
  '  export type PathLike = string | import("node:url").URL;',
  '  export type OpenCallback = (error: Error | null, fd: number) => void;',
  '  export type ReadCallback<T> = (error: Error | null, bytesRead: number, buffer: T) => void;',
@@ -72,7 +88,38 @@ def declarations():
  '  export interface ReadOptions { offset?: number; length?: number; position?: number | bigint | null; }',
  '  export interface WriteOptions { offset?: number; length?: number; position?: number | null; }',
  '  export interface FileOptions { encoding?: string | null; flag?: string | number; mode?: string | number; }',
- '  export interface AsyncFileOptions extends FileOptions { signal?: AbortSignal; flush?: false; }',
+ '  export interface AsyncFileOptions extends FileOptions { signal?: AbortSignal; flush?: false; }']
+ for name,options in STREAM_OPTIONS.items():
+  parent='' if name=='FileStreamOptions' else ' extends FileStreamOptions'
+  lines.append(f'  export interface {name}{parent} {{')
+  lines.extend(f'    {key}?: {value};' for key,value in options.items())
+  lines.append('  }')
+ lines+=['  export interface FileStream {',
+ '    readonly fd: number | null; readonly pending: boolean; readonly path?: string;',
+ '    readonly flags?: string | number; readonly mode?: string | number; readonly start?: number; readonly autoClose: boolean;',
+ '    close(callback?: StreamCallback): void;',
+ '  }',
+ '  export interface ReadStream<Output = ReadableByteOutput | string> extends Readable<ReadableByteChunk, Output>, FileStream {',
+ '    readonly bytesRead: number; readonly end: number;',
+ '  }',
+ '  export interface WriteStream extends Writable, FileStream { readonly bytesWritten: number; }',
+ '  export interface CreateReadStream {',
+ '    (path: PathLike | null | undefined, options: string | (ReadStreamOptions & { encoding: string })): ReadStream<string>;',
+ '    (path: PathLike | null | undefined, options?: (ReadStreamOptions & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;',
+ '    (path: PathLike | null | undefined, options: ReadStreamOptions): ReadStream;',
+ '  }',
+ '  export type CreateWriteStream = (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null) => WriteStream;',
+ '  export interface ReadStreamConstructor extends CreateReadStream {',
+ '    new (path: PathLike | null | undefined, options: string | (ReadStreamOptions & { encoding: string })): ReadStream<string>;',
+ '    new (path: PathLike | null | undefined, options?: (ReadStreamOptions & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;',
+ '    new (path: PathLike | null | undefined, options: ReadStreamOptions): ReadStream;',
+ '    readonly prototype: ReadStream;',
+ '  }',
+ '  export interface WriteStreamConstructor {',
+ '    (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null): WriteStream;',
+ '    new (path: PathLike | null | undefined, options?: string | WriteStreamOptions | null): WriteStream;',
+ '    readonly prototype: WriteStream;',
+ '  }',
  '  export interface StatOptions { bigint?: false; throwIfNoEntry?: boolean; }',
  '  export interface StatAsyncOptions { bigint?: false; }',
  '  export type StatCallback = (error: Error | null, stats?: Stats) => void;',
@@ -144,7 +191,16 @@ def declarations():
  for k,v in METHODS.items():
   if k not in ('default','Stats','Dirent'):lines.append('  export const '+k+': '+v+';')
  lines+=['  const _default: FS;', '  export default _default;', '}', 'declare module "fs" { export * from "node:fs"; export { default } from "node:fs"; }',
- 'declare module "node:fs/promises" {', '  import type { AsyncFileOptions, AsyncRemoveOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions, ReadOptions, RealpathOptions, StatAsyncOptions, Stats, WriteOptions } from "node:fs";',
+ 'declare module "node:fs/promises" {',
+ '  import type { AsyncFileOptions, AsyncRemoveOptions, Dirent, MakeDirectoryOptions, PathLike, ReadDirectoryOptions,',
+ '    ReadOptions, ReadStream, ReadStreamOptions, RealpathOptions, StatAsyncOptions, Stats,',
+ '    WriteOptions, WriteStream, WriteStreamOptions } from "node:fs";',
+ '  import type { ReadableByteOutput } from "node:stream";',
+ '  export interface CreateHandleReadStream {',
+ '    (options: Omit<ReadStreamOptions, "fd"> & { encoding: string }): ReadStream<string>;',
+ '    (options?: (Omit<ReadStreamOptions, "fd"> & { encoding?: null }) | null): ReadStream<ReadableByteOutput>;',
+ '    (options: Omit<ReadStreamOptions, "fd">): ReadStream;',
+ '  }',
  '  export interface ReadResult<T> { bytesRead: number; buffer: T; }',
  '  export interface WriteResult<T> { bytesWritten: number; buffer: T; }',
  '  export interface FileHandle {']

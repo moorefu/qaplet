@@ -137,9 +137,26 @@ TRANSFORM_OPTIONS = {
 TRANSFORM_METHOD = '(chunk: Chunk, encoding: string | null | undefined, callback: TransformCallback<Input>) => void'
 EXPORTS = {'default': 'StreamConstructor', 'Stream': 'StreamConstructor', 'Writable': 'WritableConstructor',
            'Readable': 'ReadableConstructor', 'Duplex': 'DuplexConstructor',
-           'Transform': 'TransformConstructor', 'PassThrough': 'PassThroughConstructor'}
+           'Transform': 'TransformConstructor', 'PassThrough': 'PassThroughConstructor',
+           'pipeline': 'Pipeline', 'finished': 'Finished'}
 MODULE = 'node:stream'
+PROMISES = 'node:stream/promises'
+PROMISES_TYPE = 'import("node:stream/promises").StreamPromises'
+FINISHED_OPTIONS = {'readable': 'boolean', 'writable': 'boolean', 'error': 'boolean', 'signal': 'AbortSignal'}
+PIPELINE_OPTIONS = {'signal': 'AbortSignal', 'end': 'boolean'}
 IMPLEMENTED = {(MODULE, name): ('function', declaration) for name, declaration in EXPORTS.items()}
+IMPLEMENTED.update({
+    (MODULE, 'promises'): ('object', PROMISES_TYPE),
+    (PROMISES, 'default'): ('object', 'StreamPromises'),
+    (PROMISES, 'pipeline'): ('function', 'PromisePipeline'),
+    (PROMISES, 'finished'): ('function', 'PromiseFinished'),
+    (PROMISES, 'PromiseFinishedOptions.cleanup'): ('profile', 'boolean'),
+})
+for module, name, options in (
+    (MODULE, 'FinishedOptions', FINISHED_OPTIONS), (PROMISES, 'PipelineOptions', PIPELINE_OPTIONS),
+):
+    IMPLEMENTED.update({(module, name + '.' + option): ('profile', declaration)
+                        for option, declaration in options.items()})
 IMPLEMENTED.update({(MODULE, 'Writable.prototype.' + name): ('function', declaration)
                     for name, declaration in METHODS.items()})
 IMPLEMENTED.update({(MODULE, 'Writable.prototype.' + name): ('number' if declaration == 'number' else
@@ -195,6 +212,8 @@ def constructor_declarations(name, options):
 def declarations(matrix):
     entries = {entry['path']: entry['declaration'] for entry in matrix['entries']
                if entry['module'] == MODULE and entry['declaration']}
+    promises = {entry['path']: entry['declaration'] for entry in matrix['entries']
+                if entry['module'] == PROMISES and entry['declaration']}
     lines = [
         '/// <reference path="./node-events.d.ts" />',
         '/// <reference path="./node-abort.d.ts" />',
@@ -304,6 +323,25 @@ def declarations(matrix):
     lines += constructor_declarations('Transform', 'TransformOptions')
     lines += constructor_declarations('PassThrough', 'TransformOptions')
     lines += [
+        '  export type ReadableSide = Readable<any, any>;',
+        '  export type WritableSide = Writable<any, any>;',
+        '  export type PipelineStreams<Destination extends WritableSide> =',
+        '    [ReadableSide, ...Duplex<any, any, any>[], Destination];',
+        '  export interface Pipeline {',
+        '    <Destination extends WritableSide>(...streams: [...PipelineStreams<Destination>, StreamCallback]): Destination;',
+        '    <Destination extends WritableSide>(streams: Readonly<PipelineStreams<Destination>>, callback: StreamCallback): Destination;',
+        '  }',
+        '  export interface FinishedOptions {',
+    ]
+    for name in FINISHED_OPTIONS:
+        lines.append(f"    {name}?: {entries['FinishedOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export interface Finished {',
+        '    (stream: ReadableSide | WritableSide, callback: StreamCallback): () => void;',
+        '    (stream: ReadableSide | WritableSide, options: FinishedOptions | null | undefined,',
+        '      callback: StreamCallback): () => void;',
+        '  }',
         '  export interface StreamConstructor {',
         '    new (): Stream;',
         '    Stream: StreamConstructor;',
@@ -312,6 +350,9 @@ def declarations(matrix):
         '    Duplex: DuplexConstructor;',
         '    Transform: TransformConstructor;',
         '    PassThrough: PassThroughConstructor;',
+        f"    pipeline: {entries['pipeline']};",
+        f"    finished: {entries['finished']};",
+        f"    readonly promises: {entries['promises']};",
         '  }',
         f"  export const Stream: {entries['Stream']};",
         f"  export const Writable: {entries['Writable']};",
@@ -319,9 +360,43 @@ def declarations(matrix):
         f"  export const Duplex: {entries['Duplex']};",
         f"  export const Transform: {entries['Transform']};",
         f"  export const PassThrough: {entries['PassThrough']};",
+        f"  export const pipeline: {entries['pipeline']};",
+        f"  export const finished: {entries['finished']};",
+        f"  export const promises: {entries['promises']};",
         f"  const stream: {entries['default']};",
         '  export default stream;',
         '}',
         'declare module "stream" { export * from "node:stream"; export {default} from "node:stream"; }',
+        'declare module "node:stream/promises" {',
+        '  import type {FinishedOptions, PipelineStreams, ReadableSide, WritableSide} from "node:stream";',
+        '  export interface PipelineOptions {',
+    ]
+    for name in PIPELINE_OPTIONS:
+        lines.append(f"    {name}?: {promises['PipelineOptions.' + name]};")
+    lines += [
+        '  }',
+        '  export interface PromiseFinishedOptions extends FinishedOptions {',
+        f"    cleanup?: {promises['PromiseFinishedOptions.cleanup']};",
+        '  }',
+        '  export interface PromisePipeline {',
+        '    <Destination extends WritableSide>(...streams: PipelineStreams<Destination> |',
+        '      [...PipelineStreams<Destination>, PipelineOptions]): Promise<void>;',
+        '    <Destination extends WritableSide>(streams: Readonly<PipelineStreams<Destination>>,',
+        '      options?: PipelineOptions): Promise<void>;',
+        '  }',
+        '  export type PromiseFinished = (stream: ReadableSide | WritableSide,',
+        '    options?: PromiseFinishedOptions | null) => Promise<void>;',
+        '  export interface StreamPromises {',
+        f"    pipeline: {promises['pipeline']};",
+        f"    finished: {promises['finished']};",
+        '  }',
+        f"  export const pipeline: {promises['pipeline']};",
+        f"  export const finished: {promises['finished']};",
+        f"  const promises: {promises['default']};",
+        '  export default promises;',
+        '}',
+        'declare module "stream/promises" {',
+        '  export * from "node:stream/promises"; export {default} from "node:stream/promises";',
+        '}',
     ]
     return '\n'.join(lines) + '\n'

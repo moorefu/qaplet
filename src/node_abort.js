@@ -314,8 +314,9 @@ for(const constructor of [Event,EventTarget]) {
 // prototype lookups to manufacture the private resistant option. Dynamic signal
 // methods still preserve the Oracle's public getter/override behavior.
 return {
-  listen(value,callback){
+  listen(value,callback,once){
     const type='abort',opt={__proto__:null};
+    if(once)opt.once=true;
     apply(weakSet,resistantOptions,[opt,{target:value,type,callback}]);
     try{apply(value.addEventListener,value,[type,callback,opt]);}
     finally{apply(weakDelete,resistantOptions,[opt]);}

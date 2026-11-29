@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, installStdio, ioBlock) {
+(function (EventEmitter, buffer, abort, defer, native, byteHighWaterMark, installFileService, installStdio, ioBlock) {
   'use strict';
 
   const {apply, construct} = Reflect;
@@ -17,7 +17,7 @@
   const readInteger = parseInt;
   const ignore = () => {};
 
-  const CREATE = 0, CHECK = 1, ACCEPT = 2, RELEASE = 3, RETIRE = 4, REPLACE = 5;
+  const CREATE = 0, CHECK = 1, ACCEPT = 2, RELEASE = 3, RETIRE = 4, REPLACE = 5, CHECK_CHAIN = 6;
   const invalid = (code, message) => assign(new TypeErrorType(message), {code});
   const failure = (code, message) => assign(new ErrorType(message), {code});
   const destroyedError = () => failure('ERR_STREAM_DESTROYED', 'Stream is destroyed');
@@ -25,7 +25,10 @@
 
   const streamConstruction = Symbol();
   const standardOutput = Symbol();
-  let closeObservers;
+  let closeObservers, readStatus, writeStatus, connectPipe;
+  const abortErrors = new WeakSet();
+  const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
+  let fileReadableError, fileReadablePush, drainFileWritable;
 
   function notifyClose(stream) {
     const observers = closeObservers(stream);
@@ -75,6 +78,8 @@
     #decodeStrings;
     #defaultEncoding;
     #autoDestroy;
+    #closeOnFinish = false;
+    #fileCloseFailure;
     #emitClose;
     #signal;
     #onAbort;
@@ -87,6 +92,20 @@
     #pendingCallbacks = 0;
     #syncWrites = [];
     #endCallbacks = [];
+
+    static {
+      writeStatus = stream => stream !== null && typeof stream === 'object' && #state in stream ? {
+        state: stream.#state, finished: stream.#finished, drained: stream.#ending && !stream.#length,
+        closes: stream.#autoDestroy && stream.#emitClose,
+      } : undefined;
+      drainFileWritable = (stream, reportError) => {
+        if (stream.#state.destroyed) return;
+        stream.#closeOnFinish = true;
+        if (reportError) stream.#fileCloseFailure = reportError;
+        if (stream.#finished || stream.#state.errored) apply(writableDestroy, stream, [stream.#state.errored]);
+        else apply(writableEnd, stream, []);
+      };
+    }
 
     constructor(options, key = undefined, target, duplex, prepareWrite) {
       if (key !== streamConstruction) target = duplex = undefined;
@@ -219,6 +238,7 @@
     destroy(error) {
       if (this.#state.destroyed) return this;
       this.#state.destroyed = true;
+      this.#fileCloseFailure = undefined;
       this.#duplex?.discardDecoderTail();
       if (error && !this.#state.errored) this.#state.errored = error;
       if (!this.#state.constructing) this.#startDestroy(error ?? null);
@@ -411,7 +431,13 @@
     #prefinish() {
       this.#prefinished = true;
       this.#duplex?.beforePrefinish?.();
-      this.emit('prefinish');
+      try { this.emit('prefinish'); }
+      catch (error) {
+        const reportError = this.#fileCloseFailure;
+        if (reportError) reportError(error);
+        if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        if (!reportError) throw error;
+      }
       this.#scheduleFinish();
     }
 
@@ -422,9 +448,16 @@
         if (this.#state.destroyed || this.#state.errored) return;
         this.#finished = true;
         if (!this.#duplex || this.readableEnded) this.#detachSignal();
-        this.#finishCallbacks(null);
-        this.emit('finish');
-        this.#maybeAutoDestroy();
+        try {
+          this.#finishCallbacks(null);
+          this.emit('finish');
+          if (!this.#closeOnFinish) this.#maybeAutoDestroy();
+        } catch (error) {
+          if (!this.#fileCloseFailure) throw error;
+          this.#fileCloseFailure(error);
+        } finally {
+          if (this.#closeOnFinish) apply(writableDestroy, this, []);
+        }
       });
     }
 
@@ -443,7 +476,8 @@
     #fail(error, deferEvent = false) {
       if (this.#state.destroyed) return;
       if (!this.#state.errored) this.#state.errored = error;
-      if (this.#autoDestroy || this.#state.constructing) this.destroy(this.#state.errored);
+      if (this.#closeOnFinish) apply(writableDestroy, this, [this.#state.errored]);
+      else if (this.#autoDestroy || this.#state.constructing) this.destroy(this.#state.errored);
       else {
         const deliver = () => {
           this.#abandonQueued();
@@ -511,6 +545,8 @@
     }
   }
 
+  const writableDestroy = Writable.prototype.destroy, writableEnd = Writable.prototype.end;
+
   class ReadableStream extends Stream {
     #state;
     #duplex;
@@ -543,6 +579,16 @@
     #ended = false;
     #retired = false;
     #pipes = [];
+
+    static {
+      fileReadableError = (stream, error) => stream.#fail(error);
+      fileReadablePush = (stream, chunk) => stream.#push(chunk, undefined, true);
+      readStatus = stream => stream !== null && typeof stream === 'object' && #state in stream ? {
+        state: stream.#state, finished: stream.#ended, drained: stream.#eof && !stream.#length,
+        closes: stream.#autoDestroy && stream.#emitClose,
+      } : undefined;
+      connectPipe = (stream, destination, end) => stream.#connectPipe(destination, end, true);
+    }
 
     constructor(options, duplex) {
       const objectMode = !!options?.objectMode || !!(duplex && options?.readableObjectMode);
@@ -611,11 +657,19 @@
     _read() { throw failure('ERR_METHOD_NOT_IMPLEMENTED', '_read is not implemented'); }
     _destroy(error, callback) { callback(error); }
 
-    push(chunk, encoding) {
+    push(chunk, encoding) { return this.#push(chunk, encoding, false); }
+
+    #push(chunk, encoding, fileInput) {
       if (chunk === null) {
         if (this.#state.destroyed && this.#duplex) return false;
         if (!this.#eof) {
-          if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          try {
+            if (this.#pending.length) this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, null, true), false);
+          } catch (error) {
+            if (!fileInput) throw error;
+            this.#fail(error);
+            return false;
+          }
           this.#reading = false;
           this.#eof = true;
           this.#retireIfEmpty();
@@ -654,15 +708,21 @@
 
       const direct = this.#flowing === true && !this.#synchronous && !this.#length && this.listenerCount('data') > 0;
       let entry;
-      if (!this.#objectMode && !text) {
-        // Decode work has the per-Buffer input bound. Only its output and
-        // pending bytes compete with retained queue data.
-        if (this.#decoderName) checkInputSize(bytes);
-        else native(CHECK, this.#token, READ_SIDE, bytes, false);
-        const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
-        if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
-        else entry = this.#store(data, bytes, bytes, direct);
-      } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      try {
+        if (!this.#objectMode && !text) {
+          // Decode work has the per-Buffer input bound. Only its output and
+          // pending bytes compete with retained queue data.
+          if (this.#decoderName) checkInputSize(bytes);
+          else native(CHECK, this.#token, READ_SIDE, bytes, false);
+          const data = typeof chunk === 'string' ? fromText(chunk, encoding) : asBuffer(chunk);
+          if (this.#decoderName) entry = this.#storeDecoded(decodeChunk(this.#decoderName, this.#pending, data, false), direct);
+          else entry = this.#store(data, bytes, bytes, direct);
+        } else entry = this.#store(chunk, this.#objectMode ? 1 : chunk.length, bytes, direct);
+      } catch (error) {
+        if (!fileInput) throw error;
+        this.#fail(error);
+        return false;
+      }
       this.#reading = false;
       if (entry) {
         if (direct) this.emit('data', entry.chunk);
@@ -907,7 +967,11 @@
     #flow() { while (this.#flowing && !this.#state.destroyed && this.read() !== null) {} }
 
     pipe(destination, options) {
-      const end = options?.end !== false;
+      this.#connectPipe(destination, options?.end !== false, false);
+      return destination;
+    }
+
+    #connectPipe(destination, end, deferred) {
       const connection = {destination, listeners: [], waiting: false, active: true};
       const disconnect = () => this.#unpipeConnection(connection);
       const drain = () => {
@@ -939,9 +1003,18 @@
         if (!destination.listenerCount('error')) destination.emit('error', error);
       };
       const subscribe = (emitter, method, event, listener) => {
-        emitter[method](event, listener);
+        if (deferred && event === 'data') super.on(event, listener);
+        else emitter[method](event, listener);
         if (connection.active) apply(push, connection.listeners, [[emitter, event, listener]]);
         else emitter.removeListener(event, listener);
+      };
+      const activate = () => {
+        destination.emit('pipe', this);
+        if (this.#state.closed || destination.closed) disconnect();
+        else if (connection.active) {
+          if (destination.writableNeedDrain === true) waitForDrain();
+          else if (!this.#flowing) this.resume();
+        }
       };
 
       apply(push, this.#pipes, [connection]);
@@ -962,18 +1035,13 @@
           destinationClose?.add(disconnect);
           subscribe(this, 'on', 'data', forward);
         }
-        destination.emit('pipe', this);
-        if (this.#state.closed || destination.closed) disconnect();
-        else if (connection.active) {
-          if (destination.writableNeedDrain === true) waitForDrain();
-          else if (!this.#flowing) this.resume();
-        }
+        if (!deferred) activate();
       } catch (error) {
         try { this.#unpipeConnection(connection, false); }
         catch { /* Keep the registration error if a removal listener throws. */ }
         throw error;
       }
-      return destination;
+      if (deferred) return {activate, rollback: () => this.#unpipeConnection(connection, false)};
     }
 
     unpipe(destination) {
@@ -1076,7 +1144,7 @@
         this.#state.constructing = false;
         if (this.#state.destroyed) this.#startDestroy(this.#state.errored ?? error ?? null);
         else if (error) this.#fail(error, true);
-        else this.#scheduleRefill();
+        else if (this.#needReadable || this.#flowing) this.#scheduleRefill();
       });
       try { this._construct(complete); }
       catch (error) { complete(error); }
@@ -1211,13 +1279,338 @@
     }
   }
 
+  class AbortError extends ErrorType {}
+
   function abortError(cause) {
-    const error = !arguments.length ? new ErrorType('The operation was aborted') :
-      new ErrorType('The operation was aborted', {cause});
+    const error = !arguments.length ? new AbortError('The operation was aborted') :
+      new AbortError('The operation was aborted', {cause});
     error.name = 'AbortError';
     error.code = 'ABORT_ERR';
+    apply(addAbortError, abortErrors, [error]);
     return error;
   }
+
+  const prematureClose = () => failure('ERR_STREAM_PREMATURE_CLOSE', 'Premature close');
+  const {isArray} = Array;
+  const PromiseType = Promise;
+
+  function validateSignal(signal) {
+    if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal)))
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
+  }
+
+  function watchFinished(stream, options, callback, pipelineError) {
+    const source = readStatus(stream), destination = writeStatus(stream);
+    const state = (source ?? destination)?.state;
+    if (!state) throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid stream');
+    const reading = options?.readable ?? !!source;
+    const writing = options?.writable ?? !!destination;
+    const errors = options?.error !== false;
+    const signal = options?.signal;
+    validateSignal(signal);
+
+    let readEnded = source?.finished || (source?.drained && !state.errored);
+    let writeEnded = destination?.finished;
+    let onAbort, watchingClose;
+    let expectClose = (destination ?? source).closes && reading === !!source && writing === !!destination;
+    const subscribed = {__proto__: null};
+    const subscribe = (event, listener) => {
+      stream.on(event, listener);
+      subscribed[event] = listener;
+    };
+    const detachSignal = () => {
+      if (!onAbort) return;
+      const listener = onAbort;
+      onAbort = undefined;
+      try { remove(signal, listener); }
+      finally { rollback(signal, listener); }
+    };
+    const detachClose = () => {
+      if (watchingClose) closeObservers(stream).delete(onClose);
+      watchingClose = false;
+    };
+    const silence = () => {
+      callback = undefined;
+      pipelineError = undefined;
+      detachClose();
+    };
+    const cleanup = (keepClose = false) => {
+      silence();
+      let error;
+      for (const event of ['finish', 'end', 'error', 'close']) {
+        if (keepClose && event === 'close') continue;
+        const listener = subscribed[event];
+        if (!listener) continue;
+        subscribed[event] = undefined;
+        try { stream.removeListener(event, listener); }
+        catch (cause) { error ??= cause; }
+      }
+      if (error) throw error;
+    };
+    const deliver = error => {
+      const notify = callback;
+      callback = undefined;
+      detachClose();
+      detachSignal();
+      if (notify) apply(notify, stream, error ? [error] : []);
+    };
+    const succeeded = () => (!reading || readEnded) && (!writing || writeEnded);
+    const closeError = () => {
+      if (state.errored) return state.errored;
+      if ((reading && !readEnded && !readStatus(stream)?.drained) ||
+          (writing && !writeEnded && !writeStatus(stream)?.drained)) return prematureClose();
+      return null;
+    };
+    function onClose() { if (callback) deliver(closeError()); }
+    const onEnd = () => {
+      readEnded = true;
+      if (state.destroyed) expectClose = false;
+      if (!expectClose && succeeded()) deliver();
+    };
+    const onFinish = () => {
+      writeEnded = true;
+      if (state.destroyed) expectClose = false;
+      if (!expectClose && succeeded()) deliver();
+    };
+    const onError = error => {
+      if (pipelineError) pipelineError(error);
+      else deliver(error);
+    };
+
+    try {
+      const sideAlreadyFinished = (!reading && writeEnded) || (!writing && readEnded);
+      if (state.closed || (!expectClose && (state.errorEmitted || sideAlreadyFinished))) {
+        const error = state.closed ? closeError() : state.errored;
+        if (errors) subscribe('error', pipelineError ? onError : ignore);
+        defer(() => deliver(error));
+      } else if (signal?.aborted) {
+        defer(() => deliver(abortError(signal.reason)));
+      } else {
+        subscribe('end', onEnd);
+        subscribe('finish', onFinish);
+        if (errors) subscribe('error', onError);
+        subscribe('close', onClose);
+        if (pipelineError) {
+          closeObservers(stream).add(onClose);
+          watchingClose = true;
+        }
+        if (signal) {
+          onAbort = () => {
+            const notify = callback;
+            if (!notify) { onAbort = undefined; return; }
+            cleanup();
+            detachSignal();
+            apply(notify, stream, [abortError(signal.reason)]);
+          };
+          // Explicit callback cleanup removes Stream listeners. The signal's
+          // one-shot listener still retires when that signal aborts.
+          listen(signal, onAbort, true);
+        }
+      }
+    } catch (error) {
+      try { detachSignal(); }
+      catch { /* Keep the registration error if signal removal throws. */ }
+      try { cleanup(); }
+      catch { /* Keep the registration error if a removal listener throws. */ }
+      throw error;
+    }
+    return {cleanup, silence};
+  }
+
+  function finished(stream, options, callback) {
+    if (arguments.length === 2) { callback = options; options = undefined; }
+    if (options != null && (typeof options !== 'object' || isArray(options)))
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid finished options');
+    if (typeof callback !== 'function') throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid callback');
+    try {
+      const watch = watchFinished(stream, options, callback);
+      return () => watch.cleanup();
+    } catch (error) {
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      defer(() => {
+        if (callback) apply(callback, stream, [error]);
+        callback = undefined;
+      });
+      return () => { callback = undefined; };
+    }
+  }
+
+  function pipeStreams(streams, callback, signal, end = true) {
+    if (streams.length === 1 && isArray(streams[0])) streams = streams[0];
+    const length = streams.length;
+    if (length < 2) throw invalid('ERR_MISSING_ARGS', 'Pipeline requires at least two streams');
+    validateSignal(signal);
+    try { native(CHECK_CHAIN, length); }
+    catch (error) {
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      defer(() => callback(error));
+      return streams[length - 1];
+    }
+
+    const stages = [];
+    for (let index = 0; index < length; index++) {
+      const stream = streams[index];
+      const reading = index < length - 1, writing = index > 0;
+      const source = readStatus(stream), destination = writeStatus(stream);
+      if ((reading && !source) || (writing && !destination)) {
+        if (typeof stream === 'function' || typeof stream?.[Symbol.iterator] === 'function' ||
+            typeof stream?.[Symbol.asyncIterator] === 'function' ||
+            typeof stream?.getReader === 'function' || typeof stream?.getWriter === 'function')
+          throw failure('ERR_QAPLET_UNSUPPORTED', 'Pipeline requires Qaplet Node streams');
+        throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid pipeline stream');
+      }
+      const state = (source ?? destination).state;
+      if (writing && (state.closed || state.destroyed))
+        throw failure('ERR_STREAM_UNABLE_TO_PIPE', 'Destination cannot be piped');
+      apply(push, stages, [{stream, state, reading, writing, keepOpen: !reading && !end}]);
+    }
+
+    const lastStage = stages[length - 1];
+    const destination = lastStage.stream;
+    const readableDestination = !!readStatus(destination) && destination.readable;
+    let checkDestinationClose;
+    const onDestinationClose = () => checkDestinationClose?.();
+    let pending = length - (end ? 0 : 1);
+    let preparing = true, done = false, tearingDown = false, firstError, listening = false;
+    const abortPipeline = () => fail(abortError(signal.reason));
+    const detachSignal = () => {
+      if (!listening) return;
+      listening = false;
+      try { remove(signal, abortPipeline); }
+      finally { rollback(signal, abortPipeline); }
+    };
+    const finish = () => {
+      if (done || preparing || pending || tearingDown) return;
+      done = true;
+      detachSignal();
+      for (const stage of stages) stage.watch.silence();
+      checkDestinationClose = undefined;
+      // Node leaves close guards but releases the other observers on a successful readable destination.
+      if (!firstError && readableDestination) lastStage.watch.cleanup(end);
+      defer(() => {
+        const notify = callback;
+        callback = undefined;
+        notify(firstError, undefined);
+      });
+    };
+    function fail(error) {
+      if (done) return;
+      const provisional = firstError?.code === 'ERR_STREAM_PREMATURE_CLOSE' || firstError?.name === 'AbortError';
+      if (error && (!firstError || (provisional && error !== firstError &&
+          error.code !== 'ERR_STREAM_PREMATURE_CLOSE' && error.name !== 'AbortError')))
+        firstError = error;
+      if (!firstError || preparing || tearingDown) return;
+      tearingDown = true;
+      try {
+        for (const stage of stages) {
+          if (!stage.done && !stage.keepOpen && !stage.state.destroyed) stage.stream.destroy(firstError);
+        }
+        detachSignal();
+      } finally {
+        tearingDown = false;
+      }
+      finish();
+    }
+    const connected = [];
+    try {
+      for (let i = 0; i < length; i++) {
+        const stage = stages[i];
+        stage.watch = watchFinished(stage.stream, {readable: stage.reading, writable: stage.writing}, error => {
+          if (!error && stage.writing && stage.state.closed && !readStatus(stages[i - 1].stream).finished)
+            error = prematureClose();
+          stage.done = !error;
+          if (!stage.keepOpen) pending--;
+          if (error) fail(error);
+          else finish();
+        }, fail);
+      }
+      if (readableDestination) {
+        const upstream = stages[length - 2].stream;
+        checkDestinationClose = () => {
+          if (!end || !readStatus(upstream).finished) fail(prematureClose());
+        };
+        destination.on('close', onDestinationClose);
+      }
+      if (signal && !signal.aborted) {
+        listening = true;
+        listen(signal, abortPipeline, true);
+      }
+      for (let i = 1; i < length; i++) {
+        const from = stages[i - 1].stream;
+        const to = stages[i];
+        if (readStatus(from).finished) {
+          if (!to.keepOpen) defer(() => { if (!done && !to.state.destroyed) to.stream.end(); });
+        } else {
+          apply(push, connected, [connectPipe(from, to.stream, !to.keepOpen)]);
+        }
+      }
+      for (const connection of connected) connection.activate();
+      if (signal?.aborted) defer(abortPipeline);
+    } catch (error) {
+      done = true;
+      if (checkDestinationClose) {
+        checkDestinationClose = undefined;
+        try { destination.removeListener('close', onDestinationClose); }
+        catch { /* Preserve the startup error. */ }
+      }
+      for (const connection of connected) {
+        try { connection.rollback(); }
+        catch { /* Preserve the startup error. */ }
+      }
+      for (const stage of stages) {
+        try { stage.watch?.cleanup(); }
+        catch { /* Preserve the startup error. */ }
+      }
+      try { detachSignal(); }
+      catch { /* Preserve the startup error. */ }
+      if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
+      defer(() => callback(error));
+      return destination;
+    }
+    preparing = false;
+    if (firstError) fail(firstError);
+    else finish();
+    return destination;
+  }
+
+  function pipeline(...streams) {
+    const callback = streams[streams.length - 1];
+    if (typeof callback !== 'function') throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid callback');
+    streams.length--;
+    return pipeStreams(streams, callback, undefined);
+  }
+
+  function promisePipeline(...streams) {
+    return new PromiseType((resolve, reject) => {
+      const last = streams[streams.length - 1];
+      let options;
+      if (last && typeof last === 'object' && !readStatus(last) && !writeStatus(last) &&
+          typeof last[Symbol.iterator] !== 'function' && typeof last[Symbol.asyncIterator] !== 'function' &&
+          typeof last.getReader !== 'function' && typeof last.getWriter !== 'function') {
+        streams.length--;
+        options = last;
+      }
+      pipeStreams(streams, error => { if (error) reject(error); else resolve(); }, options?.signal,
+        options?.end !== false);
+    });
+  }
+
+  function promiseFinished(stream, options) {
+    const autoCleanup = options?.cleanup;
+    if (autoCleanup && typeof autoCleanup !== 'boolean')
+      throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid cleanup option');
+    return new PromiseType((resolve, reject) => {
+      const cleanup = finished(stream, options, error => {
+        if (autoCleanup) cleanup();
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+
+  defineProperty(promisePipeline, 'name', {value: 'pipeline', configurable: true});
+  defineProperty(promiseFinished, 'name', {value: 'finished', configurable: true});
+  const promises = {finished: promiseFinished, pipeline: promisePipeline};
 
   function Readable(options) {
     return construct(ReadableStream, [options], new.target ?? Readable);
@@ -1371,6 +1764,8 @@
   defineProperty(Stream, 'Duplex', {value: Duplex, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'Transform', {value: Transform, writable: true, configurable: true, enumerable: true});
   defineProperty(Stream, 'PassThrough', {value: PassThrough, writable: true, configurable: true, enumerable: true});
+  installFileService({fileReadableError, fileReadablePush, drainFileWritable, defer,
+    isAbortError: error => apply(hasAbortError, abortErrors, [error])});
 
   const then = Promise.prototype.then;
   const minimum = Math.min;
@@ -1488,5 +1883,8 @@
     return value;
   }
   const isatty = installStdio(nodeStdio);
-  return {Stream, tty: {isatty, ReadStream, WriteStream}};
+  defineProperty(Stream, 'finished', {value: finished, writable: true, configurable: true, enumerable: true});
+  defineProperty(Stream, 'pipeline', {value: pipeline, writable: true, configurable: true, enumerable: true});
+  defineProperty(Stream, 'promises', {get: () => promises, configurable: true, enumerable: true});
+  return {stream: Stream, promises, tty: {isatty, ReadStream, WriteStream}};
 })
