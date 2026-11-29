@@ -456,6 +456,26 @@
   ],
   "cases": [
     {
+      "id": "36-spawn-context",
+      "source": "tests/fixtures/node-oracle/child-process-context.mjs",
+      "seam": "Public CLI and fixed Node with native executable lookup, instance cwd/env and exact argv"
+    },
+    {
+      "id": "36-spawn-inherit",
+      "source": "tests/fixtures/node-oracle/child-process-stdio.mjs",
+      "seam": "Public CLI and fixed Node with attached native regular-file stdio"
+    },
+    {
+      "id": "36-spawn-pipe",
+      "source": "tests/fixtures/node-oracle/child-process-stdio.mjs",
+      "seam": "Public CLI and fixed Node with binary child stdin, stdout, stderr and EOF"
+    },
+    {
+      "id": "36-spawn-signal",
+      "source": "tests/fixtures/node-oracle/child-process-signal.mjs",
+      "seam": "Public CLI and fixed Node, native POSIX signal or Win32 process termination"
+    },
+    {
       "id": "36-spawn-flood",
       "source": "tests/fixtures/node-oracle/child-process-flood.mjs",
       "seam": "Public CLI and fixed Node, real child separate standard pipes, actual exit, EOF and close"
@@ -2303,6 +2323,31 @@
   ],
   "entries": [
     {
+      "id": "node-child-process-kill",
+      "module": "node:child_process",
+      "dimension": "method",
+      "path": "ChildProcess.prototype.kill",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(signal?: ChildSignal) => boolean",
+      "cases": [
+        "36-spawn-signal"
+      ],
+      "difference": "POSIX uses the actual SIGTERM and SIGKILL. Windows SIGKILL requests forceful termination with Win32 TerminateProcess and SIGTERM is unsupported. Final Runtime cancellation uses independent native cleanup.",
+      "evidence": []
+    },
+    {
       "id": "node-child-process-childprocess",
       "module": "node:child_process",
       "dimension": "export",
@@ -2345,11 +2390,14 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(file: string, args?: readonly string[]) => ChildProcess",
+      "declaration": "(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess",
       "cases": [
-        "36-spawn-flood"
+        "36-spawn-flood",
+        "36-spawn-context",
+        "36-spawn-inherit",
+        "36-spawn-pipe"
       ],
-      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
     },
     {

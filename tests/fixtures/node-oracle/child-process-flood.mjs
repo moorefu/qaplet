@@ -36,7 +36,7 @@ child.on('close', (code, signal) => {
     throw Error('close before output, EOF, or exit');
   }
   observed.add('close');
-  console.log('spawn flood: both outputs, exit 37, EOF, close');
+  process.stdout.write('spawn flood: both outputs, exit 37, EOF, close\n');
 });
 process.on('exit', () => {
   if (!observed.has('close')) process.exitCode = 1;

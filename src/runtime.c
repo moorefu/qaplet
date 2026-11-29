@@ -551,6 +551,7 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_timers_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
   if (!code && node) code = qaplet_node_stream_init(runtime);
+  if (!code && node) code = qaplet_node_child_process_init(runtime);
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
   if (!code && node) code = qaplet_node_files_init(runtime);

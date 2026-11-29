@@ -133,8 +133,9 @@ def validate(matrix, root=ROOT):
     if any(b['id']=='node:child_process' and b['registered'] for b in matrix['builtins']):
         actual.update({
             ('node:child_process','ChildProcess'): ('function','new () => ChildProcess'),
-            ('node:child_process','spawn'): ('function','(file: string, args?: readonly string[]) => ChildProcess'),
+            ('node:child_process','spawn'): ('function','(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess'),
             ('node:child_process','default'): ('object','{ ChildProcess: typeof ChildProcess; spawn: typeof spawn }'),
+            ('node:child_process','ChildProcess.prototype.kill'): ('function','(signal?: ChildSignal) => boolean'),
         })
     actual.update({('global',key):value for key,value in abort_implemented.items()})
     if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
@@ -336,8 +337,18 @@ interface ImportMeta {
                'declare module "node:child_process" {',
                '  import { EventEmitter } from "node:events";',
                '  import { Readable, Writable } from "node:stream";',
+               '  export type ChildSignal = "SIGTERM" | "SIGKILL" | 15 | 9;',
+               '  export type StdioRoute = "pipe" | "inherit" | "ignore";',
+               '  export interface SpawnOptions {',
+               '    cwd?: string;',
+               '    env?: Record<string, unknown>;',
+               '    stdio?: StdioRoute | readonly (StdioRoute | null | undefined)[];',
+               '    shell?: false;',
+               '    detached?: false;',
+               '  }',
                '  export interface ChildProcess extends EventEmitter {',
                '    pid: number | undefined;',
+               '    killed: boolean;',
                '    exitCode: number | null;',
                '    signalCode: string | null;',
                '    stdin: Writable | null;',
@@ -346,8 +357,10 @@ interface ImportMeta {
                '    stdio: (Readable | Writable | null)[];',
                '    ref(): this;',
                '    unref(): this;',
+               '    kill: '+next(entry['declaration'] for entry in child if entry['path']=='ChildProcess.prototype.kill')+';',
                '  }']
         for entry in child:
+            if entry['dimension']!='export':continue
             path=entry['path']
             lines.append('  '+('const defaultExport' if path=='default' else 'export const '+path)+': '+entry['declaration']+';')
         lines+=['  export default defaultExport;', '}',

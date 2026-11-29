@@ -72,7 +72,7 @@ void entry(void) {
       equal(argv[4],u"two words") && equal(argv[5],u"quote\"double") &&
       equal(argv[6],u"slash\\tail\\") && equal(argv[7],u"literal&|;$()<>*") && equal(argv[8],u"apostrophe'");
   U32 n=GetEnvironmentVariableW(u"QAPLET_ONLY",value,4096);
-  int env=count==2 && n && equal(value,u"完整 值");
+  int env=(count==2 || equal(argv[1],u"--node-inputs")) && n && equal(value,u"完整 值");
   U32 have=GetCurrentDirectoryW(4096,cwd),need=GetEnvironmentVariableW(u"QAPLET_CWD",wanted,4096);
   int eof=!(ReadFile(GetStdHandle(-10u),&byte,1,&amount,0) && amount);
   if (environment) FreeEnvironmentStringsW(environment);

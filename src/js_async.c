@@ -1,19 +1,27 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "node_checkpoints.h"
 #include "node_child_process_source.h"
 #include "node_events.h"
 #include "node_resources.h"
+#include "node_os_error.h"
+#include "node_process.h"
 #include "runtime_internal.h"
 #include "js_io.h"
+#include <limits.h>
 #include <math.h>
+#include <signal.h>
 #include <string.h>
+#include <strings.h>
+extern int __mkntpath(const char *,char16_t *);
+extern uint32_t GetFileAttributes(const char16_t *);
 
 typedef struct js_process js_process;
 struct js_process {
   js_process *next;
   qaplet_process token;
   unsigned refs;
-  int exited, reaped, closed, checkpoint;
+  int exited, reaped, closed, checkpoint, node;
   qaplet_code code;
   qaplet_io_endpoint stdio[3];
   unsigned ended[3];
@@ -21,6 +29,8 @@ struct js_process {
 };
 static JSClassID process_class;
 static pthread_once_t classes_once=PTHREAD_ONCE_INIT;
+static JSValue unsupported_child(JSContext *,const char *);
+static JSValue spawn_failure(JSContext *,const qaplet_process_status *);
 static void allocate_classes(void) {JS_NewClassID(&process_class);}
 static JSValue operation_error(JSContext *c,qaplet_code code,uint32_t domain,int error) {
   JSValue v=JS_NewError(c);
@@ -64,6 +74,24 @@ static JSValue process_method(JSContext *c,JSValueConst self,int argc,JSValueCon
   (void)argc;(void)argv;qaplet_runtime *r=JS_GetContextOpaque(c);js_process *p=JS_GetOpaque(self,process_class);
   if(!p)return fail(c,QAPLET_INVALID_HANDLE);
   qaplet_code code=QAPLET_OK;
+  if(magic==4){
+    if(!p->node || argc!=1)return fail(c,QAPLET_INVALID_ARGUMENT);
+    int32_t value;
+    if(JS_ToInt32(c,&value,argv[0]))return JS_EXCEPTION;
+    qaplet_process_status failure=QAPLET_PROCESS_STATUS_INIT;
+    code=qaplet_process_signal(r,&p->token,value==9 ? SIGKILL : value==15 ? SIGTERM : 0,&failure);
+    if(code==QAPLET_UNSUPPORTED)return unsupported_child(c,"Child signal is unavailable on this platform");
+    if(code==QAPLET_ALREADY_COMPLETED)return JS_FALSE;
+    if(code==QAPLET_PROCESS_ERROR){
+      JSValue record=spawn_failure(c,&failure);
+      if(JS_IsException(record))return record;
+      JSValue error=JS_GetPropertyStr(c,record,"startupError");JS_FreeValue(c,record);
+      if(JS_IsException(error))return error;
+      if(JS_DefinePropertyValueStr(c,error,"syscall",JS_NewString(c,"kill"),JS_PROP_C_W_E)<0){JS_FreeValue(c,error);return JS_EXCEPTION;}
+      return JS_Throw(c,error);
+    }
+    return code ? fail(c,code) : JS_TRUE;
+  }
   if(!magic)code=p->exited ? (p->code==QAPLET_CANCELLED ? QAPLET_OK : QAPLET_ALREADY_COMPLETED) : qaplet_process_cancel(r,&p->token,NULL);
   else if(magic==3){qaplet_process_status status=QAPLET_PROCESS_STATUS_INIT;return JS_NewBool(c,!p->closed && !qaplet_get_process_status(r,&p->token,&status,NULL) && status.referenced);}
   else if(!p->closed){r->bridge_active=1;code=qaplet_process_set_ref(r,&p->token,magic==1,NULL);r->bridge_active=0;}
@@ -83,13 +111,14 @@ static int deliver_process(qaplet_runtime *r,const qaplet_process *token) {
   qaplet_process_status status=QAPLET_PROCESS_STATUS_INIT;
   qaplet_code code=qaplet_get_process_status(r,token,&status,NULL);if(code)return -1;
   p->exited=1;p->reaped=status.reaped;p->code=status.code;
+  int signal=p->node ? qaplet_process_node_signal(r,token) : status.native_signal;
   JSValue value=status.code ? operation_error(r->context,status.code,status.error_domain,status.error) : JS_NewObject(r->context);
   if(!JS_IsException(value)){
     if(JS_DefinePropertyValueStr(r->context,value,"code",JS_NewInt32(r->context,status.code),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"exited",JS_NewBool(r->context,status.exited),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"reaped",JS_NewBool(r->context,status.reaped),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"exitCode",JS_NewUint32(r->context,status.native_exit_code),JS_PROP_C_W_E)<0 ||
-       JS_DefinePropertyValueStr(r->context,value,"signal",JS_NewUint32(r->context,status.native_signal),JS_PROP_C_W_E)<0 ||
+       JS_DefinePropertyValueStr(r->context,value,"signal",JS_NewUint32(r->context,signal),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"errorDomain",JS_NewUint32(r->context,status.error_domain),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"error",JS_NewInt32(r->context,status.error),JS_PROP_C_W_E)<0){JS_FreeValue(r->context,value);value=JS_EXCEPTION;}
   }
@@ -163,23 +192,58 @@ static int promise_property(JSContext *c,JSValue object,const char *name,JSValue
   if(internal && JS_DefinePropertyValueStr(c,promise,"constructor",JS_UNDEFINED,0)<0){JS_FreeValue(c,promise);return -1;}
   return JS_DefinePropertyValueStr(c,object,name,promise,JS_PROP_ENUMERABLE);
 }
-static JSValue start_process(qaplet_runtime *r,const qaplet_process_options *o,int node) {
+static JSValue spawn_failure(JSContext *c,const qaplet_process_status *status) {
+  int error=status->error;
+  if(status->error_domain==QAPLET_ERROR_DOMAIN_WIN32)switch(error){
+    case 2:case 3:case 267:error=ENOENT;break;
+    case 5:error=EACCES;break;
+    case 8:case 14:error=ENOMEM;break;
+    case 87:case 193:case 216:error=EINVAL;break;
+    case 206:error=ENAMETOOLONG;break;
+    default:error=EIO;break;
+  }
+  const char *name;int number;
+  qaplet_node_os_identity(error,status->error_domain==QAPLET_ERROR_DOMAIN_WIN32 && status->error==5,&name,&number);
+  JSValue value=JS_NewError(c),record=JS_NewObjectProto(c,JS_NULL);
+  if(JS_IsException(value) || JS_IsException(record) ||
+     JS_DefinePropertyValueStr(c,value,"code",JS_NewString(c,name),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,value,"errno",JS_NewInt32(c,number),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,value,"message",JS_NewString(c,name),JS_PROP_C_W_E)<0){
+    JS_FreeValue(c,value);JS_FreeValue(c,record);return JS_EXCEPTION;
+  }
+  if(JS_DefinePropertyValueStr(c,record,"startupError",value,0)<0){JS_FreeValue(c,record);return JS_EXCEPTION;}
+  return record;
+}
+static JSValue unsupported_child(JSContext *c,const char *message) {
+  JSValue error=JS_NewError(c);
+  if(JS_IsException(error))return error;
+  if(JS_DefinePropertyValueStr(c,error,"code",JS_NewString(c,"ERR_QAPLET_UNSUPPORTED"),JS_PROP_C_W_E)<0 ||
+     JS_DefinePropertyValueStr(c,error,"message",JS_NewString(c,message),JS_PROP_C_W_E)<0){JS_FreeValue(c,error);return JS_EXCEPTION;}
+  return JS_Throw(c,error);
+}
+static JSValue start_process(qaplet_runtime *r,const qaplet_process_options *o,int node,const char *search) {
   JSContext *c=r->context;
   JSValue object=JS_NewObjectClass(c,process_class);
   if(JS_IsException(object))return object;
   js_process *p=js_mallocz(c,sizeof(*p));
   if(!p){JS_FreeValue(c,object);return JS_EXCEPTION;}
-  p->refs=1;p->token=(qaplet_process)QAPLET_PROCESS_INIT;
+  p->refs=1;p->node=node;p->token=(qaplet_process)QAPLET_PROCESS_INIT;
   p->exit_resolve=p->exit_reject=p->close_resolve=p->close_reject=JS_UNDEFINED;
   JS_SetOpaque(object,p);
   qaplet_code code=QAPLET_OK;
   if(promise_property(c,object,"exited",&p->exit_resolve,&p->exit_reject,node)<0 ||
      promise_property(c,object,"closed",&p->close_resolve,&p->close_reject,node)<0)code=QAPLET_MEMORY_LIMIT;
   qaplet_process_status status=QAPLET_PROCESS_STATUS_INIT;
-  if(!code){r->bridge_active=1;code=qaplet_process_spawn(r,o,&p->token,&status,NULL);r->bridge_active=0;}
+  if(!code){
+    r->bridge_active=1;
+    code=node ? qaplet_process_spawn_node(r,o,search,&p->token,&status) : qaplet_process_spawn(r,o,&p->token,&status,NULL);
+    r->bridge_active=0;
+  }
   if(code){
     free_process_values(r,p);JS_FreeValue(c,object);
-    if(node && code==QAPLET_RESOURCE_LIMIT)return qaplet_node_limit_error(c);
+    if(node && (code==QAPLET_RESOURCE_LIMIT || code==QAPLET_VALUE_TOO_LARGE))return qaplet_node_limit_error(c);
+    if(node && code==QAPLET_UNSUPPORTED)return unsupported_child(c,"Child stdio route cannot be inherited safely");
+    if(node && status.error_domain && code==QAPLET_PROCESS_ERROR)return spawn_failure(c,&status);
     if(status.error_domain){JSValue error=operation_error(c,code,status.error_domain,status.error);return JS_IsException(error) ? error : JS_Throw(c,error);}
     return fail(c,code);
   }
@@ -195,6 +259,7 @@ static JSValue start_process(qaplet_runtime *r,const qaplet_process_options *o,i
     if(JS_IsException(endpoint) || JS_DefinePropertyValueStr(c,object,names[i],endpoint,JS_PROP_ENUMERABLE)<0)code=QAPLET_MEMORY_LIMIT;
   }
   if(!code && node && JS_DefinePropertyValueStr(c,object,"pid",JS_NewInt64(c,qaplet_process_pid(r,&p->token)),0)<0)code=QAPLET_MEMORY_LIMIT;
+  if(!code && node && JS_DefinePropertyValueStr(c,object,"kill",JS_NewCFunctionMagic(c,process_method,"",1,JS_CFUNC_generic_magic,4),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code)return object;
   qaplet_process_cancel(r,&p->token,NULL);
   JS_FreeValue(c,object);return fail(c,code);
@@ -222,7 +287,7 @@ static JSValue js_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *ar
       }
     }JS_FreeValue(c,v);
   }
-  JSValue object=code ? fail(c,code) : start_process(r,&o,0);
+  JSValue object=code ? fail(c,code) : start_process(r,&o,0,NULL);
   JS_FreeCString(c,o.path.data);JS_FreeCString(c,o.cwd.data);free_strings(c,args,o.argc);free_strings(c,env,o.env_count);
   return object;
 }
@@ -243,33 +308,126 @@ JSModuleDef *qaplet_process_load(qaplet_runtime *r) {
   JSModuleDef *module=JS_NewCModule(r->context,"qaplet:process",initialize_process);
   if(module && JS_AddModuleExport(r->context,module,"spawn")<0)return NULL;return module;
 }
+static const char *search_path(const qaplet_string *env,size_t count) {
+  for(size_t i=0;i<count;++i)
+    if(env[i].length>=5 && !(IsWindows() ? strncasecmp(env[i].data,"PATH=",5) : memcmp(env[i].data,"PATH=",5)))
+      return env[i].data+5;
+  return NULL;
+}
+static int windows_executable(const char *path) {
+  char16_t wide[PATH_MAX];
+  if(__mkntpath(path,wide)<0)return 0;
+  uint32_t value=GetFileAttributes(wide);
+  return value!=UINT32_MAX && !(value&0x10);
+}
+static int windows_candidate(const qaplet_process_context *view,const char *cwd,const char *directory,size_t n,const char *name,int exact,char *path,size_t capacity){
+  char relative[PATH_MAX];
+  size_t file=strlen(name);
+  if(file+5>=sizeof(relative) || n>=sizeof(relative)-file-5)return 0;
+  memcpy(relative,directory,n);
+  if(n && !strchr("/\\:",relative[n-1]))relative[n++]='\\';
+  memcpy(relative+n,name,file+1);
+  if(exact && qaplet_node_process_join(view,cwd,relative,path,capacity) && windows_executable(path))return 1;
+  size_t ext=n+file;
+  if(relative[ext-1]!='.')relative[ext++]='.';
+  const char *extensions[]={"com","exe"};
+  for(unsigned i=0;i<2;++i){
+    memcpy(relative+ext,extensions[i],4);
+    if(qaplet_node_process_join(view,cwd,relative,path,capacity) && windows_executable(path))return 1;
+  }
+  return 0;
+}
+static int windows_lookup(const qaplet_process_context *view,const char *cwd,const char *file,const char *search,char *path,size_t capacity){
+  const char *name=file;
+  for(const char *p=file;*p;++p)if(strchr("/\\:",*p))name=p+1;
+  if(!*name || !strcmp(name,"."))return 0;
+  const char *extension=strchr(name,'.');
+  int exact=extension && extension[1];
+  if(name!=file)return windows_candidate(view,cwd,file,name-file,name,1,path,capacity);
+  if(windows_candidate(view,cwd,"",0,name,exact,path,capacity))return 1;
+  for(const char *entry=search;entry && *entry;){
+    const char *end=entry;
+    if(*entry=='"' || *entry=='\''){
+      end=strchr(entry+1,*entry);
+      if(!end)end=entry+strlen(entry);
+      ++entry;
+    }
+    end+=strcspn(end,";");
+    size_t n=end-entry;
+    if(n && (entry[n-1]=='"' || entry[n-1]=='\''))--n;
+    if(n && windows_candidate(view,cwd,entry,n,name,exact,path,capacity))return 1;
+    if(!*end)break;
+    entry=end+1;
+  }
+  return 0;
+}
 static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
   (void)self;(void)argc;
   qaplet_runtime *r=JS_GetContextOpaque(c);
   qaplet_process_options options=QAPLET_PROCESS_OPTIONS_INIT;
-  qaplet_string *args=NULL;
-  qaplet_code code=string(r,argv[0],&options.path);
+  qaplet_string *args=NULL,*env=NULL,file={0},directory={0};
+  qaplet_process_context *view=NULL;
+  qaplet_code code=string(r,argv[0],&file);
   if(!code)code=strings(r,argv[1],&args,&options.argc,r->m2_limits.process_arguments);
+  if(!code && !JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2]))code=string(r,argv[2],&directory);
+  if(!code && !JS_IsUndefined(argv[3]))code=environment(r,argv[3],&env,&options.env_count);
+  for(int i=0;i<3 && !code;++i){
+    JSValue mode=JS_GetPropertyUint32(c,argv[4],i);
+    if(JS_IsException(mode) || JS_ToUint32(c,&options.stdio[i],mode))code=QAPLET_INVALID_ARGUMENT;
+    JS_FreeValue(c,mode);
+    if(options.stdio[i]==QAPLET_PROCESS_INHERIT && r->node.stdio[i]==QAPLET_NODE_STDIO_IGNORE)
+      options.stdio[i]=QAPLET_PROCESS_IGNORE;
+  }
+  if(!code)code=qaplet_node_process_capture(r,&view);
+  char cwd[PATH_MAX],resolved[PATH_MAX];
+  size_t capacity=r->node.limits.path_bytes<sizeof(cwd) ? r->node.limits.path_bytes+1 : sizeof(cwd);
+  if(!code && !qaplet_node_process_join(view,view->cwd,directory.data ? directory.data : "",cwd,capacity))code=QAPLET_RESOURCE_LIMIT;
+  const char *search=NULL;
+  qaplet_process_status failure=QAPLET_PROCESS_STATUS_INIT;
   options.argv=args;
-  JSValue value=code==QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : code ? fail(c,code) : start_process(r,&options,1);
-  JS_FreeCString(c,options.path.data);free_strings(c,args,options.argc);
+  options.path=file;
+  options.flags=QAPLET_PROCESS_REPLACE_ENV;
+  if(!code){
+    options.cwd=(qaplet_string){cwd,strlen(cwd)};
+    if(env){options.env=env;}
+    else {options.env=view->env;options.env_count=view->env_count;}
+    search=search_path(options.env,options.env_count);
+    if(IsWindows()){
+      if(!search)search=search_path(view->env,view->env_count);
+      if(windows_lookup(view,cwd,file.data,search,resolved,capacity))options.path=(qaplet_string){resolved,strlen(resolved)};
+      else {code=QAPLET_PROCESS_ERROR;failure.error_domain=QAPLET_ERROR_DOMAIN_WIN32;failure.error=2;}
+    }else if(strchr(file.data,'/'))search=NULL;
+    else if(!search)search="/usr/bin:/bin";
+  }
+  JSValue value;
+  if(failure.error)value=spawn_failure(c,&failure);
+  else if(code==QAPLET_RESOURCE_LIMIT || code==QAPLET_VALUE_TOO_LARGE)value=qaplet_node_limit_error(c);
+  else value=code ? fail(c,code) : start_process(r,&options,1,search);
+  qaplet_node_process_capture_release(r,view);
+  JS_FreeCString(c,file.data);JS_FreeCString(c,directory.data);
+  free_strings(c,args,options.argc);
+  if(env)free_strings(c,env,options.env_count);
   return value;
 }
 static const char *const child_exports[]={"spawn","ChildProcess"};
-JSValue qaplet_node_child_process_value(qaplet_runtime *r) {
+qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
   JSContext *c=r->context;
-  if(!JS_IsUndefined(r->node_child_process_value))return JS_DupValue(c,r->node_child_process_value);
-  if(initialize_process_class(r)<0)return JS_EXCEPTION;
+  if(initialize_process_class(r)<0)return QAPLET_MEMORY_LIMIT;
   JSValue factory=JS_Eval(c,node_child_process_source,sizeof(node_child_process_source)-1,"node:child_process",JS_EVAL_TYPE_GLOBAL);
-  if(JS_IsException(factory))return factory;
+  if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
   JSValue args[]={qaplet_node_events_value(r),JS_DupValue(c,r->node_stream_stdio),
-                  qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",2)};
+                  qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",5),
+                  JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->m2_limits.process_arguments-1)};
   JSValue value=JS_EXCEPTION;
-  if(!JS_IsException(args[2]) && !JS_IsException(args[3]))value=JS_Call(c,factory,JS_UNDEFINED,4,args);
-  for(unsigned i=0;i<4;++i)JS_FreeValue(c,args[i]);
+  if(!JS_IsException(args[2]) && !JS_IsException(args[3]))value=JS_Call(c,factory,JS_UNDEFINED,6,args);
+  for(unsigned i=0;i<6;++i)JS_FreeValue(c,args[i]);
   JS_FreeValue(c,factory);
-  if(!JS_IsException(value))r->node_child_process_value=JS_DupValue(c,value);
-  return value;
+  if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;
+  r->node_child_process_value=value;
+  return QAPLET_OK;
+}
+JSValue qaplet_node_child_process_value(qaplet_runtime *r) {
+  return JS_DupValue(r->context,r->node_child_process_value);
 }
 static int initialize_node_child(JSContext *c,JSModuleDef *module) {
   JSValue value=qaplet_node_child_process_value(JS_GetContextOpaque(c));

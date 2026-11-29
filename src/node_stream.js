@@ -1413,9 +1413,17 @@
       apply(then, operation.promise, [undefined, ignore]);
       return operation;
     };
+    const output = {__proto__: null, destroy};
+    if (child) output.final = done => {
+      if (!endpoint) { done(); return; }
+      try {
+        endpoint.finish();
+        apply(then, endpoint.closed, [() => defer(done)]);
+      } catch (error) { done(error); }
+    };
     const value = (child ? stream !== 0 : stream === 0) ?
       (child ? new Readable(input) : new StandardInput(input)) :
-      new Writable({__proto__: null, destroy}, standardOutput, undefined, undefined, prepareWrite);
+      new Writable(output, standardOutput, undefined, undefined, prepareWrite);
     if (child) return [value, attached => { endpoint = attached; }];
     endpoint = open && open();
     if (terminal) defineProperty(value, 'isTTY', {value: true, enumerable: true});
