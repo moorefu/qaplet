@@ -99,11 +99,11 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 | --- | --- |
 | 公开兼容与历史 SDK | 五个目标实际执行 M0 startup 和旧模式 SDK 用例 |
 | Node 原生循环 | 五个目标分别执行 1,000 次生命周期与 100 次混合资源，再只读复核实际屏障与资源退休 |
-| 固定 Node 差分 | 五个目标执行当前映射的公共 CLI 用例，原版档案由 Ubuntu 用固定 release key 验签 |
+| 固定 Node 差分 | 五个目标执行现有公共 CLI 差分套件并重读实际原件，原版档案由 Ubuntu 用固定 release key 验签 |
 | 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
 
-首轮差分选择保留当前 process 用例，并在独立合同目录继续跟踪旧 process、CJS NUL、
-Promise constructor 和 Windows 慢管道 Console 的差异。真实终端、应用和专用 SDK 路线继续
+差分按用例保留旧 process、CJS NUL、Promise constructor 和 Windows 慢管道 Console 的
+差异及原始状态。实际 Node 可执行文件和差分原件一起上传。真实终端、应用和专用 SDK 路线继续
 由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
 路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
 

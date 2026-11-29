@@ -27,7 +27,13 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(jobs['supply']['outputs']['artifact-id'], '${{ steps.upload-supply.outputs.artifact-id }}')
         supply_upload = next(step for step in jobs['supply']['steps'] if step.get('id') == 'upload-supply')
         self.assertIs(supply_upload['with']['include-hidden-files'], True)
+        failure_upload, = [step for step in jobs['supply']['steps']
+                            if step.get('with', {}).get('name', '').startswith('m3-ubuntu-failed-')]
+        self.assertEqual(failure_upload['if'], '${{ failure() }}')
         native = jobs['native']
+        self.assertIn('/executables/${{ matrix.target }}/', native['steps'][-1]['with']['path'])
+        self.assertIs(native['steps'][-1]['with']['include-hidden-files'], True)
+        self.assertEqual(m3_ci.ORACLE_SUITES, tuple(m3_ci.SUITES))
         matrix = native['strategy']['matrix']['include']
         targets = {row['target']: row['runner'] for row in matrix}
         self.assertEqual(len(matrix), len(targets))
@@ -42,7 +48,14 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
             self.assertEqual(steps[-1]['if'], '${{ always() }}')
             self.assertTrue(all('continue-on-error' not in step for step in steps))
-            self.assertTrue(all(step['run'].startswith('python scripts/m3_ci.py run ') for step in steps if 'run' in step))
+            other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
+            if name == 'native':
+                control, = other
+                self.assertEqual(control['run'],
+                                 'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
+                self.assertIn("matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64'", control['if'])
+            else:
+                self.assertEqual(other, [])
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['workload']['default'], 'native')
         self.assertIn("inputs.workload == 'native-and-soak'", jobs['extended-endurance']['if'])
 

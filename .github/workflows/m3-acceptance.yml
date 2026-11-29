@@ -109,7 +109,7 @@
           }
         },
         {
-          "if": "${{ failure() && steps.seal.outcome != 'success' }}",
+          "if": "${{ failure() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
@@ -235,6 +235,11 @@
           "run": "python scripts/m3_ci.py run --lane legacy --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/legacy"
         },
         {
+          "name": "Verify actual Darwin inherited-writer retirement",
+          "if": "${{ !cancelled() && (matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64') }}",
+          "run": "python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group"
+        },
+        {
           "name": "Run lifecycle",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane lifecycle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/lifecycle"
@@ -263,7 +268,8 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/results/",
+            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/",
+            "include-hidden-files": true,
             "if-no-files-found": "error",
             "retention-days": 7
           }

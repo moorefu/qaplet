@@ -22,10 +22,7 @@ from workflow_support import identity, read_json, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORACLE_SUITES = tuple(name for name in SUITES if Path(name).name not in {
-    'process-suite.json', 'interop-nul-boundary-suite.json',
-    'fs-stream-promise-hooks-suite.json', 'util-console-suite.json',
-})
+ORACLE_SUITES = tuple(SUITES)
 ARM_LOADER = 'ape-aarch64.elf'
 PRODUCER = 'sdk/build.json'
 ARCHIVE = 'sdk/artifacts/qaplet-sdk.zip'
@@ -150,8 +147,9 @@ def run(args):
             launch = oracle_launch = [*launch, *manifest]
         elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
             oracle_launch = [*launch, *manifest]
+        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
         common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
-                  '--runner-label', args.runner, '--loader-dir', str(supply / 'loaders')]
+                  '--runner-label', args.runner, '--loader-dir', loader_dir]
         child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,
                              '--artifact-dir', supply / 'startup/artifacts', '--report', output / 'startup.json'],
                  'legacy': ['sdk_legacy.py', 'run', *common, '--build-report', supply / PRODUCER,
@@ -168,15 +166,22 @@ def run(args):
                         acquired['targets'][args.target]['status'] == 'verified', 'Signed Oracle input is required')
             argv = child[args.lane]
             report['exit_code'] = invoke([sys.executable, ROOT / 'scripts' / argv[0], *argv[1:]], report)
-            if report['exit_code'] == 0:
-                result = output / ('oracle/index.json' if args.lane == 'oracle' else args.lane + '.json')
+            result = output / ('oracle/index.json' if args.lane == 'oracle' else args.lane + '.json')
+            if args.lane == 'oracle' or report['exit_code'] == 0:
                 receipt = read_json(result)
+                report['result'] = identity(result)
                 if args.lane == 'oracle':
-                    require(receipt['suite_statuses'] == dict.fromkeys(ORACLE_SUITES, 'pass'), 'Oracle suite results incomplete')
-                    report['raw_replay'] = verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
+                    require(set(receipt['suite_statuses']) == set(ORACLE_SUITES), 'Oracle suite results incomplete')
+                    verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
+                    require(receipt['suite_statuses'] == dict.fromkeys(ORACLE_SUITES, 'pass'),
+                            'At least one complete Oracle suite retained a nonpassing case')
                 else:
                     require(receipt['status'] == 'pass', 'Missing successful underlying lane receipt')
-                report.update(result=identity(result), status='pass')
+                    if loader:
+                        require(all(receipt['loader'][key] == report['loader'][key] for key in ('path', 'sha256', 'size_bytes')),
+                                'Underlying route used a different native loader')
+                require(report['exit_code'] == 0, 'The child route did not complete successfully')
+                report['status'] = 'pass'
         else:
             modes = {'lifecycle': (1000, True, 1200), 'mixed': (100, True, 1200),
                      'full-mixed': (10000, False, 3600), 'soak': (3600, False, 4500)}
@@ -227,6 +232,7 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     status = invoke([sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', selection,
                      '--report', verified, *maps], report)
     result = read_json(verified)
+    report['raw_replay'] = identity(verified)
     require(status == 1 and result['status'] == 'incomplete' and result['scope'] == 'ci-partial' and 'error' not in result,
             'Missing valid partial native matrix replay')
     row, = [row for row in result['native'] if row['target'] == args.target]
@@ -235,7 +241,6 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     require(not row.get('oracle_error') and not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,
             'Native Oracle original replay did not reproduce all selected public contracts')
-    return identity(verified)
 
 
 def oracle_inputs(args):
