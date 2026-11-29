@@ -9,8 +9,7 @@ import time
 from pathlib import Path
 
 import ape_helpers
-from build_ape import audit, identity, publish_ape, run
-from foundation import ROOT
+from build_ape import BuildError, audit, identity, publish_ape, run
 from input_lock import consumption_purpose
 from node_package_acceptance import run as run_bounded
 from sdk_link import link_portable
@@ -23,9 +22,26 @@ FAULT_NAME = NAME + '-held'
 PROBE_NAME = 'qaplet-node-cli-stdio-probe'
 MARKER = b'QAPLET-STDIO-BUDGET\n'
 PROBE_SYMBOLS = ('write', 'WriteFile', 'ReadFile', 'CancelSynchronousIo', 'qaplet_close', 'qaplet_quiesce', 'qaplet_destroy')
+CLI_SOURCE_FILES = ('src/cli.c', 'src/pipe_write.h', 'src/version_generated.h')
+
+
+def bind_cli_sources(directory, recipe):
+    locked = {row['path']: row for row in recipe['files']}
+    matches = []
+    for name in CLI_SOURCE_FILES:
+        source = directory / 'consumer-inputs' / name
+        row = locked.get(name)
+        if not row or not source.is_file():
+            raise BuildError(f'Missing frozen producer input for controlled Node CLI: {name}')
+        actual = identity(source)
+        if any(actual[key] != row[key] for key in ('sha256', 'size_bytes')):
+            raise BuildError(f'Controlled Node CLI input differs from the producer recipe: {name}')
+        matches.append({'producer_file': name, 'actual': actual})
+    return matches
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
+    cli_inputs = bind_cli_sources(directory, report['sdk_recipe'])
     work.mkdir()
     (work / 'tmp').mkdir()
     environment = dict(os.environ, TMPDIR=str(work / 'tmp'), SOURCE_DATE_EPOCH='0',
@@ -48,7 +64,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     probe = work / 'cli-probe'
     (probe / 'tmp').mkdir(parents=True)
     env = dict(environment, TMPDIR=str(probe / 'tmp'), BUILDLOG=str(output / f'{PROBE_NAME}.build-commands.log'))
-    sources = (ROOT / 'src/cli.c', sdk / 'node-cli-stdio-probe.c')
+    sources = (Path(cli_inputs[0]['actual']['path']), sdk / 'node-cli-stdio-probe.c')
     objects = []
     for source in sources:
         target = probe / (source.stem + '.o')
@@ -57,6 +73,7 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
             [tree / 'bin/cosmocc', '-Os', '-I' + str(sdk / 'include'), '-c', source, '-o', target],
             args.compile_timeout, probe, env)
     report['controlled_cli_stdio'] = {'sources': [identity(source) for source in sources],
+                                     'producer_inputs': cli_inputs,
                                      'wrapped_symbols': list(PROBE_SYMBOLS)}
     link_portable(args, report, directory, tree, helpers, PROBE_NAME, [*objects, archive], probe / f'{PROBE_NAME}.com',
                   probe, env, libraries=(*('-Wl,--wrap=' + symbol for symbol in PROBE_SYMBOLS), '-lm', '-lpthread'))
@@ -115,18 +132,27 @@ def run_cli_cleanup(directory, cli, fixture, loader, mode, application_exit, tim
     app = by_operation.get('close', {})
     before = by_operation.get('quiesce-enter', {})
     after = by_operation.get('quiesce-return', {})
-    native = bool(app.get('application_explicitly_finished') and app['application_exit'] == application_exit
+    expected_lifecycle = ['close', 'quiesce-enter', 'quiesce-return']
+    if mode == 'sync-pipe':
+        expected_lifecycle.append('destroy')
+    lifecycle = [row['operation'] for row in rows
+                 if row['operation'] in ('close', 'quiesce-enter', 'quiesce-return', 'destroy')]
+    native = bool(lifecycle == expected_lifecycle
+                  and app.get('application_explicitly_finished') and app['application_exit'] == application_exit
                   and not app['termination_reason'] and before.get('observed') and after.get('observed')
                   and before['operations'] == before['cancelled'] == 1 and before['bytes'] > 0 and before['helpers']
                   and not before['completed'] and not after['completed'] and not after['code'])
     output, errors = stdout_path.read_bytes(), stderr_path.read_bytes()
+    deliveries = directory / 'delivery.log'
+    expected_delivery = deliveries.is_file() and deliveries.read_bytes() == b'exit\n'
     if mode == 'ordinary':
         passed = process.returncode == application_exit and output == MARKER and not errors
     elif mode == 'budget':
-        passed = (native and not output and b'native cleanup incomplete code=4' in errors and process.returncode == 1
+        passed = (native and not output and errors.splitlines() == [b'qaplet: native cleanup incomplete code=4']
+                  and process.returncode == 1
                   and after['timed_out'] and 4500 <= after['elapsed_ms'] <= 6500
                   and after['operations'] == after['cancelled'] == 1 and after['bytes'] == len(MARKER)
-                  and after['helpers'] and 'write-released' not in by_operation and 'destroy' not in by_operation)
+                  and after['helpers'] and 'write-released' not in by_operation)
     else:
         returned = by_operation.get('pipe-read-return', {})
         cancelled = any(row['operation'] == 'cancel-sync-io' and row['ok'] for row in rows)
@@ -134,13 +160,15 @@ def run_cli_cleanup(directory, cli, fixture, loader, mode, application_exit, tim
                   and not by_operation['pipe-read-enter']['overlapped'] and cancelled and returned.get('error') == 995
                   and after['quiescent'] and not any(after[key] for key in ('operations', 'bytes', 'helpers'))
                   and rows[-1]['operation'] == 'destroy')
-    passed = passed and allowed_exit and not timed_out
+    passed = passed and allowed_exit and not timed_out and expected_delivery
     return {'case_id': directory.name, 'required': True, 'status': 'pass' if passed else 'fail',
             'argv': argv, 'cwd': str(directory), 'application_exit': application_exit, 'os_exit': process.returncode,
             'supervisor_timeout': timed_out, 'exit_gate_released': allowed_exit, 'native_gate_released': released,
-            'controlled_native_fixture': mode != 'ordinary', 'native_cleanup_complete': passed and mode != 'budget',
+            'controlled_native_fixture': mode != 'ordinary',
+            'native_cleanup_complete': None if mode == 'ordinary' else passed and mode == 'sync-pipe',
             'artifact': identity(cli), 'fixture': identity(fixture),
             'stdout': identity(stdout_path), 'stderr': identity(stderr_path),
+            'deliveries': identity(deliveries) if deliveries.is_file() else None,
             'native_trace': identity(trace_path) if trace_path.is_file() else None, 'native_observations': rows}
 
 
