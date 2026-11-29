@@ -1,0 +1,49 @@
+{
+  "cases": [
+    {
+      "id": "31-util-format-and-console-routes",
+      "api": "node:util, global console",
+      "option": "Formatting, ANSI stripping, stdout and stderr under real file redirection",
+      "fixture": "util-console-routes.cjs",
+      "stdio": "regular-files",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "31-util-core",
+      "api": "node:util",
+      "option": "Default and named exports, ANSI, inspect options, inheritance and Promise bridges",
+      "fixture": "util-core.mjs",
+      "stdio": "regular-files",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "31-console-pipe-pressure",
+      "api": "global console, process.stdout",
+      "option": "Backpressure, drain and its callback through a real pipe",
+      "fixture": "console-pipe.cjs",
+      "arguments": ["--", "pressure"],
+      "stdio": "slow-pipes",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "31-console-pipe-observed",
+      "api": "global console, process.stdout",
+      "option": "Callback before subscribed error after a real closed reader",
+      "fixture": "console-pipe.cjs",
+      "arguments": ["--", "observe"],
+      "stdio": "broken-output-pipe",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
+      "id": "31-console-pipe-unobserved",
+      "api": "global console, process.stdout",
+      "option": "A console write contains its otherwise unhandled EPIPE",
+      "fixture": "console-pipe.cjs",
+      "arguments": ["--", "silent"],
+      "stdio": "broken-output-pipe",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    }
+  ]
+}

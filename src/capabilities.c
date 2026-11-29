@@ -9,6 +9,7 @@
 #include "node_events.h"
 #include "node_process.h"
 #include "node_path_url.h"
+#include "node_util.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -132,6 +133,7 @@ static JSValue builtin_modules(JSContext *context) {
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:util"))return qaplet_node_util_value(r);
   if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_value(r,name);
   if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_value(r);
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_value(r,name);
@@ -169,6 +171,7 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return JS_SetModulePrivateValue(context,module,object);
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+  if(!strcmp(name,"node:util"))return qaplet_node_util_load(r);
   if(!strcmp(name,"node:timers") || !strcmp(name,"node:timers/promises"))return qaplet_node_timers_load(r,name);
   if(!strcmp(name,"node:perf_hooks"))return qaplet_node_performance_load(r,name);
   if(!strcmp(name,"node:fs") || !strcmp(name,"node:fs/promises"))return qaplet_node_files_load(r,name);
