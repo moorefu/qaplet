@@ -1128,11 +1128,14 @@ static unsigned pump(qaplet_runtime *r,uint64_t *budget,const qaplet_io_operatio
       if(got>0)*budget-=got;progressed=1;
     }
   }
-  if(p && r->m2_limits.operations)p->cursor=(p->cursor+1)%r->m2_limits.operations;
+  if(!only && p && r->m2_limits.operations)p->cursor=(p->cursor+1)%r->m2_limits.operations;
   qaplet_notification notification=progressed ? qaplet_notify_prepare_locked(r) : (qaplet_notification){0};
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);return progressed;
 }
 unsigned qaplet_io_pump(qaplet_runtime *r,uint64_t *budget){return pump(r,budget,NULL);}
+void qaplet_io_pump_owned_write(qaplet_runtime *r,const qaplet_io_operation *token,uint64_t *budget){
+  pump(r,budget,token);
+}
 qaplet_code qaplet_io_finish_owned_write(qaplet_runtime *r,const qaplet_io_operation *token){
   for(;;){
     qaplet_code code=qaplet_execution_check(r);if(code)return code;

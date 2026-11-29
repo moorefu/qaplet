@@ -24,6 +24,8 @@ uint64_t qaplet_io_node_resize_wait_locked(qaplet_runtime *,uint64_t);
 qaplet_code qaplet_io_prepare_owned_write(qaplet_runtime *,size_t);
 qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,unsigned char *,size_t,int enabled,qaplet_io_operation *);
 qaplet_code qaplet_io_start_owned_write(qaplet_runtime *,const qaplet_io_operation *);
+/* Issue only this approved write with the caller's remaining pump budget. */
+void qaplet_io_pump_owned_write(qaplet_runtime *,const qaplet_io_operation *,uint64_t *);
 qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *,const qaplet_io_endpoint *,const void *,size_t,qaplet_io_operation *);
 qaplet_code qaplet_io_start_standard_write(qaplet_runtime *,const qaplet_io_operation *);
 /* Finish one internally owned write before exceptional application teardown.

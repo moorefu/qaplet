@@ -159,9 +159,14 @@ static qaplet_code deliver_record(qaplet_runtime *r,warning_record *w,unsigned *
   }
   return code;
 }
-qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed){
+qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *r,unsigned *claimed,uint64_t *io_budget){
   *claimed=0;warning_record *w=r->node_warnings;while(w && !w->event_pending)w=w->next;if(!w)return QAPLET_OK;
-  return deliver_record(r,w,claimed,0);
+  qaplet_code code=deliver_record(r,w,claimed,0);
+  /* The printer can enable a write after this slice's general I/O pump.
+   * Issue that write before returning progress to a finite owner drive. */
+  if(!code && io_budget && *io_budget && !r->node_exit_requested && w->active && w->print_requested)
+    qaplet_io_pump_owned_write(r,&w->operation,io_budget);
+  return code;
 }
 static void retire_record(qaplet_runtime *r,warning_record *w){
   JS_FreeValue(r->context,w->warning);

@@ -12,7 +12,7 @@
 double qaplet_node_warning_default_get(qaplet_runtime *);
 void qaplet_node_warning_default_set(qaplet_runtime *,double);
 qaplet_code qaplet_node_warnings_init(qaplet_runtime *);
-qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *,unsigned *);
+qaplet_code qaplet_node_warnings_deliver(qaplet_runtime *,unsigned *,uint64_t *io_budget);
 int qaplet_node_warnings_ready(qaplet_runtime *);
 qaplet_code qaplet_node_warning(qaplet_runtime *,JSValueConst,const char *,const char *);
 /* Format diagnostics may synchronously call public warning listeners. Output
