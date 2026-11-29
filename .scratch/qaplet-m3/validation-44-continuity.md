@@ -1,6 +1,6 @@
 # 44 · 新输入的旧阶段连续性
 
-2026-11-29 实测 Ubuntu 22.04 WSL2 与 Windows x86_64，两个宿主均为原生 x86_64、4096 字节页。Ubuntu 构建 M0 独立探针和包外混合 C 夹具。Windows 直接消费同字节 APE。实际 Linux ARM64、macOS x64、macOS ARM64 和旧模式完整 64 KiB 回归矩阵均为 `not_run`。正式验收与发布门禁保持未通过。
+2026-11-29 实测 Ubuntu 22.04 WSL2 与 Windows x86_64，两个宿主均为原生 x86_64、4096 字节页。Ubuntu 构建 M0 独立探针和包外混合 C 夹具。Windows 直接消费同字节 APE。另在实际 Linux ARM64 64 KiB 完整系统来宾运行 M0、普通旧 SDK 和混合资源补验。Linux ARM64、macOS x64、macOS ARM64 的原生执行仍为 `not_run`，旧模式 64 KiB 专项矩阵尚有未执行的组。正式验收与发布门禁保持未通过。
 
 ## 固定供应
 
@@ -37,6 +37,22 @@ Windows 可选 symlink fixture 的原调用返回 `winerror=1314`，该行为留
 固定 Oracle 使用同一 `.mjs` 语言 fixture、锁定三 flags 和签名下载收据。两端普通 ESM 断言与未捕获 TypeError 的对照一致，缺少 Node console 的既定 legacy 差异在两端仍出现并保留真实 `mismatch`。Qaplet ABI、owner、C 回调、预算与物理清理由公开 SDK 单独断言。旧模式这些回归未加载 npm 包。[Ubuntu Oracle 原件](../../out/qaplet-m3/44-continuity-e559ef4/oracle-legacy-linux-x64/) · [Windows Oracle 原件](../../out/qaplet-m3/44-continuity-e559ef4/oracle-legacy-win-x64/)
 
 原始普通目录整体仍为 `fail`，包括额外的 M3 相邻用例。`sdk.py` 的 `--m3-execfile-*` 路由在冻结 `tests/native/sdk_host.c` 落到参数退出 2，实际用例走既有独立 execFile fixture 的范围由 #37 自行记录。Windows 的 Node file/runtime/CJS 首次失败分别保留，使用 D 盘精确 fixture、独立常规文件 stdio 和适合 CJS 的 180 秒外层界限，三例重跑均 exit 0。Ubuntu 首次路径翻译和缺 loader 的原出错日志也保留。Node 新增用例的这些结果未计入 229 行旧模式目录。
+
+## 实际 ARM64 64 KiB 补验
+
+八次独立完整系统执行使用锁定 Ubuntu `6.8.0-147-generic-64k`，探针报告 `aarch64`，两个页大小 API 均为 `65536`，`smaps` 为 64 KiB。QEMU 使用 TCG，所有执行自然结束，保留串口/协议、payload 传输前后摘要、实际命令和清理记录。生产源码、recipe、SDK ZIP 和两份包外混合消费者延用上面固定的供应。
+
+| 补验组 | 结果 | 回读收据 SHA-256 |
+| --- | --- | --- |
+| [M0 加载、QuickJS 和 jobs 独立探针](../../out/qaplet-m3/44-legacy-64k-e559ef4/m0-probes/verified.json) | 17/17 | `c98f9b669a77df33d361b72f02bad135064a8589b7528285da6ce998f643d4ad` |
+| [历史普通公开 SDK、CLI 和示例](../../out/qaplet-m3/44-legacy-64k-e559ef4/verified-legacy.json) | 229/229，含 1,000 次 SDK 生命周期、独立 1,000 次旧进程生命周期及 100 次旧进程混合 | `a6cc048352f08000414036a2a2fbc54055761f8cab89983f83e267e8f576bcde` |
+| [包外 C 混合、真实终端及受控故障](../../out/qaplet-m3/44-legacy-64k-e559ef4/verified-special-mixed.json) | 12/12，五组真实终端复原，四组按预期保留物理责任 | `d2712fad2f3b2e9b7c0e05884b53ebf43e93c0908596b742ff17fdd10035cf63` |
+
+普通目录按原历史用例 ID 切成六批。每批的 SDK 文件与封存产品一致，读取器核对命令、退出码、原始 stdout/stderr、有限期限和 payload 文件。两个长用例沿用权威目录规定的 60 秒和 300 秒上限。首轮命令把 300 秒误传给全局开关，来宾入口在启动前拒绝。重跑由用例显式设置已有上限并保留全部断言。
+
+混合组沿用历史专项目录的 12 项命令。回读校验实际子进程 READY、存活/归属、三次 quiesce 等待、完整终端复原字段和预期退役结果。首次只读校验因归档 junction 导致路径拼写不同而拒绝。复核使用相同目标路径和字节摘要，原运行未更改。部分已关闭来宾的 initramfs 原件移至已授权归档路径，原 WSL 路径可直接读回同字节。
+
+其余历史专项中的独立故障、TTY、CLI 信号、backend、ABI 和 C9 组合循环尚未在当期产品的 64 KiB 全矩阵中覆盖。该补验与当前 Node 模式第 45 票独立，三种原生目标仍待执行。
 
 ## 历史验收及独立欠项
 
