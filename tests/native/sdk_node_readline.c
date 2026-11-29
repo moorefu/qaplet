@@ -8,7 +8,7 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "Readline line %d: %s\n", __LINE__, #test); return 1; } } while (0)
 
-enum scenario { FLOW, LIMITS, STOP, CLOSE, FAILED, FILE_CLOSE };
+enum scenario { FLOW, LIMITS, STOP, CLOSE, FAILED, FILE_CLOSE, TERMINAL_LIMITS };
 typedef struct {
   unsigned count, unwanted;
   uint64_t listeners[5];
@@ -155,7 +155,7 @@ static int release_held_file_read(qaplet_runtime *r) {
 static int run(enum scenario scenario, const char *fixture) {
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (unsigned fd = 0; fd < 3; ++fd) config.stdio[fd] = QAPLET_NODE_STDIO_IGNORE;
-  if (scenario != LIMITS) config.stdio[0] = QAPLET_NODE_STDIO_ATTACH;
+  if (scenario != LIMITS && scenario != TERMINAL_LIMITS) config.stdio[0] = QAPLET_NODE_STDIO_ATTACH;
   config.native.limits.io_block_bytes = scenario == FILE_CLOSE ? sizeof(file_line) - 1 : 3;
   qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
   if (scenario == LIMITS) {
@@ -163,6 +163,13 @@ static int run(enum scenario scenario, const char *fixture) {
     limits.readline_history_items = 2;
     limits.readline_history_bytes = 4;
     limits.listeners_per_object = 4;
+  } else if (scenario == TERMINAL_LIMITS) {
+    limits.readline_line_bytes = 4;
+    limits.readline_paste_bytes = 5;
+    limits.readline_history_items = 2;
+    limits.readline_history_bytes = 4;
+    limits.readline_escape_bytes = 6;
+    limits.listeners_per_object = 16;
   }
   qaplet_node_execution_config execution = QAPLET_NODE_EXECUTION_CONFIG_INIT;
   if (scenario == FAILED) execution.total_timeout_ms = 1000;
@@ -180,14 +187,18 @@ static int run(enum scenario scenario, const char *fixture) {
   if (code) fprintf(stderr, "%s\n", message);
   CHECK(code == QAPLET_OK);
   qaplet_code reason = QAPLET_OK;
-  if (scenario == FLOW || scenario == LIMITS) {
+  if (scenario == FLOW || scenario == LIMITS || scenario == TERMINAL_LIMITS) {
     code = qaplet_run(r, &drive, &diagnostic);
     if (code) fprintf(stderr, "%s\n", message);
     CHECK(code == QAPLET_OK);
     qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
     CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK &&
           core.lifecycle == QAPLET_OPEN && !core.termination_reason);
-    if (scenario == LIMITS) {
+    if (scenario == TERMINAL_LIMITS) {
+      CHECK(seen.count == 5 && seen.listeners[1] > seen.listeners[0]);
+      CHECK(seen.listeners[0] == seen.listeners[2] && seen.listeners[0] == seen.listeners[3] &&
+            seen.listeners[0] == seen.listeners[4]);
+    } else if (scenario == LIMITS) {
       CHECK(seen.count == 5);
       CHECK(seen.listeners[1] > seen.listeners[2] && seen.listeners[2] > seen.listeners[0]);
       CHECK(seen.listeners[0] == seen.listeners[3] && seen.listeners[0] == seen.listeners[4]);
@@ -216,7 +227,7 @@ static int run(enum scenario scenario, const char *fixture) {
   }
   CHECK(!check_context_closed(r, reason));
   if (scenario == FILE_CLOSE) CHECK(!release_held_file_read(r));
-  CHECK(!finish_closed(r) && seen.count == (scenario == LIMITS ? 5u : 1u) && !seen.unwanted);
+  CHECK(!finish_closed(r) && seen.count == ((scenario == LIMITS || scenario == TERMINAL_LIMITS) ? 5u : 1u) && !seen.unwanted);
   if (scenario == FILE_CLOSE) {
     pthread_mutex_lock(&read_mutex);
     int transferred = read_line;
@@ -229,7 +240,7 @@ static int run(enum scenario scenario, const char *fixture) {
 
 int main(int argc, char **argv) {
   CHECK(argc == 3);
-  const char *const names[] = {"flow", "limits", "stop", "close", "failed", "file-close"};
+  const char *const names[] = {"flow", "limits", "stop", "close", "failed", "file-close", "terminal-limits"};
   for (unsigned i = 0; i < sizeof(names) / sizeof(*names); ++i)
     if (!strcmp(argv[1], names[i])) return run(i, argv[2]);
   return 1;

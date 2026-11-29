@@ -241,6 +241,7 @@ RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "type
            "tests/fixtures/node-oracle/child-process-stdio.mjs", "scripts/node_child_process_acceptance.py")
 RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs", "tests/fixtures/node-oracle/child-process-edges.mjs")
 RECIPE += ("tests/fixtures/node-oracle/child-process-inherit-pipe.mjs",)
+RECIPE += ("tests/fixtures/node-oracle/child-process-execfile.mjs", "tests/fixtures/node-oracle/child-process-execfile-types.ts")
 RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
 RECIPE += ("scripts/sdk_cjs.py", "scripts/sdk_node_path_url.py")
 RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.js", "src/node_path_source.h", "scripts/embed_node_path_url.py", "scripts/node_path_url_types.py", "scripts/node_path_url_matrix.py", "scripts/node_path_url_acceptance.py", "scripts/node_path_acquire.py", "types/node-path.d.ts", "third_party/node-path/path.js", "third_party/node-path/LICENSE", "third_party/node-path/source.lock.json", "docs/development/node-path-url.md")
@@ -307,6 +308,9 @@ HOST_CASES = (
     ("m2-process-node-retirement", ["--m2-process-node-retirement", "{self}", "{launcher}"], "M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass\n"),
     ("m2-process-node-limits", ["--m2-process-node-limits", "{self}", "{launcher}"], "M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass\n"),
     ("m2-process-node-admission", ["--m2-process-node-admission", "{self}", "{launcher}"], "M3 child admission: full public listener budget; reachable managed child; stream close order and exact resource retirement: pass\n"),
+    ("m3-execfile-limits", ["--m3-execfile-limits", "{self}", "{launcher}"], "M3 execFile limits: atomic timer admission, separate capture ceilings, retained output accounting and final retirement: pass\n"),
+    ("m3-execfile-held", ["--m3-execfile-held", "{self}", "{launcher}"], "M3 execFile held: Abort callback kept partial output and a live owned child; quota refused until native reap: pass\n"),
+    ("m3-execfile-retirement", ["--m3-execfile-retirement", "{self}", "{launcher}"], "M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass\n"),
     ("m2-stdio-c-close-js", ["--m2-stdio-c-close-js"], "M2 stdio C-close JS observation: no IO task; bounded completion/ref through full jobs; unref explicit pump; Runtime close suppresses pending user jobs; original handles and cleanup preserved: pass\n"),
     ("m2-stdio-js-errors", ["--m2-stdio-js-errors"], "M2 stdio ordinary JS error: callback code7 preserves OPEN and attached streams; later JS consumes EOF and returns42; terminal cleanup remains explicit: pass\n"),
     ("m2-stdio-classify", ["--m2-stdio-classify"], "M2 stdio inspect: default untouched; real stdin pipe/file/invalid classification; separate attach support: pass\n"),
@@ -724,8 +728,10 @@ def package_consume(args, report, directory):
                  for mode, expected, platforms in PROCESS_FAULT_CASES if ("Windows" if os.name == "nt" else "POSIX") in platforms]
     else:
         artifact = output / "qaplet-process-host.com"
-        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected, ["Windows", "POSIX"])
-                 for suffix, arguments, expected in HOST_CASES if suffix.startswith("m2-process-")]
+        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected,
+                  ["POSIX"] if suffix == "m3-execfile-held" else ["Windows", "POSIX"])
+                 for suffix, arguments, expected in HOST_CASES if suffix.startswith(("m2-process-", "m3-execfile-")) and
+                 (suffix != "m3-execfile-held" or os.name != "nt")]
     for suffix, arguments, expected, platforms in cases:
         executed, stdout, stderr = run(report, directory, artifact.stem + "." + suffix,
             [*loader, artifact, *arguments], args.timeout, expected=None)
@@ -1386,6 +1392,8 @@ def consume(args, report, directory):
         cli_path.chmod(cli_path.stat().st_mode | 0o111)
         m2_example_path.chmod(m2_example_path.stat().st_mode | 0o111)
     for suffix, arguments, expected in HOST_CASES:
+        if suffix == "m3-execfile-held" and os.name == "nt":
+            continue
         case_id = "qaplet-host." + suffix
         timeout = HOST_TIMEOUTS.get(case_id, args.timeout)
         mixed = suffix in ("m2-mixed-stop", "m2-mixed-races", "m2-mixed-nonreturning")

@@ -35,6 +35,14 @@
       "stdin_bytes": [65, 13, 10, 66, 10, 228, 184, 173, 230, 150, 135, 13, 116, 97, 105, 108],
       "files": ["result.json"],
       "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "34-readline-editing",
+      "api": "readline.createInterface / emitKeypressEvents / moveCursor / clearLine",
+      "option": "No-output terminal options, write keys, split UTF-8, cursor index, raw Ctrl+C and escape timeout",
+      "fixture": "editing.mjs",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
     }
   ]
 }

@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--acquisition-report", type=Path)
     parser.add_argument("--target", choices=("linux-x64", "win-x64"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal", "edges", "inherit-pipe"), default="flood")
+    parser.add_argument("--case", choices=("flood", "context", "stdio", "signal", "edges", "inherit-pipe", "execfile"), default="flood")
     args = parser.parse_args()
     if (args.target == "linux-x64") != bool(args.loader):
         parser.error("The Linux target requires the locked APE loader")
@@ -140,6 +140,32 @@ def main():
             dict(case, id="36-spawn-epipe", arguments=["broken", *child_args("--broken-input")],
                  option="Native EPIPE while a direct child remains alive without a stdin reader"),
         ]
+    if args.case == "execfile":
+        modes = {
+            "success": ("--pipe", "Binary stdout and stderr, callback and close order"),
+            "missing": (None, "Actual executable lookup failure and callback error fields"),
+            "abort": ("--cancel-output", "Abort while live, preserving acquired binary output"),
+            "pre-abort": ("--hang", "Already aborted signal with one callback before close"),
+            "timeout": ("--hang", "Timeout with actual SIGKILL, preserving partial output"),
+            "completion": ("--pipe", "Natural exit before Abort and timeout"),
+            "boundary": ("--flood", "Default exact 1 MiB stdout plus independent stderr"),
+            "overflow": ("--flood", "Stdout overflow and exact binary prefix"),
+            "stderr": ("--exec-output", "Stderr overflow and Oracle UTF-16 slicing"),
+            "unicode": ("--exec-output", "Complete Unicode output and successful callback"),
+            "zero": ("--exec-output", "Zero maxBuffer keeps an empty prefix"),
+            "broken": ("--broken-input", "Actual broken child stdin with separate partial stdout"),
+        }
+        suite["cases"] = []
+        for name, (mode, description) in modes.items():
+            if mode is None:
+                child_args = [str(out / "missing-executable"), "literal"]
+            elif prefix:
+                child_args = [*prefix, *child_prefix, mode, "unused"]
+            else:
+                child_args = [str(child), mode]
+            suite["cases"].append(dict(case, id=f"37-execfile-{name}", arguments=[name, *child_args],
+                                       api="execFile, ChildProcess, callback, stdout, stderr, exit, close",
+                                       option=description))
     suite_file = out / "suite.json"
     suite_file.write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
     product_inputs = out / "inputs.json"

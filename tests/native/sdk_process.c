@@ -130,12 +130,14 @@ static int observe_native_retirement(const node_child_observation *seen, unsigne
   return 0;
 }
 
-static int node_child_retirement(void) {
+static int node_child_retirement(int execfile) {
   static const char source[]=
-    "import {spawn} from 'node:child_process';\n"
+    "import childProcess from 'node:child_process';\n"
     "import {observe} from 'host:child';\n"
-    "const [file, route, ...args]=process.argv;\n"
-    "const child=spawn(file,args);child.unref();\n"
+    "const [file, route, api, ...args]=process.argv;\n"
+    "const {spawn,execFile}=childProcess;\n"
+    "const child=api==='execFile' ? execFile(file,args,()=>{throw Error('terminal execFile callback')}) : spawn(file,args);\n"
+    "child.unref();\n"
     "let resource;try{spawn(file,args)}catch(e){resource=e}\n"
     "if(!(resource instanceof RangeError)||resource.code!=='ERR_QAPLET_LIMIT')throw Error('held child slot');\n"
     "let unsupported;try{child.kill('SIGUSR1')}catch(e){unsupported=e}\n"
@@ -158,10 +160,11 @@ static int node_child_retirement(void) {
   for(unsigned route=0;route<sizeof(routes)/sizeof(*routes);++route){
     qaplet_process_options launch;
     prepare(&launch,"--hang");
-    qaplet_string argv[17]={{native_executable,strlen(native_executable)},{routes[route],strlen(routes[route])}};
-    memcpy(argv+2,launch.argv+1,(launch.argc-1)*sizeof(*argv));
+    const char *api=execfile ? "execFile" : "spawn";
+    qaplet_string argv[18]={{native_executable,strlen(native_executable)},{routes[route],strlen(routes[route])},{api,strlen(api)}};
+    memcpy(argv+3,launch.argv+1,(launch.argc-1)*sizeof(*argv));
     qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
-    config.base.argv=argv;config.base.argc=launch.argc+1;
+    config.base.argv=argv;config.base.argc=launch.argc+2;
     config.native.limits.processes=1;
     if(route==3)config.base.limits.execution_dispatches=32;
     for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
@@ -198,7 +201,8 @@ static int node_child_retirement(void) {
     CHECK(retired_before_close==(route!=4));
   }
   CHECK(!unlink(entry));
-  puts("M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass");
+  puts(execfile ? "M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass" :
+                  "M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass");
   return 0;
 }
 static qaplet_code observe_spawn_rejection(qaplet_runtime *runtime, uint64_t call,
@@ -393,6 +397,127 @@ static int node_child_listener_admission(void) {
   puts("M3 child admission: full public listener budget; reachable managed child; stream close order and exact resource retirement: pass");
   return 0;
 }
+
+typedef struct {
+  node_child_observation child;
+  unsigned observed;
+  uint64_t backing_baseline;
+} execfile_observation;
+
+static qaplet_code observe_execfile(qaplet_runtime *runtime, uint64_t call,
+                                    size_t count, const qaplet_value *values, void *context) {
+  (void)call;
+  execfile_observation *seen=context;
+  if(count!=1 || values[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;
+  ++seen->observed;
+  if(values[0].number==-1){
+    qaplet_node_resource_snapshot retained=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+    return qaplet_get_node_resource_snapshot(runtime,&retained,NULL) ||
+           retained.backing_current_bytes<=seen->backing_baseline ? QAPLET_HOST_ERROR : QAPLET_OK;
+  }
+  if(values[0].number) return observe_node_child(runtime,call,count,values,&seen->child);
+  qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
+  if(qaplet_get_process_snapshot(runtime,&processes,NULL) || processes.accepted || processes.processes)
+    return QAPLET_HOST_ERROR;
+  return QAPLET_OK;
+}
+
+static int node_execfile_limits(int held) {
+  static const char source[]=
+    "import {execFile, spawn} from 'node:child_process';\n"
+    "import {observe} from 'host:child';\n"
+    "const [file, mode, ...args]=process.argv;\n"
+    "function rejects(fn,type,code,label){let error;try{fn()}catch(e){error=e}if(!(error instanceof type)||error.code!==code)throw Error(label)}\n"
+    "const limit=(fn,label)=>rejects(fn,RangeError,'ERR_QAPLET_LIMIT',label);\n"
+    "if(mode==='budget'){\n"
+    "  for(const options of [{shell:true},{detached:true},{killSignal:'SIGUSR1'},{stdio:'ipc'}])\n"
+    "    rejects(()=>execFile(file,args,options),Error,'ERR_QAPLET_UNSUPPORTED','unsupported execFile option');\n"
+    "  if(process.platform==='win32')rejects(()=>execFile(file,args,{killSignal:'SIGTERM'}),Error,'ERR_QAPLET_UNSUPPORTED','Windows SIGTERM');\n"
+    "  rejects(()=>execFile(file,args,{maxBuffer:-1}),RangeError,'ERR_OUT_OF_RANGE','invalid maxBuffer');\n"
+    "  rejects(()=>execFile(file,args,{timeout:0.5}),RangeError,'ERR_OUT_OF_RANGE','invalid timeout');\n"
+    "  const timer=setTimeout(()=>{throw Error('orphan timer')},1000);\n"
+    "  limit(()=>execFile(file,args,{timeout:1000}),'timer admission');\n"
+    "  clearTimeout(timer);observe(0);\n"
+    "  let calls=0;const child=execFile(file,args,{encoding:'buffer',maxBuffer:Infinity},(error,out,err)=>{\n"
+    "    if(!(error instanceof RangeError)||error.code!=='ERR_QAPLET_LIMIT'||out.toString()!=='O'||err.length!==0||++calls!==1)throw Error('hard stderr bound');\n"
+    "    globalThis.heldOutput=out;\n"
+    "  });\n"
+    "  child.stdout.once('data',()=>child.stdin.end());\n"
+    "  await new Promise(resolve=>child.once('close',resolve));\n"
+    "  if(calls!==1)throw Error('capture callback missing');\n"
+    "}else{\n"
+    "  let calls=0;const controller=new AbortController();\n"
+    "  const child=execFile(file,args,{signal:controller.signal,encoding:'buffer'},(error,out,err)=>{\n"
+    "    if(error?.code!=='ABORT_ERR'||out.toString()!=='R'||err.length!==0||++calls!==1)throw Error('live abort output');\n"
+    "    limit(()=>spawn(file,args,{stdio:'ignore'}),'physical child slot must remain held');\n"
+    "    globalThis.heldOutput=out;observe(child.pid);\n"
+    "  });\n"
+    "  child.stdout.once('data',()=>{child.unref();controller.abort()});\n"
+    "  await new Promise((resolve,reject)=>{child.once('close',(code,signal)=>{\n"
+    "    if(calls!==1||code!==0||signal!==null)reject(Error('held child did not finish under its own control'));else resolve()\n"
+    "  });child.once('error',()=>{child.ref();child.stdin.end()})});\n"
+    "}\n"
+    "observe(-1);globalThis.heldOutput=undefined;\n";
+  char entry[PATH_MAX],entry_node[PATH_MAX],program[PATH_MAX];
+  CHECK(snprintf(entry,sizeof(entry),"%s/node-execfile.mjs",cwd)<sizeof(entry));
+  int module=open(entry,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+  CHECK(module>=0 && write(module,source,sizeof(source)-1)==sizeof(source)-1 && !close(module));
+  if(IsWindows()){
+    CHECK(snprintf(entry_node,sizeof(entry_node),"%s\\node-execfile.mjs",native_cwd)<sizeof(entry_node));
+    CHECK(snprintf(program,sizeof(program),"%s\\子程序 空格.exe",native_cwd)<sizeof(program));
+  }else {strcpy(entry_node,entry);strcpy(program,executable);}
+  qaplet_process_options launch;
+  prepare(&launch,held ? "--exec-held" : "--exec-output");
+  const char *mode=held ? "held" : "budget";
+  qaplet_string argv[16]={{program,strlen(program)},{mode,strlen(mode)}};
+  memcpy(argv+2,launch.argv+1,(launch.argc-1)*sizeof(*argv));
+  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
+  config.base.argv=argv;config.base.argc=launch.argc+1;
+  config.native.limits.timers=1;config.native.limits.processes=1;
+  for(unsigned stream=0;stream<3;++stream)config.stdio[stream]=QAPLET_NODE_STDIO_IGNORE;
+  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  limits.exec_stdout_bytes=1;limits.exec_stderr_bytes=3;
+  qaplet_runtime *runtime=NULL;
+  CHECK(qaplet_create_m3_with_resources(&config,&limits,&runtime,NULL,NULL)==QAPLET_OK);
+  char json[4097]={0};qaplet_result capabilities=QAPLET_RESULT_INIT;
+  capabilities.buffer=json;capabilities.capacity=sizeof(json)-1;
+  CHECK(qaplet_get_instance_capabilities(runtime,&capabilities,NULL)==QAPLET_OK &&
+        strstr(json,"\"exec_file\":{\"stdout_bytes_limit\":1,\"stderr_bytes_limit\":3"));
+  execfile_observation seen={0};
+  qaplet_host_export event=QAPLET_HOST_EXPORT_INIT;
+  event.name="observe";event.name_length=7;event.kind=QAPLET_HOST_FUNCTION;event.function=observe_execfile;event.userdata=&seen;
+  qaplet_host_module host=QAPLET_HOST_MODULE_INIT;
+  host.name="host:child";host.name_length=10;host.exports=&event;host.export_count=1;
+  CHECK(qaplet_register_host_module(runtime,&host,NULL)==QAPLET_OK);
+  qaplet_node_resource_snapshot before=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_node_resource_snapshot(runtime,&before,NULL));
+  seen.backing_baseline=before.backing_current_bytes;
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  char message[256]={0};qaplet_diagnostic diagnostic=QAPLET_DIAGNOSTIC_INIT;
+  diagnostic.message=message;diagnostic.capacity=sizeof(message);
+  qaplet_code code=qaplet_run_entry(runtime,entry_node,strlen(entry_node),&progress,&diagnostic);
+  if(!code)code=qaplet_run(runtime,&drive,&diagnostic);
+  int passed=!code && seen.observed==2 && drive.phase==QAPLET_PHASE_DONE;
+  if(!passed)fprintf(stderr,"execFile %s: code=%d observed=%u %s\n",mode,code,seen.observed,message);
+  qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
+  qaplet_node_resource_snapshot after=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
+  qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;
+  int retired=!qaplet_get_process_snapshot(runtime,&processes,NULL) && processes.accepted==1 &&
+        !processes.processes && !processes.retained_results && !processes.helper_threads &&
+        !qaplet_get_io_snapshot(runtime,&io,NULL) && !io.pending_handoffs && !io.shared_data_bytes &&
+        !qaplet_get_node_resource_snapshot(runtime,&after,NULL) && after.backing_current_bytes==before.backing_current_bytes &&
+        after.listeners_current<=before.listeners_current && after.stream_objects_current==before.stream_objects_current;
+  if(!retired)fprintf(stderr,"execFile %s retirement: accepted=%llu processes=%llu retained=%llu helpers=%llu handoffs=%llu data=%llu backing=%llu/%llu listeners=%llu/%llu streams=%llu/%llu\n",
+    mode,processes.accepted,processes.processes,processes.retained_results,processes.helper_threads,io.pending_handoffs,io.shared_data_bytes,
+    after.backing_current_bytes,before.backing_current_bytes,after.listeners_current,before.listeners_current,after.stream_objects_current,before.stream_objects_current);
+  int reaped=!held || (seen.child.pid>0 && observe_native_retirement(&seen.child,0)==1);
+  CHECK(!finish(runtime));CHECK(!unlink(entry));
+  CHECK(passed && retired && reaped);
+  puts(held ? "M3 execFile held: Abort callback kept partial output and a live owned child; quota refused until native reap: pass" :
+              "M3 execFile limits: atomic timer admission, separate capture ceilings, retained output accounting and final retirement: pass");
+  return 0;
+}
+
 static int io_result(qaplet_runtime *r,qaplet_io_operation *o,qaplet_io_result *result) {
   double until=milliseconds()+5000;qaplet_io_status status=QAPLET_IO_STATUS_INIT;
   do {
@@ -1463,6 +1588,17 @@ static int js_bytes(int after) {
 static int child(int argc,char **argv) {
   if (argc<4) return 98;
   const char *mode=argv[2];
+  if(!strcmp(mode,"--exec-output")){
+    const unsigned char utf8[]={0xc3,0xa9,0xe6,0xbc,0xa2,0xf0,0x9f,0x99,0x82};
+    CHECK(write(1,"O",1)==1);
+    char byte;while(read(0,&byte,1)>0){}
+    return write(2,utf8,sizeof(utf8))==sizeof(utf8) ? 0 : 98;
+  }
+  if(!strcmp(mode,"--exec-held")){
+    CHECK(signal(SIGTERM,SIG_IGN)!=SIG_ERR && write(1,"R",1)==1);
+    char byte;while(read(0,&byte,1)>0){}
+    return 0;
+  }
   if(!strcmp(mode,"--eof-before-exit")){CHECK(!close(1) && !close(2));closefrom(3);char byte;while(read(0,&byte,1)>0){}return 37;}
   if(!strcmp(mode,"--cancel-output")){const unsigned char data[]={'R',0,1,255,'T','\n'};CHECK(write(1,data,sizeof(data))==sizeof(data));char byte;while(read(0,&byte,1)>0){}return 37;}
   if(!strcmp(mode,"--flood")){
@@ -1599,9 +1735,14 @@ int sdk_process(int argc,char **argv) {
   if (IsWindows()) { strcpy(source,self); char *slash=strrchr(source,'/'); if (!slash) slash=strrchr(source,'\\'); CHECK(slash); strcpy(slash+1,"sdk/process-child.exe"); }
   else strcpy(source,launcher);
   CHECK(!copy_file(source,executable));
-  if (!strcmp(argv[1],"--m2-process-node-retirement")) {int result=node_child_retirement();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
+  if (!strcmp(argv[1],"--m2-process-node-retirement") || !strcmp(argv[1],"--m3-execfile-retirement")) {
+    int result=node_child_retirement(!strcmp(argv[1],"--m3-execfile-retirement"));CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;
+  }
   if (!strcmp(argv[1],"--m2-process-node-limits")) {int result=node_child_limits();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
   if (!strcmp(argv[1],"--m2-process-node-admission")) {int result=node_child_listener_admission();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
+  if (!strcmp(argv[1],"--m3-execfile-limits") || !strcmp(argv[1],"--m3-execfile-held")) {
+    int result=node_execfile_limits(!strcmp(argv[1],"--m3-execfile-held"));CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;
+  }
 #ifdef SDK_JS_START_FAULT
   if (!strcmp(argv[1],"--m2-process-js-reap-fault")) {int result=js_reap_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}
   if (!strcmp(argv[1],"--m2-process-js-start-fault")) {int result=js_start_fault();CHECK(!unlink(executable));CHECK(!rmdir(cwd));return result;}

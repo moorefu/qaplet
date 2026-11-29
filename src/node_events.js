@@ -66,7 +66,11 @@
     }
     if (data.events.newListener) self.emit('newListener', event, listener.listener || listener);
     reserve(holder);
+    let rollback;
     try {
+      // An internal consumer may need a second managed subscription. Admit it
+      // while the public reservation is held and before publishing the listener.
+      rollback = data.listenerAdmission?.(event);
       const existing = data.events[event];
       // Node stores a lone listener separately. Growing it creates a new array,
       // leaving an in-progress remove-all traversal on its original records.
@@ -85,7 +89,11 @@
       if (prepend) apply(unshift,listeners,[listener]);else apply(push,listeners,[listener]);
       if (warned) listeners.warned = true;
       data.events[event] = listeners;
-    } catch (error) { retire(holder); throw error; }
+    } catch (error) {
+      try { rollback?.(); } catch {}
+      retire(holder);
+      throw error;
+    }
     return self;
   }
   EventEmitter.prototype.on = function(event, listener) { return add(this,event,listener,false,false); };
@@ -180,5 +188,7 @@
     return typeof listener === 'function' ? apply(filter,listeners,[value => value === listener || value.listener === listener]).length : listeners.length;
   };
   EventEmitter.prototype.eventNames = function() { return ownKeys(state(this)[1].events); };
-  return EventEmitter;
+  return {EventEmitter, listenerAdmission(self, prepare) {
+    state(self)[1].listenerAdmission = prepare;
+  }};
 })

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from foundation import host_facts
+from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD
 from workflow_support import identity, now, write_json
 
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
@@ -92,17 +93,17 @@ def run(command, log, case, cwd=None):
                     sent += 1
             elif not ready and b'tty:ready' in transcript:
                 ready = True
-                if case == 'resize':
+                if case in ('resize', 'readline'):
                     for columns, rows in ((90, 31), (100, 33)):
                         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
                         actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
-                else:
+                if case != 'resize':
                     raw = termios.tcgetattr(slave)
-                    payload = UNICODE_PAYLOAD if case == 'unicode' else b'\x03'
+                    payload = {'unicode': UNICODE_PAYLOAD, 'readline': READLINE_PAYLOAD}.get(case, b'\x03')
                     for byte in payload:
                         written = os.write(master, bytes([byte]))
                         actions.append({'operation': 'write PTY master', 'byte': byte, 'written': written})
-                        if case == 'unicode':
+                        if case in ('unicode', 'readline'):
                             time.sleep(0.01)
             if child.poll() is not None:
                 while select.select([master], [], [], 0)[0]:
@@ -138,14 +139,18 @@ def run(command, log, case, cwd=None):
             if route == 'busy-listener':
                 checks['busy_callback_before_signal'] = (b'signals:busy-complete' in transcript and marker in transcript and
                     transcript.index(b'signals:busy-complete') < transcript.index(marker))
-        elif case == 'resize':
-            checks['resize_observed'] = b'tty:resized 100x33' in transcript
-        elif case == 'stream-close':
-            checks['direction_closed'] = b'tty:input-closed' in transcript
-        elif case != 'host':
-            checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
-            checks['terminal_payload_observed'] = (
-                UNICODE_OUTPUT if case == 'unicode' else b'tty:received') in transcript
+        else:
+            if case in ('resize', 'readline'):
+                checks['resize_observed'] = b'tty:resized 100x33' in transcript
+            if case == 'stream-close':
+                checks['direction_closed'] = b'tty:input-closed' in transcript
+            elif case not in ('host', 'resize'):
+                checks['raw_observed'] = raw is not None and not raw[3] & (termios.ICANON | termios.ISIG | termios.ECHO)
+                marker = {'unicode': UNICODE_OUTPUT, 'readline': READLINE_OUTPUT}.get(case, b'tty:received')
+                checks['terminal_payload_observed'] = marker in transcript
+            if case == 'readline':
+                checks['raw_ctrl_c'] = b'readline:raw-ctrl-c' in transcript
+                checks['readline_closed'] = b'readline:restored' in transcript
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
@@ -168,7 +173,8 @@ def run(command, log, case, cwd=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', required=True, type=Path)
-    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'stream-close', 'host', *SIGNAL_CASES), default='raw')
+    parser.add_argument('--case', choices=('raw', 'resize', 'unicode', 'stream-close', 'host', 'readline',
+                                            *SIGNAL_CASES), default='raw')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     args.report.parent.mkdir(parents=True, exist_ok=True)

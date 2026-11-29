@@ -106,3 +106,13 @@ def run_supplied(args, report, directory, output, loader, cli):
                                 'controlled_read_gate': name == 'file-close',
                                 'native_cleanup_complete': passed and name != 'default-limits',
                                 'result': identity(result) if result.is_file() else None})
+    fixture = fixtures / 'sdk-terminal-limits.mjs'
+    command = execute([*loader, binary, 'terminal-limits', fixture], directory / '34-readline-terminal-limits',
+                      args.timeout)
+    passed = (not command['timed_out'] and command['exit_code'] == 0 and not command['stderr']['size_bytes'] and
+              Path(command['stdout']['path']).read_bytes() == b'Readline SDK contract passed\n')
+    report['commands'].append(command)
+    report['cases'].append({'case_id': '34-readline-terminal-limits', 'required': True,
+                            'status': 'pass' if passed else 'fail', 'command': command,
+                            'artifact': identity(binary), 'fixture': identity(fixture),
+                            'native_cleanup_complete': passed})

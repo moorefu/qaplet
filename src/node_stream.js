@@ -25,7 +25,7 @@
 
   const streamConstruction = Symbol();
   const standardOutput = Symbol();
-  let closeObservers, readStatus, writeStatus, connectPipe;
+  let closeObservers, readStatus, writeStatus, connectPipe, setChildCapture;
   const abortErrors = new WeakSet();
   const {add: addAbortError, has: hasAbortError} = WeakSet.prototype;
   const {add: addCloseObserver} = Set.prototype;
@@ -561,6 +561,7 @@
 
   class ReadableStream extends Stream {
     #state;
+    #childCapture;
     #duplex;
     #token;
     #head = null;
@@ -593,6 +594,10 @@
     #pipes = [];
 
     static {
+      setChildCapture = (stream, capture) => {
+        stream.#childCapture = capture;
+        if (capture) stream.resume();
+      };
       fileReadableError = (stream, error) => stream.#fail(error);
       fileReadablePush = (stream, chunk) => stream.#push(chunk, undefined, true);
       readStatus = stream => stream !== null && typeof stream === 'object' && #state in stream ? {
@@ -718,7 +723,8 @@
       }
       if (this.#state.destroyed || this.#state.errored) return false;
 
-      const direct = this.#flowing === true && !this.#synchronous && !this.#length && this.listenerCount('data') > 0;
+      const direct = this.#flowing === true && !this.#synchronous && !this.#length &&
+        (this.#childCapture || this.listenerCount('data') > 0);
       let entry;
       try {
         if (!this.#objectMode && !text) {
@@ -737,7 +743,7 @@
       }
       this.#reading = false;
       if (entry) {
-        if (direct) this.emit('data', entry.chunk);
+        if (direct) this.#emitData(entry.chunk);
         else if (this.#needReadable) this.#scheduleReadable();
       }
       this.#scheduleRefill();
@@ -842,7 +848,7 @@
       if (!this.#eof && (result === null ? this.#length <= this.#highWaterMark : !this.#length))
         this.#needReadable = true;
       if (!this.#length && this.#eof && requested !== count) this.#scheduleEnd();
-      if (result !== null && !this.#state.errorEmitted && !this.#state.closeDelivered) this.emit('data', result);
+      if (result !== null && !this.#state.errorEmitted && !this.#state.closeDelivered) this.#emitData(result);
       return result;
     }
 
@@ -851,6 +857,11 @@
       if (this.#objectMode) return 1;
       if (requested !== requested) return this.#flowing ? this.#head.length : this.#length;
       return requested <= this.#length ? requested : this.#eof ? this.#length : 0;
+    }
+
+    #emitData(chunk) {
+      this.#childCapture?.data(chunk);
+      this.emit('data', chunk);
     }
 
     #take(count) {
@@ -963,7 +974,7 @@
         if (!this.#resumeScheduled) {
           this.#resumeScheduled = true;
           defer(() => {
-            if (!this.#reading && !this.#state.destroyed) this.read(0);
+            if (!this.#reading && !this.#state.destroyed && !this.#paused) this.read(0);
             this.#resumeScheduled = false;
             if (this.#state.destroyed) return;
             this.emit('resume');
@@ -1143,7 +1154,7 @@
         if (this.#state.destroyed) return;
         this.#readableListening = this.listenerCount('readable') > 0;
         if (this.#resumeScheduled && this.#paused === false) this.#flowing = true;
-        else if (this.listenerCount('data') > 0) this.resume();
+        else if (this.#childCapture || this.listenerCount('data') > 0) this.resume();
         else if (!this.#readableListening) this.#flowing = null;
       });
     }
@@ -1193,7 +1204,9 @@
     #emitError(error) {
       if (!error || this.#state.errorEmitted) return;
       this.#state.errorEmitted = true;
-      this.emit('error', error);
+      const capture = this.#childCapture;
+      capture?.error(error);
+      if (!capture || apply(countListeners, this, ['error'])) this.emit('error', error);
     }
 
     destroy(error) {
@@ -1870,8 +1883,13 @@
           if (!childClosed) endpoint.ref();
           settle(endpoint.read(minimum(size || 1, ioBlock)), ({bytes, eof}) => {
             if (this.destroyed) return;
-            if (viewBytes(bytes)) this.push(bytes);
-            if (eof) this.push(null);
+            if (childClosed) {
+              if (viewBytes(bytes)) fileReadablePush(this, bytes);
+              if (eof && !this.destroyed) fileReadablePush(this, null);
+            } else {
+              if (viewBytes(bytes)) this.push(bytes);
+              if (eof) this.push(null);
+            }
           }, error => this.destroy(error));
         } catch (error) { this.destroy(error); }
       },
@@ -1899,7 +1917,8 @@
       // Each child pipe has one private observer, prepared before native spawn.
       // Defer delivery so the Stream's public close has already run.
       apply(addCloseObserver, closeObservers(value), [() => defer(childClosed)]);
-      return [value, attached => { endpoint = attached; }];
+      const attach = attached => { endpoint = attached; };
+      return stream === 0 ? [value, attach] : [value, attach, capture => setChildCapture(value, capture)];
     }
     const value = stream === 0 ?
       (terminal ? new ReadStream(processTerminal, input, getEndpoint) : new StandardInput(input, getEndpoint)) :

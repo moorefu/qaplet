@@ -417,18 +417,29 @@ static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *
   if(env)free_strings(c,env,options.env_count);
   return value;
 }
-static const char *const child_exports[]={"spawn","ChildProcess"};
+static const char *const child_exports[]={"spawn","execFile","ChildProcess"};
 qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
   JSContext *c=r->context;
   if(initialize_process_class(r)<0)return QAPLET_MEMORY_LIMIT;
   JSValue factory=JS_Eval(c,node_child_process_source,sizeof(node_child_process_source)-1,"node:child_process",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
+  JSValue limits=JS_NewArray(c);
+  if(JS_IsException(limits) ||
+     JS_SetPropertyUint32(c,limits,0,JS_NewInt64(c,r->node_resource_limits.exec_stdout_bytes))<0 ||
+     JS_SetPropertyUint32(c,limits,1,JS_NewInt64(c,r->node_resource_limits.exec_stderr_bytes))<0 ||
+     JS_SetPropertyUint32(c,limits,2,JS_NewInt64(c,r->node_resource_limits.buffer_bytes))<0){
+    JS_FreeValue(c,limits);JS_FreeValue(c,factory);return QAPLET_MEMORY_LIMIT;
+  }
   JSValue args[]={qaplet_node_events_value(r),JS_DupValue(c,r->node_stream_stdio),
                   qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",5),
-                  JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->m2_limits.process_arguments-1)};
+                  JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->m2_limits.process_arguments-1),
+                  JS_DupValue(c,r->node_abort_service),limits,JS_DupValue(c,r->node_buffer_stream)};
   JSValue value=JS_EXCEPTION;
-  if(!JS_IsException(args[2]) && !JS_IsException(args[3]))value=JS_Call(c,factory,JS_UNDEFINED,6,args);
-  for(unsigned i=0;i<6;++i)JS_FreeValue(c,args[i]);
+  const unsigned length=sizeof(args)/sizeof(*args);
+  int failed=0;
+  for(unsigned i=0;i<length;++i)failed|=JS_IsException(args[i]);
+  if(!failed)value=JS_Call(c,factory,JS_UNDEFINED,length,args);
+  for(unsigned i=0;i<length;++i)JS_FreeValue(c,args[i]);
   JS_FreeValue(c,factory);
   if(JS_IsException(value))return QAPLET_MEMORY_LIMIT;
   r->node_child_process_value=value;
