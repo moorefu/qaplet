@@ -250,10 +250,8 @@ static int measure_handle_quota(qaplet_runtime *runtime, unsigned streams, qaple
   return 0;
 }
 
-static int refused_native_handle(void) {
-  terminal_mode inherited = {0}, before = {0}, after_refusal = {0}, after_retry = {0};
-  CHECK(read_mode(&inherited));
-  if (IsWindows()) CHECK(SetConsoleCP(437) && SetConsoleOutputCP(1252));
+static int verify_native_handle_refusal(void) {
+  terminal_mode before = {0}, after_refusal = {0}, after_retry = {0};
   CHECK(read_mode(&before));
   if (IsWindows()) CHECK(before.input_cp == 437 && before.output_cp == 1252);
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
@@ -294,9 +292,24 @@ static int refused_native_handle(void) {
   write_mode(file, &after_retry);
   fputs("}\n", file);
   CHECK(!fclose(file));
-  if (IsWindows()) CHECK(SetConsoleCP(inherited.input_cp) && SetConsoleOutputCP(inherited.output_cp));
-  CHECK(read_mode(&after_retry) && same_mode(&inherited, &after_retry));
   return 0;
+}
+
+static int refused_native_handle(void) {
+  if (!IsWindows()) return verify_native_handle_refusal();
+  terminal_mode inherited = {0}, restored = {0};
+  CHECK(read_mode(&inherited));
+  int input_set = SetConsoleCP(437);
+  int output_set = SetConsoleOutputCP(1252);
+  int result = 1;
+  if (input_set && output_set) result = verify_native_handle_refusal();
+  else fprintf(stderr, "tty SDK failed to prepare the quota probe code pages\n");
+
+  int input_restored = SetConsoleCP(inherited.input_cp);
+  int output_restored = SetConsoleOutputCP(inherited.output_cp);
+  int readback = read_mode(&restored);
+  CHECK(input_restored && output_restored && readback && same_mode(&inherited, &restored));
+  return result;
 }
 
 int main(int argc, char **argv) {

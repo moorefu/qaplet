@@ -7,6 +7,7 @@ import shutil
 import ape_helpers
 from build_ape import audit, identity, publish_ape, run
 from input_lock import consumption_purpose
+from node_tty_evidence import native_handle_limit_proven
 from node_tty_pty import run as run_pty
 from sdk_link import link_portable
 
@@ -50,7 +51,7 @@ def run_supplied(args, report, directory, output, loader):
     passed = (observed['status'] == 'pass' and len(modes) == len(ROUTES)
               and {mode['route'] for mode in modes} == ROUTES
               and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)
-              and handles is not None)
+              and native_handle_limit_proven(handles, windows=False))
     report['cases'].append({'case_id': '32-tty-sdk-restoration', 'required': True,
                             'status': 'pass' if passed else 'fail', 'terminal': observed,
                             'modes': modes, 'mode_log': identity(path) if path.is_file() else None,

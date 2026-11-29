@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from m2_tty_terminal import conpty
+from node_tty_evidence import native_handle_limit_proven
 from workflow_support import identity, write_json
 
 
@@ -51,7 +52,8 @@ def main():
         passed = (passed and len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
                   and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes)
                   and 'tty:text=中e\u0301🙂'.encode() in output and b'tty:resized 100x33' in output)
-        passed = passed and (not requires_handle_limit or handles is not None)
+        if requires_handle_limit or handle_log.is_file():
+            passed = passed and native_handle_limit_proven(handles, windows=True)
         record.update(modes=modes, mode_log=identity(mode_log) if mode_log.is_file() else None,
                       native_handle_limit=handles,
                       native_handle_limit_readback=identity(handle_log) if handles is not None else None)
