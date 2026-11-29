@@ -5,7 +5,7 @@
 **Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q50
 **User stories:** US-139
@@ -32,3 +32,10 @@
 ## Comments
 
 2026-11-08：恢复因磁盘空间中断的已确认48票发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-11-29：消费 #42 冻结的 `e559ef4` SDK，在 Ubuntu WSL2 Linux x86_64 与原生
+Windows x86_64 各额外完成 10,000 次混合 Node 应用生命周期，并分别在一个
+OPEN 应用上实际运行 3,601.122 秒与 3,600.386 秒的 idle/load/cancel。四份原件
+经两端只读联接通过，所有应用正常退出并验证原生清理。另行完成普通退出、stop、
+失败和五秒主动清理到期的原生／受控分轴验证。后续原生矩阵发现需修复的 warning 行为，修订供应后需重新验收适用场景；正式 Cross/Full CI 待授权。
+旧供应的完整边界、输入身份和原件链接见 [46 本地验证](../46-node-endurance-validation.md)。

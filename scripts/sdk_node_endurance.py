@@ -200,8 +200,8 @@ def verify_wait(raw, app, baseline, round_no, phase_ms):
     open_state(row, 1, baseline)
     require(values(row, ('phase', 'round', 'requested_ms', 'drive_reason', 'drive_progressed', 'drive_code')) ==
             ('idle', round_no, phase_ms, 2, 0, 0), 'Idle window did not enter a genuine native wait')
-    require(row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['waits'] > row['waits_before'],
-            'Idle window returned early or lacked the runtime wait')
+    require(row['end_ms'] - row['start_ms'] + 10 >= phase_ms and row['waits'] - row['waits_before'] == 1,
+            'Idle window returned early or lacked a single native wait')
     return row
 
 
