@@ -34,11 +34,13 @@ async function main() {
 
   for (const cleanup of [undefined, true]) {
     const output = new Writable({ write(chunk, encoding, done) { done(); } });
+    const removed = [];
+    output.on('removeListener', event => removed.push(event));
     const waiting = promises.finished(output, { cleanup });
     trace.push(['finished listening', cleanup ?? false, listeners(output)]);
     output.end('data');
     await waiting;
-    trace.push(['finished fulfilled', cleanup ?? false, listeners(output), output.closed]);
+    trace.push(['finished fulfilled', cleanup ?? false, listeners(output), output.closed, removed]);
   }
 
   const excluded = source();

@@ -1255,10 +1255,10 @@
     let readEnded = source?.finished, writeEnded = destination?.finished;
     let onAbort, watchingClose;
     let expectClose = (destination ?? source).closes && reading === !!source && writing === !!destination;
-    const subscribed = [];
+    const subscribed = {__proto__: null};
     const subscribe = (event, listener) => {
       stream.on(event, listener);
-      apply(push, subscribed, [[event, listener]]);
+      subscribed[event] = listener;
     };
     const detachSignal = () => {
       if (!onAbort) return;
@@ -1279,13 +1279,13 @@
     const cleanup = () => {
       silence();
       let error;
-      try { detachSignal(); }
-      catch (cause) { error = cause; }
-      for (const [event, listener] of subscribed) {
+      for (const event of ['finish', 'end', 'error', 'close']) {
+        const listener = subscribed[event];
+        if (!listener) continue;
+        subscribed[event] = undefined;
         try { stream.removeListener(event, listener); }
         catch (cause) { error ??= cause; }
       }
-      subscribed.length = 0;
       if (error) throw error;
     };
     const deliver = error => {
@@ -1338,13 +1338,19 @@
         if (signal) {
           onAbort = () => {
             const notify = callback;
+            if (!notify) { onAbort = undefined; return; }
             cleanup();
-            if (notify) apply(notify, stream, [abortError(signal.reason)]);
+            detachSignal();
+            apply(notify, stream, [abortError(signal.reason)]);
           };
-          listen(signal, onAbort);
+          // Explicit callback cleanup removes Stream listeners. The signal's
+          // one-shot listener still retires when that signal aborts.
+          listen(signal, onAbort, true);
         }
       }
     } catch (error) {
+      try { detachSignal(); }
+      catch { /* Keep the registration error if signal removal throws. */ }
       try { cleanup(); }
       catch { /* Keep the registration error if a removal listener throws. */ }
       throw error;
@@ -1431,6 +1437,7 @@
         for (const stage of stages) {
           if (!stage.done && !stage.keepOpen && !stage.state.destroyed) stage.stream.destroy(firstError);
         }
+        detachSignal();
       } finally {
         tearingDown = false;
       }
@@ -1451,7 +1458,7 @@
       }
       if (signal && !signal.aborted) {
         listening = true;
-        listen(signal, abortPipeline);
+        listen(signal, abortPipeline, true);
       }
       for (let i = 1; i < length; i++) {
         const from = stages[i - 1].stream;

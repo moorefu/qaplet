@@ -46,6 +46,17 @@ destination.destroy();
 await turn();
 sample(3);
 
+const observed = new Readable({ read() {} });
+const signals = new AbortController();
+const cleanup = finished(observed, { signal: signals.signal }, () => { throw new Error('cleaned callback'); });
+cleanup();
+sample(9);
+signals.abort();
+sample(10);
+observed.destroy();
+await turn();
+sample(3);
+
 let writeDone, destroyDone, began;
 const ready = new Promise(resolve => { began = resolve; });
 const running = new Readable({ read() { this.push('abcd'); this._read = () => {}; } });
