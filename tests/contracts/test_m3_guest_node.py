@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle, replay_evidence,
+from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle,
+                           replay as replay_guest, replay_evidence,
                            replay_transport, verify_oracle_library_inventory)
 from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
                                     verify_python_package_members)
@@ -39,6 +40,39 @@ class GuestNodeContract(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "manifest schema|manifest selection"):
                             replay_transport(replay_evidence(None), {}, guest, manifest, [], [], selections=selected,
                                              failed_exits={"example": 137})
+
+    def test_replay_binds_a_relocated_provider_zip_to_its_original_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            supplier = root / 'supplier.json'
+            supplier.write_text('{}', encoding='utf-8')
+            dist = root / 'dist'
+            dist.mkdir()
+            sdk = dist / 'sdk.zip'
+            sdk.write_bytes(b'original SDK')
+            provider = root / 'retained' / 'archive.zip'
+            provider.parent.mkdir()
+            provider.write_bytes(b'original provider')
+            paths = root / 'paths.json'
+            paths.write_text(json.dumps({'path_mappings': [{'source': 'old-provider', 'root': 'retained'}]}),
+                             encoding='utf-8')
+            producer = {'native_toolchain': {'original_tree': 'old-provider/tree'},
+                        'toolchain': {'archive': checked(provider)},
+                        'sdk_recipe': {'git_commit': 'a' * 40, 'sha256': 'b' * 64},
+                        'package': {**checked(sdk), 'file': sdk.name}}
+            args = SimpleNamespace(operation='verify-endurance', output=root / 'verified.json', supplier=supplier,
+                                   distribution=dist, paths=paths, endurance=None, example_report=None, example_host=None,
+                                   manifest=None, guest_report=None, oracle_acquisition=None, oracle_libraries=None,
+                                   product_manifest=None, product_report=None, batch_root=None)
+            self.assertFalse(replay_guest(args, lambda *_: producer))
+            verified = json.loads(args.output.read_bytes())
+            self.assertEqual(verified['provider_zip'], {**checked(provider), 'original_path': 'old-provider/archive.zip'})
+
+            provider.write_bytes(b'changed provider')
+            args.output = root / 'rejected.json'
+            self.assertTrue(replay_guest(args, lambda *_: producer))
+            rejected = json.loads(args.output.read_bytes())
+            self.assertIn('Original bytes changed', rejected['reason'])
 
     def test_read_only_oracle_selection_requires_a_retained_executable(self):
         with tempfile.TemporaryDirectory() as directory:

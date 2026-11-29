@@ -556,8 +556,10 @@ def replay(args, verify):
               'evaluator': checked(Path(__file__))}
     try:
         producer = verify(args, evidence, report)
-        original_tree = Path(producer['native_toolchain']['original_tree'])
-        provider_zip = checked(original_tree.parent / 'archive.zip', producer['toolchain']['archive'])
+        original_tree = PurePosixPath(producer['native_toolchain']['original_tree'])
+        original_zip = str(original_tree.parent / 'archive.zip')
+        provider_zip = checked(evidence.resolve(original_zip), producer['toolchain']['archive'])
+        provider_zip['original_path'] = original_zip
         report.update(status='pass', evidence_verified=True,
                       source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
                       supplier=checked(args.supplier), archive=checked(args.distribution / producer['package']['file'], producer['package']),
