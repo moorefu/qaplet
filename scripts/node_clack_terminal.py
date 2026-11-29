@@ -5,8 +5,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+from tempfile import TemporaryFile
 import time
 
 from foundation import host_facts
@@ -14,12 +16,16 @@ from workflow_support import identity, write_json
 
 LABEL = '中e\u0301🙂'
 CONFIG = (json.dumps({'label': LABEL, 'format': 'pretty'}, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
-CASES = ('success', 'long-wait', 'decline', 'raw-ctrl-c', 'eof', 'sigint', 'sigterm', 'save-error')
-SDK_CASES = ('host-stop', 'host-close', 'host-signal', 'timer-limit')
+CASES = ('success', 'long-wait', 'decline', 'escape', 'raw-ctrl-c', 'eof', 'sigint', 'sigterm', 'save-error')
+SDK_CASES = ('host-stop', 'host-close', 'host-exit', 'host-failed', 'host-signal', 'timer-limit')
+HOST_INTERRUPTS = ('host-stop', 'host-close', 'host-exit', 'host-failed')
+TERMINAL_BUDGET = 45
+WINDOWS_JOB_BUDGET = 55
+HELD_TIMEOUT = 'held-timeout'
 
 
-def wait_for(terminal, marker, seconds=8):
-    deadline = time.monotonic() + seconds
+def wait_for(terminal, marker, deadline):
+    deadline = min(deadline, time.monotonic() + 8)
     while time.monotonic() < deadline:
         terminal.capture()
         if marker in terminal.output:
@@ -29,37 +35,41 @@ def wait_for(terminal, marker, seconds=8):
     raise RuntimeError(f'Child did not display {marker!r}')
 
 
-def dialog(terminal, case):
-    if case in ('host-stop', 'host-close'):
+def dialog(terminal, case, deadline):
+    if case in HOST_INTERRUPTS:
         return
-    wait_for(terminal, b'Config label')
+    wait_for(terminal, b'Config label', deadline)
     if case == 'eof':
         return
     terminal.observe_raw()
-    if case == 'raw-ctrl-c':
-        terminal.send('\x03')
+    if case in ('escape', 'raw-ctrl-c'):
+        terminal.send('\x1b' if case == 'escape' else '\x03')
+        return
+    if case == HELD_TIMEOUT:
         return
     if case == 'long-wait':
         started = time.monotonic()
         while time.monotonic() - started < 31:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Terminal deadline expired during input wait')
             terminal.capture()
             if terminal.child.poll() is not None:
                 raise RuntimeError('Child exited while waiting for terminal input')
         terminal.actions.append({'operation': 'await input', 'seconds': time.monotonic() - started})
         terminal.resize(100, 33)
-        wait_for(terminal, b'CLACK-RESIZE 100x33')
+        wait_for(terminal, b'CLACK-RESIZE 100x33', deadline)
     terminal.send('\r')
-    wait_for(terminal, b'TRY-AGAIN')
+    wait_for(terminal, b'TRY-AGAIN', deadline)
     for chunk in ('\x1b[200~', '中', 'e', '\u0301', '🙂', '\x1b[201~', '\r'):
         terminal.send(chunk)
-    wait_for(terminal, b'Store config')
+    wait_for(terminal, b'Store config', deadline)
     terminal.send('n\r' if case == 'decline' else '\r')
     if case == 'decline':
         return
-    wait_for(terminal, b'Pick format')
+    wait_for(terminal, b'Pick format', deadline)
     terminal.send('\x1b[B\r')
     if case in ('sigint', 'sigterm'):
-        wait_for(terminal, b'Saving')
+        wait_for(terminal, b'Saving', deadline)
         terminal.signal(case)
 
 
@@ -135,10 +145,11 @@ class PosixTerminal:
 
     def finish(self):
         import fcntl
+        import signal
 
         killed = self.child.poll() is None
         if killed:
-            self.child.kill()
+            os.killpg(self.child.pid, signal.SIGKILL)
         self.child.wait(timeout=5)
         while self.capture(0):
             pass
@@ -169,9 +180,29 @@ def ordered(output, *markers):
     return True
 
 
+def saved_error(directory, operand, child_pid):
+    path = directory / 'clack-error.json'
+    if not path.is_file():
+        return None, False
+    error = json.loads(path.read_bytes())
+    fields = error['fields']
+    reported_path = fields['path'].get('value')
+    expected_path = f'{os.path.normcase(os.path.normpath(operand))}.pending-{child_pid}'
+    target = os.path.normcase(os.path.normpath(reported_path)) if isinstance(reported_path, str) else ''
+    owned_path = target == expected_path
+    expected = {'code': {'present': True, 'value': 'ENOENT'}, 'syscall': {'present': True, 'value': 'open'},
+                'path': {'present': True, 'value': reported_path}, 'dest': {'present': False}}
+    values = {key: fields[key] for key in expected}
+    errno = fields['errno']
+    expected_errno = -4058 if os.name == 'nt' else -2
+    passed = (error['name'] == 'Error' and error['isError'] is True and values == expected and owned_path and
+              errno == {'present': True, 'value': expected_errno})
+    return {'record': identity(path), 'error': error, 'normalized_path': 'missing/config.json.pending-<pid>' if owned_path else None}, passed
+
+
 def outcomes(output, config, case, exit_code):
     checks = {'exit_status': exit_code == (1 if case in ('save-error', 'timer-limit') else 0)}
-    if case not in ('host-stop', 'host-close'):
+    if case not in HOST_INTERRUPTS:
         checks['prompt_observed'] = b'Config label' in output
     if case in ('success', 'long-wait'):
         checks.update(config=config.is_file() and config.read_bytes() == CONFIG,
@@ -187,13 +218,22 @@ def outcomes(output, config, case, exit_code):
     elif case == 'timer-limit':
         checks.update(config_absent=not config.exists(),
                       budget_error=b'CLACK-ERROR ERR_QAPLET_LIMIT undefined RangeError' in output)
-    elif case in ('host-stop', 'host-close'):
-        checks.update(config_absent=not config.exists(), application_did_not_continue=b'CONFIG-COMPLETE' not in output)
+    elif case in HOST_INTERRUPTS:
+        checks.update(config_absent=not config.exists(), application_did_not_continue=b'CONFIG-COMPLETE' not in output,
+                      held_raw_read=bool(re.search(rb'CLACK-SDK-RAW mode=\d+ pending=[1-9]\d*', output)))
+        if case == 'host-exit':
+            checks['strong_exit'] = b'CLACK-SDK-EXIT 17' in output
+        if case == 'host-failed':
+            checks['core_failure'] = b'CLACK-SDK-FAILED DEADLINE_EXCEEDED' in output
+    elif case == HELD_TIMEOUT:
+        checks['config_absent'] = not config.exists()
     else:
-        reason = {'decline': 'declined', 'raw-ctrl-c': 'keypress', 'eof': 'EOF',
+        reason = {'decline': 'declined', 'escape': 'keypress', 'raw-ctrl-c': 'keypress', 'eof': 'EOF',
                   'sigint': 'SIGINT', 'sigterm': 'SIGTERM', 'host-signal': 'SIGTERM'}[case]
         checks.update(config_absent=not config.exists() and b'CONFIG-COMPLETE' not in output,
                       cancellation=f'CLACK-CANCEL {reason}'.encode() in output)
+        if case == 'escape':
+            checks['original_cancel_symbol'] = b'CLACK-CANCEL-SYMBOL' in output
     checks['staged_file_absent'] = not list(config.parent.glob(config.name + '.pending-*'))
     return checks
 
@@ -213,8 +253,13 @@ def run(command, directory, case, sdk=False):
         terminal = PosixTerminal(command, directory, case == 'eof')
     error = None
     try:
-        dialog(terminal, case)
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + (3 if case == HELD_TIMEOUT else TERMINAL_BUDGET)
+        dialog(terminal, case, deadline)
+        if case == HELD_TIMEOUT:
+            write_json(directory / 'held-ready.json', {'pid': terminal.child.pid, 'raw': terminal.raw})
+            if os.name == 'nt':
+                # Controlled supervisor fault: leave the real descendant blocked in its Console read.
+                time.sleep(30)
         while terminal.child.poll() is None and time.monotonic() < deadline:
             terminal.capture()
         if terminal.child.poll() is None:
@@ -231,6 +276,8 @@ def run(command, directory, case, sdk=False):
         frames.write_text(json.dumps(terminal.frames) + '\n', encoding='utf-8')
         evidence['console_frames'] = identity(frames)
     checks = outcomes(terminal.output, config, case, terminal.child.returncode)
+    if case == 'save-error':
+        evidence['filesystem_error'], checks['filesystem_error'] = saved_error(directory, command[-1], terminal.child.pid)
     if sdk:
         checks['sdk_retired'] = b'CLACK-SDK-RETIRED' in terminal.output
     checks.update(terminal_restored=cleanup['terminal_restored'], borrower_usable=cleanup['borrower_usable'],
@@ -242,21 +289,56 @@ def run(command, directory, case, sdk=False):
             'config': identity(config) if config.is_file() else None}
 
 
+def private_console(argv):
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 0
+    return subprocess.run([sys.executable, __file__, '--private-console', *argv], startupinfo=startup,
+                          creationflags=subprocess.CREATE_NEW_CONSOLE).returncode
+
+
+def own_console_job(args):
+    from oracle_windows_process import OwnedProcess
+
+    output = args.report.resolve().with_suffix('.job.json')
+    budget = 5 if args.case == HELD_TIMEOUT else WINDOWS_JOB_BUDGET
+    deadline = time.monotonic() + budget
+    with Path(os.devnull).open('rb') as stdin, TemporaryFile() as stdout, TemporaryFile() as stderr:
+        command = [sys.executable, __file__, '--console-job-member', *sys.argv[1:]]
+        job = OwnedProcess(command, Path.cwd(), dict(os.environ), stdin, {'stdout': stdout, 'stderr': stderr})
+        try:
+            while not job.done() and time.monotonic() < deadline:
+                time.sleep(.025)
+            timed_out = not job.done()
+            if timed_out:
+                job.facts['active_descendants_on_timeout'] = job.live_descendants()
+            retired = job.retire()
+            status = job.wait()
+        finally:
+            job.close()
+        for stream, console in ((stdout, sys.stdout.buffer), (stderr, sys.stderr.buffer)):
+            stream.seek(0)
+            console.write(stream.read())
+    evidence = {'timed_out': timed_out, 'budget_seconds': budget, 'job': retired, 'launcher_exit': status,
+                'held_prompt': (args.report.parent / 'held-ready.json').is_file()}
+    write_json(output, evidence)
+    return 1 if timed_out or not retired['complete'] else status
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--case', choices=tuple(case for case in (*CASES, *SDK_CASES)
+    parser.add_argument('--case', choices=tuple(case for case in (*CASES, *SDK_CASES, HELD_TIMEOUT)
                                                if os.name != 'nt' or case != 'sigterm'), required=True)
     parser.add_argument('--sdk', action='store_true', help='require the package-external C consumer retirement marker')
     parser.add_argument('--private-console', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--console-job-member', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if os.name == 'nt' and not args.private_console:
-        startup = subprocess.STARTUPINFO()
-        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = 0
-        return subprocess.run([sys.executable, __file__, '--private-console', *sys.argv[1:]], startupinfo=startup,
-                              creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=60).returncode
+        if args.console_job_member:
+            return private_console(sys.argv[2:])
+        return own_console_job(args)
     directory = args.report.resolve().parent
     directory.mkdir(parents=True, exist_ok=False)
     command = args.command[1:] if args.command[:1] == ['--'] else args.command

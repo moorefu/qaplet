@@ -26,31 +26,38 @@ checks the application input inventory before and after replay. Provide fresh
 output paths and the absolute cache paths from the physical main workspace.
 
 ```sh
-python3 scripts/sdk_node_clack.py --supply "$clack_supply" --work "$clack_consumer"
+python3 scripts/sdk_node_clack.py --supply "$clack_supply" --work "$clack_consumer" \
+  --toolchain-cache "$clack_toolchain_cache"
 python3 scripts/node_clack.py --supply "$clack_supply" --work "$clack_replay" \
   --npm-cache "$clack_npm_cache" --oracle-cache "$clack_oracle_cache" \
   --oracle-acquisition "$clack_oracle_receipt" \
+  --toolchain-cache "$clack_toolchain_cache" \
   --consumer "$clack_consumer/qaplet-clack.com"
 ```
 
 Build the C consumer on Ubuntu from the public header and static archives in
 the supplied ZIP. Use that exact consumer and CLI on both hosts. On Windows,
-use native Python and Windows paths for the same replay arguments. The driver
-opens a private Console for each process and captures native screen buffer
-frames, modes and code pages. Linux uses a controlling PTY and captures raw
-bytes, terminal attributes and descriptor flags. EOF uses a real zero-byte
+use native Python and Windows paths and omit `--toolchain-cache`. Ubuntu
+resolves the compiler and loader from the lock-selected cache. The Windows
+driver fences each private Console in an owned Job and captures native screen
+buffer frames, modes and code pages. Linux uses a controlling PTY and captures
+raw bytes, terminal attributes and descriptor flags. EOF uses a real zero-byte
 stdin file while terminal output remains attached. Raw Ctrl+C, actual Linux
 SIGINT and SIGTERM, and actual Windows `CTRL_C_EVENT` each have their own
-routes. The external C consumer also checks explicit SDK signal delivery,
-stop and close during a raw prompt, and spinner cleanup after a recoverable
-timer capacity error. Windows OS delivery of SIGTERM is marked `not_run`.
+routes. Standalone Escape checks the cancellation symbol returned by Clack.
+The external C consumer also checks explicit SDK signal delivery, stop, close,
+strong exit and core failure during a raw prompt, and spinner cleanup after a
+recoverable timer capacity error. Windows OS delivery of SIGTERM is marked `not_run`.
 The Windows C consumer starts on the UTF-8, window-input Console profile used
 by the APE startup routine. Its explicit application argv uses a relative
 configuration path in the case directory.
 
 The reports compare public outcomes and application side effects. They retain
 the actual launch commands, terminal actions, elapsed wait, screen or terminal
-logs, original input identities and configuration hash. Spinner frames and
+logs, original input identities and configuration hash. The fixture launcher
+records the class and own case path of a filesystem error in `clack-error.json`.
+All applicable differential and current-source C cases are required for a full
+pass. Successful subsets report `partial` and exit nonzero. Spinner frames and
 application outcomes share the same output stream. The app checks its active
 keypress, resize and process subscriptions on return. The SDK checks aggregate
 listener counts after stream close and engine retirement, including the

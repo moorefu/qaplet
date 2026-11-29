@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { CANCEL_SYMBOL, isCancel, path as pathPrompt } from '@clack/prompts';
 import * as core from '@clack/core';
-import fs, { existsSync, lstatSync, readdirSync } from 'node:fs';
+import fs, { existsSync, lstatSync, readdirSync, writeFileSync } from 'node:fs';
 import path, { dirname, join } from 'node:path';
 import process, { stdin, stdout } from 'node:process';
 import readline, * as readlineExports from 'node:readline';
@@ -37,8 +37,12 @@ export async function launch(observe = () => {}) {
   stdout.on('resize', resize);
   try {
     const result = await configure(process.argv[2]);
+    if (isCancel(result.value) && result.value === CANCEL_SYMBOL) console.log('CLACK-CANCEL-SYMBOL');
     console.log(result.status === 'stored' ? 'CONFIG-COMPLETE' : `CLACK-CANCEL ${result.cause}`);
   } catch (error) {
+    const fields = Object.fromEntries(['code', 'errno', 'syscall', 'path', 'dest'].map((name) =>
+      [name, { present: name in Object(error), value: error[name] }]));
+    writeFileSync('clack-error.json', `${JSON.stringify({ name: error.name, isError: error instanceof Error, fields })}\n`);
     console.log(`CLACK-ERROR ${error.code} ${error.syscall} ${error.name}`);
     process.exitCode = 1;
   } finally {

@@ -16,10 +16,10 @@ export async function configure(target) {
   const eof = () => interrupt('EOF');
   const sigint = () => interrupt('SIGINT');
   const sigterm = () => interrupt('SIGTERM');
-  const cancelled = (fallback = 'keypress') => {
+  const cancelled = (fallback = 'keypress', value) => {
     const cause = reason ?? fallback;
     cancel('Configuration cancelled');
-    return { status: 'cancelled', cause };
+    return { status: 'cancelled', cause, value };
   };
 
   process.stdin.once('end', eof);
@@ -28,11 +28,11 @@ export async function configure(target) {
   try {
     const label = await text({ message: 'Config label', signal: control.signal,
       validate: (value) => value?.trim() ? undefined : 'TRY-AGAIN' });
-    if (isCancel(label) || reason) return cancelled();
+    if (isCancel(label) || reason) return cancelled('keypress', label);
 
     control = new AbortController();
     const accepted = await confirm({ message: 'Store config', signal: control.signal, initialValue: true });
-    if (isCancel(accepted) || reason) return cancelled();
+    if (isCancel(accepted) || reason) return cancelled('keypress', accepted);
     if (!accepted) return cancelled('declined');
 
     control = new AbortController();
@@ -40,7 +40,7 @@ export async function configure(target) {
       { value: 'plain', label: 'Plain' },
       { value: 'pretty', label: 'Pretty' },
     ] });
-    if (isCancel(format) || reason) return cancelled();
+    if (isCancel(format) || reason) return cancelled('keypress', format);
 
     control = new AbortController();
     const progress = spinner({ delay: 50, signal: control.signal });

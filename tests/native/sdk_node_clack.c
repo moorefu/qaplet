@@ -15,15 +15,23 @@
 
 typedef struct {
   uint64_t listeners[2], timers[2];
-  unsigned observations;
+  unsigned observations, exit_armed;
 } trace;
+
+static int raw_pending(qaplet_runtime *r);
 
 static qaplet_code observe(qaplet_runtime *r, uint64_t call, size_t argc,
                            const qaplet_value *argv, void *data) {
   (void)call;
   trace *seen = data;
   unsigned phase = seen->observations;
-  if (phase >= 2 || argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE || argv[0].number != phase)
+  if (argc != 1 || argv[0].type != QAPLET_VALUE_DOUBLE) return QAPLET_HOST_ERROR;
+  if (argv[0].number == 2) {
+    if (seen->exit_armed || phase || !raw_pending(r)) return QAPLET_HOST_ERROR;
+    seen->exit_armed = 1;
+    return QAPLET_OK;
+  }
+  if (phase >= 2 || argv[0].number != phase)
     return QAPLET_HOST_ERROR;
   qaplet_node_resource_snapshot node = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_timer_snapshot timer = QAPLET_TIMER_SNAPSHOT_INIT;
@@ -52,19 +60,28 @@ static qaplet_code register_observer(qaplet_runtime *r, trace *seen) {
   return qaplet_register_host_module(r, &module, NULL);
 }
 
-static int terminal_is_raw(void) {
+static int raw_pending(qaplet_runtime *r) {
+  qaplet_io_snapshot io = QAPLET_IO_SNAPSHOT_INIT;
+  if (qaplet_get_io_snapshot(r, &io, NULL) != QAPLET_OK || !io.operations || io.accepted <= io.completed) return 0;
+  unsigned flags;
   if (IsWindows()) {
     uint32_t mode;
-    return GetConsoleMode(GetStdHandle(-10), &mode) && !(mode & 7u);
+    if (!GetConsoleMode(GetStdHandle(-10), &mode) || (mode & 7u)) return 0;
+    flags = mode;
+  } else {
+    struct termios mode;
+    if (tcgetattr(0, &mode) || (mode.c_lflag & (ICANON | ISIG | ECHO))) return 0;
+    flags = mode.c_lflag;
   }
-  struct termios mode;
-  return tcgetattr(0, &mode) == 0 && !(mode.c_lflag & (ICANON | ISIG | ECHO));
+  printf("CLACK-SDK-RAW mode=%u pending=%" PRIu64 "\n", flags, io.operations);
+  return !fflush(stdout);
 }
 
 static int closed(qaplet_runtime *r, qaplet_code cause) {
   qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
   qaplet_node_resource_snapshot node = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_resource_snapshot native = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  qaplet_m2_snapshot native_state = QAPLET_M2_SNAPSHOT_INIT;
   qaplet_timer_snapshot timer = QAPLET_TIMER_SNAPSHOT_INIT;
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_close(r, NULL) == QAPLET_OK && qaplet_close(r, NULL) == QAPLET_OK);
@@ -79,6 +96,8 @@ static int closed(qaplet_runtime *r, qaplet_code cause) {
   CHECK(qaplet_get_resource_snapshot(r, &native, NULL) == QAPLET_OK && !native.operations &&
         !native.operation_data_bytes && !native.io_endpoints && !native.io_operations &&
         !native.io_data_bytes && !native.helper_threads && !native.helper_stack_bytes);
+  CHECK(qaplet_get_m2_snapshot(r, &native_state, NULL) == QAPLET_OK && !native_state.native_handles &&
+        !native_state.native_uncertain_handles && !native_state.reactor_registrations);
   CHECK(qaplet_destroy(r, NULL) == QAPLET_OK);
   return 0;
 }
@@ -87,11 +106,13 @@ int main(int argc, char **argv) {
   CHECK(argc == 4);
   const char *entry = argv[1], *route = argv[2], *target = argv[3];
   int stop = !strcmp(route, "host-stop"), close = !strcmp(route, "host-close");
+  int strong_exit = !strcmp(route, "host-exit"), failed = !strcmp(route, "host-failed");
   int limit = !strcmp(route, "timer-limit"), signal = !strcmp(route, "host-signal");
   int exit_code = limit || !strcmp(route, "save-error");
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   for (int fd = 0; fd < 3; ++fd) config.stdio[fd] = QAPLET_NODE_STDIO_ATTACH;
-  const qaplet_string app_args[] = {{argv[0], strlen(argv[0])}, {entry, strlen(entry)}, {target, strlen(target)}};
+  const qaplet_string app_args[] = {{argv[0], strlen(argv[0])}, {entry, strlen(entry)},
+                                    {target, strlen(target)}, {route, strlen(route)}};
   const qaplet_string environment[] = {{"TERM=xterm-256color", 19}, {"NO_COLOR=1", 10}};
   config.base.argv = app_args;
   config.base.argc = sizeof(app_args) / sizeof(*app_args);
@@ -104,7 +125,9 @@ int main(int argc, char **argv) {
   char message[512];
   diagnostic.message = message;
   diagnostic.capacity = sizeof(message);
-  qaplet_code code = qaplet_create_m3(&config, &r, &diagnostic);
+  qaplet_node_execution_config execution = QAPLET_NODE_EXECUTION_CONFIG_INIT;
+  if (strong_exit || failed) execution.total_timeout_ms = 1500;
+  qaplet_code code = qaplet_create_m3_with_execution(&config, NULL, &execution, &r, NULL, &diagnostic);
   if (code != QAPLET_OK) fprintf(stderr, "%s\n", message);
   CHECK(code == QAPLET_OK);
   trace seen = {0};
@@ -117,14 +140,27 @@ int main(int argc, char **argv) {
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
   qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
   qaplet_timer_snapshot timer = QAPLET_TIMER_SNAPSHOT_INIT;
-  if (stop || close) {
+  qaplet_code cause = QAPLET_OK;
+  if (stop || close || failed) {
     CHECK(qaplet_run_once(r, 50, &drive, NULL) == QAPLET_OK && seen.observations == 1);
     CHECK(qaplet_get_m3_snapshot(r, &app, NULL) == QAPLET_OK && app.application == QAPLET_APP_RUNNING);
-    CHECK(terminal_is_raw());
+    CHECK(raw_pending(r));
     if (stop) {
       CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK);
       CHECK(qaplet_run(r, &drive, NULL) == QAPLET_EXECUTION_STOPPED);
     }
+    if (failed) {
+      cause = QAPLET_DEADLINE_EXCEEDED;
+      CHECK(qaplet_run(r, &drive, NULL) == cause);
+      CHECK(qaplet_get_m3_snapshot(r, &app, NULL) == QAPLET_OK && app.lifecycle == QAPLET_FAILED &&
+            app.application_reason == QAPLET_APP_REASON_CORE_FAILURE && app.termination_reason == cause);
+      puts("CLACK-SDK-FAILED DEADLINE_EXCEEDED");
+    }
+  } else if (strong_exit) {
+    CHECK(qaplet_run(r, &drive, &diagnostic) == QAPLET_OK && seen.exit_armed && !seen.observations);
+    CHECK(qaplet_get_m3_snapshot(r, &app, NULL) == QAPLET_OK && app.lifecycle == QAPLET_OPEN &&
+          app.application_reason == QAPLET_APP_REASON_EXIT && app.exit_code == 17 && !app.termination_reason);
+    puts("CLACK-SDK-EXIT 17");
   } else {
     if (signal) {
       while (timer.current < 2) {
@@ -146,7 +182,7 @@ int main(int argc, char **argv) {
      * The aggregate also counts unreachable prompt emitters until engine retirement. */
     CHECK(seen.observations == 2 && seen.timers[0] == seen.timers[1]);
   }
-  CHECK(!closed(r, stop ? QAPLET_EXECUTION_STOPPED : QAPLET_OK));
+  CHECK(!closed(r, stop ? QAPLET_EXECUTION_STOPPED : cause));
   puts("CLACK-SDK-RETIRED");
   if (IsWindows()) {
     fflush(stdout);

@@ -12,11 +12,11 @@ import sys
 from foundation import ROOT, host_facts
 from node_clack_terminal import CASES, SDK_CASES, environment
 from node_oracle import LOCK, configured_oracle, load
-from sdk_node_clack import matches
+from sdk_node_clack import CONSUMER_SOURCE, locked_loader, matches, pinned_toolchain
 from workflow_support import identity, write_json
 
 FIXTURES = ('cli.mjs', 'entry.mjs', 'sdk.mjs', 'wizard.mjs')
-SDK_COMMON = ('success', 'decline', 'raw-ctrl-c', 'eof', 'save-error')
+SDK_COMMON = ('success', 'decline', 'escape', 'raw-ctrl-c', 'eof', 'save-error')
 DIFFERENTIAL_FIELDS = ('exit_code', 'checks')
 
 
@@ -45,7 +45,7 @@ def replay(work, case, command, sdk=False):
     runner = [sys.executable, str(ROOT / 'scripts/node_clack_terminal.py'), '--report', str(path), '--case', case]
     if sdk:
         runner.append('--sdk')
-    process = subprocess.run([*runner, '--', *map(str, command)], capture_output=True, timeout=65)
+    process = subprocess.run([*runner, '--', *map(str, command)], capture_output=True, timeout=72)
     work.mkdir(parents=True, exist_ok=True)
     stdout, stderr = work / 'runner-stdout.bin', work / 'runner-stderr.bin'
     stdout.write_bytes(process.stdout)
@@ -57,7 +57,34 @@ def replay(work, case, command, sdk=False):
         record.update(status=body['status'], report=identity(path), exit_code=body['exit_code'], checks=body['checks'])
         if body['config'] is not None:
             record['config_sha256'] = body['config']['sha256']
+        filesystem = body['evidence'].get('filesystem_error')
+        if filesystem:
+            record['filesystem_error'] = filesystem
+    job = path.with_suffix('.job.json')
+    if job.is_file():
+        record['console_job'] = identity(job)
+    if process.returncode != 0:
+        record['status'] = 'fail'
     return record
+
+
+def compare_filesystem_errors(oracle, product):
+    def normalized(record):
+        observed = record['filesystem_error']
+        error = observed['error']
+        return {**error, 'fields': {**error['fields'], 'path':
+                {'present': error['fields']['path']['present'], 'value': observed['normalized_path']}}}
+
+    try:
+        before, after = normalized(oracle), normalized(product)
+    except KeyError:
+        return ['filesystem_error'], []
+    if before != after:
+        return ['filesystem_error'], []
+    allowed = [{'field': 'path', 'reason': 'Each process owns a distinct case root and staging PID',
+                **{name: record['filesystem_error']['error']['fields']['path']['value']
+                   for name, record in (('oracle', oracle), ('cli', product))}}]
+    return [], allowed
 
 
 def compare(executor, work, case, oracle, product):
@@ -66,8 +93,12 @@ def compare(executor, work, case, oracle, product):
     oracle_result, product_result = left.result(), right.result()
     differences = [field for field in (*DIFFERENTIAL_FIELDS, 'config_sha256')
                    if oracle_result.get(field) != product_result.get(field)]
+    allowed = []
+    if case == 'save-error':
+        extra, allowed = compare_filesystem_errors(oracle_result, product_result)
+        differences.extend(extra)
     passed = oracle_result['status'] == product_result['status'] == 'pass' and not differences
-    return {'oracle': oracle_result, 'cli': product_result, 'differences': differences,
+    return {'oracle': oracle_result, 'cli': product_result, 'differences': differences, 'allowed_differences': allowed,
             'status': 'pass' if passed else 'fail'}
 
 
@@ -85,7 +116,10 @@ def verified_product(args, report):
                   source_commit=producer['sdk_recipe']['git_commit'], sdk_recipe=producer['sdk_recipe']['sha256'])
     loader = []
     if os.name != 'nt':
-        loader = [Path(producer['native_toolchain']['tree']) / 'bin/ape-x86_64.elf']
+        if args.toolchain_cache is None:
+            raise ValueError('Linux replay requires --toolchain-cache')
+        tree, _, lock = pinned_toolchain(producer, args.toolchain_cache)
+        loader = [locked_loader(tree, lock)]
         report['loader'] = identity(loader[0])
     return loader, path
 
@@ -95,20 +129,28 @@ def main():
     for name in ('work', 'npm-cache', 'oracle-cache', 'oracle-acquisition', 'supply'):
         parser.add_argument('--' + name, required=True, type=lambda path: Path(path).resolve())
     parser.add_argument('--consumer', type=lambda path: Path(path).resolve(), help='Optional qaplet-clack.com Ubuntu output')
+    parser.add_argument('--toolchain-cache', type=Path, help='Physical pinned compiler cache for the Linux loader')
     parser.add_argument('--case', choices=CASES, action='append', help='Run only selected differential cases')
     args = parser.parse_args()
     work = args.work
     work.mkdir(parents=True, exist_ok=False)
     host = host_facts()
-    cases = args.case or CASES
+    applicable = tuple(case for case in CASES if os.name != 'nt' or case != 'sigterm')
+    cases = tuple(case for case in dict.fromkeys(args.case or applicable) if case in applicable)
     report = {'status': 'fail', 'host': host,
               'differential': {case: {'status': 'not_run'} for case in CASES},
               'sdk': {case: {'status': 'not_run'} for case in (*SDK_COMMON, *SDK_CASES)}, 'oracle': {},
               'drivers': [identity(ROOT / 'scripts' / name) for name in
                           ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')],
               'other_hosts': 'not_run', 'normalization': ['Console screen rows joined at hard wraps',
+              'compare filesystem error path after checking its own case root and actual staging PID suffix',
               'compare exit status, individual public assertions and exact configuration digest']}
     try:
+        if os.name == 'nt':
+            report['differential']['sigterm']['reason'] = 'native Windows Console SIGINT only'
+        if not cases and not args.consumer:
+            report['status'] = 'not_run'
+            return 1
         target = {'Linux': 'linux-x64', 'Windows': 'win-x64'}[host['os']]
         lock = load(LOCK)
         acquisition = load(args.oracle_acquisition)
@@ -122,29 +164,31 @@ def main():
             report['status'] = 'blocked'
             raise
         loader, product = verified_product(args, report)
+        if args.consumer:
+            path = args.consumer.parent / 'consumer.json'
+            producer = load(path)
+            if (producer['status'] != 'pass' or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
+                    producer['source'] != report['source_commit'] or not matches(CONSUMER_SOURCE, producer['consumer_source']) or
+                    not matches(args.consumer, producer['consumer'])):
+                raise ValueError('Consumer does not match the supplied SDK ZIP and current C source')
+            report['consumer'] = {'producer': identity(path), 'binary': identity(args.consumer),
+                                  'source': identity(CONSUMER_SOURCE)}
         app = stage(args, work, report)
         before = inventory(app)
         report['application_inputs'] = before
         with ThreadPoolExecutor(max_workers=2) as executor:
             for case in cases:
-                if os.name == 'nt' and case == 'sigterm':
-                    report['differential'][case] = {'status': 'not_run', 'reason': 'native Windows Console SIGINT only'}
-                    continue
                 report['differential'][case] = compare(executor, work / case, case, [oracle, *lock['flags'], app / 'cli.mjs'],
                                                        [*loader, product, 'run', '--compat=node', app / 'cli.mjs', '--'])
         if args.consumer:
-            path = args.consumer.parent / 'consumer.json'
-            producer = load(path)
-            if (producer['status'] != 'pass' or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
-                    not matches(args.consumer, producer['consumer'])):
-                raise ValueError('Consumer is not the supplied SDK ZIP’s verified C build')
-            report['consumer'] = {'producer': identity(path), 'binary': identity(args.consumer)}
             for case in (*SDK_COMMON, *SDK_CASES):
                 report['sdk'][case] = replay(work / 'sdk' / case, case, [*loader, args.consumer, app / 'sdk.mjs', case], sdk=True)
         report['application_inputs_unchanged'] = inventory(app) == before
-        outcomes = [*report['differential'].values(), *report['sdk'].values()]
-        report['status'] = 'pass' if report['application_inputs_unchanged'] and all(
-            item['status'] in ('pass', 'not_run') for item in outcomes) else 'fail'
+        outcomes = [report['differential'][case] for case in cases]
+        if args.consumer:
+            outcomes.extend(report['sdk'].values())
+        if report['application_inputs_unchanged'] and outcomes and all(item['status'] == 'pass' for item in outcomes):
+            report['status'] = 'pass' if set(cases) == set(applicable) and args.consumer else 'partial'
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         report['error'] = str(error)
     finally:
