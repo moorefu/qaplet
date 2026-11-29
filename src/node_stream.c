@@ -167,6 +167,8 @@ static int initialize(JSContext *context, JSModuleDef *module) {
       qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Transform") < 0 ||
       qaplet_node_builtin_set_export(context, module, r->node_stream_value, "PassThrough") < 0 ||
       qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Readable") < 0 ||
+      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "pipeline") < 0 ||
+      qaplet_node_builtin_set_export(context, module, r->node_stream_value, "finished") < 0 ||
       qaplet_node_builtin_set_export(context, module, r->node_stream_value, "Stream") < 0)
     return -1;
   return qaplet_node_builtin_set_default(context, module, qaplet_node_stream_value(r));
@@ -179,6 +181,8 @@ JSModuleDef *qaplet_node_stream_load(qaplet_runtime *r) {
       JS_AddModuleExport(r->context, module, "Transform") < 0 ||
       JS_AddModuleExport(r->context, module, "PassThrough") < 0 ||
       JS_AddModuleExport(r->context, module, "Readable") < 0 ||
+      JS_AddModuleExport(r->context, module, "pipeline") < 0 ||
+      JS_AddModuleExport(r->context, module, "finished") < 0 ||
       JS_AddModuleExport(r->context, module, "Stream") < 0 ||
       JS_AddModuleExport(r->context, module, "default") < 0)
     return NULL;
