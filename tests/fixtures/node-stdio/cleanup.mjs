@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 
 const [, , mode, exitCode] = process.argv;
-const forbidden = () => { throw new Error('user callback delivered after exit'); };
+const forbidden = () => appendFileSync('delivery.log', 'forbidden\n');
+process.once('exit', () => appendFileSync('delivery.log', 'exit\n'));
 let exiting = false;
 if (mode === 'budget') {
   process.stdout.write('QAPLET-STDIO-BUDGET\n', error => {
