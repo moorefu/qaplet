@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (process, buffer, streamService, textLimit, limitError, isPromise) {
+(function (process, buffer, streamService, textLimit, limitError, isPromise, classId) {
   'use strict';
 
   const {apply, ownKeys} = Reflect;
@@ -10,7 +10,8 @@
   const {charCodeAt, includes, indexOf, repeat, slice, split} = String.prototype;
   const replace = RegExp.prototype[Symbol.replace];
   const test = RegExp.prototype.test;
-  const {parseFloat, parseInt, isFinite} = Number;
+  const {parseFloat, parseInt, isFinite, MAX_SAFE_INTEGER} = Number;
+  const {max, min, trunc} = Math;
   const stringify = JSON.stringify;
   const {nextTick, emitWarning} = process;
   const {measureText} = buffer;
@@ -20,6 +21,12 @@
   const PromiseType = Promise;
   const NumberType = Number;
   const StringType = String;
+  const booleanValueOf = Boolean.prototype.valueOf;
+  const bigintValueOf = BigInt.prototype.valueOf;
+  const numberObjectClass = classId(Object(0));
+  const stringObjectClass = classId(Object(''));
+  const booleanObjectClass = classId(Object(false));
+  const bigintObjectClass = classId(Object(0n));
   const objectTag = Object.prototype.toString;
   const customInspect = Symbol.for('nodejs.util.inspect.custom');
   const customPromisified = Symbol.for('nodejs.util.promisify.custom');
@@ -42,39 +49,71 @@
   const isHigh = code => code >= 0xd800 && code <= 0xdbff;
   const isLow = code => code >= 0xdc00 && code <= 0xdfff;
 
-  function textSize(text, remaining) {
-    if (text.length > remaining) limitError();
+  function boundedTextSize(text, remaining) {
+    if (text.length > remaining) return -1;
     const size = measureText(text, 'utf8');
-    if (size > remaining) limitError();
-    return size;
+    return size <= remaining ? size : -1;
   }
 
-  // Each append checks encoded size before creating the combined string.
-  // Use the previous code unit to count surrogate pairs split across chunks.
-  function textBuilder() {
-    const chunks = [];
-    let batch = [];
+  function checkText(text) {
+    if (boundedTextSize(text, textLimit) < 0) limitError();
+  }
+
+  function textBudget(deferLimit) {
     let remaining = textLimit;
     let high = false;
+    return {
+      add(text) {
+        if (remaining < 0) return false;
+        if (!text.length) return true;
+        // A surrogate pair split across appends encodes as four bytes instead of six.
+        const discount = high && isLow(codeAt(text, 0)) ? 2 : 0;
+        const size = boundedTextSize(text, remaining + discount);
+        if (size < 0) {
+          remaining = -1;
+          if (!deferLimit) limitError();
+          return false;
+        }
+        remaining += discount - size;
+        high = isHigh(codeAt(text, text.length - 1));
+        return true;
+      },
+      check() {
+        if (remaining < 0) limitError();
+      }
+    };
+  }
+
+  // Check encoded size before joining any batch or the complete result.
+  function textBuilder(deferLimit = false) {
+    const budget = textBudget(deferLimit);
+    const chunks = [];
+    let batch = [];
     function flush() {
       if (batch.length) listPush(chunks, apply(join, batch, ['']));
       batch = [];
     }
     return {
       add(text) {
-        if (!text.length) return;
-        const joinedSurrogate = high && isLow(codeAt(text, 0));
-        remaining -= textSize(text, remaining + (joinedSurrogate ? 2 : 0));
-        if (joinedSurrogate) remaining += 2;
-        high = isHigh(codeAt(text, text.length - 1));
-        listPush(batch, text);
-        if (batch.length === 128) flush();
+        if (!budget.add(text)) return false;
+        if (text.length) {
+          listPush(batch, text);
+          if (batch.length === 128) flush();
+        }
+        return true;
       },
       finish() {
+        budget.check();
         flush();
         return apply(join, chunks, ['']);
       }
     };
+  }
+
+  function joinText(...pieces) {
+    const budget = textBudget();
+    for (const text of pieces) budget.add(text);
+    return apply(join, pieces, ['']);
   }
 
   // OSC and CSI grammar used by Node's ansi-regex integration (Sindre Sorhus, MIT).
@@ -177,7 +216,7 @@
     symbol: 'green', date: 'magenta', regexp: 'red', module: 'underline'};
 
   function quote(text) {
-    textSize(text, textLimit);
+    checkText(text);
     let mark = "'";
     if (contains(text, mark)) {
       if (!contains(text, '"')) mark = '"';
@@ -221,8 +260,23 @@
     const whole = substitute(/\B(?=(\d{3})+(?!\d))/g, integer, '_');
     return fraction === undefined ? whole : whole + '.' + substitute(/(\d{3})(?=\d)/g, fraction, '$1_');
   }
-  const bigint = (value, separator) => (separator ? groupDigits(StringType(value)) : StringType(value)) + 'n';
+  function bigint(value, separator) {
+    const text = StringType(value);
+    const digits = text.length - (text[0] === '-' ? 1 : 0);
+    if (text.length + (separator ? Math.floor((digits - 1) / 3) : 0) + 1 > textLimit) limitError();
+    return joinText(separator ? groupDigits(text) : text, 'n');
+  }
+  const symbolDescription = descriptor(Symbol.prototype, 'description').get;
+  const symbolText = value => joinText('Symbol(', apply(symbolDescription, value, []) ?? '', ')');
   const omitted = (count, kind) => '... ' + count + ' more ' + kind + (count === 1 ? '' : 's');
+
+  function errorText(error) {
+    const name = error.name;
+    const label = name === undefined ? 'Error' : `${name}`;
+    const message = error.message;
+    const detail = message === undefined ? '' : `${message}`;
+    return label && detail ? joinText(label, ': ', detail) : label || detail;
+  }
 
   function inspectValue(value, options) {
     if (options.showProxy) throw unsupported('showProxy');
@@ -230,7 +284,8 @@
     const references = new Map();
     const stylize = (text, type) => {
       const codes = colors[styles[type]];
-      return options.colors && codes ? escape(codes[0]) + text + escape(codes[1]) : text;
+      return options.colors && codes ? joinText('\x1b[', '' + codes[0], 'm', text,
+        '\x1b[', '' + codes[1], 'm') : text;
     };
     const maxArray = options.maxArrayLength ?? Infinity;
     const maxString = options.maxStringLength ?? Infinity;
@@ -238,13 +293,14 @@
     function render(target, depth) {
       const type = typeof target;
       switch (type) {
-        case 'undefined': case 'boolean': case 'symbol': return stylize(StringType(target), type);
+        case 'undefined': case 'boolean': return stylize(StringType(target), type);
+        case 'symbol': return stylize(symbolText(target), type);
         case 'number': return stylize(number(target, options.numericSeparator), type);
         case 'bigint': return stylize(bigint(target, options.numericSeparator), type);
         case 'string': {
           const size = Math.max(0, maxString);
           if (target.length <= size) return stylize(quote(target), type);
-          return stylize(quote(cut(target, 0, size)), type) + omitted(target.length - size, 'character');
+          return joinText(stylize(quote(cut(target, 0, size)), type), omitted(target.length - size, 'character'));
         }
       }
       if (target === null) return stylize('null', 'null');
@@ -263,18 +319,20 @@
               {...options, stylize}, inspect]);
             if (result !== target) {
               if (typeof result !== 'string') return render(result, depth);
-              textSize(result, textLimit);
+              checkText(result);
               return result;
             }
           }
         }
 
         const parts = [];
-        const budget = textBuilder();
-        function part(text) {
-          if (parts.length) budget.add(', ');
-          budget.add(text);
-          listPush(parts, text);
+        const budget = textBudget();
+        let partCount = 0;
+        function part(list, ...pieces) {
+          if (partCount) budget.add(', ');
+          for (const text of pieces) budget.add(text);
+          listPush(list, pieces.length === 1 ? pieces[0] : apply(join, pieces, ['']));
+          ++partCount;
         }
         let open = array ? '[' : '{', close = array ? ']' : '}';
         let prefix = '';
@@ -282,26 +340,30 @@
         if (array) length = target.length;
         if (tag === '[object Date]') return stylize(isFinite(Date.prototype.getTime.call(target)) ?
           Date.prototype.toISOString.call(target) : 'Invalid Date', 'date');
-        if (tag === '[object RegExp]') return stylize(RegExp.prototype.toString.call(target), 'regexp');
+        if (tag === '[object RegExp]') return stylize(joinText('/', `${target.source}`, '/', `${target.flags}`), 'regexp');
         const map = tag === '[object Map]', set = tag === '[object Set]';
         const typed = ArrayBuffer.isView(target) && tag !== '[object DataView]';
         const plain = getPrototypeOf(target) === Object.prototype;
         const name = array ? 'Array' : tag.slice(8, -1);
-        if (depth > maxDepth) return stylize('[' + (name === 'Object' && !plain ? target.constructor?.name || name : name) + ']', 'special');
+        if (depth > maxDepth) {
+          const label = name === 'Object' && !plain ? target.constructor?.name || name : name;
+          return stylize(joinText('[', '' + label, ']'), 'special');
+        }
         if (map || set) {
-          prefix = name + '(' + target.size + ') ';
+          prefix = joinText(name, '(', '' + target.size, ') ');
           let count = 0;
           for (const entry of target) {
             if (count >= maxArray) break;
-            part(map ? render(entry[0], depth + 1) + ' => ' + render(entry[1], depth + 1) : render(entry, depth + 1));
+            if (map) part(parts, render(entry[0], depth + 1), ' => ', render(entry[1], depth + 1));
+            else part(parts, render(entry, depth + 1));
             ++count;
           }
           if (options.sorted) apply(sort, parts, [typeof options.sorted === 'function' ? options.sorted : undefined]);
-          if (count < target.size) part(omitted(target.size - count, 'item'));
+          if (count < target.size) part(parts, omitted(target.size - count, 'item'));
         } else if (array || typed) {
           if (typed) {
             length = target.length;
-            prefix = name + '(' + length + ') ';
+            prefix = joinText(name, '(', '' + length, ') ');
             open = '[';
             close = ']';
           }
@@ -309,26 +371,28 @@
           while (index < length && index < maxArray) {
             const desc = descriptor(target, index);
             if (desc) {
-              part(property(desc, target, depth + 1));
+              part(parts, property(desc, target, depth + 1));
               ++index;
             } else {
               const start = index++;
               while (index < length && index < maxArray && !descriptor(target, index)) ++index;
               const count = index - start;
-              part(stylize('<' + count + ' empty item' + (count === 1 ? '' : 's') + '>', 'undefined'));
+              part(parts, stylize('<' + count + ' empty item' + (count === 1 ? '' : 's') + '>', 'undefined'));
             }
           }
-          if (index < length) part(omitted(length - index, 'item'));
+          if (index < length) part(parts, omitted(length - index, 'item'));
         } else if (type === 'function') {
-          const kind = name === 'Function' ? 'Function' : name;
-          prefix = stylize(target.name ? '[' + kind + ': ' + target.name + ']' : '[' + kind + ' (anonymous)]', 'special');
+          const label = target.name;
+          prefix = stylize(label ? joinText('[', name, ': ', '' + label, ']') :
+            joinText('[', name, ' (anonymous)]'), 'special');
         } else if (tag === '[object Error]') {
           const stack = target.stack;
-          prefix = typeof stack === 'string' ? stack : ErrorType.prototype.toString.call(target);
+          prefix = typeof stack === 'string' ? stack : errorText(target);
         } else if (getPrototypeOf(target) === null) {
           prefix = '[Object: null prototype] ';
-        } else if (!plain && target.constructor?.name && target.constructor.name !== 'Object') {
-          prefix = target.constructor.name + ' ';
+        } else if (!plain) {
+          const label = target.constructor?.name;
+          if (label && label !== 'Object') prefix = joinText('' + label, ' ');
         }
 
         const properties = [];
@@ -337,33 +401,39 @@
             continue;
           const desc = descriptor(target, key);
           if (!desc || (!options.showHidden && !desc.enumerable)) continue;
-          const label = typeof key === 'symbol' ? '[' + stylize(StringType(key), 'symbol') + ']' :
-            !desc.enumerable ? '[' + key + ']' : matches(/^[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}]*$/u, key) ?
+          const label = typeof key === 'symbol' ? joinText('[', stylize(symbolText(key), 'symbol'), ']') :
+            !desc.enumerable ? joinText('[', key, ']') : matches(/^[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}]*$/u, key) ?
               key : stylize(quote(key), 'string');
-          const field = label + ': ' + property(desc, target, depth + 1);
-          budget.add(', ');
-          budget.add(field);
-          listPush(properties, field);
+          part(properties, label, ': ', property(desc, target, depth + 1));
         }
         if (options.sorted) apply(sort, properties, [typeof options.sorted === 'function' ? options.sorted : undefined]);
         for (const field of properties) listPush(parts, field);
-        if (references.has(target)) prefix = stylize('<ref *' + references.get(target) + '>', 'special') + ' ' + prefix;
-        if ((type === 'function' || tag === '[object Error]') && !parts.length) return prefix;
-        if (type === 'function' || tag === '[object Error]') prefix += ' ';
-        if (!parts.length) return prefix + open + close;
-        const body = apply(join, parts, [', ']);
-        const width = stripVTControlCharacters(prefix + open + ' ' + body + ' ' + close).length + depth * 2;
-        if (options.compact !== false && width <= options.breakLength && !contains(body, '\n'))
-          return prefix + open + ' ' + body + ' ' + close;
+        if (references.has(target)) prefix = joinText(stylize('<ref *' + references.get(target) + '>', 'special'), ' ', prefix);
+        if (type === 'function' || tag === '[object Error]') {
+          if (!parts.length) return prefix;
+          prefix = joinText(prefix, ' ');
+        }
+        if (!parts.length) return joinText(prefix, open, close);
+        if (options.compact !== false) {
+          const body = apply(join, parts, [', ']);
+          const compact = joinText(prefix, open, ' ', body, ' ', close);
+          const width = stripVTControlCharacters(compact).length + depth * 2;
+          if (width <= options.breakLength && !contains(body, '\n')) return compact;
+        }
+        if (depth * 2 > textLimit) limitError();
         const indentation = apply(repeat, '  ', [depth]);
         const multiline = textBuilder();
-        multiline.add(prefix + open);
+        multiline.add(prefix);
+        multiline.add(open);
         for (let i = 0; i < parts.length; ++i) {
           multiline.add(i ? ',\n' : '\n');
-          multiline.add(indentation + '  ');
+          multiline.add(indentation);
+          multiline.add('  ');
           multiline.add(parts[i]);
         }
-        multiline.add('\n' + indentation + close);
+        multiline.add('\n');
+        multiline.add(indentation);
+        multiline.add(close);
         return multiline.finish();
       } finally {
         seen.delete(target);
@@ -377,11 +447,13 @@
       if (!evaluate) return stylize('[' + kind + ']', 'special');
       let result;
       try { result = apply(desc.get, owner, []); }
-      catch (cause) { return stylize('[' + kind + ': <Inspection threw (' + cause?.message + ')>]', 'special'); }
-      return stylize('[' + kind + ':', 'special') + ' ' + render(result, depth) + stylize(']', 'special');
+      catch (cause) {
+        return stylize(joinText('[', kind, ': <Inspection threw (', '' + cause?.message, ')>]'), 'special');
+      }
+      return joinText(stylize('[' + kind + ':', 'special'), ' ', render(result, depth), stylize(']', 'special'));
     }
     const result = render(value, 0);
-    textSize(result, textLimit);
+    checkText(result);
     return result;
   }
   function inspect(value, options, depth = undefined, colors) {
@@ -409,20 +481,21 @@
   });
 
   function appendJSONString(out, text) {
-    textSize(text, textLimit);
-    out.add('"');
+    if (!out.add('"')) return;
     let start = 0;
     while (start < text.length) {
-      let stop = Math.min(start + 1024, text.length);
+      let stop = min(start + 1024, text.length);
       if (isHigh(codeAt(text, stop - 1)) && isLow(codeAt(text, stop))) ++stop;
-      out.add(cut(stringify(cut(text, start, stop)), 1, -1));
+      if (!out.add(cut(stringify(cut(text, start, stop)), 1, -1))) return;
       start = stop;
     }
     out.add('"');
   }
 
   function formatJSON(value) {
-    const out = textBuilder(), visited = new Set();
+    // Walk the remaining values after the output budget is spent. A later cycle
+    // replaces the tentative text, and an application exception still propagates.
+    const out = textBuilder(true), visited = new Set();
     const root = {'': value};
     function serialize(owner, key, separator, array = false) {
       let item = owner[key];
@@ -431,13 +504,14 @@
         if (typeof toJSON === 'function') item = apply(toJSON, item, [key]);
       }
       if (item !== null && typeof item === 'object') {
-        const tag = apply(objectTag, item, []);
-        if (tag === '[object Number]') item = NumberType(item);
-        else if (tag === '[object String]') item = StringType(item);
-        else if (tag === '[object Boolean]') item = Boolean.prototype.valueOf.call(item);
-        else if (tag === '[object BigInt]') item = BigInt.prototype.valueOf.call(item);
+        const kind = classId(item);
+        if (kind === numberObjectClass) item = +item;
+        else if (kind === stringObjectClass) item = StringType(item);
+        else if (kind === booleanObjectClass) item = apply(booleanValueOf, item, []);
+        else if (kind === bigintObjectClass) item = apply(bigintValueOf, item, []);
       }
       const type = typeof item;
+      if (type === 'bigint') throw new TypeErrorType('Do not know how to serialize a BigInt');
       if (type === 'undefined' || type === 'symbol' || type === 'function') {
         if (!array) return false;
         item = null;
@@ -456,7 +530,7 @@
       visited.add(item);
       if (isArray(item)) {
         out.add('[');
-        const length = item.length;
+        const length = min(max(trunc(+item.length) || 0, 0), MAX_SAFE_INTEGER);
         for (let i = 0; i < length; ++i) serialize(item, StringType(i), i ? ',' : '', true);
         out.add(']');
       } else {

@@ -15,6 +15,11 @@ static JSValue is_promise(JSContext *context, JSValueConst self, int argc, JSVal
   return JS_NewBool(context, argc && (int)JS_PromiseState(context, argv[0]) >= 0);
 }
 
+static JSValue class_id(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+  (void)self;
+  return JS_NewUint32(context, JS_GetClassID(argc ? argv[0] : JS_UNDEFINED));
+}
+
 qaplet_code qaplet_node_util_init(qaplet_runtime *r) {
   JSContext *context = r->context;
   JSValue factory = JS_Eval(context, node_util_source, sizeof(node_util_source) - 1,
@@ -27,6 +32,7 @@ qaplet_code qaplet_node_util_init(qaplet_runtime *r) {
     JS_NewInt64(context, r->node_resource_limits.text_bytes),
     JS_NewCFunction(context, text_limit, "", 0),
     JS_NewCFunction(context, is_promise, "", 1),
+    JS_NewCFunction(context, class_id, "", 1),
   };
   int failed = 0;
   for (unsigned i = 0; i < sizeof(args)/sizeof(*args); ++i) failed |= JS_IsException(args[i]);

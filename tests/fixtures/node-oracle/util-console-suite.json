@@ -19,6 +19,15 @@
       "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
     },
     {
+      "id": "31-util-json",
+      "api": "node:util format",
+      "option": "JSON boxed primitives, tag access, toJSON and a late cycle",
+      "fixture": "util-json.cjs",
+      "stdio": "regular-files",
+      "files": ["result.json"],
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"}
+    },
+    {
       "id": "31-console-pipe-pressure",
       "api": "global console, process.stdout",
       "option": "Backpressure, drain and its callback through a real pipe",
