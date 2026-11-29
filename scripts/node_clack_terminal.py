@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 from tempfile import TemporaryFile
@@ -187,9 +186,11 @@ def saved_error(directory, operand, child_pid):
     error = json.loads(path.read_bytes())
     fields = error['fields']
     reported_path = fields['path'].get('value')
-    expected_path = f'{os.path.normcase(os.path.normpath(operand))}.pending-{child_pid}'
+    app_pid = error['processPid']
+    path_operand = str(directory / operand) if os.name == 'nt' else operand
+    expected_path = f'{os.path.normcase(os.path.normpath(path_operand))}.pending-{app_pid}'
     target = os.path.normcase(os.path.normpath(reported_path)) if isinstance(reported_path, str) else ''
-    owned_path = target == expected_path
+    owned_path = type(app_pid) is int and app_pid > 0 and target == expected_path
     expected = {'code': {'present': True, 'value': 'ENOENT'}, 'syscall': {'present': True, 'value': 'open'},
                 'path': {'present': True, 'value': reported_path}, 'dest': {'present': False}}
     values = {key: fields[key] for key in expected}
@@ -197,7 +198,22 @@ def saved_error(directory, operand, child_pid):
     expected_errno = -4058 if os.name == 'nt' else -2
     passed = (error['name'] == 'Error' and error['isError'] is True and values == expected and owned_path and
               errno == {'present': True, 'value': expected_errno})
-    return {'record': identity(path), 'error': error, 'normalized_path': 'missing/config.json.pending-<pid>' if owned_path else None}, passed
+    return {'record': identity(path), 'error': error, 'native_child_pid': child_pid,
+            'normalized_path': 'missing/config.json.pending-<pid>' if owned_path else None}, passed
+
+
+def raw_readback(directory):
+    path = directory / 'clack-sdk-raw.json'
+    if not path.is_file():
+        return None, False
+    snapshot = json.loads(path.read_bytes())
+    if os.name == 'nt':
+        mask = 7
+    else:
+        import termios
+
+        mask = termios.ICANON | termios.ISIG | termios.ECHO
+    return {'record': identity(path), 'snapshot': snapshot}, snapshot['pending'] > 0 and not snapshot['mode'] & mask
 
 
 def outcomes(output, config, case, exit_code):
@@ -219,8 +235,7 @@ def outcomes(output, config, case, exit_code):
         checks.update(config_absent=not config.exists(),
                       budget_error=b'CLACK-ERROR ERR_QAPLET_LIMIT undefined RangeError' in output)
     elif case in HOST_INTERRUPTS:
-        checks.update(config_absent=not config.exists(), application_did_not_continue=b'CONFIG-COMPLETE' not in output,
-                      held_raw_read=bool(re.search(rb'CLACK-SDK-RAW mode=\d+ pending=[1-9]\d*', output)))
+        checks.update(config_absent=not config.exists(), application_did_not_continue=b'CONFIG-COMPLETE' not in output)
         if case == 'host-exit':
             checks['strong_exit'] = b'CLACK-SDK-EXIT 17' in output
         if case == 'host-failed':
@@ -278,6 +293,8 @@ def run(command, directory, case, sdk=False):
     checks = outcomes(terminal.output, config, case, terminal.child.returncode)
     if case == 'save-error':
         evidence['filesystem_error'], checks['filesystem_error'] = saved_error(directory, command[-1], terminal.child.pid)
+    if case in HOST_INTERRUPTS:
+        evidence['raw_readback'], checks['held_raw_read'] = raw_readback(directory)
     if sdk:
         checks['sdk_retired'] = b'CLACK-SDK-RETIRED' in terminal.output
     checks.update(terminal_restored=cleanup['terminal_restored'], borrower_usable=cleanup['borrower_usable'],

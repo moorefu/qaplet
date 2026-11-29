@@ -72,14 +72,14 @@ def compare_filesystem_errors(oracle, product):
     def normalized(record):
         observed = record['filesystem_error']
         error = observed['error']
-        return {**error, 'fields': {**error['fields'], 'path':
+        return {'name': error['name'], 'isError': error['isError'], 'fields': {**error['fields'], 'path':
                 {'present': error['fields']['path']['present'], 'value': observed['normalized_path']}}}
 
     try:
         before, after = normalized(oracle), normalized(product)
     except KeyError:
         return ['filesystem_error'], []
-    if before != after:
+    if before != after or before['fields']['path']['value'] is None:
         return ['filesystem_error'], []
     allowed = [{'field': 'path', 'reason': 'Each process owns a distinct case root and staging PID',
                 **{name: record['filesystem_error']['error']['fields']['path']['value']
@@ -143,7 +143,7 @@ def main():
               'drivers': [identity(ROOT / 'scripts' / name) for name in
                           ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')],
               'other_hosts': 'not_run', 'normalization': ['Console screen rows joined at hard wraps',
-              'compare filesystem error path after checking its own case root and actual staging PID suffix',
+              'compare filesystem error path after checking its own case root and application staging PID suffix',
               'compare exit status, individual public assertions and exact configuration digest']}
     try:
         if os.name == 'nt':

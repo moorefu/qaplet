@@ -42,7 +42,8 @@ export async function launch(observe = () => {}) {
   } catch (error) {
     const fields = Object.fromEntries(['code', 'errno', 'syscall', 'path', 'dest'].map((name) =>
       [name, { present: name in Object(error), value: error[name] }]));
-    writeFileSync('clack-error.json', `${JSON.stringify({ name: error.name, isError: error instanceof Error, fields })}\n`);
+    const evidence = { processPid: process.pid, name: error.name, isError: error instanceof Error, fields };
+    writeFileSync('clack-error.json', `${JSON.stringify(evidence)}\n`);
     console.log(`CLACK-ERROR ${error.code} ${error.syscall} ${error.name}`);
     process.exitCode = 1;
   } finally {

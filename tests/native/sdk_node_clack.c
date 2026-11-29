@@ -73,8 +73,10 @@ static int raw_pending(qaplet_runtime *r) {
     if (tcgetattr(0, &mode) || (mode.c_lflag & (ICANON | ISIG | ECHO))) return 0;
     flags = mode.c_lflag;
   }
-  printf("CLACK-SDK-RAW mode=%u pending=%" PRIu64 "\n", flags, io.operations);
-  return !fflush(stdout);
+  FILE *evidence = fopen("clack-sdk-raw.json", "wb");
+  if (!evidence) return 0;
+  int written = fprintf(evidence, "{\"mode\":%u,\"pending\":%" PRIu64 "}\n", flags, io.operations);
+  return !fclose(evidence) && written > 0;
 }
 
 static int closed(qaplet_runtime *r, qaplet_code cause) {
@@ -154,13 +156,11 @@ int main(int argc, char **argv) {
       CHECK(qaplet_run(r, &drive, NULL) == cause);
       CHECK(qaplet_get_m3_snapshot(r, &app, NULL) == QAPLET_OK && app.lifecycle == QAPLET_FAILED &&
             app.application_reason == QAPLET_APP_REASON_CORE_FAILURE && app.termination_reason == cause);
-      puts("CLACK-SDK-FAILED DEADLINE_EXCEEDED");
     }
   } else if (strong_exit) {
     CHECK(qaplet_run(r, &drive, &diagnostic) == QAPLET_OK && seen.exit_armed && !seen.observations);
     CHECK(qaplet_get_m3_snapshot(r, &app, NULL) == QAPLET_OK && app.lifecycle == QAPLET_OPEN &&
           app.application_reason == QAPLET_APP_REASON_EXIT && app.exit_code == 17 && !app.termination_reason);
-    puts("CLACK-SDK-EXIT 17");
   } else {
     if (signal) {
       while (timer.current < 2) {
@@ -183,6 +183,8 @@ int main(int argc, char **argv) {
     CHECK(seen.observations == 2 && seen.timers[0] == seen.timers[1]);
   }
   CHECK(!closed(r, stop ? QAPLET_EXECUTION_STOPPED : cause));
+  if (failed) puts("CLACK-SDK-FAILED DEADLINE_EXCEEDED");
+  if (strong_exit) puts("CLACK-SDK-EXIT 17");
   puts("CLACK-SDK-RETIRED");
   if (IsWindows()) {
     fflush(stdout);
