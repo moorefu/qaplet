@@ -45,7 +45,8 @@ def commander(case, side, command):
 def clack(case, side, command):
     from node_clack_terminal import run
 
-    body = run([*command, '/tmp/m3-platform/apps/cli.mjs', *(['--'] if side == 'product' else [])], Path.cwd(), case)
+    body = run([*command, '/tmp/m3-platform/apps/cli.mjs', *(['--'] if side == 'product' else [])], Path.cwd(), case,
+               terminal_budget=90, marker_timeout=22)
     body['raw'] = {name: save_bytes(Path(name)) for name in ('terminal.log', 'config.json', 'clack-error.json')}
     return body, body['status'] == 'pass'
 

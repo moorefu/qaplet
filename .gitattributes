@@ -7,6 +7,7 @@
 tests/fixtures/node-duplex/half-open.cjs -text !eol whitespace=cr-at-eol
 tests/fixtures/node-duplex/types.ts text eol=lf
 tests/fixtures/sdk/m2-guest-*.sh text eol=lf
+tests/fixtures/sdk/m3-guest-node*.sh text eol=lf
 *.json text eol=lf
 *.patch text eol=lf
 third_party/ape-helpers/LICENSE text eol=lf

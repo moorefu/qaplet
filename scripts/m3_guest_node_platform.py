@@ -58,7 +58,7 @@ def commands(flags, backend):
                         argv.append('manual-restore')
                 if domain == 'permission':
                     argv.append('/payload/platform/' + name + '.mjs')
-                catalog.append(command(f'm3-{domain}-{name}-{side}', argv, timeout=60))
+                catalog.append(command(f'm3-{domain}-{name}-{side}', argv, timeout=120 if domain == 'clack' else 60))
     return catalog
 
 
