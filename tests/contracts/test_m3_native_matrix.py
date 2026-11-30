@@ -452,6 +452,10 @@ class NativeM3MatrixContract(unittest.TestCase):
         self.assertEqual(catalog["cases"]["14-interop-manifest"]["route"]["suite"],
                          "tests/fixtures/node-oracle/interop-suite.json")
         self.assertGreater(len(catalog["cases"]["14-interop-manifest"]["route"]["cases"]), 1)
+        self.assertEqual(catalog["cases"]["04-discovery"]["route"], {
+            "suite": "tests/fixtures/node-oracle/capabilities-suite.json", "cases": ["04-builtin-common"],
+        })
+        self.assertIsNone(catalog["cases"]["04-missing"]["route"])
         self.assertIn("43-same-supply-relocated", catalog["cases"])
         self.assertIn("38-resource-termination", catalog["cases"])
         self.assertIn("41-clack-app", catalog["cases"])
