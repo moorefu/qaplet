@@ -389,10 +389,12 @@ typedef struct host_output_record {
   int64_t handle,ready,thread_handle;
   pthread_t thread;
   uint32_t size,written,error;
+  int check_synchronous_pipe;
   char data[65536];
 } host_output_record;
 static host_output_record *retained_output;
 static int host_output_incomplete;
+static int retained_pipe_pending;
 static int interrupt_reported;
 
 static int output_cancelled(void){
@@ -400,7 +402,19 @@ static int output_cancelled(void){
   return (pending&NODE_SIGNAL_OUTPUT) && (pending&(QAPLET_SIGNAL_SIGINT|QAPLET_SIGNAL_SIGTERM));
 }
 
-static uint32_t output_wait(int64_t event){
+static uint32_t output_wait(int64_t event,const uint64_t *egress_start){
+  if(egress_start){
+    /* Ordinary byte delivery gets 250 ms per call across ready and write.
+     * The still-owned relay event belongs to the relay alone. Return on a
+     * late interrupt using the independent manual-reset event instead. */
+    uint64_t now,limit=250000000;
+    if(output_cancelled() || __atomic_load_n(&interrupted,__ATOMIC_SEQ_CST))return 1;
+    if(!clock_ns(&now) || now<*egress_start)return 258;
+    uint64_t elapsed=now-*egress_start;
+    uint32_t timeout=elapsed<limit ? (limit-elapsed)/1000000 : 0;
+    int64_t events[]={event,interrupt_event};
+    return WaitForMultipleObjects(2,events,0,timeout);
+  }
   if(!interrupt_event)return WaitForSingleObject(event,0xffffffff);
   int64_t events[]={event,interrupt_event,relay_event};
   for(;;){
@@ -418,11 +432,22 @@ static uint32_t output_cleanup_wait(int64_t event){
 static void retain_output(host_output_record *owned){
   owned->next=retained_output;retained_output=owned;host_output_incomplete=1;
 }
+static int windows_asynchronous(int64_t handle,int *asynchronous){
+  struct NtIoStatusBlock status={0};struct NtFileModeInformation mode={0};
+  if(NtQueryInformationFile(handle,&status,&mode,sizeof(mode),kNtFileModeInformation)<0)return 0;
+  *asynchronous=!(mode.Mode&0x30);return 1;
+}
 static void *synchronous_output(void *context){
   host_output_record *owned=context;int64_t native=0;
   if(!DuplicateHandle(-1,-2,-1,&native,0,0,2))owned->error=GetLastError();
   __atomic_store_n(&owned->thread_handle,native,__ATOMIC_SEQ_CST);
   SetEvent(owned->ready);
+  if(!owned->error && owned->check_synchronous_pipe){
+    /* A synchronous handle query can wait behind I/O on the same file
+     * object. Keep the query on the cancelable writer as well. */
+    int asynchronous;
+    if(!windows_asynchronous(owned->handle,&asynchronous) || asynchronous)owned->error=1;
+  }
   if(!owned->error && !WriteFile(owned->handle,owned->data,owned->size,&owned->written,NULL))owned->error=GetLastError();
   SetEvent(owned->operation.hEvent);return NULL;
 }
@@ -613,17 +638,23 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
   }
   if(output_cancelled())return QAPLET_EXECUTION_STOPPED;
   if(IsWindows()){
+    /* Later routes can alias a still-pending synchronous pipe. Even querying
+     * that alias on the owner can block until the earlier I/O completes. */
+    if(retained_pipe_pending)return QAPLET_IO_ERROR;
     int64_t handle=GetStdHandle(-10-(int)stream);uint32_t mode=0;
     if(!handle || handle==-1)return QAPLET_IO_ERROR;
     int console=GetConsoleMode(handle,&mode);
     int asynchronous=0;uint32_t type=0;
+    uint64_t start;const uint64_t *egress_start=NULL;
     if(!console){
       type=GetFileType(handle);if(!type)return QAPLET_IO_ERROR;
-      if(type==3 && relay_started)return QAPLET_IO_ERROR;
-      if(type==1 || type==3){
-        struct NtIoStatusBlock status={0};struct NtFileModeInformation file_mode={0};
-        if(NtQueryInformationFile(handle,&status,&file_mode,sizeof(file_mode),kNtFileModeInformation)<0)return QAPLET_IO_ERROR;
-        asynchronous=!(file_mode.Mode&0x30);
+      if(type==3 && relay_started){
+        /* Only an early CLI route has had a retained verdict without also
+         * having a Runtime that may still own native stdio operations. */
+        if(__atomic_load_n(&relay_runtime,__ATOMIC_SEQ_CST) || !clock_ns(&start))return QAPLET_IO_ERROR;
+        egress_start=&start;
+      }else if(type==1 || type==3){
+        if(!windows_asynchronous(handle,&asynchronous))return QAPLET_IO_ERROR;
         if(type==1 && asynchronous)return QAPLET_UNSUPPORTED; /* no async-file expansion */
         if(type==3 && asynchronous){uint32_t flags=0,quota=0;
           if(!GetNamedPipeInfo(handle,&flags,&quota,NULL,NULL) || (flags&4) || !quota)return QAPLET_UNSUPPORTED;
@@ -647,7 +678,7 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
           uint32_t error=accepted ? 0 : GetLastError();
           int stopped=0,terminal=1;
           if(accepted || error==997){
-            uint32_t waited=output_wait(owned->operation.hEvent);
+            uint32_t waited=output_wait(owned->operation.hEvent,NULL);
             if(waited==1){stopped=1;CancelIoEx(handle,&owned->operation);waited=output_cleanup_wait(owned->operation.hEvent);}
             if(waited!=0)terminal=0;
             else if(!GetOverlappedResult(handle,&owned->operation,&written,0) && GetLastError()!=995)terminal=0;
@@ -674,28 +705,35 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
            * permits freeing its copied bytes/stack; timeout retains all of it. */
           host_output_record *owned=calloc(1,sizeof(*owned));if(!owned)return QAPLET_MEMORY_LIMIT;
           owned->handle=handle;owned->size=chunk;memcpy(owned->data,data,chunk);
+          owned->check_synchronous_pipe=egress_start!=NULL;
           owned->ready=CreateEvent(NULL,1,0,NULL);owned->operation.hEvent=CreateEvent(NULL,1,0,NULL);
           if(!owned->ready || !owned->operation.hEvent){retain_output(owned);return QAPLET_IO_ERROR;}
           pthread_attr_t attr;int error=pthread_attr_init(&attr);
           if(!error){error=pthread_attr_setstacksize(&attr,1048576);if(!error)error=pthread_create(&owned->thread,&attr,synchronous_output,owned);pthread_attr_destroy(&attr);}
           if(error){CloseHandle(owned->ready);CloseHandle(owned->operation.hEvent);free(owned);return QAPLET_IO_ERROR;}
-          int stopped=output_wait(owned->ready)==1;
-          if(stopped && output_cleanup_wait(owned->ready)!=0){retain_output(owned);return QAPLET_IO_ERROR;}
+          uint32_t ready=output_wait(owned->ready,egress_start);
+          int cancel=ready==1 || (egress_start && ready!=0);
+          if(cancel && output_cleanup_wait(owned->ready)!=0){
+            if(egress_start)retained_pipe_pending=1;
+            retain_output(owned);return QAPLET_IO_ERROR;
+          }
           int64_t thread_handle=__atomic_load_n(&owned->thread_handle,__ATOMIC_SEQ_CST);
-          uint32_t waited=stopped ? 1 : output_wait(owned->operation.hEvent);
-          if(waited==1){
-            stopped=1;
+          uint32_t waited=cancel ? ready : output_wait(owned->operation.hEvent,egress_start);
+          int stopped=waited==1;
+          int egress_failed=egress_start && waited!=0 && !stopped;
+          if(stopped || egress_failed){
 #if defined(__x86_64__)
             if(thread_handle)cancel_synchronous(thread_handle);
 #endif
             waited=output_cleanup_wait(owned->operation.hEvent);
           }
+          if(egress_start && waited!=0)retained_pipe_pending=1;
           if(waited!=0 || !thread_handle || output_cleanup_wait(thread_handle)!=0 || pthread_tryjoin_np(owned->thread,NULL)){
             retain_output(owned);return QAPLET_IO_ERROR;
           }
           written=owned->written;uint32_t native_error=owned->error;
           if(!CloseHandle(thread_handle) || !CloseHandle(owned->ready) || !CloseHandle(owned->operation.hEvent)){retain_output(owned);return QAPLET_IO_ERROR;}
-          free(owned);if(stopped)return QAPLET_EXECUTION_STOPPED;if(native_error)return QAPLET_IO_ERROR;
+          free(owned);if(stopped)return QAPLET_EXECUTION_STOPPED;if(egress_failed || native_error)return QAPLET_IO_ERROR;
         }else if(!WriteFile(handle,data,chunk,&written,NULL))return QAPLET_IO_ERROR;
         if(!written || written>chunk)return QAPLET_IO_ERROR;
         data+=written;size-=written;
