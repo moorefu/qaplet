@@ -26,6 +26,10 @@ HOST = 'qaplet-node-endurance'
 DATA = b'node soak\0bytes\n'
 # Retained workload bytes are scoped to their original frozen product supplies.
 HISTORICAL_WORKLOADS = {
+    'c14a46e92de10f2e9b138cf235b7bedef0b04793': (
+        ('7a9358f482141d695e577a02631df18db23b0affe039ba6c50dce03f3dde83a0', 38829),
+        ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729),
+    ),
     'e559ef433e78275b27721786c6f25191239d3f6b': (
         ('7fc68d26560ec0f09cdcd722e8e8e8b9ec9bea345d1cb27ee7dc49c394913223', 34361),
         ('7653d6a037e41c66ae64b16173a091fbd66e12c6f57f5e16817356ebff970389', 3731),
@@ -437,6 +441,10 @@ def run_host(args):
     report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
     write_json(directory / 'started.json', report)
     try:
+        if os.name != 'nt':
+            # Artifact transport can drop the execute bits from the verified Host.
+            executable = Path(host['path'])
+            executable.chmod(executable.stat().st_mode | 0o111)
         if darwin:
             start = time.monotonic()
             command = supervised(argv, directory / 'command', args.timeout, os.environ.copy(), 65536,

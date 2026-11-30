@@ -703,7 +703,12 @@ static int cycle(unsigned outcome, bool warmup, unsigned index, uint64_t *baseli
   CYCLE(!finish(&a, NULL) && !close_destroy(&a));
   uint64_t handles, threads;
   CYCLE(!os_resources(&handles, &threads));
-  if (baseline) CYCLE(handles <= baseline[0] && threads <= baseline[1]);
+  if (baseline && !(handles <= baseline[0] && threads <= baseline[1])) {
+    fprintf(stderr, "Node endurance cycle %u: post-destroy handles=%" PRIu64 " baseline_handles=%" PRIu64
+                    " threads=%" PRIu64 " baseline_threads=%" PRIu64 "\n",
+            index, handles, baseline[0], threads, baseline[1]);
+    return 1;
+  }
   fprintf(barriers, "{\"type\":\"cycle\",\"phase\":\"%s\",\"index\":%u,\"outcome\":%u"
                     ",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64 ",\"elapsed_ms\":%" PRIu64,
           warmup ? "warmup" : "measured", index, outcome, handles, threads, monotonic_ms() - start);

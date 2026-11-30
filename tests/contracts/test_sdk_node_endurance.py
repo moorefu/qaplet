@@ -2,15 +2,60 @@
 """Strict replay of public observations from the Node workload Host."""
 import json
 from pathlib import Path
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 
 from node_oracle import DARWIN_PS
-from sdk_node_endurance import (FIXTURE, PERSISTENT, QUIET, SOURCE, Barriers, check_open_identity,
+from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
                                 verify_cycle_batch_timing, verify_cycle_timings, verify_darwin_command, verify_endurance_source,
                                 verify_finished, verify_logs, verify_open_end_clock, verify_outer_elapsed,
                                 verify_sequential_timings)
 from workflow_support import identity
+
+
+class EnduranceLaunch(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux POSIX launch and temporary file permissions required')
+    def test_transported_host_launches_after_its_bytes_are_verified(self):
+        with tempfile.TemporaryDirectory(prefix='qaplet-endurance-0644-') as directory:
+            work = Path(directory)
+            host = work / (HOST + '.com')
+            fixture = work / FIXTURE.name
+            source = work / SOURCE.name
+            fixture.write_bytes(FIXTURE.read_bytes())
+            source.write_bytes(SOURCE.read_bytes())
+            host_bytes = b"#!/bin/sh\nprintf 'endurance launch fixture\\n'\n"
+            host.write_bytes(host_bytes)
+            host.chmod(0o644)
+            artifact = identity(host)
+            producer = work / 'producer.json'
+            producer.write_text(json.dumps(dict(
+                schema='qaplet-node-endurance-build.v1', status='pass', host={'os': 'Linux'},
+                host_artifact=dict(artifact, audit={'status': 'pass'}), fixture=identity(fixture),
+                host_source=identity(source), source='a' * 40, recipe='b' * 64, sdk='c' * 64,
+                supplier={}, handoff={}, archive={}, cli={})), encoding='utf-8')
+            command = [sys.executable, str(ROOT / 'scripts/sdk_node_endurance.py'), 'run',
+                       '--producer', str(producer), '--mode', 'lifecycle', '--count', '1', '--short']
+
+            host.write_bytes(host_bytes.replace(b'fixture', b'tampered'))
+            rejected = subprocess.run([*command, '--output-dir', str(work / 'rejected')],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('Unexpected bytes', rejected.stderr)
+            self.assertEqual(stat.S_IMODE(host.stat().st_mode), 0o644)
+            self.assertFalse((work / 'rejected').exists())
+
+            host.write_bytes(host_bytes)
+            result = subprocess.run([*command, '--output-dir', str(work / 'run')],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads((work / 'run/report.json').read_bytes())
+            self.assertEqual(report['status'], 'observed')
+            self.assertEqual(Path(report['raw']['stdout']['path']).read_bytes(), b'endurance launch fixture\n')
+            self.assertEqual(stat.S_IMODE(host.stat().st_mode), 0o755)
+            self.assertEqual(identity(host), artifact)
 
 
 class EnduranceTiming(unittest.TestCase):
@@ -68,6 +113,9 @@ class EnduranceTiming(unittest.TestCase):
 
     def test_retained_workload_pairs_are_scoped_to_the_original_supply(self):
         for source, files in (
+            ('c14a46e92de10f2e9b138cf235b7bedef0b04793', (
+                ('7a9358f482141d695e577a02631df18db23b0affe039ba6c50dce03f3dde83a0', 38829),
+                ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729))),
             ('48b9423453335ac6f687aa8d0cb4355dc42f77ce', (
                 ('042c2c6b474d9362f00694b2f67ad4d03690b1111dc3eaa75e3c67fb73e4aa60', 34355),
                 ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729))),
