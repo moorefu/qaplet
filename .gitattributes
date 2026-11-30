@@ -1,11 +1,16 @@
 *.py text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+src/*.inc text eol=lf
+# SDK recipes and their retained inputs are checked byte for byte.
+docs/development/node-*.md text eol=lf
+tests/fixtures/node-*/**/*.ts text eol=lf
+tests/fixtures/node-format/** text=auto eol=lf
+tests/fixtures/node-interop/reexport-format/plain text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
 *.cjs text eol=lf
 tests/fixtures/node-duplex/half-open.cjs -text !eol whitespace=cr-at-eol
-tests/fixtures/node-duplex/types.ts text eol=lf
 tests/fixtures/sdk/m2-guest-*.sh text eol=lf
 tests/fixtures/sdk/m3-guest-node*.sh text eol=lf
 *.json text eol=lf
@@ -27,4 +32,3 @@ third_party/node-url/AUDITED-NOTICES.txt -text
 third_party/node-path/LICENSE -text
 third_party/cjs-module-lexer/lexer.js -text
 third_party/cjs-module-lexer/LICENSE -text
-src/node_files_windows.inc text eol=lf

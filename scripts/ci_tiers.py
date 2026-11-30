@@ -476,8 +476,12 @@ def check_tier_transport(workflow):
     require(len(sdk_native) == 1 and sdk_native[0].get("if") == "${{ !cancelled() }}" and sdk_native[0]["run"] ==
             "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json",
             "Five existing native jobs must execute supplied SDK contracts on their measured host")
-    require(any(step.get("if") == "${{ always() }}" and step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"
-                for step in native), "Native SDK failures/raw logs must be uploaded")
+    sdk_uploads = [step for step in native
+                   if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"]
+    require(len(sdk_uploads) == 1 and sdk_uploads[0].get("if") == "${{ always() }}" and
+            sdk_uploads[0]["with"].get("path") == "out/sdk-native/${{ matrix.runner }}/" and
+            sdk_uploads[0]["with"].get("include-hidden-files") is True,
+            "Native SDK failures, raw logs and hidden fixtures must be uploaded")
     check_cli_transport(workflow)
     sdk_matrix = [step for step in jobs["startup-matrix"]["steps"] if "scripts/sdk.py matrix" in step.get("run", "")]
     require(len(sdk_matrix) == 1 and sdk_matrix[0].get("if") == "${{ !cancelled() }}" and sdk_matrix[0]["run"] ==

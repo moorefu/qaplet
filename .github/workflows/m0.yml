@@ -382,6 +382,7 @@
           "with": {
             "name": "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}",
             "path": "out/sdk-native/${{ matrix.runner }}/",
+            "include-hidden-files": true,
             "if-no-files-found": "error",
             "retention-days": 7
           }
