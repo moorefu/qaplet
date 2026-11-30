@@ -237,7 +237,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 interval(recorded)
                 evidence.read(recorded['stdout_log'])
                 row.update(status='pass', observations=observed)
-            except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
+            except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:
                 row['reason'] = str(error)
         require(all(row['status'] == 'pass' for row in report['cycles'].values()),
                 'At least one historical C9 command or its raw evidence failed')
@@ -327,7 +327,7 @@ def run(args):
                 verified = output / 'verified.json'
                 require(read_json(verified)['status'] == 'pass', 'Missing successful workload replay receipt')
                 report.update(result=identity(verified), status='pass')
-    except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
+    except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:
         report['reason'] = str(error)
     finally:
         write_json(output / 'lane.json', report)
