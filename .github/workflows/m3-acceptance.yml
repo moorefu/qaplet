@@ -97,6 +97,11 @@
           "run": "python scripts/sdk_node_endurance.py build --handoff out/m3-ci/supply/lineage.json --supplier out/m3-ci/supply/sdk/build.json --archive out/m3-ci/supply/sdk/artifacts/qaplet-sdk.zip --output-dir out/m3-ci/supply/endurance"
         },
         {
+          "name": "Build the historical public C9 fixture",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json --supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts --report out/m3-ci/supply/m2-cycles/build.json"
+        },
+        {
           "id": "upload-supply",
           "if": "${{ always() && steps.seal.outcome == 'success' }}",
           "uses": "actions/upload-artifact@v7",
@@ -262,6 +267,11 @@
           "name": "Run oracle",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run historical public C9 lifecycle and mixed cycles",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}",
+          "run": "python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9"
         },
         {
           "if": "${{ always() }}",

@@ -2,6 +2,7 @@
 """Guard the M3 workflow's same-run artifact exchange and execution boundaries."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -18,6 +19,43 @@ from m3_native_matrix import evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_historical_c9_refuses_targets_outside_the_native_linux_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'out'
+            result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'run',
+                                     '--lane', 'm2-c9', '--supply', str(root / 'missing'), '--commit', 'a' * 40,
+                                     '--target', 'win-x64', '--runner', 'windows-2022', '--output', str(output)],
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            receipt = json.loads((output / 'lane.json').read_bytes())
+            self.assertEqual(receipt['status'], 'fail')
+            self.assertIn('native Linux x64 and ARM64', receipt['reason'])
+            self.assertIs(receipt['formal_m3'], False)
+
+    def test_historical_c9_uses_the_same_ubuntu_supply_on_the_native_linux_pair(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        cycle, = [step for step in supply if step.get('run', '').startswith('python scripts/sdk_m2_cycles.py build ')]
+        self.assertEqual(cycle['run'],
+                         'python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json '
+                         '--supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts '
+                         '--report out/m3-ci/supply/m2-cycles/build.json')
+        self.assertIn("steps.seal.outcome == 'success'", cycle['if'])
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertLess(supply.index(seal), supply.index(cycle))
+        self.assertLess(supply.index(cycle), supply.index(upload))
+        self.assertTrue(upload['with']['include-hidden-files'])
+        native = jobs['native']['steps']
+        step, = [step for step in native if '--lane m2-c9 ' in step.get('run', '')]
+        self.assertEqual(step['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                                    "(matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}")
+        self.assertEqual(step['run'],
+                         'python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9')
+        self.assertFalse(any('sdk_m2_cycles.py' in step.get('run', '') for step in native))
+
     def test_five_native_targets_consume_an_exact_ubuntu_artifact(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
         self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance'])

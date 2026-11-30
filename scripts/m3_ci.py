@@ -11,8 +11,11 @@ import sys
 from types import SimpleNamespace
 
 from build_ape import BuildError
+from core_gate import Evidence, interval, same
 from foundation import command, host_facts
 from input_lock import component, consume_identity
+from m2_fixture_binding import verify_link_inputs
+from m2_native_matrix import validate_cycle
 from m3_native_matrix import SUITES, TARGETS, catalog
 from node_oracle import LOCK as ORACLE_LOCK, obtain
 from sdk import check_package
@@ -30,6 +33,9 @@ CLI = 'sdk/artifacts/qaplet.com'
 LOADER_MANIFEST = 'loaders/helpers.json'
 BOOTSTRAP = 'startup/build-info.json'
 LINEAGE = 'lineage.json'
+CYCLE_TARGETS = ('linux-x64', 'linux-arm64')
+CYCLE_BUILD = 'm2-cycles/build.json'
+CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 
 
 def require(condition, text):
@@ -132,6 +138,114 @@ def native_supply(args, report, output):
     return supply, lineage, loader
 
 
+def verify_cycle_supply(supply, lineage, evidence):
+    producer_id = identity(supply / PRODUCER)
+    producer = evidence.json(producer_id)
+    fixture_id = identity(supply / CYCLE_BUILD)
+    fixture = evidence.report(fixture_id, 'qaplet-m2-cycles', {'build'})
+    require(fixture['host']['os'] == 'Linux' and fixture['controlled_probe'] is False and
+            fixture['producer_report'] == lineage['supplier'] and same(fixture['producer_report'], producer_id) and
+            fixture['sdk'] == producer['sdk'] and fixture['sdk_recipe'] == producer['sdk_recipe'] and
+            same(fixture['toolchain']['archive'], producer['toolchain']['archive']),
+            'Historical C9 fixture differs from the exact sealed Ubuntu SDK producer')
+    consume_identity(fixture, {})
+    artifact = supply / CYCLE_ARTIFACT
+    built, = fixture['artifacts']
+    require(built['name'] == 'qaplet-m2-cycles' and built['audit']['status'] == 'pass' and
+            evidence.resolve(built['path']) == artifact, 'The audited historical C9 APE is required')
+    artifact_id = require_identity(artifact, built)
+    packing, = fixture['packing']
+    require(same(packing['repacked_output'], artifact_id), 'The C9 repack output differs from the audited APE')
+    evidence.read(packing['original_packer_output'])
+    for record in built['audit']['maps']:
+        evidence.read(record)
+    for record in built['audit']['commands']:
+        require(record['exit_code'] == 0 and record['timed_out'] is False, 'C9 APE audit command incomplete')
+        for stream in ('stdout_log', 'stderr_log'):
+            evidence.read(record[stream])
+
+    external = PurePosixPath(fixture['external_directory'])
+    expected = {row['file']: row for row in producer['sdk']['components']}
+    expected['sdk/cycles.c'] = identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+    retained = set()
+    for row in fixture['compiler_inputs']:
+        name = PurePosixPath(row['original']['path']).relative_to(external).as_posix()
+        require(name not in retained and name in expected and same(row['original'], row['retained']) and
+                same(row['retained'], expected[name]), 'C9 compiler input differs: ' + name)
+        evidence.read(row['retained'])
+        retained.add(name)
+    require(retained == set(expected), 'C9 retained compiler inputs must include the complete SDK and both CPU archives')
+    compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
+    calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
+    compile_call, link = calls
+    compile_argv = compile_call['argv']
+    require(compile_argv[-4:-1] == ['-c', str(external / 'sdk/cycles.c'), '-o'] and
+            all(row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
+            'Historical C9 source compile/link commands are incomplete')
+    verify_link_inputs(link['argv'], compiler, [compile_argv[-1]], str(external / 'sdk/lib/libqaplet.a'), ())
+    return producer_id, producer, fixture_id, artifact_id
+
+
+def run_legacy_cycles(args, report, output, supply, lineage, loader):
+    original = PurePosixPath(lineage['supplier']['path']).parent.parent.as_posix()
+    evidence = Evidence({'path_mappings': [{'source': original, 'root': supply}]}, output)
+    try:
+        producer_id, producer, fixture_id, artifact = verify_cycle_supply(supply, lineage, evidence)
+        report.update(producer=producer_id, fixture=fixture_id, artifact=artifact, cycles={})
+        for mode, count in (('lifecycle', 1000), ('mixed', 100)):
+            row = report['cycles'][mode] = {'status': 'fail', 'requested': count}
+            result = output / (mode + '.json')
+            try:
+                argv = [sys.executable, ROOT / 'scripts/sdk_m2_cycles.py', 'run', '--producer', producer_id['path'],
+                        '--supplied', supply / 'sdk/artifacts', '--fixture-producer', fixture_id['path'],
+                        '--artifact', artifact['path'], '--mode', mode, '--requested', str(count),
+                        '--loader-dir', Path(loader[0]).parent, '--expected-os', 'Linux',
+                        '--expected-arch', report['host']['execution_arch'], '--runner-label', args.runner,
+                        '--report', result]
+                row['exit_code'] = invoke(argv, report)
+                if result.is_file():
+                    row['result'] = identity(result)
+                require(row['exit_code'] == 0, 'The historical C9 ' + mode + ' command failed')
+                require('result' in row, 'The historical C9 ' + mode + ' raw report is missing')
+                child = evidence.report(row['result'], 'qaplet-m2-cycles', {'run'})
+                require(child['ci'] is None and child['controlled_probe'] is False and child['host'] == report['host'] and
+                        child['producer_report'] == producer_id and child['fixture_producer'] == fixture_id and
+                        child['sdk'] == producer['sdk'] and child['sdk_recipe'] == producer['sdk_recipe'],
+                        'C9 child host or SDK producer identity differs')
+                keys = ('path', 'sha256', 'size_bytes', 'os', 'arch')
+                require(all(child['loader'][key] == report['loader'][key] for key in keys) and
+                        child.get('loader_manifest') == (report.get('loader_manifest')
+                        if Path(loader[0]).parent == supply / 'loaders' else None),
+                        'C9 child used a different native loader')
+                case, = child['cases']
+                recorded = case['command']
+                report_id = child['report_id']
+                require(re.fullmatch('[0-9a-f-]{36}', report_id), 'Invalid C9 raw evidence directory ID')
+                raw = output / 'evidence' / report_id
+                work = raw / mode
+                launch = [*loader, artifact['path'], '--' + mode, str(count)]
+                if mode == 'mixed':
+                    launch += [artifact['path'], loader[0], str(work / 'input.bin')]
+                require(case['status'] == 'pass' and case['required'] is True and case['artifact'] == artifact and
+                        recorded in child['commands'] and recorded['argv'] == launch and recorded['cwd'] == str(work) and
+                        case['progress']['path'] == str(work / 'cycles-progress.ndjson') and all(
+                            recorded[key + '_log'] == str(raw / (mode + '.' + key + '.log')) for key in ('stdout', 'stderr')),
+                        'C9 child command or raw log paths differ from its own execution')
+                observed = validate_cycle(child, producer, evidence, mode, count)
+                require(observed['requested'] == count,
+                        'C9 actual native command or requested count differs')
+                interval(recorded)
+                evidence.read(recorded['stdout_log'])
+                row.update(status='pass', observations=observed)
+            except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
+                row['reason'] = str(error)
+        require(all(row['status'] == 'pass' for row in report['cycles'].values()),
+                'At least one historical C9 command or its raw evidence failed')
+        report['status'] = 'pass'
+    finally:
+        report['evidence_index'] = list(evidence.index.values())
+
+
 def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -139,7 +253,12 @@ def run(args):
               'formal_m3': False, 'target': args.target, 'host': host_facts(), 'ci': ci_facts(),
               'commands': [], 'invocations': []}
     try:
+        require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
+                'Historical C9 CI runs on native Linux x64 and ARM64')
         supply, lineage, loader = native_supply(args, report, output)
+        if args.lane == 'm2-c9':
+            run_legacy_cycles(args, report, output, supply, lineage, loader)
+            return 0
         launch = ['--loader', *loader] if loader else []
         manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
         oracle_launch = launch
@@ -208,10 +327,11 @@ def run(args):
                 verified = output / 'verified.json'
                 require(read_json(verified)['status'] == 'pass', 'Missing successful workload replay receipt')
                 report.update(result=identity(verified), status='pass')
-    except (BuildError, KeyError, OSError, ValueError) as error:
+    except (BuildError, KeyError, OSError, TypeError, ValueError) as error:
         report['reason'] = str(error)
-    write_json(output / 'lane.json', report)
-    print(f'{args.target}: {args.lane}: {report["status"]}')
+    finally:
+        write_json(output / 'lane.json', report)
+        print(f'{args.target}: {args.lane}: {report["status"]}')
     return int(report['status'] != 'pass')
 
 
@@ -292,7 +412,8 @@ def main():
         operation.add_argument('--commit', required=True)
     runner.add_argument('--target', choices=TARGETS, required=True)
     runner.add_argument('--runner', required=True)
-    runner.add_argument('--lane', choices=('startup', 'legacy', 'oracle', 'lifecycle', 'mixed', 'full-mixed', 'soak'), required=True)
+    runner.add_argument('--lane', choices=('startup', 'legacy', 'oracle', 'lifecycle', 'mixed', 'full-mixed', 'soak', 'm2-c9'),
+                        required=True)
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
