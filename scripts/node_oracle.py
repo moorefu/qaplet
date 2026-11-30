@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path, PureWindowsPath
 import platform
+import re
 import shutil
 import signal
 import stat
@@ -24,6 +25,7 @@ import urllib.request
 import uuid
 import zipfile
 
+from evidence import read_json
 from foundation import command, host_facts
 from workflow_support import guard_evidence_outputs, identity, now, write_json
 
@@ -717,6 +719,64 @@ def compare(case, left, right):
     return sorted(set(differences))
 
 
+def comparison(case, left, right, target):
+    differences = compare(case, left, right)
+    expected = case.get("expected_difference")
+    if expected is not None:
+        reason = expected_difference_reason(case, expected)
+        if expected["target"] == target:
+            file = expected["file"]
+            if differences == ["file:" + file] and all(
+                    observation_satisfies_difference(observed, expected, side)
+                    for side, observed in (("oracle", left), ("product", right))):
+                return {"status": "expected_difference", "differences": differences,
+                        "known_difference": reason, "expected_difference": expected}
+            differences = sorted({*differences, "expected_difference:" + file})
+    return {"status": "mismatch" if differences else "match", "differences": differences,
+            "known_difference": case.get("known_difference") if differences else None}
+
+
+def expected_difference_reason(case, expected):
+    if (set(expected) != {"capability", "target", "file", "fixture", "oracle", "product"}
+            or case.get("files") != [expected["file"]]
+            or case["contract"] != {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+            or any(case.get(key) for key in ("normalizations", "ranges", "allowed",
+                                            "event_orders", "stream_orders", "stream_json"))):
+        raise ValueError("Expected difference requires one raw file and otherwise equal empty output")
+    for label in ("fixture", "oracle", "product"):
+        record = expected[label]
+        if (set(record) != {"size_bytes", "sha256"} or type(record["size_bytes"]) is not int
+                or record["size_bytes"] < 1 or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])):
+            raise ValueError("Expected difference identities require a SHA-256 and a positive size")
+    if expected["oracle"] == expected["product"]:
+        raise ValueError("Expected difference requires distinct original results")
+    capabilities = read_json(ROOT / "compat/matrix.json")["entries"]
+    for entry in capabilities:
+        if entry["id"] == expected["capability"]:
+            if (entry["dimension"] == "profile" and entry["modes"] == ["node"]
+                    and entry["profiles"] == ["qaplet-node-initial"] and entry["platforms"] == [expected["target"]]
+                    and entry["status"] == "partial" and entry["execution"] == "fail"
+                    and entry["cases"] == [case["id"]] and entry["difference"]):
+                return entry["difference"]
+            break
+    raise ValueError("Expected difference does not match a registered partial capability")
+
+
+def observation_satisfies_difference(observed, expected, side):
+    def matches(record, identity):
+        return all(type(record.get(field)) is type(value) and record[field] == value
+                   for field, value in identity.items())
+
+    command = observed["command"]
+    return (observed["status"] == "executed" and type(command["exit_code"]) is int
+            and command["exit_code"] == 0 and command["timed_out"] is False
+            and command["supervisor_reason"] is None
+            and matches(observed["fixture"], expected["fixture"])
+            and matches(observed["fixture_after"], expected["fixture"])
+            and set(observed["files"]) == {expected["file"]}
+            and matches(observed["files"][expected["file"]], expected[side]))
+
+
 def configured_oracle(cache, target, lock, directory, environment, evidence, *, executable_override=None, host=None):
     """Verify the local archive and actual runtime profile before any fixture executes."""
     os_name, arch = target.split('-')
@@ -837,11 +897,10 @@ def differential(args, report):
             entry["status"] = "run_failed"
         else:
             try:
-                entry["differences"] = compare(case, entry["oracle"], entry["product"])
-                entry["status"] = "mismatch" if entry["differences"] else "match"
+                entry.update(comparison(case, entry["oracle"], entry["product"], args.target))
             except (ValueError, KeyError, TypeError) as error:
                 entry.update(status="mismatch", differences=["observation:" + str(error)])
-        entry["known_difference"] = case.get("known_difference") if entry["status"] == "mismatch" else None
+        entry.setdefault("known_difference", case.get("known_difference") if entry["status"] == "mismatch" else None)
     statuses = {entry["status"] for entry in report["cases"]}
     report["status"] = next((state for state in ("run_failed", "mismatch", "not_run") if state in statuses), "pass")
 

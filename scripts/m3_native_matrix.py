@@ -715,6 +715,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
     else:
         declared_cases = read(suite)["cases"]
+        if any(case.get("expected_difference") for case in declared_cases):
+            require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
+                    "Expected-difference suite differs from the supplied SDK recipe")
+            require(same(identity(MATRIX), frozen_files["compat/matrix.json"]),
+                    "Expected-difference capability differs from the supplied SDK recipe")
     archive = verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target, historical)
     oracle = receipt["oracle"]
     require(same(oracle["archive"], archive), "Wrong fixed Node archive")
@@ -754,6 +759,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         path = (suite.parent / fixture).resolve()
         frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
         require(profile is None or frozen, "Child-process fixture is absent from the SDK recipe")
+        require(not case.get("expected_difference") or frozen,
+                "Expected-difference fixture is absent from the distinct supplied SDK recipe")
         expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
@@ -777,15 +784,20 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
         try:
-            differences = node_oracle.compare(case, left, right)
+            result = node_oracle.comparison(case, left, right, target)
         except (ValueError, KeyError, TypeError) as error:
-            differences = ["observation:" + str(error)]
-        status = "mismatch" if differences else "match"
-        require(status == row["status"] and differences == row["differences"], "Raw differential result changed")
-        require(row["known_difference"] == (case.get("known_difference") if differences else None),
+            result = {"status": "mismatch", "differences": ["observation:" + str(error)],
+                      "known_difference": case.get("known_difference")}
+        status = result["status"]
+        require(status == row["status"] and result["differences"] == row["differences"],
+                "Raw differential result changed")
+        require(row["known_difference"] == result["known_difference"]
+                and row.get("expected_difference") == result.get("expected_difference"),
                 "Known difference differs from fixed case")
-        return {"status": "pass" if status == "match" else "fail", "differences": differences,
-                "known_difference": row["known_difference"]}
+        result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
+        if status == "expected_difference":
+            result["comparison_status"] = status
+        return result
     except (OSError, ValueError, KeyError, TypeError) as error:
         return {"status": "invalid", "reason": str(error)}
 
@@ -1091,6 +1103,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
     row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
                                     if name not in mapped}
+    expected_differences = {name: item for cases in suites.values() for name, item in cases.items()
+                            if item.get("comparison_status") == "expected_difference"}
+    if expected_differences:
+        row["oracle"]["expected_differences"] = expected_differences
     row["oracle"]["replayed_suites"] = {suite: {name: item["status"] for name, item in cases.items()}
                                         for suite, cases in suites.items()}
 
