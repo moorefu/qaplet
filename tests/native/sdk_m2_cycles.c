@@ -366,7 +366,12 @@ static int mixed_cycle(application *app,unsigned kind,const char *self,const cha
     CYCLE(!collect_stream(app,0) && !collect_stream(app,1));
     CYCLE(qaplet_process_get_status(app->runtime,&app->process,&app->child,NULL)==QAPLET_OK);
     if(app->work_done && app->input_started && !app->writing && app->eof[0] && app->eof[1] &&
-       app->child.reaped && app->child.delivered && !app->child.referenced)break;
+       app->child.reaped && app->child.delivered && !app->child.referenced) {
+      /* Child and I/O can finish before the one-shot timer is due. */
+      qaplet_timer_snapshot timer=QAPLET_TIMER_SNAPSHOT_INIT;
+      CYCLE(qaplet_get_timer_snapshot(app->runtime,&timer,NULL)==QAPLET_OK);
+      if(!timer.current)break;
+    }
     CYCLE(milliseconds()<until);
   }
   CYCLE(app->child.exited && !app->child.code && app->child.native_exit_code==37);
