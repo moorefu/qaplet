@@ -233,6 +233,16 @@ def check_workflow(workflow):
     if native.get("needs") != ["tier-plan", "portable-build"] or native.get("strategy", {}).get("fail-fast") is not False:
         raise ValueError("Native startup requires one distributed build and must retain every host result")
     native_steps = native.get("steps", [])
+    sdk_uploads = [step for step in native_steps
+                   if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"]
+    sdk_upload = sdk_uploads[0] if len(sdk_uploads) == 1 else {}
+    uses = sdk_upload.get("uses")
+    upload_prefix = "actions/upload-artifact@"
+    require(isinstance(uses, str) and uses.startswith(upload_prefix) and uses[len(upload_prefix):].strip() and
+            sdk_upload.get("if") == "${{ always() }}" and
+            sdk_upload["with"].get("path") == "out/sdk-native/${{ matrix.runner }}/" and
+            sdk_upload["with"].get("include-hidden-files") is True,
+            "Native SDK failures, raw logs and hidden fixtures must be uploaded")
     if not any(step.get("uses", "").startswith("actions/download-artifact@") and step.get("with", {}).get("name") == "m0-build-${{ github.sha }}" for step in native_steps):
         raise ValueError("Native startup must download the same producer artifact")
     if not any("scripts/startup.py run" in step.get("run", "") and "--expected-arch" in step["run"] and "--expected-os" in step["run"] for step in native_steps):
@@ -483,13 +493,6 @@ def check_tier_transport(workflow):
     require(len(sdk_native) == 1 and sdk_native[0].get("if") == "${{ !cancelled() }}" and sdk_native[0]["run"] ==
             "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json",
             "Five existing native jobs must execute supplied SDK contracts on their measured host")
-    sdk_uploads = [step for step in native
-                   if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"]
-    require(len(sdk_uploads) == 1 and sdk_uploads[0].get("if") == "${{ always() }}" and
-            sdk_uploads[0].get("uses", "").startswith("actions/upload-artifact@") and
-            sdk_uploads[0]["with"].get("path") == "out/sdk-native/${{ matrix.runner }}/" and
-            sdk_uploads[0]["with"].get("include-hidden-files") is True,
-            "Native SDK failures, raw logs and hidden fixtures must be uploaded")
     check_cli_transport(workflow)
     sdk_matrix = [step for step in jobs["startup-matrix"]["steps"] if "scripts/sdk.py matrix" in step.get("run", "")]
     require(len(sdk_matrix) == 1 and sdk_matrix[0].get("if") == "${{ !cancelled() }}" and sdk_matrix[0]["run"] ==
