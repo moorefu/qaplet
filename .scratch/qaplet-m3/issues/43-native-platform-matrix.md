@@ -52,3 +52,5 @@
 2026-11-30，五个原生 CI 目标的 Oracle 路线接入 #36 的 8 项 `spawn` 和 #37 的 17 项 `execFile` 公共差分，两个 Linux 目标另接入 2 项 SIGTERM 后的竞态。以封存的 `de4170b` Ubuntu SDK 和签名 Node 输入本地执行并重放，Ubuntu WSL x64 的 27 项和 Windows x64 的 25 项均通过。重放拒绝更新了摘要的产品 argv、继承 stdin、Unicode PATH 副本及 Windows SDK 子程序改写。两种 macOS 和 Linux ARM64 的新增路线仍待真实执行，POSIX 空管道继承与专用 SDK C 用例仍待接入。执行状态保持 `in_progress`。[本地原件与回读](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/)
 
 2026-11-30，冻结第五轮供件新增 Buffer 实际差分，在 Windows x64 与 Ubuntu WSL x64 各通过 18 项必需目录和 13 项补充夹具。改写固定夹具或原始输出时，读取器拒绝被改写的 `09-construction`。这一分数对应原夹具的断言，`Buffer.allocUnsafe` 的独立存储断言、C 限额与 NaN 表示由各自专项提供。子进程的 25 项 Windows 与 27 项 Ubuntu 原件也已在工作树清理后复核。其它三个原生目标及剩余目录仍待验，执行状态保留为 `in_progress`。[新增验收及原件](../validation-github-ci.md#新增原生用例与-64-kib-验收)
+
+2026-12-01，第七轮原版 Commander 在五个 GitHub 原生目标各通过 12 项，独立读取原件确认 60 项。三平台历史 C9 的 1,000／100 通过。两份同提交 Windows 原件均在 Node 混合的稳定 OPEN 资源断言失败。实际辅助执行者回收修复和 CJS U+0000 修复进入第八轮。第七轮五行严格矩阵仍各有 295–304 个必需项未运行，执行状态为 `in_progress`。[第七轮 GitHub 验收](../validation-github-ci.md#第七轮-github-验收) · [第八轮候选](../validation-github-ci.md#第八轮候选)
