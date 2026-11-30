@@ -452,6 +452,13 @@ def check_tier_transport(workflow):
     require(len(offline) == 1 and "if" not in offline[0] and
             offline[0]["run"].startswith("mkdir -p out/full-offline/offline\nsudo ") and
             '--cache-root "$PWD/.cache"' in offline[0]["run"] and '--uid "$(id -u)"' in offline[0]["run"], "Full requires runner-owned report directory before actual disconnected nonroot rebuild/refusals")
+    extraction = [step for step in full_steps if step.get("run") ==
+                  "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs"]
+    native_preparation = [step for step in full_steps if "scripts/build_ape.py prepare-toolchain" in step.get("run", "")]
+    require(len(extraction) == 1 and len(native_preparation) == 1 and "if" not in native_preparation[0] and
+            native_preparation[0]["run"] == "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json" and
+            full_steps.index(extraction[0]) < full_steps.index(native_preparation[0]) < full_steps.index(offline[0]),
+            "Full must prepare the verified native compiler view after locked extraction and before the disconnected rebuild")
     sealing = [step for step in full_steps if "scripts/ci_tiers.py seal-offline" in step.get("run", "")]
     require(len(sealing) == 1 and "if" not in sealing[0] and
             sealing[0]["run"] == "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json", "Full must retain actual offline helper bytes and recipe receipt")
