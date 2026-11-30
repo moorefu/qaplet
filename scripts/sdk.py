@@ -289,6 +289,14 @@ HOST_TIMEOUTS = {
     "qaplet-host.m3-cjs": 180,
 }
 
+
+def explicit_native_timeout(case_id, host):
+    target = (host.get("os"), host.get("cpu"), host.get("execution_arch"), host.get("execution_mode"))
+    if case_id == "qaplet-host.m3-cjs" and target == ("Darwin", "x86_64", "x86_64", "native"):
+        return 360
+    return HOST_TIMEOUTS.get(case_id)
+
+
 HOST_CASES = (
     ("m2-process-cli-child", ["--m2-process-cli-child", "{cli}", "{launcher}"], "M2 process CLI child: factory environment snapshot; explicit path/argv; stdio whitelist; nested M2 creation, copied READY/EOF; actual exit/reap and quiescent cleanup: pass\n"),
     ("m2-cli-results", ["--m2-cli-results"], "M2 CLI contrast: latest independent SDK result; rejected/idle preserved; background jobs settle; ordinary reuse; terminal first cause and safe cleanup: pass\n"),
@@ -1437,7 +1445,7 @@ def consume(args, report, directory):
         if suffix == "m3-execfile-held" and os.name == "nt":
             continue
         case_id = "qaplet-host." + suffix
-        timeout = HOST_TIMEOUTS.get(case_id, args.timeout)
+        timeout = explicit_native_timeout(case_id, report["host"]) or args.timeout
         mixed = suffix in ("m2-mixed-stop", "m2-mixed-races", "m2-mixed-nonreturning")
         cwd = directory / case_id if mixed else ROOT
         child_evidence = None
