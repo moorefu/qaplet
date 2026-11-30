@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_relocated, verify_case_files,
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_oracle_case, replay_relocated,
+                              verify_case_files,
                               native_host, verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 from workflow_support import identity
@@ -31,6 +32,20 @@ class RelocationReplayContract(unittest.TestCase):
 
 
 class OracleInvocationContract(unittest.TestCase):
+    def test_replay_uses_the_selected_sdks_frozen_entry_fixture(self):
+        suite = ROOT / "tests/fixtures/node-oracle/process-suite.json"
+        relative = "tests/fixtures/modules/node-process-cwd-os-limit.mjs"
+        case = {"fixture": "../modules/node-process-cwd-os-limit.mjs"}
+        with tempfile.TemporaryDirectory() as temporary:
+            raw = Path(temporary) / "node-process-cwd-os-limit.mjs"
+            raw.write_bytes(b"// Original fixture bytes from the selected SDK\n")
+            frozen = identity(raw)
+            row = {"fixture": frozen, "platform": "linux-x64", "status": "not_run", "oracle": {}, "product": {}}
+            args = (Originals([]), row, case, suite, [], [], [], "linux-x64", raw.parent)
+            result = replay_oracle_case(*args, {relative: {**frozen, "path": relative}})
+            self.assertEqual(result["status"], "not_run")
+            self.assertEqual(replay_oracle_case(*args, {})["reason"], "Wrong original fixture")
+
     def test_darwin_replay_derives_retirement_from_two_raw_process_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             cwd = Path(directory) / "oracle"

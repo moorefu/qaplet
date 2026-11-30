@@ -592,10 +592,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         if not (historical and filename == "node_oracle.py"):
             require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
         originals.file(source)
+    supplier = originals.read(handoff["supplier"])
+    frozen_files = {item["path"]: item for item in supplier["sdk_recipe"]["files"]}
     if not historical:
-        supplier = originals.read(handoff["supplier"])
-        frozen, = [item for item in supplier["sdk_recipe"]["files"] if item["path"] == "scripts/node_oracle.py"]
-        require(same(frozen, receipt["supervisor_inputs"][0]), "Oracle supervisor differs from the supplied SDK recipe")
+        require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
+                "Oracle supervisor differs from the supplied SDK recipe")
     archive = verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target, historical)
     oracle = receipt["oracle"]
     require(same(oracle["archive"], archive), "Wrong fixed Node archive")
@@ -624,14 +625,17 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
     return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
-                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target, raw / row["id"])
+                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target,
+                                           raw / row["id"], frozen_files)
             for row in rows}
 
 
-def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory):
+def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files):
     try:
         require(row["platform"] == target, "Case platform differs")
-        expected = identity(suite.parent / case["fixture"])
+        path = (suite.parent / case["fixture"]).resolve()
+        frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
+        expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
         if row["status"] in ("not_run", "run_failed"):
