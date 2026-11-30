@@ -198,6 +198,32 @@ class CITiersContract(unittest.TestCase):
                     "--report", str(work / "check.json")], capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 1, mutation + ": " + result.stdout + result.stderr)
 
+    def test_full_requires_native_toolchain_preparation_between_extraction_and_disconnect(self):
+        original = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="qaplet-full-inputs-") as temp:
+            work = Path(temp)
+            for mutation in ("missing", "skipped", "before_extraction", "after_disconnect"):
+                with self.subTest(mutation=mutation):
+                    value = json.loads(json.dumps(original))
+                    steps = value["jobs"]["offline-rebuild"]["steps"]
+                    preparation = next(step for step in steps if "scripts/build_ape.py prepare-toolchain" in step.get("run", ""))
+                    if mutation == "skipped":
+                        preparation["if"] = "${{ false }}"
+                    else:
+                        steps.remove(preparation)
+                    if mutation == "before_extraction":
+                        steps.insert(next(i for i, step in enumerate(steps)
+                                          if "make quickjs-fetch toolchain-fetch" in step.get("run", "")), preparation)
+                    elif mutation == "after_disconnect":
+                        steps.insert(next(i for i, step in enumerate(steps)
+                                          if "scripts/offline_integrity.py run" in step.get("run", "")) + 1, preparation)
+                    path = work / "workflow.json"
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci", "--workflow", str(path),
+                        "--report", str(work / "check.json")], capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("native compiler view", json.loads(result.stdout)["reason"])
+
     def test_native_catalog_schedules_each_required_os_and_architecture_once(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-native-catalog-") as temp:
             work = Path(temp)

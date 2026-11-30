@@ -998,6 +998,10 @@
           "run": "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs"
         },
         {
+          "name": "Prepare verified native compiler view",
+          "run": "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json"
+        },
+        {
           "name": "Explicitly acquire locked loader and packer sources",
           "run": "python scripts/ape_helpers.py fetch --report out/full-offline/inputs/ape-helpers.json"
         },
