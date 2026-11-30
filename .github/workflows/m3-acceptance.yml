@@ -130,7 +130,8 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 25,
       "outputs": {
-        "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}"
+        "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}",
+        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}"
       },
       "steps": [
         {
@@ -162,11 +163,29 @@
           }
         },
         {
+          "name": "Acquire and verify the seven original npm packages and metadata",
+          "id": "fetch-npm",
+          "if": "${{ !cancelled() }}",
+          "run": "python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m3-ci/npm/acquisition.json"
+        },
+        {
+          "id": "upload-npm",
+          "if": "${{ !cancelled() && steps.fetch-npm.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-npm-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/npm/acquisition.json\n.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
           "if": "${{ failure() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/oracle/",
+            "path": "out/m3-ci/oracle/\nout/m3-ci/npm/",
             "if-no-files-found": "warn",
             "retention-days": 7
           }
@@ -267,6 +286,20 @@
           "name": "Run oracle",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "id": "download-npm",
+          "uses": "actions/download-artifact@v8",
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.npm-artifact-id != '' }}",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.npm-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "name": "Run the original Commander CLI against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane commander --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/commander --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
         },
         {
           "name": "Run historical public C9 lifecycle and mixed cycles",

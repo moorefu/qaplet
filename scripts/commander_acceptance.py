@@ -3,10 +3,12 @@
 """Exercise the original Commander file CLI against fixed Node and a supplied APE."""
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
+import errno
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import stat
@@ -15,7 +17,10 @@ import sys
 from tempfile import TemporaryDirectory
 
 from foundation import host_facts
+from m3_native_matrix import (check_command, check_invocation, require, same_actual_leaf,
+                              verify_suite_capture_uniqueness)
 import node_oracle
+import npm_inputs
 from workflow_support import guard_evidence_outputs, identity, now, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,12 +49,13 @@ class Case:
     file_error: tuple[str, str] | None = None
 
 
-def selected_cases():
+def selected_cases(target=None):
     transform = '40-commander-transform'
     help_version = '40-commander-help-version'
     parse = '40-commander-parse-errors'
     files = '40-commander-file-errors'
     args = ('--source', SOURCE, '--output', DESTINATION)
+    windows = target == 'win-x64' if target else os.name == 'nt'
     return (
         Case('transform-pipes', transform, args, 0, ('converted\n',), destination=RESULT_BYTES),
         Case('transform-files', transform, ('-s', SOURCE, '-o', DESTINATION), 0, ('converted\n',),
@@ -65,7 +71,7 @@ def selected_cases():
              file_error=('EISDIR', 'node_modules')),
         Case('missing-parent', files, ('--source', SOURCE, '--output', f'missing/{DESTINATION}'), 2,
              file_error=('ENOENT', f'missing/{DESTINATION}')),
-        Case('denied-destination', files, args, 2, file_error=('EPERM' if os.name == 'nt' else 'EACCES', DESTINATION),
+        Case('denied-destination', files, args, 2, file_error=('EPERM' if windows else 'EACCES', DESTINATION),
              stdio='regular-files', destination=RETAINED_BYTES, denied=True),
         Case('original-imports', '40-commander-original-imports', (), 0),
     )
@@ -119,6 +125,8 @@ def package_inputs(args, raw, report):
 
 def import_observation(stdout, side):
     actual = json.loads(stdout)
+    if not isinstance(actual, dict):
+        raise ValueError('Expected an object from the original package import fixture')
     providers = {key: actual.pop(key) for key in ('commandIsEmitter', 'childSpawn', 'childClass', 'fs', 'path', 'util')}
     if providers != dict(commandIsEmitter=True, childSpawn='function', childClass='function',
                          fs='function', path='function', util='active'):
@@ -134,17 +142,54 @@ def import_observation(stdout, side):
     return providers | actual
 
 
-def execute(case, side, command, packages, raw, temp_root, environment, fixture=None):
-    with TemporaryDirectory(prefix='qaplet-commander-', dir=temp_root) as temporary:
+def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, preserved, contents):
+    checks = dict(exit_code=command['exit_code'] == case.exit_code, supervisor=command['supervisor_reason'] is None,
+                  fixture_and_input_preserved=preserved, expected_directory_contents=contents,
+                  destination=case.destination == output_bytes,
+                  stdout=all(part in stdout for part in case.stdout) if case.stdout else not stdout,
+                  stderr=all(part in stderr for part in case.stderr) if case.stderr else not stderr)
+    fields = expected_fields = path_spelling = None
+    if fixture == FILE_ERRORS:
+        expected_fields, path_spelling = expected_file_fields(case, side, command['cwd'])
+        try:
+            fields = json.loads(stdout)
+        except ValueError:
+            pass
+        checks['stdout'] = fields == expected_fields
+    elif case.file_error:
+        match = re.fullmatch(r'qaplet-transform: ([A-Z0-9_]+) \(([a-z]+)\) (.+)\n', stderr)
+        if match:
+            try:
+                fields = (match[1], match[2], json.loads(match[3]))
+            except ValueError:
+                pass
+        code, path = case.file_error
+        checks['stderr'] = fields == (code, 'open', path)
+    imports = None
+    if fixture == IMPORTS:
+        try:
+            imports = import_observation(stdout, side)
+        except (TypeError, ValueError, KeyError) as error:
+            imports = {'error': str(error)}
+        checks['stdout'] = 'error' not in imports
+    return dict(checks=checks, imports=imports, error_fields=fields,
+                expected_file_fields=expected_fields, path_spelling=path_spelling, stdout=stdout, stderr=stderr)
+
+
+def execute(case, side, command, packages, raw, temp_root, environment, fixture, retain):
+    log = raw / case.name / side
+    log.mkdir(parents=True)
+    workspace = nullcontext(log) if retain else TemporaryDirectory(prefix='qaplet-commander-', dir=temp_root)
+    with workspace as temporary:
         cwd = Path(temporary)
         shutil.copytree(packages, cwd / 'node_modules')
+        if retain:
+            shutil.copyfile(packages.parent / 'npm-inputs.json', cwd / 'npm-inputs.json')
         fixture = fixture or (IMPORTS if case.name == 'original-imports' else APP)
         local = cwd / fixture.name
         shutil.copyfile(fixture, local)
         source, output = cwd / SOURCE, cwd / DESTINATION
         source.write_bytes(SOURCE_BYTES)
-        log = raw / case.name / side
-        log.mkdir(parents=True)
         denied_errno = None
         if case.denied:
             output.write_bytes(RETAINED_BYTES)
@@ -162,46 +207,87 @@ def execute(case, side, command, packages, raw, temp_root, environment, fixture=
                                              *case.arguments], log, 30, environment, 1024 * 1024,
                                             case.stdio, cwd=cwd)
             output_bytes = output.read_bytes() if output.is_file() else None
-            if output_bytes is not None:
+            if output_bytes is not None and not retain:
                 (log / DESTINATION).write_bytes(output_bytes)
-            output_absent = sorted(path.name for path in cwd.iterdir()) == sorted(
-                [fixture.name, SOURCE, 'node_modules'] + ([DESTINATION] if output_bytes is not None else []))
+            expected = {fixture.name, SOURCE, 'node_modules'}
+            if retain:
+                expected.add('npm-inputs.json')
+            if output_bytes is not None:
+                expected.add(DESTINATION)
+            contents = {path.name for path in cwd.iterdir()} == expected
             preserved = source.read_bytes() == SOURCE_BYTES and local.read_bytes() == fixture.read_bytes()
         finally:
             if case.denied:
                 output.chmod(stat.S_IREAD | stat.S_IWRITE)
-        stdout = Path(result['stdout_log']).read_bytes().decode('utf-8')
-        stderr = Path(result['stderr_log']).read_bytes().decode('utf-8')
-        checks = dict(exit_code=result['exit_code'] == case.exit_code, supervisor=result['supervisor_reason'] is None,
-                      fixture_and_input_preserved=preserved, expected_directory_contents=output_absent,
-                      destination=case.destination == output_bytes,
-                      stdout=all(part in stdout for part in case.stdout) if case.stdout else not stdout,
-                      stderr=all(part in stderr for part in case.stderr) if case.stderr else not stderr)
-        fields = expected_fields = path_spelling = None
-        if fixture == FILE_ERRORS:
-            expected_fields, path_spelling = expected_file_fields(case, side, result['cwd'])
-            try:
-                fields = json.loads(stdout)
-            except ValueError:
-                pass
-            checks['stdout'] = fields == expected_fields
-        elif case.file_error:
-            match = re.fullmatch(r'qaplet-transform: ([A-Z0-9_]+) \(([a-z]+)\) (.+)\n', stderr)
-            fields = (match[1], match[2], json.loads(match[3])) if match else None
-            code, path = case.file_error
-            checks['stderr'] = fields == (code, 'open', path)
-        imports = None
-        if fixture == IMPORTS:
-            try:
-                imports = import_observation(stdout, side)
-            except (ValueError, KeyError) as error:
-                imports = {'error': str(error)}
-            checks['stdout'] = 'error' not in imports
-        return dict(command=result, fixture=identity(fixture), checks=checks, imports=imports, error_fields=fields,
-                    expected_file_fields=expected_fields, path_spelling=path_spelling,
-                    permission_rejected_by_host=denied_errno,
-                    destination=identity(log / DESTINATION) if output_bytes is not None else None,
-                    stdout=stdout, stderr=stderr)
+        observation = dict(command=result, fixture=identity(fixture), permission_rejected_by_host=denied_errno,
+                           destination=identity(log / DESTINATION) if output_bytes is not None else None)
+        try:
+            stdout = Path(result['stdout_log']).read_bytes().decode('utf-8')
+            stderr = Path(result['stderr_log']).read_bytes().decode('utf-8')
+        except UnicodeDecodeError as error:
+            return observation | {'error': str(error)}
+        return observation | evaluate_output(case, side, result, fixture, stdout, stderr, output_bytes, preserved, contents)
+
+
+def matching_outputs(case, left, right):
+    # File diagnostics compare the measured fields. Commander parsing diagnostics
+    # have their own token and exit-code checks on both sides.
+    return (left['error_fields'] == right['error_fields'] and
+            (case.name == 'original-imports' or left['stdout'] == right['stdout']))
+
+
+def replay_cases(originals, report, raw, target, oracle_command, product_command, lock):
+    require(report['schema'] == 'qaplet.commander-acceptance.v1' and report['scope'] == 'public-cli-differential'
+            and report['retained_case_workspaces'] is True and report['target'] == target
+            and report['product_path'] == 'empty', 'Retained Commander CLI execution required')
+    expected = selected_cases(target)
+    rows = report['cases']
+    require([(row['case_id'], row['variant']) for row in rows] == [(case.case_id, case.name) for case in expected],
+            'The fixed Commander CLI cases are incomplete or reordered')
+    lock_sha256 = identity(NPM_LOCK)['sha256']
+    path_type = PureWindowsPath if target == 'win-x64' else PurePosixPath
+    commands = []
+    for case, row in zip(expected, rows):
+        fixture = IMPORTS if case.name == 'original-imports' else APP
+        case_files = {fixture.name: identity(fixture),
+                      SOURCE: {'size_bytes': len(SOURCE_BYTES), 'sha256': npm_inputs.digest(SOURCE_BYTES)}}
+        if case.destination is not None:
+            case_files[DESTINATION] = {'size_bytes': len(case.destination), 'sha256': npm_inputs.digest(case.destination)}
+        sides = {}
+        for side, launcher in (('oracle', oracle_command), ('product', product_command)):
+            observed = row[side]
+            require('command' in observed, f'{case.name}/{side} did not execute: {observed.get("error")}')
+            command = observed['command']
+            commands.append(command)
+            cwd = path_type(command['cwd'])
+            directory = raw / case.name / side
+            require(same_actual_leaf(originals.path(str(cwd)), directory), f'{case.name}/{side} workspace differs')
+            require(same_actual_leaf(originals.file(observed['fixture']), fixture), f'{case.name}/{side} fixture differs')
+            suffix = ['--'] if side == 'product' else []
+            require(command['argv'] == [*launcher, str(cwd / fixture.name), *suffix, *case.arguments],
+                    f'{case.name}/{side} used a different application or arguments')
+            require(type(command['pid']) is int and command['pid'] > 0, f'{case.name}/{side} has no native PID')
+            check_invocation(originals, command, {'stdio': case.stdio}, target, str(cwd))
+            check_command(originals, command, passed=True)
+            npm_inputs.verify_materialized(directory, lock, lock_sha256, case_files=case_files)
+            output = directory / DESTINATION
+            if case.destination is None:
+                require(observed['destination'] is None, f'{case.name}/{side} recorded an unexpected destination')
+            else:
+                require(same_actual_leaf(originals.file(observed['destination']), output),
+                        f'{case.name}/{side} used a different destination')
+            denied = errno.EACCES if case.denied else None
+            require(observed['permission_rejected_by_host'] == denied, f'{case.name}/{side} did not prove host write denial')
+            stdout, stderr = (originals.file(command['logs'][stream]).read_bytes().decode('utf-8')
+                              for stream in ('stdout', 'stderr'))
+            result = sides[side] = evaluate_output(case, side, command, fixture, stdout, stderr,
+                                                   output.read_bytes() if output.is_file() else None, True, True)
+            require(result['checks'] == observed['checks'] and all(result['checks'].values()),
+                    f'{case.name}/{side} did not meet the fixed output and cleanup checks')
+        require(matching_outputs(case, sides['oracle'], sides['product']) and row['outputs_match'] is True
+                and row['status'] == 'match', f'{case.name} differs from signed Node')
+    verify_suite_capture_uniqueness(originals, commands)
+    return [case.name for case in expected]
 
 
 def run(args, raw, report):
@@ -234,11 +320,19 @@ def run(args, raw, report):
     oracle_command = [str(oracle), *oracle_lock['flags']]
     cases = file_field_cases() if args.file_error_fields else selected_cases()
     fixture = FILE_ERRORS if args.file_error_fields else None
+    report['retained_case_workspaces'] = args.retain_case_workspaces
     for case in cases:
         record = dict(case_id=case.case_id, variant=case.name, status='fail')
         report['cases'].append(record)
-        left = record['oracle'] = execute(case, 'oracle', oracle_command, packages, raw, args.temp_root, environment, fixture)
-        right = record['product'] = execute(case, 'product', product_command, packages, raw, args.temp_root, product_environment, fixture)
+        for side, command, env in (('oracle', oracle_command, environment), ('product', product_command, product_environment)):
+            try:
+                record[side] = execute(case, side, command, packages, raw, args.temp_root, env, fixture,
+                                       args.retain_case_workspaces)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                record[side] = {'error': str(error)}
+        left, right = record['oracle'], record['product']
+        if 'checks' not in left or 'checks' not in right:
+            continue
         checks_pass = all(left['checks'].values()) and all(right['checks'].values())
         if args.file_error_fields:
             record['operand'] = case.file_error[1]
@@ -250,11 +344,7 @@ def run(args, raw, report):
             elif checks_pass and left['error_fields'] == right['error_fields']:
                 record['status'] = 'match'
             continue
-        # Compare stdout bytes for the successful interaction and structured fields for file errors.
-        # The exit/route/option checks cover Commander diagnostics without requiring an entire message.
-        outputs_match = left['error_fields'] == right['error_fields']
-        if case.name != 'original-imports':
-            outputs_match &= left['stdout'] == right['stdout']
+        outputs_match = matching_outputs(case, left, right)
         record['outputs_match'] = outputs_match
         if outputs_match and checks_pass:
             record['status'] = 'match'
@@ -276,6 +366,7 @@ def main():
     parser.add_argument('--target', choices=('linux-x64', 'win-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'), required=True)
     parser.add_argument('--overlay', action='store_true', help='Label exploratory APE relink, never SDK acceptance')
     parser.add_argument('--file-error-fields', action='store_true', help='Record filesystem rejection fields in separate cases')
+    parser.add_argument('--retain-case-workspaces', action='store_true', help='Keep both executed case directories for raw replay')
     args = parser.parse_args()
     raw = args.report.with_name(args.report.stem + '-raw')
     guard_evidence_outputs([args.report, raw], [], roots=[args.npm_cache, args.oracle_cache],

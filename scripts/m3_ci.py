@@ -12,13 +12,17 @@ import sys
 from types import SimpleNamespace
 
 from build_ape import BuildError
+import commander_acceptance
 from core_gate import Evidence, interval, same
 from foundation import command, host_facts
 from input_lock import component, consume_identity
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
-from m3_native_matrix import SUITES, TARGETS, catalog
+from m3_native_matrix import (Originals, SUITES, TARGETS, catalog, recorded_path,
+                             same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
+import node_oracle
 from node_oracle import LOCK as ORACLE_LOCK, obtain
+import npm_inputs
 from sdk import check_package
 from sdk_node_mixed import require_identity
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
@@ -282,6 +286,9 @@ def run(args):
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
             return 0
+        if args.lane == 'commander':
+            run_commander(args, report, output, supply, loader)
+            return 0
         launch = ['--loader', *loader] if loader else []
         manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
         oracle_launch = launch
@@ -350,7 +357,7 @@ def run(args):
                 verified = output / 'verified.json'
                 require(read_json(verified)['status'] == 'pass', 'Missing successful workload replay receipt')
                 report.update(result=identity(verified), status='pass')
-    except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:
+    except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError, npm_inputs.InputError) as error:
         report['reason'] = str(error)
     finally:
         write_json(output / 'lane.json', report)
@@ -363,6 +370,72 @@ def invoke(argv, report):
     status = subprocess.run(argv, check=False).returncode
     report['invocations'].append({'argv': argv, 'exit_code': status})
     return status
+
+
+def run_commander(args, report, output, supply, loader):
+    oracle_receipt, npm_receipt = args.oracle_receipt.resolve(), args.npm_receipt.resolve()
+    report.update(oracle_acquisition=identity(oracle_receipt), npm_acquisition=identity(npm_receipt),
+                  producer=identity(supply / PRODUCER), archive=identity(supply / ARCHIVE), product=identity(supply / CLI))
+    acquired = read_json(oracle_receipt)
+    producer_root = recorded_path(acquired['lock']['path']).parent.parent
+    originals = Originals([f'{producer_root}={ROOT.as_posix()}'])
+    oracle_lock = read_json(ORACLE_LOCK)
+    lock_ref = identity(ORACLE_LOCK)
+    signed = {'lock': lock_ref, 'acquisition': {'signature': acquired['signature']}}
+    require_identity(ORACLE_LOCK, acquired['lock'])
+    selected = verify_signed_acquisition(originals, report['oracle_acquisition'], signed, oracle_lock,
+                                         args.target, historical=False)
+    oracle_entry = oracle_lock['targets'][args.target]
+    require_identity(args.oracle_cache / oracle_entry['archive'], selected)
+
+    npm = read_json(npm_receipt)
+    npm_lock_sha = identity(npm_inputs.LOCK)['sha256']
+    require(npm['schema_version'] == 1 and npm['status'] == 'pass' and npm['command'] == 'fetch'
+            and npm['source_commit'] == args.commit and npm['lock']['sha256'] == npm_lock_sha,
+            'The selected npm supply does not bind the exact lock and tested commit')
+    npm_lock = npm_inputs.read_lock(npm_inputs.LOCK)
+    checked_npm = {}
+    npm_inputs.verify(npm_lock, args.npm_cache.resolve(), checked_npm)
+    require(all(npm[key] == checked_npm[key] for key in ('packages', 'graph')), 'The original npm supply differs')
+
+    result, raw = output / 'commander.json', output / 'commander-raw'
+    launch = ['--loader', *loader] if loader else []
+    argv = [sys.executable, ROOT / 'scripts/commander_acceptance.py', '--target', args.target, '--report', result,
+            '--cli', supply / CLI, '--product-inputs', supply / PRODUCER, *launch,
+            '--oracle-cache', args.oracle_cache, '--oracle-acquisition', oracle_receipt,
+            '--npm-cache', args.npm_cache, '--retain-case-workspaces']
+    report['exit_code'] = invoke(argv, report)
+    report['result'] = identity(result)
+    receipt = read_json(result)
+    report['commander_status'] = receipt['status']
+    require(report['exit_code'] == 0 and receipt['status'] == 'pass', 'The original Commander CLI differs or did not complete')
+    for field, expected in (('product', report['product']), ('product_inputs', report['producer']),
+                            ('acquisition', report['oracle_acquisition'])):
+        require(receipt[field] == expected, f'Commander ran with a different {field}')
+    expected_loader = identity(loader[0]) if loader else None
+    require(receipt.get('loader') == expected_loader, 'Commander ran with a different native loader')
+    require(receipt['sdk'] == {'recipe_id': report['recipe'], 'sha256': report['sdk']}, 'Commander used a different SDK')
+    require(all(receipt['host'][key] == report['host'][key] for key in ('os', 'kernel', 'execution_arch', 'page_size')),
+            'Commander host facts differ from the measured native runner')
+    materialization = receipt['npm']['receipt']
+    require(same_actual_leaf(originals.file(materialization), raw / 'npm-materialize.json'),
+            'The npm materialization receipt differs')
+    offline = read_json(raw / 'npm-materialize.json')
+    require(receipt['npm']['exit_code'] == 0 and offline['status'] == 'pass' and offline['command'] == 'materialize'
+            and offline['network'] == 'disabled' and offline['install_scripts'] == 'not_run'
+            and offline['source_commit'] == args.commit and offline['lock']['sha256'] == npm_lock_sha
+            and all(offline[key] == checked_npm[key] for key in ('packages', 'graph')),
+            'The offline materialization does not match the original npm supply')
+    npm_inputs.verify_materialized(raw / 'package-inputs', npm_lock, npm_lock_sha)
+
+    oracle = receipt['oracle']
+    require(same(oracle['archive'], selected), 'Commander used a different signed Node archive')
+    originals.oracle_executable(oracle['archive'], oracle['executable'], oracle_entry)
+    verify_profile_probe(originals, oracle, oracle_lock['flags'], args.target, raw / 'oracle-profile')
+    node = [oracle['executable']['path'], *oracle_lock['flags']]
+    product = [*loader, str(supply / CLI), 'run', '--compat=node']
+    report['verified_cases'] = commander_acceptance.replay_cases(originals, receipt, raw, args.target, node, product, npm_lock)
+    report['status'] = 'pass'
 
 
 def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
@@ -435,14 +508,19 @@ def main():
         operation.add_argument('--commit', required=True)
     runner.add_argument('--target', choices=TARGETS, required=True)
     runner.add_argument('--runner', required=True)
-    runner.add_argument('--lane', choices=('startup', 'legacy', 'oracle', 'lifecycle', 'mixed', 'full-mixed', 'soak', 'm2-c9'),
-                        required=True)
+    runner.add_argument('--lane', required=True,
+                        choices=('startup', 'legacy', 'oracle', 'commander', 'lifecycle', 'mixed', 'full-mixed', 'soak', 'm2-c9'))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
+    runner.add_argument('--npm-cache', type=Path)
+    runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
-    if args.operation == 'run' and args.lane == 'oracle' and not (args.oracle_cache and args.oracle_receipt):
-        parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
+    if args.operation == 'run':
+        if args.lane in ('oracle', 'commander') and not (args.oracle_cache and args.oracle_receipt):
+            parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
+        if args.lane == 'commander' and not (args.npm_cache and args.npm_receipt):
+            parser.error('Commander acceptance requires the fixed npm acquisition and archive cache')
     try:
         return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError) as error:

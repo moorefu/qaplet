@@ -237,10 +237,11 @@ def materialized_manifest(lock, lock_sha256):
             "originals": {n: p["archive"]["sha256"] for n, p in lock["packages"].items()}}
 
 
-def verify_materialized(directory, lock, lock_sha256):
+def verify_materialized(directory, lock, lock_sha256, *, case_files=None):
     plain_path(directory)
     require(directory.is_dir(), "missing_resource", "Missing materialized application inputs")
-    expected = {"npm-inputs.json": None}
+    expected = dict(case_files or {})
+    expected["npm-inputs.json"] = None
     for name, package in lock["packages"].items():
         for relative, identity in package["files"].items():
             expected["node_modules/" + name + "/" + relative] = identity

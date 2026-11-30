@@ -197,6 +197,33 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertIs(report['formal_m3'], False)
             self.assertIn('startup.json', report['reason'])
 
+    def test_commander_uses_the_same_original_npm_transport_on_every_native_target(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        producer = jobs['oracle-inputs']
+        self.assertEqual(producer['outputs']['npm-artifact-id'], '${{ steps.upload-npm.outputs.artifact-id }}')
+        fetch, = (step for step in producer['steps'] if step.get('id') == 'fetch-npm')
+        upload, = (step for step in producer['steps'] if step.get('id') == 'upload-npm')
+        self.assertEqual(fetch['run'], 'python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 '
+                         '--report out/m3-ci/npm/acquisition.json')
+        self.assertEqual(upload['if'], "${{ !cancelled() && steps.fetch-npm.outcome == 'success' }}")
+        self.assertEqual(upload['with']['path'], 'out/m3-ci/npm/acquisition.json\n'
+                         '.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json')
+        self.assertIs(upload['with']['include-hidden-files'], True)
+        self.assertEqual(upload['with']['if-no-files-found'], 'error')
+        steps = jobs['native']['steps']
+        download, = (step for step in steps if step.get('id') == 'download-npm')
+        self.assertEqual(download['with'], {'artifact-ids': '${{ needs.oracle-inputs.outputs.npm-artifact-id }}',
+                                            'path': '.'})
+        self.assertIn("needs.oracle-inputs.outputs.npm-artifact-id != ''", download['if'])
+        route, = (step for step in steps if ' --lane commander ' in step.get('run', ''))
+        self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}")
+        self.assertIn('--target ${{ matrix.target }}', route['run'])
+        self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
+        self.assertIn('--output out/m3-ci/results/commander', route['run'])
+        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
+
     def test_linux_64k_endurance_uses_explicit_loader_without_darwin_bundle_flag(self):
         with tempfile.TemporaryDirectory() as directory:
             area = Path(directory)
