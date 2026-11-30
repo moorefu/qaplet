@@ -277,6 +277,24 @@ done:
   pthread_mutex_lock(&relay_mutex);relay_done=1;
   pthread_cond_broadcast(&relay_condition);pthread_mutex_unlock(&relay_mutex);return NULL;
 }
+static int open_interrupt_pipe(void){
+  int fds[2],error;
+  if(pipe2(fds,O_CLOEXEC))return 0;
+  /* A closed inherited route must stay vacant for stdio attachment and output. */
+  for(int i=0;i<2;++i)if(fds[i]<=STDERR_FILENO){
+    int original=fds[i],copy=fcntl(original,F_DUPFD_CLOEXEC,STDERR_FILENO+1);
+    if(copy<0)goto failed;
+    fds[i]=copy;
+    if(close(original))goto failed;
+  }
+  if(fcntl(fds[1],F_SETFL,O_NONBLOCK)<0)goto failed;
+  interrupt_pipe[0]=fds[0];interrupt_pipe[1]=fds[1];return 1;
+failed:
+  error=errno;
+  close(fds[0]);close(fds[1]);
+  errno=error;
+  return 0;
+}
 static int install_interrupts(void){
   pthread_condattr_t attr;
   if(pthread_condattr_init(&attr))return 0;
@@ -297,9 +315,7 @@ static int install_interrupts(void){
     return 0;
 #endif
   }else{
-    if(pipe(interrupt_pipe))return 0;
-    if(fcntl(interrupt_pipe[1],F_SETFL,O_NONBLOCK)<0 ||
-        fcntl(interrupt_pipe[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(interrupt_pipe[1],F_SETFD,FD_CLOEXEC)<0)return 0;
+    if(!open_interrupt_pipe())return 0;
     struct sigaction action={0};action.sa_handler=unix_interrupt;
     struct sigaction previous_int;
     sigemptyset(&action.sa_mask);sigaddset(&action.sa_mask,SIGINT);sigaddset(&action.sa_mask,SIGTERM);
