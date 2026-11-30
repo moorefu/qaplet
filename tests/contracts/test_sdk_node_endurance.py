@@ -119,6 +119,9 @@ class EnduranceTiming(unittest.TestCase):
 
     def test_retained_workload_pairs_are_scoped_to_the_original_supply(self):
         for source, files in (
+            ('5fb8cacba47ee68d1279b97fccd84b6641831004', (
+                ('56c74a1dc29dc22ffdbc2de7f9277ec97ad746bfbe42d639bc68e4fa28573613', 46341),
+                ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729))),
             ('619fa225dd0e1f2b4147130b142bccd1092c4792', (
                 ('2bc325f3053a277268727e9f7747fab96b372f4d82d31d65413faa867afe5f63', 45181),
                 ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729))),

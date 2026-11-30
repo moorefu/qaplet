@@ -26,6 +26,8 @@
 #include "libc/nt/struct/unicodestring.h"
 #include "libc/nt/synchronization.h"
 #if defined(__x86_64__)
+#include "libc/nt/errors.h"
+#include "libc/nt/events.h"
 #include "libc/thread/tls.h"
 #endif
 
@@ -172,6 +174,40 @@ static void windows_print_handle_changes(const windows_handle_inventory *before,
             changes - windows_handle_log_limit, added ? "added" : "removed");
 }
 #endif
+
+static uint32_t warm_owner_event_cache(void) {
+#if defined(__x86_64__)
+  if (IsWindows()) {
+    /* Warm the Host owner's bounded Cosmopolitan I/O cache before the fixed
+     * process baseline. Hold every slot at once so libc cannot reuse the first
+     * Event for the next acquisition. CloseEventTls hands them back to libc. */
+    if (!__tls_enabled) return kNtErrorInvalidState;
+    const struct CosmoTib *owner = __get_tls_privileged();
+    size_t cached = 0;
+    for (size_t i = 0; i < windows_owner_event_slots; ++i)
+      if (owner->tib_events[i]) ++cached;
+
+    intptr_t events[windows_owner_event_slots];
+    size_t acquired = 0;
+    for (; acquired < windows_owner_event_slots; ++acquired) {
+      events[acquired] = CreateEventTls();
+      if (!events[acquired]) break;
+    }
+    bool complete = acquired == windows_owner_event_slots;
+    uint32_t error = complete ? 0 : GetLastError();
+    for (size_t i = 0; i < acquired; ++i) {
+      /* The pinned libc drains cached Events before creating any new ones. */
+      if (complete || i < cached) {
+        CloseEventTls(events[i]);
+      } else if (!CloseHandle(events[i])) {
+        error = GetLastError();
+      }
+    }
+    if (!complete) return error ? error : kNtErrorGenFailure;
+  }
+#endif
+  return 0;
+}
 
 static void capture_handle_baseline(void) {
 #if defined(__x86_64__)
@@ -977,6 +1013,11 @@ int main(int argc, char **argv) {
   progress("ready", argv[4], NULL, requested, 0, 0);
   uint64_t start = monotonic_ms();
   for (unsigned i = 0; i < 3; ++i) CYCLE(!cycle(only_lifecycle ? simple : i, true, i + 1, NULL));
+  uint32_t cache_error = warm_owner_event_cache();
+  if (cache_error) {
+    fprintf(stderr, "Node endurance Windows Event cache warmup failed native_error=%" PRIu32 "\n", cache_error);
+    return 1;
+  }
   uint64_t baseline[2];
   CYCLE(!os_resources(&baseline[0], &baseline[1]));
   capture_handle_baseline();
