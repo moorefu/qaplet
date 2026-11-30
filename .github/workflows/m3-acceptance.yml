@@ -301,6 +301,12 @@
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane commander --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/commander --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
         },
+
+        {
+          "name": "Run the original Clack wizard on a native terminal",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane clack --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/clack --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
+        },
         {
           "name": "Run historical public C9 lifecycle and mixed cycles",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}",

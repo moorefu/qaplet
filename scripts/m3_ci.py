@@ -12,6 +12,7 @@ import sys
 from types import SimpleNamespace
 
 from build_ape import BuildError
+import clack_acceptance
 import commander_acceptance
 from core_gate import Evidence, interval, same
 from foundation import command, host_facts
@@ -396,12 +397,15 @@ def run(args):
     try:
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
+        require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
+                'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
             return 0
-        if args.lane == 'commander':
-            run_commander(args, report, output, supply, loader)
+        if args.lane in ('commander', 'clack'):
+            application = run_commander if args.lane == 'commander' else run_clack
+            application(args, report, output, supply, loader)
             return 0
         launch = ['--loader', *loader] if loader else []
         manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
@@ -471,7 +475,7 @@ def run(args):
                 verified = output / 'verified.json'
                 require(read_json(verified)['status'] == 'pass', 'Missing successful workload replay receipt')
                 report.update(result=identity(verified), status='pass')
-    except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError, npm_inputs.InputError) as error:
+    except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError, npm_inputs.InputError) as error:
         report['reason'] = str(error)
     finally:
         write_json(output / 'lane.json', report)
@@ -486,7 +490,7 @@ def invoke(argv, report):
     return status
 
 
-def run_commander(args, report, output, supply, loader):
+def verify_application_inputs(args, report, supply):
     oracle_receipt, npm_receipt = args.oracle_receipt.resolve(), args.npm_receipt.resolve()
     report.update(oracle_acquisition=identity(oracle_receipt), npm_acquisition=identity(npm_receipt),
                   producer=identity(supply / PRODUCER), archive=identity(supply / ARCHIVE), product=identity(supply / CLI))
@@ -512,6 +516,14 @@ def run_commander(args, report, output, supply, loader):
     npm_inputs.verify(npm_lock, args.npm_cache.resolve(), checked_npm)
     require(all(npm[key] == checked_npm[key] for key in ('packages', 'graph')), 'The original npm supply differs')
 
+    return originals, oracle_lock, selected, checked_npm, npm_lock
+
+
+def run_commander(args, report, output, supply, loader):
+    originals, oracle_lock, selected, checked_npm, npm_lock = verify_application_inputs(args, report, supply)
+    oracle_receipt = args.oracle_receipt.resolve()
+    npm_lock_sha = identity(npm_inputs.LOCK)['sha256']
+    oracle_entry = oracle_lock['targets'][args.target]
     result, raw = output / 'commander.json', output / 'commander-raw'
     launch = ['--loader', *loader] if loader else []
     argv = [sys.executable, ROOT / 'scripts/commander_acceptance.py', '--target', args.target, '--report', result,
@@ -549,6 +561,53 @@ def run_commander(args, report, output, supply, loader):
     node = [oracle['executable']['path'], *oracle_lock['flags']]
     product = [*loader, str(supply / CLI), 'run', '--compat=node']
     report['verified_cases'] = commander_acceptance.replay_cases(originals, receipt, raw, args.target, node, product, npm_lock)
+    report['status'] = 'pass'
+
+
+def run_clack(args, report, output, supply, loader):
+    originals, oracle_lock, selected, checked_npm, npm_lock = verify_application_inputs(args, report, supply)
+    work = output / 'wizard'
+    argv = [sys.executable, ROOT / 'scripts/node_clack.py', '--ci-supply', '--supply', supply, '--work', work,
+            '--npm-cache', args.npm_cache, '--oracle-cache', args.oracle_cache,
+            '--oracle-acquisition', args.oracle_receipt.resolve()]
+    result = work / 'clack.json'
+    report['exit_code'] = invoke(argv, report)
+    report['result'] = identity(result)
+    receipt = read_json(result)
+    report['clack_status'] = receipt['status']
+    require(report['exit_code'] == 0 and receipt['status'] == 'pass',
+            'The original Clack wizard differs or did not complete')
+    for field, expected in (('cli', report['product']), ('sdk_report', report['producer']), ('sdk_zip', report['archive']),
+                            ('source_commit', report['source']), ('sdk_recipe', report['recipe'])):
+        require(receipt[field] == expected, f'Clack ran with a different {field}')
+    require(receipt.get('loader') == (identity(loader[0]) if loader else None),
+            'Clack ran with a different native loader')
+    drivers = ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')
+    require(receipt['drivers'] == [identity(ROOT / 'scripts' / name) for name in drivers],
+            'Clack driver originals differ from the checkout')
+    oracle = receipt['oracle']
+    require(oracle['acquisition'] == report['oracle_acquisition'] and oracle['target'] == args.target
+            and oracle['flags'] == oracle_lock['flags'] and oracle['profile'] == oracle_lock['profile']
+            and same(oracle['lock'], identity(ORACLE_LOCK)) and same(oracle['archive'], selected),
+            'Clack used a different signed Node input')
+    originals.oracle_executable(oracle['archive'], oracle['executable'], oracle_lock['targets'][args.target])
+    verify_profile_probe(originals, oracle, oracle_lock, args.target, work / 'oracle-profile')
+    lock_sha = identity(npm_inputs.LOCK)['sha256']
+    for field, command in (('npm_inputs', 'materialize'), ('npm_replay', 'verify')):
+        name = 'npm-inputs.json' if command == 'materialize' else 'npm-inputs-replayed.json'
+        offline = read_json(clack_acceptance.original_file(originals, receipt[field], work / name))
+        require(offline['status'] == 'pass' and offline['command'] == command and offline['network'] == 'disabled'
+                and offline['install_scripts'] == 'not_run' and offline['source_commit'] == args.commit
+                and offline['lock']['sha256'] == lock_sha
+                and all(offline[key] == checked_npm[key] for key in ('packages', 'graph')),
+                'Clack npm materialization differs from the original npm supply')
+    fixture_dir = ROOT / 'tests/fixtures/node-clack'
+    npm_inputs.verify_materialized(work / 'app', npm_lock, lock_sha,
+                                   case_files={name: identity(fixture_dir / name) for name in clack_acceptance.FIXTURES})
+    raw_node = [oracle['executable']['path'], *oracle_lock['flags']]
+    product = [*loader, str(supply / CLI), 'run', '--compat=node']
+    report['verified_cases'] = clack_acceptance.replay_cases(
+        originals, receipt, work, args.target, raw_node, product, report['host'], ROOT)
     report['status'] = 'pass'
 
 
@@ -623,7 +682,7 @@ def main():
     runner.add_argument('--target', choices=TARGETS, required=True)
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
-                        choices=('startup', 'legacy', 'oracle', 'commander', 'lifecycle', 'mixed', 'full-mixed', 'soak', 'm2-c9'))
+                        choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak', 'm2-c9'))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
@@ -631,10 +690,10 @@ def main():
     runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
-        if args.lane in ('oracle', 'commander') and not (args.oracle_cache and args.oracle_receipt):
+        if args.lane in ('oracle', 'commander', 'clack') and not (args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
-        if args.lane == 'commander' and not (args.npm_cache and args.npm_receipt):
-            parser.error('Commander acceptance requires the fixed npm acquisition and archive cache')
+        if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
+            parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:
         return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError) as error:

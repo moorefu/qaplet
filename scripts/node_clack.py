@@ -103,23 +103,27 @@ def compare(executor, work, case, oracle, product):
 
 
 def verified_product(args, report):
-    build = args.supply / 'sdk-build.json'
+    build = args.supply / ('sdk/build.json' if args.ci_supply else 'sdk-build.json')
+    artifacts = build.parent / 'artifacts'
     producer = load(build)
     if producer['status'] != 'pass' or producer['controlled_probe']:
         raise ValueError('Need a successful frozen ordinary SDK producer')
-    path = args.supply / 'artifacts/qaplet.com'
+    path = artifacts / 'qaplet.com'
     artifact = next(item for item in producer['artifacts'] if item['name'] == 'qaplet')
-    package = args.supply / 'artifacts/qaplet-sdk.zip'
+    package = artifacts / 'qaplet-sdk.zip'
     if not matches(path, artifact) or not matches(package, producer['package']):
         raise ValueError('Supplied CLI or SDK differs from the pinned artifact')
     report.update(sdk_report=identity(build), cli=identity(path), sdk_zip=identity(package),
                   source_commit=producer['sdk_recipe']['git_commit'], sdk_recipe=producer['sdk_recipe']['sha256'])
     loader = []
     if os.name != 'nt':
-        if args.toolchain_cache is None:
+        if args.ci_supply:
+            loader = [args.supply / 'loaders/ape-x86_64.elf']
+        elif args.toolchain_cache is None:
             raise ValueError('Linux replay requires --toolchain-cache')
-        tree, _, lock = pinned_toolchain(producer, args.toolchain_cache)
-        loader = [locked_loader(tree, lock)]
+        else:
+            tree, _, lock = pinned_toolchain(producer, args.toolchain_cache)
+            loader = [locked_loader(tree, lock)]
         report['loader'] = identity(loader[0])
     return loader, path
 
@@ -131,13 +135,17 @@ def main():
     parser.add_argument('--consumer', type=lambda path: Path(path).resolve(), help='Optional qaplet-clack.com Ubuntu output')
     parser.add_argument('--toolchain-cache', type=Path, help='Physical pinned compiler cache for the Linux loader')
     parser.add_argument('--case', choices=CASES, action='append', help='Run only selected differential cases')
+    parser.add_argument('--ci-supply', action='store_true', help='use sealed Ubuntu CI CLI and native loader')
     args = parser.parse_args()
+    if args.ci_supply and (args.consumer or args.case or args.toolchain_cache):
+        parser.error('CI mode runs every applicable CLI case with its own sealed supply')
     work = args.work
     work.mkdir(parents=True, exist_ok=False)
     host = host_facts()
     applicable = tuple(case for case in CASES if os.name != 'nt' or case != 'sigterm')
     cases = tuple(case for case in dict.fromkeys(args.case or applicable) if case in applicable)
     report = {'status': 'fail', 'host': host,
+              'scope': 'ci-cli-only' if args.ci_supply else 'development',
               'differential': {case: {'status': 'not_run'} for case in CASES},
               'sdk': {case: {'status': 'not_run'} for case in (*SDK_COMMON, *SDK_CASES)}, 'oracle': {},
               'drivers': [identity(ROOT / 'scripts' / name) for name in
@@ -188,7 +196,7 @@ def main():
         if args.consumer:
             outcomes.extend(report['sdk'].values())
         if report['application_inputs_unchanged'] and outcomes and all(item['status'] == 'pass' for item in outcomes):
-            report['status'] = 'pass' if set(cases) == set(applicable) and args.consumer else 'partial'
+            report['status'] = 'pass' if set(cases) == set(applicable) and (args.consumer or args.ci_supply) else 'partial'
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         report['error'] = str(error)
     finally:

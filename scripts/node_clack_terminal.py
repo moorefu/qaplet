@@ -326,9 +326,16 @@ def own_console_job(args):
         try:
             while not job.done() and time.monotonic() < deadline:
                 time.sleep(.025)
-            timed_out = not job.done()
+            leader_done = job.done()
+            retained = job.live_descendants()
+            # A completed launcher may still have a retiring process in the
+            # Job's accounting. Wait for actual retirement under the same deadline.
+            while leader_done and retained and time.monotonic() < deadline:
+                time.sleep(.025)
+                retained = job.live_descendants()
+            timed_out = not leader_done or retained != 0
             if timed_out:
-                job.facts['active_descendants_on_timeout'] = job.live_descendants()
+                job.facts['active_descendants_on_timeout'] = retained
             retired = job.retire()
             status = job.wait()
         finally:

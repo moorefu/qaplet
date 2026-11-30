@@ -63,3 +63,20 @@ keypress, resize and process subscriptions on return. The SDK checks aggregate
 listener counts after stream close and engine retirement, including the
 persistent keypress observer Clack installs on the borrowed input. Validation
 checks selected prompt and render order and exact config bytes.
+
+
+## Native CI
+
+The M3 acceptance workflow runs the original Clack CLI on Linux x64 with a
+controlling PTY and on Windows x64 with a private Console. It consumes the
+same Ubuntu SDK distribution and signed Node and npm inputs selected by
+artifact ID in that workflow. The Clack lane uses offline materialization
+and reruns all applicable CLI cases on the actual runner.
+
+The lane keeps the two terminal captures for every case. Its read-only
+verifier checks the application inputs, native argv, original terminal
+actions, output, configuration bytes and terminal restoration. On Windows
+it also checks the Console screen buffer frames and that the owned Job has
+no remaining live member. A successful lane establishes CLI results for
+its target. Package-external C, other native targets and the full M3 matrix
+still require their own evidence.

@@ -324,6 +324,36 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(steps[-1]['if'], '${{ always() }}')
         self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
 
+
+    def test_clack_uses_the_original_packages_on_real_supported_terminal_targets(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        steps = workflow['jobs']['native']['steps']
+        routes = [step for step in steps if ' --lane clack ' in step.get('run', '')]
+        self.assertEqual(len(routes), 1)
+        route, = routes
+        self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && "
+                         "(matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+        self.assertIn('--target ${{ matrix.target }}', route['run'])
+        self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
+        self.assertIn('--output out/m3-ci/results/clack', route['run'])
+        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
+
+    def test_clack_rejects_a_missing_original_even_after_a_zero_child_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            output = base / 'work'
+            output.mkdir()
+            arguments = SimpleNamespace(target='linux-x64', oracle_receipt=base / 'oracle.json',
+                                        npm_cache=base / 'npm', oracle_cache=base / 'oracle')
+            report = {'status': 'fail'}
+            with patch.object(m3_ci, 'verify_application_inputs', return_value=(None, {}, {}, {}, {})), \
+                    patch.object(m3_ci, 'invoke', return_value=0):
+                with self.assertRaisesRegex(FileNotFoundError, 'clack.json'):
+                    m3_ci.run_clack(arguments, report, output, base, [])
+            self.assertEqual(report['status'], 'fail')
+
     def test_linux_64k_endurance_uses_explicit_loader_without_darwin_bundle_flag(self):
         with tempfile.TemporaryDirectory() as directory:
             area = Path(directory)
