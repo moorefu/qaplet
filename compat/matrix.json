@@ -2572,7 +2572,7 @@
     },
     {
       "id": "31-console-pipe-pressure",
-      "source": "tests/fixtures/node-oracle/console-pipe.cjs",
+      "source": "tests/fixtures/node-oracle/console-pipe-pressure.cjs",
       "seam": "real redirected slow pipe and callback/drain observation"
     },
     {

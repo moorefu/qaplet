@@ -58,8 +58,13 @@ INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
-HISTORICAL_UTIL_CONSOLE = {
-    "sha256": "3078dd1619b3b2f2ca3409a96da875427cb4c6fde029daf375ff0fca57980173", "size_bytes": 2114,
+HISTORICAL_ORACLE_SUITES = {
+    UTIL_CONSOLE: {
+        "sha256": "3078dd1619b3b2f2ca3409a96da875427cb4c6fde029daf375ff0fca57980173", "size_bytes": 2114,
+    },
+    "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json": {
+        "sha256": "b42460265395708e1beb17c19e5dc998417314ffc2ab6cbcedd000f75e08746e", "size_bytes": 402,
+    },
 }
 RELOCATION = "43-same-supply-relocated"
 SUPPLEMENT = {
@@ -715,7 +720,8 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 "Child-process differential used a different product scope or supply")
         declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
     else:
-        expected_suite = HISTORICAL_UTIL_CONSOLE if historical and suite_name == UTIL_CONSOLE else identity(suite)
+        historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
+        expected_suite = historical_suite or identity(suite)
         require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
         if not historical and suite_name == UTIL_CONSOLE:
             require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
