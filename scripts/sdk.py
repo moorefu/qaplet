@@ -222,7 +222,7 @@ RECIPE += ("src/node_util.c", "src/node_util.h", "src/node_util.js", "src/node_u
            "scripts/embed_node_util.py", "scripts/node_util_types.py", "types/node-util.d.ts",
            "tests/fixtures/node-oracle/util-console-suite.json", "tests/fixtures/node-oracle/util-console-routes.cjs",
            "tests/fixtures/node-oracle/util-core.mjs", "tests/fixtures/node-oracle/util-json.cjs",
-           "tests/fixtures/node-oracle/console-pipe.cjs")
+           "tests/fixtures/node-oracle/console-pipe.cjs", "tests/fixtures/node-oracle/console-pipe-pressure.cjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-util").glob("*.mjs")))
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())

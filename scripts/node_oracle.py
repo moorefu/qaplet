@@ -623,8 +623,30 @@ def observe(argv, fixture, case, directory, timeout, environment, max_output_byt
     return result
 
 
-def compare(case, left, right):
+CONSOLE_PIPE_TRACE = "console-pipe-trace"
+
+
+def console_pipe_traces(case, target):
     contract = case["contract"]
+    if contract["stderr"] != CONSOLE_PIPE_TRACE:
+        return None
+    if (case.get("id"), case.get("stdio"), contract["stdout"]) != (
+            "31-console-pipe-pressure", "slow-pipes", "raw") or target not in TARGETS:
+        raise ValueError("Console pipe trace requires the fixed case and a measured native target")
+    queued = ["backpressure", "return", "drain", "callback"]
+    return {"oracle": ["ready", "return", "callback"] if target == "win-x64" else queued,
+            "product": queued}
+
+
+def console_pipe_order_difference(case, target):
+    traces = console_pipe_traces(case, target)
+    return traces if traces and traces["oracle"] != traces["product"] else None
+
+
+def compare(case, left, right, *, target=None):
+    contract = case["contract"]
+    pipe_traces = console_pipe_traces(case, target)
+    pipe_payload = b"a" * 131072 + b"\n" if pipe_traces else None
     differences = []
     for relative in case.get("inputs", []):
         inputs = [side["inputs"][relative] for side in (left, right)]
@@ -632,16 +654,24 @@ def compare(case, left, right):
         if len(hashes) != 1:
             differences.append("input:" + relative)
     for side, observed in (("oracle", left), ("product", right)):
-        if observed["command"]["exit_code"] != contract["exit_code"]:
+        exit_code = observed["command"]["exit_code"]
+        if exit_code != contract["exit_code"] or (pipe_traces and type(exit_code) is not int):
             differences.append(side + ":exit_code")
     values = []
-    for observed in (left, right):
+    for side, observed in (("oracle", left), ("product", right)):
         value = {}
         for stream in ("stdout", "stderr"):
             raw = Path(observed["command"][stream + "_log"]).read_bytes()
             mode = contract[stream]
             if mode == "raw":
                 value[stream] = raw
+                if stream == "stdout" and pipe_payload is not None and raw != pipe_payload:
+                    differences.append(side + ":stdout:console-pipe-payload")
+            elif mode == CONSOLE_PIPE_TRACE and stream == "stderr":
+                expected = (json.dumps(pipe_traces[side], separators=(",", ":")) + "\n").encode("ascii")
+                if raw != expected:
+                    differences.append(side + ":stderr:console-pipe-trace")
+                value[stream] = None
             elif mode == "empty":
                 value[stream] = raw
                 if raw:
@@ -720,7 +750,7 @@ def compare(case, left, right):
 
 
 def comparison(case, left, right, target):
-    differences = compare(case, left, right)
+    differences = compare(case, left, right, target=target)
     expected = case.get("expected_difference")
     if expected is not None:
         reason = expected_difference_reason(case, expected)
@@ -732,8 +762,11 @@ def comparison(case, left, right, target):
                 return {"status": "expected_difference", "differences": differences,
                         "known_difference": reason, "expected_difference": expected}
             differences = sorted({*differences, "expected_difference:" + file})
-    return {"status": "mismatch" if differences else "match", "differences": differences,
-            "known_difference": case.get("known_difference") if differences else None}
+    result = {"status": "mismatch" if differences else "match", "differences": differences,
+              "known_difference": case.get("known_difference") if differences else None}
+    if not differences and (orders := console_pipe_order_difference(case, target)):
+        result["console_pipe_orders"] = orders
+    return result
 
 
 def expected_difference_reason(case, expected):

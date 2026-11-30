@@ -57,6 +57,10 @@ BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
+UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
+HISTORICAL_UTIL_CONSOLE = {
+    "sha256": "3078dd1619b3b2f2ca3409a96da875427cb4c6fde029daf375ff0fca57980173", "size_bytes": 2114,
+}
 RELOCATION = "43-same-supply-relocated"
 SUPPLEMENT = {
     "03-node-file-entry": ("AC-M3-01", "Explicit Node CLI file entry and application error"),
@@ -680,9 +684,6 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     originals.file(receipt["product_inputs"])
     suite = ROOT / suite_name
     is_child = suite_name == CHILD_PROCESS
-    if not is_child:
-        require(same(receipt["suite"], identity(suite)), "Oracle suite differs from checked-in catalog")
-        originals.file(receipt["suite"])
     lock_path = node_oracle.LOCK
     require(same(receipt["lock"], identity(lock_path)), "Oracle lock differs from the catalog")
     if "oracle" in handoff:
@@ -714,7 +715,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 "Child-process differential used a different product scope or supply")
         declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
     else:
-        declared_cases = read(suite)["cases"]
+        expected_suite = HISTORICAL_UTIL_CONSOLE if historical and suite_name == UTIL_CONSOLE else identity(suite)
+        require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
+        if not historical and suite_name == UTIL_CONSOLE:
+            require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
+        declared_cases = originals.read(receipt["suite"])["cases"]
         if any(case.get("expected_difference") for case in declared_cases):
             require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
                     "Expected-difference suite differs from the supplied SDK recipe")
@@ -761,6 +766,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         require(profile is None or frozen, "Child-process fixture is absent from the SDK recipe")
         require(not case.get("expected_difference") or frozen,
                 "Expected-difference fixture is absent from the distinct supplied SDK recipe")
+        if case.get("contract", {}).get("stderr") == node_oracle.CONSOLE_PIPE_TRACE:
+            require(frozen, "Console pressure fixture is absent from the SDK recipe")
         expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
@@ -794,6 +801,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         require(row["known_difference"] == result["known_difference"]
                 and row.get("expected_difference") == result.get("expected_difference"),
                 "Known difference differs from fixed case")
+        require(row.get("console_pipe_orders") == result.get("console_pipe_orders"),
+                "Reported Console pipe orders differ from verified observations")
         result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
         if status == "expected_difference":
             result["comparison_status"] = status

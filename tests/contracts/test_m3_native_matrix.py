@@ -146,6 +146,64 @@ class RelocationReplayContract(unittest.TestCase):
 
 
 class OracleInvocationContract(unittest.TestCase):
+    def test_console_pipe_replay_checks_exit_captures_and_exact_windows_order(self):
+        suite = ROOT / "tests/fixtures/node-oracle/util-console-suite.json"
+        case = next(case for case in json.loads(suite.read_text(encoding="utf-8"))["cases"]
+                    if case["id"] == "31-console-pipe-pressure")
+        fixture = suite.parent / case["fixture"]
+        original = identity(fixture)
+        frozen = {fixture.relative_to(ROOT).as_posix(): original}
+        orders = {"oracle": ["ready", "return", "callback"],
+                  "product": ["backpressure", "return", "drain", "callback"]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = {"fixture": original, "platform": "win-x64", "status": "match", "differences": [],
+                   "known_difference": None, "console_pipe_orders": orders}
+            for pid, role in enumerate(orders, start=101):
+                cwd = root / role
+                capture = root / (role + "-capture")
+                cwd.mkdir()
+                capture.mkdir()
+                local = cwd / fixture.name
+                local.write_bytes(fixture.read_bytes())
+                stdout, stderr, stdin = (capture / name for name in ("stdout.log", "stderr.log", "stdin.bin"))
+                stdout.write_bytes(b"a" * 131072 + b"\n")
+                stderr.write_bytes((json.dumps(orders[role], separators=(",", ":")) + "\n").encode("ascii"))
+                stdin.touch()
+                cleanup = {"scope": "owned non-breakaway Job", "complete": True, "leader_pid": pid,
+                           "created_suspended": True, "assigned_before_resume": True, "terminate_owned_job": True,
+                           "retained_processes_before_cleanup": 0, "live_job_members_before_cleanup": [],
+                           "active_processes": 0}
+                command = {"cwd": str(cwd), "pid": pid, "exit_code": 0, "argv": [role, str(local)],
+                           "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
+                           "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
+                           "stdio": {"stdin": "empty regular file", "stdout": "slow pipe", "stderr": "pipe"},
+                           "capture": {"truncated": False}, "timed_out": False, "supervisor_reason": None,
+                           "supervisor_cleanup": cleanup}
+                row[role] = {"command": command, "pid": pid, "status": "executed", "fixture": identity(local),
+                             "fixture_after": identity(local), "inputs": {}, "files": {}}
+
+            def replay(candidate, inputs=frozen):
+                return replay_oracle_case(Originals([]), candidate, case, suite,
+                                          ["oracle"], ["product"], [], "win-x64", root, inputs)
+
+            self.assertEqual(replay(row)["console_pipe_orders"], orders)
+            self.assertEqual(replay(row)["status"], "pass")
+            self.assertIn("absent from the SDK recipe", replay(row, {})["reason"])
+            self.assertIn("orders differ", replay({**row, "console_pipe_orders": {}})["reason"])
+            product = row["product"]["command"]
+            product["exit_code"] = 1
+            self.assertIn("Raw differential result changed", replay(row)["reason"])
+            product["exit_code"] = 0
+            product["supervisor_cleanup"]["active_processes"] = 1
+            self.assertIn("Windows Job cleanup", replay(row)["reason"])
+            product["supervisor_cleanup"]["active_processes"] = 0
+            original_stdout = Path(product["stdout_log"])
+            original_stdout.write_bytes(b"b" + original_stdout.read_bytes()[1:])
+            self.assertEqual(replay(row)["status"], "invalid")
+            product["logs"]["stdout"] = identity(original_stdout)
+            self.assertIn("Raw differential result changed", replay(row)["reason"])
+
     def test_replay_uses_the_selected_sdks_frozen_entry_fixture(self):
         suite = ROOT / "tests/fixtures/node-oracle/process-suite.json"
         relative = "tests/fixtures/modules/node-process-cwd-os-limit.mjs"
