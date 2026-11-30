@@ -190,6 +190,8 @@ Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime �
 `sdk_guest.py import` 回读实际限时、退出码、输出和完整执行记录。消费者拒绝报告自行
 扩大预算、超时、强杀、错误输出或未完成周期。这些数字度量验收用进程的外部看门狗，
 Runtime 自身执行与清理按公开配额验收。早期 M2 和 CJS 超时原件按各自输入保留。
+来宾在密封 journal 中记录实际启动的 `/init` 摘要，消费者将其与保留的脚本字节核对。
+主机资源诊断仍只采样约前 900 秒。
 
 1. 先按待验证的提交 SHA 找到对应 run，读取 status/conclusion。run 已 completed/success 即完成成功核验；将 SHA、run 链接和结果写回任务证据。
 2. run 失败时读取 job 摘要，定位失败步骤，再读该 job 的日志。日志只有 blocked/摘要时，从已上传的 artifact 读取具体 reason 和原始命令日志。

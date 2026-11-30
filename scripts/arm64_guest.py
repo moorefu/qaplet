@@ -160,6 +160,8 @@ SDK_64K_CJS_ARGV = ['/payload/ape-aarch64.elf', '/payload/qaplet-host.com', '--m
 
 
 def command_timeout(item, default, *, long_lifecycle=False, sdk_64k=False):
+    if long_lifecycle and sdk_64k:
+        raise BuildError('Guest watchdog profiles are mutually exclusive')
     if sdk_64k and item['case_id'] == SDK_64K_CJS_CASE:
         value = item.get('timeout_seconds')
         if item['argv'] != SDK_64K_CJS_ARGV or type(value) is not int or value != SDK_64K_CJS_TIMEOUT:
@@ -286,6 +288,8 @@ def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
              "}"]
     def emit(kind, expression):
         lines.append("qaplet_record " + shlex.quote(token + " " + kind + " ") + expression)
+    if sdk_64k:
+        emit("INIT_SHA256", '"$(/bin/busybox sha256sum /init | /bin/busybox cut -d \' \' -f 1)"')
     for key, command in (("os", "/bin/busybox uname -s"), ("architecture", "/bin/busybox uname -m"),
                          ("kernel", "/bin/busybox uname -r"), ("page_size", "/usr/bin/getconf PAGESIZE"),
                          ("page_size_alias", "/usr/bin/getconf PAGE_SIZE"),
@@ -325,10 +329,12 @@ def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     return ("\n".join(lines) + "\n").encode()
 
 
-def protocol_stream(qemu, token, read):
+def protocol_stream(qemu, token, read, *, sdk_64k=False):
     """Read a complete guest-created journal, or the strict legacy console."""
     protocol = qemu.get("protocol")
     if protocol is None:
+        if sdk_64k:
+            raise ValueError("64 KiB SDK guest requires a sealed journal for the booted /init")
         return read(qemu["serial_log"]).decode("utf-8", "replace")
     if (set(protocol) != {"version", "transport", "device", "name", "log"} or
             protocol["version"] != 2 or protocol["transport"] != "virtio-serial-journal" or
@@ -341,8 +347,15 @@ def protocol_stream(qemu, token, read):
     size, digest = footer.rstrip(b"\n").split(b" ")
     if len(body) != int(size) or hashlib.sha256(body).hexdigest().encode("ascii") != digest:
         raise ValueError("Guest journal SHA-256/length mismatch")
-    if not body.endswith(b"\n") or any(not line.startswith((token + " ").encode("ascii")) for line in body.splitlines()):
+    records = body.splitlines()
+    if not body.endswith(b"\n") or any(not line.startswith((token + " ").encode("ascii")) for line in records):
         raise ValueError("Malformed guest journal record")
+    if sdk_64k:
+        prefix = (token + " INIT_SHA256 ").encode("ascii")
+        expected = prefix + qemu["init"]["sha256"].encode("ascii")
+        if records[0] != expected or any(line.startswith(prefix) for line in records[1:]):
+            raise ValueError("64 KiB SDK guest journal must bind the booted /init to its sidecar exactly once")
+        body = body.partition(b"\n")[2]
     return body.decode("utf-8")
 
 
@@ -390,7 +403,10 @@ def execute(args, report, directory):
     sampler = ResourceSampler(directory, args.qemu, min(args.timeout, 900))
     try:
         with sampler:
+            started = time.monotonic()
             executed, serial, errors = run(report, directory, "qemu-serial", argv, args.timeout, expected=None)
+            if sdk_64k:
+                executed["elapsed_seconds"] = time.monotonic() - started
     finally:
         report['resource_observation'] = sampler.summary()
         if long_lifecycle or sdk_64k:
@@ -405,7 +421,7 @@ def execute(args, report, directory):
         report["qemu"]["protocol"]["log"] = identity(journal)
     if executed["timed_out"]:
         raise BuildError("Full-system guest deadline exceeded; QEMU process group terminated and raw serial retained")
-    serial = protocol_stream(report["qemu"], token, lambda entry: Path(entry["path"]).read_bytes())
+    serial = protocol_stream(report["qemu"], token, lambda entry: Path(entry["path"]).read_bytes(), sdk_64k=sdk_64k)
     rows = [line.rstrip("\r").split(" ", 2)[1:] for line in serial.splitlines() if line.startswith(token + " ")]
     facts, hashes, hashes_after, records = {}, {}, {}, {}
     done = 0
