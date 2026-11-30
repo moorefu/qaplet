@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <fcntl.h>
+#include <errno.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"M3 contract line %d: %s\n",__LINE__,#x); return 1; } } while(0)
 static int path_budget(const char *fixture){
   (void)fixture;
@@ -131,19 +132,60 @@ static int ownership(const char *fixture){
   }
   free(path);return 0;
 }
-static int active_budget(const char *fixture){
-  char *path=sibling(fixture,"node-pending.mjs");CHECK(path);
-  qaplet_m3_config c=configuration();c.base.limits.execution_timeout_ms=50;qaplet_runtime *r=NULL;
-  CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK);
-  qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
-  CHECK(qaplet_run_entry(r,path,strlen(path),&p,NULL)==QAPLET_OK && p.phase==QAPLET_PHASE_PENDING);
-  struct timespec delay={0,100000000};nanosleep(&delay,NULL);
-  CHECK(qaplet_pump(r,&p,NULL)==QAPLET_OK && p.phase==QAPLET_PHASE_PENDING);
-  qaplet_keepalive token;CHECK(qaplet_keepalive_create(r,&token,NULL)==QAPLET_OK);
-  CHECK(qaplet_run_once(r,100,&d,NULL)==QAPLET_OK && d.reason==QAPLET_DRIVE_WAIT_TIMEOUT);
-  qaplet_m3_snapshot s=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_m3_snapshot(r,&s,NULL)==QAPLET_OK && s.lifecycle==QAPLET_OPEN && !s.termination_reason && !s.root_settled);
-  CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_run(r,&d,NULL)==QAPLET_EXECUTION_STOPPED);
-  CHECK(!finish(r));free(path);return 0;
+static int64_t elapsed_ns(struct timespec start, struct timespec end) {
+  return (int64_t)(end.tv_sec - start.tv_sec) * 1000000000 + end.tv_nsec - start.tv_nsec;
+}
+
+static int active_budget(const char *fixture) {
+  /* Allow for entry I/O and scheduling on shared runners. Both independent
+   * waits below still have to exceed the effective active budget. */
+  const int64_t active_ms = 1000;
+  const int64_t wait_ms = active_ms + 250;
+  char *path = sibling(fixture, "node-pending.mjs");
+  CHECK(path);
+  qaplet_m3_config c = configuration();
+  c.base.limits.execution_timeout_ms = active_ms;
+  qaplet_runtime *r = NULL;
+  CHECK(qaplet_create_m3(&c, &r, NULL) == QAPLET_OK);
+
+  qaplet_progress p = QAPLET_PROGRESS_INIT;
+  qaplet_code code = qaplet_run_entry(r, path, strlen(path), &p, NULL);
+  if (code != QAPLET_OK)
+    fprintf(stderr, "M3 active-budget entry returned %d\n", code);
+  free(path);
+  CHECK(code == QAPLET_OK && p.phase == QAPLET_PHASE_PENDING);
+  qaplet_node_execution_snapshot execution = QAPLET_NODE_EXECUTION_SNAPSHOT_INIT;
+  CHECK(qaplet_get_node_execution_snapshot(r, &execution, NULL) == QAPLET_OK);
+  CHECK(execution.ledger_active && execution.active_timeout_ms == active_ms && !execution.total_timeout_ms);
+  const int64_t active_ns = (int64_t)execution.active_timeout_ms * 1000000;
+
+  struct timespec start, end;
+  struct timespec delay = {wait_ms / 1000, (wait_ms % 1000) * 1000000};
+  CHECK(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
+  int slept;
+  do {
+    slept = nanosleep(&delay, &delay);
+  } while (slept == -1 && errno == EINTR);
+  CHECK(slept == 0 && clock_gettime(CLOCK_MONOTONIC, &end) == 0);
+  CHECK(elapsed_ns(start, end) > active_ns);
+  CHECK(qaplet_pump(r, &p, NULL) == QAPLET_OK && p.phase == QAPLET_PHASE_PENDING);
+
+  qaplet_keepalive token;
+  CHECK(qaplet_keepalive_create(r, &token, NULL) == QAPLET_OK);
+  qaplet_m2_snapshot before = QAPLET_M2_SNAPSHOT_INIT, after = QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m2_snapshot(r, &before, NULL) == QAPLET_OK);
+  qaplet_drive_result d = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
+  CHECK(qaplet_run_once(r, wait_ms, &d, NULL) == QAPLET_OK);
+  CHECK(clock_gettime(CLOCK_MONOTONIC, &end) == 0 && elapsed_ns(start, end) > active_ns);
+  CHECK(d.reason == QAPLET_DRIVE_WAIT_TIMEOUT && d.phase == QAPLET_PHASE_PENDING);
+  CHECK(qaplet_get_m2_snapshot(r, &after, NULL) == QAPLET_OK && after.wait_calls > before.wait_calls);
+
+  qaplet_m3_snapshot s = QAPLET_M3_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m3_snapshot(r, &s, NULL) == QAPLET_OK && s.lifecycle == QAPLET_OPEN &&
+        !s.termination_reason && !s.root_settled);
+  CHECK(qaplet_request_stop(r, NULL) == QAPLET_OK && qaplet_run(r, &d, NULL) == QAPLET_EXECUTION_STOPPED);
+  return finish(r);
 }
 typedef struct {pthread_mutex_t mutex;pthread_cond_t condition;int entered,released,exited;} native_gate;
 static qaplet_code held_work(qaplet_work_context *context,const void *input,size_t length,qaplet_work_output *output,void *opaque){
