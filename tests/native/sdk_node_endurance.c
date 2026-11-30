@@ -25,6 +25,9 @@
 #include "libc/nt/runtime.h"
 #include "libc/nt/struct/unicodestring.h"
 #include "libc/nt/synchronization.h"
+#if defined(__x86_64__)
+#include "libc/thread/tls.h"
+#endif
 
 #define CYCLE(test) do { \
   if (!(test)) { fprintf(stderr, "Node endurance line %d: %s (errno=%d)\n", __LINE__, #test, errno); return 1; } \
@@ -76,7 +79,8 @@ typedef struct {
  * https://github.com/winsiderss/systeminformer/blob/master/phnt/include/ntpsapi.h
  */
 enum { windows_handle_info = 51, windows_object_type_info = 2,
-       windows_handle_limit = 512, windows_handle_log_limit = 16 };
+       windows_handle_limit = 512, windows_handle_log_limit = 16,
+       windows_owner_event_slots = sizeof(((struct CosmoTib *)0)->tib_events) / sizeof(intptr_t) };
 typedef struct {
   uintptr_t slot, handle_count, pointer_count;
   uint32_t access, type, attributes, reserved;
@@ -135,8 +139,17 @@ static void windows_handle_type(const windows_handle_entry *entry, char name[64]
   name[length] = '\0';
 }
 
+static const char *windows_event_cache_field(const intptr_t *owner_events, uintptr_t slot) {
+  if (!owner_events) return " owner_tls_cache=unavailable";
+  for (size_t i = 0; i < windows_owner_event_slots; ++i) {
+    if ((uintptr_t)owner_events[i] == slot) return " owner_tls_cache=present";
+  }
+  return " owner_tls_cache=absent";
+}
+
 static void windows_print_handle_changes(const windows_handle_inventory *before,
-                                         const windows_handle_inventory *after, bool added) {
+                                         const windows_handle_inventory *after, bool added,
+                                         const intptr_t *owner_events) {
   size_t changes = 0;
   for (size_t i = 0; i < after->count; ++i) {
     const windows_handle_entry *entry = &after->entries[i];
@@ -149,9 +162,10 @@ static void windows_print_handle_changes(const windows_handle_inventory *before,
     if (j < before->count || changes++ >= windows_handle_log_limit) continue;
     char name[64] = "unknown";
     if (added) windows_handle_type(entry, name);
+    const char *cache = !strcmp(name, "Event") ? windows_event_cache_field(owner_events, entry->slot) : "";
     fprintf(stderr, "Node endurance Windows handle inventory: %s slot=0x%" PRIxPTR
-                    " type=%s type_index=%" PRIu32 " access=0x%" PRIx32 "\n",
-            added ? "added" : "removed", entry->slot, name, entry->type, entry->access);
+                    " type=%s type_index=%" PRIu32 " access=0x%" PRIx32 "%s\n",
+            added ? "added" : "removed", entry->slot, name, entry->type, entry->access, cache);
   }
   if (changes > windows_handle_log_limit)
     fprintf(stderr, "Node endurance Windows handle inventory: %zu additional %s slots\n",
@@ -168,6 +182,12 @@ static void capture_handle_baseline(void) {
 static void report_handle_delta(void) {
 #if defined(__x86_64__)
   if (IsWindows()) {
+    /* The locked Cosmopolitan libc caches Windows events in the current
+     * thread's TIB. Snapshot before writing any diagnostic output, which may
+     * itself use an event. Membership here describes the owner thread only. */
+    intptr_t owner_events[windows_owner_event_slots];
+    const struct CosmoTib *owner = __tls_enabled ? __get_tls_privileged() : NULL;
+    if (owner) memcpy(owner_events, owner->tib_events, sizeof(owner_events));
     const windows_handle_inventory *baseline = &windows_observer.baseline;
     if (!baseline->count) {
       fputs("Node endurance Windows handle inventory: baseline unavailable\n", stderr);
@@ -177,8 +197,8 @@ static void report_handle_delta(void) {
     if (!windows_capture_handles(&failed, true)) return;
     fprintf(stderr, "Node endurance Windows handle inventory: baseline_slots=%zu post_destroy_slots=%zu\n",
             (size_t)baseline->count, (size_t)failed.count);
-    windows_print_handle_changes(baseline, &failed, true);
-    windows_print_handle_changes(&failed, baseline, false);
+    windows_print_handle_changes(baseline, &failed, true, owner ? owner_events : NULL);
+    windows_print_handle_changes(&failed, baseline, false, NULL);
   }
 #endif
 }
@@ -829,10 +849,10 @@ static int cycle(unsigned outcome, bool warmup, unsigned index, uint64_t *baseli
   uint64_t handles, threads;
   CYCLE(!os_resources(&handles, &threads));
   if (baseline && !(handles <= baseline[0] && threads <= baseline[1])) {
+    if (handles > baseline[0]) report_handle_delta();
     fprintf(stderr, "Node endurance cycle %u: post-destroy handles=%" PRIu64 " baseline_handles=%" PRIu64
                     " threads=%" PRIu64 " baseline_threads=%" PRIu64 "\n",
             index, handles, baseline[0], threads, baseline[1]);
-    if (handles > baseline[0]) report_handle_delta();
     return 1;
   }
   fprintf(barriers, "{\"type\":\"cycle\",\"phase\":\"%s\",\"index\":%u,\"outcome\":%u"
