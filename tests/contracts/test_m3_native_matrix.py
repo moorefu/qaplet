@@ -324,17 +324,72 @@ class OracleInvocationContract(unittest.TestCase):
                 verify_case_files(Originals([]), replay, root, product)
 
     def test_oracle_probe_rejects_a_substitute_expression_or_empty_inventory(self):
+        lock = {"flags": ["--fixed-profile"]}
         with tempfile.TemporaryDirectory() as directory:
             cwd = Path(directory)
             oracle = {"executable": {"path": "node"}, "profile_inputs": [],
                       "probe": {"argv": ["node", "--fixed-profile", "-p", "a substitute"]}}
             with self.assertRaisesRegex(ValueError, "profile argv"):
-                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+                verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
             oracle["probe"]["argv"][-1] = (
                 "JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
                 "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
             with self.assertRaisesRegex(ValueError, "profile input inventory"):
-                verify_profile_probe(Originals([]), oracle, ["--fixed-profile"], "linux-x64", cwd)
+                verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
+
+    def test_oracle_probe_rejects_rewritten_runtime_evidence(self):
+        lock = json.loads((ROOT / "toolchains/node-oracle.lock.json").read_bytes())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd, capture = root / "oracle-profile", root / "oracle-profile-capture"
+            package = cwd / "node_modules/qaplet-oracle-profile"
+            package.mkdir(parents=True)
+            capture.mkdir()
+            files = {"addons.cjs": "module.exports = 'node-addons';\n",
+                     "fallback.cjs": "module.exports = 'fallback';\n",
+                     "sync.mjs": "export default 'module-sync';\n",
+                     "package.json": json.dumps({"name": "qaplet-oracle-profile", "exports": {
+                         "node-addons": "./addons.cjs", "module-sync": "./sync.mjs", "default": "./fallback.cjs"}})}
+            for name, text in files.items():
+                (package / name).write_bytes(text.encode())
+            stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
+            stdin.touch()
+            expression = ("JSON.stringify({version:process.version,moduleSync:process.features.require_module,"
+                          "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
+            command = {"argv": ["node", *lock["flags"], "-p", expression], "cwd": str(cwd),
+                       "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
+                       "timed_out": False, "supervisor_reason": None, "capture": {"truncated": False},
+                       "parent_fstat_regular": [True, True, True],
+                       "stdio": {"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
+                       "supervisor_cleanup": {"scope": "owned POSIX process group", "complete": True,
+                                              "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                                              "group_sigkill_sent": True, "escaped_sessions_claimed": False,
+                                              "descendants_reaped_by_runner": False}}
+            expected = {"version": "v24.21.0", "moduleSync": True, "condition": "module-sync",
+                        "platform": "linux", "arch": "x64"}
+            inputs = [identity(package / name) for name in files]
+            controls = [
+                ("valid", 0, b"", expected, expected),
+                ("nonzero", 1, b"", expected, expected),
+                ("boolean exit", False, b"", expected, expected),
+                ("float exit", 0.0, b"", expected, expected),
+                ("stderr", 0, b"warning", expected, expected),
+                ("receipt differs", 0, b"", expected, dict(expected, condition="fallback")),
+                ("stdout differs", 0, b"", dict(expected, arch="arm64"), expected),
+                ("matching wrong version", 0, b"", dict(expected, version="v0.0.0"), dict(expected, version="v0.0.0")),
+                ("matching wrong type", 0, b"", dict(expected, moduleSync=1), dict(expected, moduleSync=1)),
+            ]
+            for name, exit_code, stderr_bytes, raw, recorded in controls:
+                with self.subTest(name=name):
+                    stdout.write_bytes(json.dumps(raw).encode())
+                    stderr.write_bytes(stderr_bytes)
+                    probe = dict(command, exit_code=exit_code, logs={"stdout": identity(stdout), "stderr": identity(stderr)})
+                    oracle = {"executable": {"path": "node"}, "profile_inputs": inputs, "runtime": recorded, "probe": probe}
+                    if name == "valid":
+                        verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "runtime profile replay failed"):
+                            verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
 
     def test_case_fixture_must_resolve_to_its_own_side_directory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -372,7 +427,7 @@ class OracleInvocationContract(unittest.TestCase):
                       "probe": {"argv": ["node", "-p", expression]}}
             originals = Originals([f"{package / 'addons.cjs'}={pristine}"])
             with self.assertRaisesRegex(ValueError, "actual probe directory"):
-                verify_profile_probe(originals, oracle, [], "linux-x64", cwd)
+                verify_profile_probe(originals, oracle, {"flags": []}, "linux-x64", cwd)
 
     def test_linux_arm64_collection_rejects_an_unbound_loader(self):
         from types import SimpleNamespace

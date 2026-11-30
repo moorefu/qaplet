@@ -434,7 +434,7 @@ def run_commander(args, report, output, supply, loader):
     oracle = receipt['oracle']
     require(same(oracle['archive'], selected), 'Commander used a different signed Node archive')
     originals.oracle_executable(oracle['archive'], oracle['executable'], oracle_entry)
-    verify_profile_probe(originals, oracle, oracle_lock['flags'], args.target, raw / 'oracle-profile')
+    verify_profile_probe(originals, oracle, oracle_lock, args.target, raw / 'oracle-profile')
     node = [oracle['executable']['path'], *oracle_lock['flags']]
     product = [*loader, str(supply / CLI), 'run', '--compat=node']
     report['verified_cases'] = commander_acceptance.replay_cases(originals, receipt, raw, args.target, node, product, npm_lock)

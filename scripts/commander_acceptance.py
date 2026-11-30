@@ -282,8 +282,11 @@ def replay_cases(originals, report, raw, target, oracle_command, product_command
                               for stream in ('stdout', 'stderr'))
             result = sides[side] = evaluate_output(case, side, command, fixture, stdout, stderr,
                                                    output.read_bytes() if output.is_file() else None, True, True)
-            require(result['checks'] == observed['checks'] and all(result['checks'].values()),
-                    f'{case.name}/{side} did not meet the fixed output and cleanup checks')
+            saved = {field: observed[field] for field in result if field in observed}
+            # Text diagnostics use tuples in memory and arrays in the JSON receipt.
+            require(json.dumps(result, sort_keys=True) == json.dumps(saved, sort_keys=True),
+                    f'{case.name}/{side} saved observations differ from the retained originals')
+            require(all(result['checks'].values()), f'{case.name}/{side} did not meet the fixed output and cleanup checks')
         require(matching_outputs(case, sides['oracle'], sides['product']) and row['outputs_match'] is True
                 and row['status'] == 'match', f'{case.name} differs from signed Node')
     verify_suite_capture_uniqueness(originals, commands)

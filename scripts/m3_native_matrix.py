@@ -524,12 +524,12 @@ def verify_distinct_case_files(originals, left, right):
     require(file_ids(left).isdisjoint(file_ids(right)), "Oracle and product reference the same physical case file")
 
 
-def verify_profile_probe(originals, oracle, flags, target, cwd):
+def verify_profile_probe(originals, oracle, lock, target, cwd):
     # Fixed by configured_oracle() in the reviewed, byte-bound node_oracle.py.
     expression = ('JSON.stringify({version:process.version,moduleSync:process.features.require_module,'
                   "condition:require('qaplet-oracle-profile').default,platform:process.platform,arch:process.arch})")
     probe = oracle["probe"]
-    require(probe["argv"] == [oracle["executable"]["path"], *flags, "-p", expression], "Wrong Oracle profile argv")
+    require(probe["argv"] == [oracle["executable"]["path"], *lock["flags"], "-p", expression], "Wrong Oracle profile argv")
     cwd = recorded_path(cwd)
     package = cwd / "node_modules/qaplet-oracle-profile"
     newline = "\r\n" if target == "win-x64" else "\n"
@@ -552,6 +552,14 @@ def verify_profile_probe(originals, oracle, flags, target, cwd):
                 "Wrong Oracle profile input bytes: " + name)
     check_invocation(originals, probe, {"stdio": "regular-files"}, target, cwd)
     check_command(originals, probe, passed=True)
+    require(type(probe["exit_code"]) is int and probe["exit_code"] == 0
+            and probe["logs"]["stderr"]["size_bytes"] == 0, "Oracle runtime profile replay failed")
+    os_name, arch = target.split("-")
+    expected = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
+                "platform": "win32" if os_name == "win" else os_name, "arch": arch}
+    runtime = originals.read(probe["logs"]["stdout"])
+    require(all(result == expected and result["moduleSync"] is True for result in (runtime, oracle["runtime"])),
+            "Oracle runtime profile replay failed")
 
 
 def verify_case_fixture(originals, fixture, cwd, name):
@@ -716,14 +724,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     rows = receipt["cases"]
     commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
     verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
-    verify_profile_probe(originals, oracle, lock["flags"], target, raw / "oracle-profile")
-    os_name, arch = target.split("-")
-    expected_probe = {"version": lock["version"], "moduleSync": True, "condition": "module-sync",
-                      "platform": "win32" if os_name == "win" else os_name, "arch": arch}
-    require(originals.read(oracle["probe"]["logs"]["stdout"]) == oracle["runtime"] == expected_probe
-            and oracle["probe"]["exit_code"] == 0
-            and oracle["probe"]["logs"]["stderr"]["size_bytes"] == 0,
-            "Oracle runtime profile replay failed")
+    verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
     suffix = ["--"] if suite_name in (PROCESS, CHILD_PROCESS) else []
