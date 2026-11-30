@@ -1,7 +1,7 @@
 """The native matrix preserves every mandatory target and its open routes."""
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -32,7 +32,7 @@ class RelocationReplayContract(unittest.TestCase):
             with self.subTest(target=target, receipt=receipt["path"]), self.assertRaisesRegex(ValueError, "bound"):
                 replay_relocated(Originals([]), receipt, target, handoff, {})
 
-    def test_rejects_substitute_fixture_or_malformed_command_at_the_reader(self):
+    def test_rejects_substitute_fixture_or_changed_command_at_the_reader(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             report_file = root / "report.json"
@@ -92,21 +92,57 @@ class RelocationReplayContract(unittest.TestCase):
                                 {**command["runtime_environment"], "NODE_OPTIONS": "--require=extra.cjs"},
                                 {**command["runtime_environment"], "SYSTEMROOT": 1}):
                 variants.append((identity(fixture), {"runtime_environment": environment}, "host-only environment"))
+            def reject(target, report, first, reason):
+                write_json(report_file, {**report, "commands": [first, *({} for _ in cases[1:])],
+                                         "cases": [{"case_id": cases[0], "status": "pass", "required": True,
+                                                    "platform_scope": report["host"]["os"], "commands": [first]},
+                                                   *({"case_id": name} for name in cases[1:])]})
+                record = identity(report_file)
+                handoff = {**report, "host_compile_receipt": identity(compiled), "host_artifact": host,
+                           "relocated_consumer_source": {"entrypoint": observer}, "replay": {
+                               target: {"status": "local_complete", "receipt": record, "host": report["host"],
+                                        "loader": report["loader"], "cases": cases}}}
+                with self.assertRaisesRegex(ValueError, reason):
+                    replay_relocated(Originals([f"archived-location={root}", f"/recorded originals={root}"]),
+                                     record, target, handoff, supplier)
+
             for original, change, reason in variants:
                 with self.subTest(original=original["path"], change=change):
-                    first = {**command, **change}
-                    write_json(report_file, {**report, "missing_import_fixture": original,
-                                             "commands": [first, *({} for _ in cases[1:])],
-                                             "cases": [{"case_id": cases[0], "status": "pass", "required": True,
-                                                        "platform_scope": "Windows", "commands": [first]},
-                                                       *({"case_id": name} for name in cases[1:])]})
-                    record = identity(report_file)
-                    handoff = {**report, "host_compile_receipt": identity(compiled), "host_artifact": host,
-                               "relocated_consumer_source": {"entrypoint": observer}, "replay": {
-                                   "win-x64": {"status": "local_complete", "receipt": record, "host": native,
-                                               "loader": loader, "cases": cases}}}
-                    with self.assertRaisesRegex(ValueError, reason):
-                        replay_relocated(Originals([f"archived-location={root}"]), record, "win-x64", handoff, supplier)
+                    reject("win-x64", {**report, "missing_import_fixture": original}, {**command, **change}, reason)
+
+            loader_file = root / "ape-x86_64.elf"
+            loader_file.touch()
+            linux_loader = {**identity(loader_file), "path": f"/recorded originals/{loader_file.name}"}
+            linux_execution = PurePosixPath("/tmp/removed execution")
+            linux_names = {**names, "loader": loader_file.name}
+            linux_selected = {**selected, "loader": linux_loader}
+            linux_relocated = {name: {**linux_selected[name], "path": str(linux_execution / relative)}
+                               for name, relative in linux_names.items()}
+            linux_report = {**report, "host": {**native, "os": "Linux", "kernel": "6.8"},
+                            "execution_directory": str(linux_execution), "loader": linux_loader,
+                            "relocated": {**report["relocated"], **linux_relocated}, "relocated_after": linux_relocated}
+            linux_cwd = str(linux_execution / "application data" / cases[0])
+            linux_environment = dict(PATH="", LANG="C.UTF-8", TZ="UTC", TMPDIR=linux_cwd, TEMP=linux_cwd, TMP=linux_cwd)
+            linux_command = {**command, "cwd": linux_cwd, "runtime_environment": linux_environment,
+                             "argv": [str(linux_execution / linux_names[name]) for name in ("loader", "host", "fixture")]
+                                     + ["stdout"]}
+
+            with patch("m3_native_matrix.InputLock") as input_lock:
+                input_lock.return_value.component.return_value = {
+                    "files": [{**linux_loader, "path": "bin/ape-x86_64.elf"}]}
+                argv = linux_command["argv"].copy()
+                bad_fixture = str(linux_execution / r"sdk/modules\application-node.mjs")
+                argv[2] = bad_fixture
+                with self.subTest(linux="literal backslash in argv"):
+                    reject("linux-x64", linux_report, {**linux_command, "argv": argv}, "Unexpected relocated command")
+                with self.subTest(linux="literal backslash in cwd"):
+                    bad_cwd = str(linux_execution / r"application data\host-stdout")
+                    environment = {**linux_environment, "TMPDIR": bad_cwd, "TEMP": bad_cwd, "TMP": bad_cwd}
+                    reject("linux-x64", linux_report, {**linux_command, "cwd": bad_cwd, "runtime_environment": environment},
+                           "Unexpected relocated command")
+                with self.subTest(linux="literal backslash in relocated path"):
+                    changed = {**linux_relocated, "fixture": {**linux_relocated["fixture"], "path": bad_fixture}}
+                    reject("linux-x64", {**linux_report, "relocated_after": changed}, linux_command, "Relocated path")
 
 
 class OracleInvocationContract(unittest.TestCase):

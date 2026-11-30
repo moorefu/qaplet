@@ -734,16 +734,21 @@ def replay_relocated(originals, record, target, handoff, supplier):
     else:
         require(report["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
                 "Relocation must execute the Windows PE natively")
-    root = recorded_path(report["execution_directory"])
+    windows = target == "win-x64"
+
+    def launch_path(path):
+        return str(path).replace("\\", "/") if windows else str(path)
+
+    root = PurePosixPath(launch_path(report["execution_directory"]))
     names = {"host": sdk_node_example.HOST, "cli": "qaplet.com", "fixture": sdk_node_example.ENTRY,
              "matrix": sdk_node_example.MATRIX}
     if loader:
-        names["loader"] = recorded_path(loader["path"]).name
+        names["loader"] = PurePosixPath(launch_path(loader["path"])).name
     expected = sdk_node_example.selected_inputs(supplier["package"], host, loader)
     for name, relative in names.items():
         for phase in ("relocated", "relocated_after"):
             relocated = report[phase][name]
-            require(same(relocated, expected[name]) and recorded_path(relocated["path"]) == root / relative,
+            require(same(relocated, expected[name]) and launch_path(relocated["path"]) == str(root / relative),
                     "Relocated path or bytes differ before or after execution")
     with zipfile.ZipFile(originals.file(handoff["archive"])) as archive:
         for name in ("cli", "fixture", "matrix"):
@@ -773,19 +778,23 @@ def replay_relocated(originals, record, target, handoff, supplier):
         capture = report_dir / (name + "-capture")
         if mode:
             argv = [str(root / names["host"]), str(root / names["fixture"]), mode]
+            path_args = (0, 1)
         elif name == "cli-capabilities":
             argv = [str(root / names["cli"]), "capabilities", "--json"]
+            path_args = (0,)
         else:
             file = "absent entry.mjs" if name == "cli-missing-entry" else missing_name
             argv = [str(root / names["cli"]), "run", "--compat=node", str(root / file)]
+            path_args = (0, 3)
         recorded_argv = command.get("argv")
         require(isinstance(recorded_argv, list) and all(isinstance(part, str) for part in recorded_argv),
                 "Malformed relocated argument vector")
+        if windows:
+            recorded_argv = [launch_path(part) if index in path_args else part for index, part in enumerate(recorded_argv)]
         require(row["status"] == "pass" and row["required"] is True and row["commands"] == [command] and
                 row["platform_scope"] == report["host"]["os"] and
-                isinstance(command["cwd"], str) and
-                recorded_path(command["cwd"]) == cwd and
-                [part.replace("\\", "/") for part in recorded_argv] == launcher + argv and
+                isinstance(command["cwd"], str) and launch_path(command["cwd"]) == str(cwd) and
+                recorded_argv == launcher + argv and
                 command["exit_code"] == int(name in failed_cli), "Unexpected relocated command or result")
         working_directory = command["cwd"]
         expected_environment = dict(PATH="", LANG="C.UTF-8", TZ="UTC",
