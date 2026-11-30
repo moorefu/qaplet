@@ -209,6 +209,32 @@ class Evidence(EvidencePaths):
         return tuple(decode(self.read(record[key])) for key in ("stdout_log", "stderr_log"))
 
 
+def verify_sdk_64k_qemu_clock(evidence, item, command, reference):
+    """Bind UTC command endpoints and elapsed time to the SDK runner's clock original."""
+    start, end = interval(command)
+    # The supervisor starts the watchdog after spawn and retains raw logs after exit.
+    require((end - start).total_seconds() <= SDK_64K_RUN_TIMEOUT + 1,
+            '64 KiB SDK guest QEMU interval exceeded suite watchdog')
+    host_start, host_end = interval(item)
+    require(host_start <= start <= end <= host_end, '64 KiB SDK guest QEMU interval is outside the host report')
+    require(isinstance(reference, dict) and isinstance(reference.get('path'), str) and reference['path'] and
+            isinstance(reference.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', reference['sha256']) and
+            type(reference.get('size_bytes')) is int and reference['size_bytes'] > 0,
+            '64 KiB SDK guest requires the QEMU clock original identity')
+    clock = json.loads(evidence.read(reference))
+    require(isinstance(clock, dict) and clock.get('report_id') == item['report_id'],
+            '64 KiB SDK guest QEMU clock original differs from host report identity')
+    require(clock.get('started_at') == command['started_at'] and clock.get('finished_at') == command['finished_at'],
+            '64 KiB SDK guest QEMU UTC endpoints differ from clock original')
+    start_ns, end_ns = clock.get('started_monotonic_ns'), clock.get('finished_monotonic_ns')
+    require(type(start_ns) is int and type(end_ns) is int and
+            0 <= start_ns < end_ns <= start_ns + SDK_64K_RUN_TIMEOUT * 1_000_000_000,
+            '64 KiB SDK guest QEMU monotonic interval missing or outside suite watchdog')
+    elapsed = command.get('elapsed_seconds')
+    require(type(elapsed) in (int, float) and elapsed == (end_ns - start_ns) / 1_000_000_000,
+            '64 KiB SDK guest QEMU monotonic elapsed time differs from clock original')
+
+
 def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
     require(not (long_lifecycle and sdk_64k), "Guest watchdog profiles are mutually exclusive")
@@ -255,18 +281,7 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         require(page == 65536 and item.get('watchdog_scope') == SDK_64K_WATCHDOG and
                 type(command['timeout_seconds']) is int and command['timeout_seconds'] == SDK_64K_RUN_TIMEOUT,
                 '64 KiB SDK guest must execute with the exact suite watchdog')
-        # The supervisor starts the watchdog after spawn and retains raw logs after exit.
-        limit = SDK_64K_RUN_TIMEOUT + 1
-        start, end = interval(command)
-        wall_seconds = (end - start).total_seconds()
-        require(wall_seconds <= limit, '64 KiB SDK guest QEMU interval exceeded suite watchdog')
-        host_start, host_end = interval(item)
-        require(host_start <= start <= end <= host_end, '64 KiB SDK guest QEMU interval is outside the host report')
-        elapsed = command.get('elapsed_seconds')
-        require(type(elapsed) in (int, float) and 0 < elapsed <= limit,
-                '64 KiB SDK guest QEMU monotonic elapsed time missing or outside suite watchdog')
-        # The monotonic clock brackets the command wrapper and its report bookkeeping.
-        require(abs(elapsed - wall_seconds) <= 1, '64 KiB SDK guest QEMU monotonic elapsed time disagrees with wall time')
+        verify_sdk_64k_qemu_clock(evidence, item, command, qemu.get("clock"))
     elif not long_lifecycle:
         require(item.get('watchdog_scope') is None and command['timeout_seconds'] <= 900,
                 'Ordinary guest must execute within the ordinary watchdog')
@@ -276,10 +291,11 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     protocol_argv = []
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        # The first standalone lifecycle runner and the predecessor of the current protocol (904491e).
+        # Exact historical runners for the ordinary and standalone lifecycle profiles.
         historical_runners = {
             ("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441),
             ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
+            ("3981d7f43e34a4b294fc58467834d4242ed311f2dc6e90f49f8ce237ba957c20", 33916),
         }
         if not long_lifecycle:
             historical_runners.update({

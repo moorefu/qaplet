@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import arm64_guest
 import sdk_guest
-from core_gate import Evidence, stamp, verify_guest_transport
+from core_gate import Evidence, stamp, verify_guest_transport, verify_sdk_64k_qemu_clock
 
 
 class GuestCommandBudget(unittest.TestCase):
@@ -140,6 +140,75 @@ class GuestCommandBudget(unittest.TestCase):
             sdk_guest.verify_deadline(dict(case, timeout_seconds=300), {'case_id': 'ordinary'})
 
 
+class Sdk64kOuterClock(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.evidence = Evidence({}, self.root)
+        self.report = {'report_id': 'f68bda8e-629a-4e71-b513-2fe52c59043d',
+                       'started_at': '2026-11-30T00:00:00+00:00',
+                       'finished_at': '2026-11-30T00:17:00+00:00'}
+        self.command = {'started_at': '2026-11-30T00:00:01+00:00',
+                        'finished_at': '2026-11-30T00:16:33.639344+00:00',
+                        'elapsed_seconds': 947.990595801}
+        self.clock = {'report_id': self.report['report_id'], 'started_at': self.command['started_at'],
+                      'finished_at': self.command['finished_at'], 'started_monotonic_ns': 2000000000000,
+                      'finished_monotonic_ns': 2947990595801}
+
+    def original(self):
+        raw = json.dumps(self.clock).encode('utf-8')
+        path = self.root / 'qemu-clock.json'
+        path.write_bytes(raw)
+        return {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest(), 'size_bytes': len(raw)}
+
+    def test_replay_accepts_independently_recorded_clocks_with_forward_utc_drift(self):
+        verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, self.original())
+
+    def test_replay_rejects_forged_elapsed_within_watchdog_for_four_second_run(self):
+        self.command['finished_at'] = self.clock['finished_at'] = '2026-11-30T00:00:05+00:00'
+        self.clock['finished_monotonic_ns'] = self.clock['started_monotonic_ns'] + 4_000_000_000
+        verify_sdk_64k_qemu_clock(self.evidence, self.report, dict(self.command, elapsed_seconds=4), self.original())
+        with self.assertRaisesRegex(ValueError, 'monotonic elapsed time differs from clock original'):
+            verify_sdk_64k_qemu_clock(self.evidence, self.report, dict(self.command, elapsed_seconds=1799), self.original())
+
+    def test_replay_requires_raw_monotonic_endpoints_within_exact_watchdog(self):
+        start_ns = self.clock['started_monotonic_ns']
+        self.clock['finished_monotonic_ns'] = start_ns + 1_800_000_000_000
+        command = dict(self.command, elapsed_seconds=1800)
+        verify_sdk_64k_qemu_clock(self.evidence, self.report, command, self.original())
+        for end_ns in (None, True, '2947990595801', start_ns, start_ns - 1, start_ns + 1_800_000_000_001):
+            with self.subTest(end_ns=end_ns), self.assertRaisesRegex(ValueError, 'monotonic interval'):
+                self.clock['finished_monotonic_ns'] = end_ns
+                verify_sdk_64k_qemu_clock(self.evidence, self.report, command, self.original())
+
+    def test_replay_requires_exact_reported_utc_endpoints(self):
+        self.command['started_at'] = '2026-11-30T00:00:01Z'
+        with self.assertRaisesRegex(ValueError, 'UTC endpoints differ from clock original'):
+            verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, self.original())
+
+    def test_replay_requires_bound_utc_interval_inside_host_report(self):
+        for field in ('started_at', 'finished_at'):
+            shifted = (stamp(self.command[field]) + timedelta(days=100)).isoformat()
+            self.command[field] = self.clock[field] = shifted
+        with self.assertRaisesRegex(ValueError, 'QEMU interval is outside the host report'):
+            verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, self.original())
+
+    def test_replay_requires_hashed_clock_original(self):
+        original = self.original()
+        for incomplete in (None, {'path': original['path']}, dict(original, size_bytes=True)):
+            with self.subTest(incomplete=incomplete), self.assertRaisesRegex(ValueError, 'clock original identity'):
+                verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, incomplete)
+        Path(original['path']).write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'SHA-256/size mismatch'):
+            verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, original)
+
+    def test_replay_rejects_clock_original_from_another_report(self):
+        self.clock['report_id'] = '23b41022-2055-4a1f-97a2-84c96ed00279'
+        with self.assertRaisesRegex(ValueError, 'clock original differs from host report identity'):
+            verify_sdk_64k_qemu_clock(self.evidence, self.report, self.command, self.original())
+
+
 @unittest.skipUnless(os.environ.get('QAPLET_SDK_64K_GUEST_REPORT'), 'Actual SDK 64 KiB guest report required')
 class ActualSdk64kGuestTransport(unittest.TestCase):
     @classmethod
@@ -162,12 +231,17 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'QEMU interval is outside the host report'):
             verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
-    def test_replay_rejects_bounded_monotonic_elapsed_inconsistent_with_wall_time(self):
+    def test_replay_rejects_bounded_monotonic_elapsed_inconsistent_with_clock_original(self):
         report = deepcopy(self.guest)
         qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
-        wall_seconds = (stamp(qemu['finished_at']) - stamp(qemu['started_at'])).total_seconds()
-        qemu['elapsed_seconds'] = 1799 if wall_seconds < 1790 else 4
-        with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed time disagrees with wall time'):
+        qemu['elapsed_seconds'] = 1799 if qemu['elapsed_seconds'] != 1799 else 4
+        with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed time differs from clock original'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_rejects_clock_original_removed_from_actual_transport(self):
+        report = deepcopy(self.guest)
+        del report['qemu']['clock']
+        with self.assertRaisesRegex(ValueError, 'QEMU clock original identity'):
             verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
     def test_replay_requires_finite_bounded_qemu_monotonic_elapsed(self):
@@ -182,11 +256,12 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed'):
                     verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
-    def test_sdk_64k_rejects_the_previous_standalone_runner(self):
+    def test_sdk_64k_rejects_previous_runner_identities(self):
         report = deepcopy(self.guest)
-        report['source']['runner'].update(PREVIOUS_RUNNER)
-        with self.assertRaisesRegex(ValueError, 'runner source differs from current protocol'):
-            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+        for runner in (PREVIOUS_RUNNER, PRE_CLOCK_RUNNER):
+            with self.subTest(runner=runner), self.assertRaisesRegex(ValueError, 'runner source differs from current protocol'):
+                report['source']['runner'].update(runner)
+                verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
     def test_replay_rejects_a_different_init_even_with_matching_sidecar_identity(self):
         report = deepcopy(self.guest)
@@ -227,6 +302,10 @@ PREVIOUS_RUNNER = {
     'sha256': 'a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716',
     'size_bytes': 32998,
 }
+PRE_CLOCK_RUNNER = {
+    'sha256': '3981d7f43e34a4b294fc58467834d4242ed311f2dc6e90f49f8ce237ba957c20',
+    'size_bytes': 33916,
+}
 
 
 @unittest.skipUnless(os.environ.get('QAPLET_STANDALONE_LIFECYCLE_GUEST_REPORT'),
@@ -239,10 +318,12 @@ class ActualStandaloneLifecycleGuestTransport(unittest.TestCase):
 
     def test_replay_admits_exact_previous_runner_for_standalone_lifecycle(self):
         report = deepcopy(self.guest)
-        report['source']['runner'].update(PREVIOUS_RUNNER)
-        verify_guest_transport(Evidence({}, ROOT), report, {}, long_lifecycle=True)
+        for runner in (PREVIOUS_RUNNER, PRE_CLOCK_RUNNER):
+            with self.subTest(runner=runner):
+                report['source']['runner'].update(runner)
+                verify_guest_transport(Evidence({}, ROOT), report, {}, long_lifecycle=True)
 
-        for runner in (dict(PREVIOUS_RUNNER, size_bytes=32999), {
+        for runner in (dict(PREVIOUS_RUNNER, size_bytes=32999), dict(PRE_CLOCK_RUNNER, size_bytes=33917), {
                 'sha256': '34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f',
                 'size_bytes': 31332}):
             with self.subTest(runner=runner):
