@@ -33,12 +33,20 @@ class WindowsCLIReportContract(unittest.TestCase):
         diagnostics = ['node-null-stdin-diagnostic', *egress]
         host = {'os': 'Windows', 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native',
                 'kernel': 'fixture', 'page_size': 4096}
+        execute = sdk_cli.execute
 
         def record(report, names):
             report['cases'].extend({'case_id': 'qaplet-cli.' + name, 'status': 'fail' if name == failure else 'pass'}
                                    for name in names)
 
-        def record_process(_args, report, _directory, name, *_argv, **_options):
+        def record_process(args, report, directory, name, *argv, **options):
+            if name == 'node-null-stdin-diagnostic':
+                with patch.object(sdk_cli.subprocess, 'Popen') as popen, \
+                        patch.object(sdk_cli.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
+                    popen.return_value.returncode = 1
+                    popen.return_value.communicate.return_value = (b'', b'qaplet: code=6 UNSUPPORTED\n')
+                    execute(args, report, directory, name, *argv, **options)
+                return
             record(report, [name])
 
         def record_output(_args, report, _directory, _cli, _observer):
@@ -86,6 +94,9 @@ class WindowsCLIReportContract(unittest.TestCase):
                         self.assertEqual(report['scope'], scope)
                         self.assertEqual([row['case_id'] for row in report['cases']], ['qaplet-cli.' + name for name in cases])
                         if options:
+                            refusal = report['cases'][0]
+                            self.assertEqual(refusal['status'], 'pass')
+                            self.assertIsNone(refusal['native_cleanup_complete'])
                             self.assertEqual(status, bool(failure))
                             self.assertEqual(report['status'], 'fail' if failure else 'pass')
 
