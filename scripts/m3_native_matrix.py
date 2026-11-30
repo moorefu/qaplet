@@ -109,6 +109,7 @@ def catalog():
     oracle_cases["03-node-file-entry"] = {
         "suite": BOOTSTRAP, "cases": [case["id"] for case in read(ROOT / BOOTSTRAP)["cases"]],
     }
+    oracle_cases["04-discovery"] = oracle_cases["04-builtin-common"]
     oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
     cases = {}
     for case_id, declared in sorted(declarations.items()):
