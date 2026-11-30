@@ -48,3 +48,5 @@
 2026-11-30，`de4170b` 的五个 GitHub 原生目标均通过 1,000 次生命周期和 100 次混合资源。Windows 复核全部 1,000 个销毁屏障，每次均为 150 个句柄，基线为 150，线程不超基线 7。初始新增 Event 的实际触发 I/O 仍待证。固定 Oracle 差异及必需目录缺项保留，本票继续为 `in_progress`。[第五轮工作负载和原件](../validation-github-ci.md#第五轮候选本地验收)
 
 2026-11-30，合入的 `04-discovery` 映射用冻结套件重读第五轮五个原生目标的内建模块发现原件，每个目标新增一项通过。独立归档重放和改写原始输出的负测已完成，历史报告仍各归属原供件。正式目录仍有 338–347 项必需用例未运行，执行状态保持 `in_progress`。[原始套件与矩阵](../validation-github-ci.md#第五轮候选本地验收)
+
+2026-11-30，五个原生 CI 目标的 Oracle 路线接入 #36 的 8 项 `spawn` 和 #37 的 17 项 `execFile` 公共差分，两个 Linux 目标另接入 2 项 SIGTERM 后的竞态。以封存的 `de4170b` Ubuntu SDK 和签名 Node 输入本地执行并重放，Ubuntu WSL x64 的 27 项和 Windows x64 的 25 项均通过。重放拒绝更新了摘要的产品 argv、继承 stdin、Unicode PATH 副本及 Windows SDK 子程序改写。两种 macOS 和 Linux ARM64 的新增路线仍待真实执行，POSIX 空管道继承与专用 SDK C 用例仍待接入。执行状态保持 `in_progress`。[本地原件与回读](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/)

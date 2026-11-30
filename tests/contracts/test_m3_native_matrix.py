@@ -420,6 +420,25 @@ class OracleInvocationContract(unittest.TestCase):
 
 
 class NativeM3MatrixContract(unittest.TestCase):
+    def test_catalog_maps_child_process_differentials_on_applicable_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            catalog = json.loads(report.read_bytes())
+        cases = catalog["cases"]
+        child_suite = "tests/fixtures/node-oracle/child-process-suite.json"
+        for target in ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64"):
+            mapped = {case_id for case_id, case in cases.items()
+                      if target in case["applicable"] and case["route"] and case["route"]["suite"] == child_suite}
+            self.assertEqual(len(mapped), 27 if target.startswith("linux-") else 25, target)
+            self.assertTrue({"36-spawn-context", "36-spawn-inherit", "36-spawn-signal",
+                             "37-execfile-throwing-callback", "37-execfile-stderr"} <= mapped)
+            self.assertEqual("37-execfile-timeout-abort" in mapped, target.startswith("linux-"))
+            self.assertEqual("37-execfile-overflow-abort" in mapped, target.startswith("linux-"))
+        for case_id in ("36-spawn-inherit-pipe-lease", "37-execfile-sdk-limits", "37-execfile-sdk-held",
+                        "37-execfile-sdk-retirement"):
+            self.assertIsNone(cases[case_id]["route"])
+
     def test_darwin_replay_requires_observed_native_translation_and_hardware(self):
         for target, arch, hardware in (("darwin-x64", "x86_64", None), ("darwin-arm64", "aarch64", 1)):
             translation = {"sysctl.proc_translated": {"errno": 0, "size_bytes": 4, "value": 0},
