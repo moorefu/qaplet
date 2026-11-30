@@ -611,21 +611,18 @@ static void save_failure(qaplet_runtime *runtime, qaplet_module *entry, JSValueC
 }
 
 static int snapshot_cjs_export(qaplet_runtime *runtime, JSModuleDef *module,
-                               JSValueConst exports, const char *name) {
+                               JSValueConst exports, JSAtom atom) {
   JSContext *context=runtime->context;
-  JSAtom atom=JS_NewAtom(context,name);
-  if(atom==JS_ATOM_NULL)return -1;
   JSValue object=JS_ToObject(context,exports);
   int own=JS_IsException(object) ? -1 : JS_GetOwnProperty(context,NULL,object,atom);
   JS_FreeValue(context,object);
   JSValue value=own>0 ? JS_GetProperty(context,exports,atom) : JS_UNDEFINED;
-  JS_FreeAtom(context,atom);
   if(own<0||qaplet_execution_check(runtime)){JS_FreeValue(context,value);return -1;}
   if(JS_IsException(value)) {
     JS_FreeValue(context,JS_GetException(context));
     value=JS_UNDEFINED;
   }
-  return JS_SetModuleExport(context,module,name,value);
+  return JS_SetModuleExportAtom(context,module,atom,value);
 }
 
 static int cjs_export_slots(qaplet_runtime *runtime, JSModuleDef *module,
@@ -635,20 +632,32 @@ static int cjs_export_slots(qaplet_runtime *runtime, JSModuleDef *module,
   uint32_t count=0;
   int result=JS_IsException(length) ? -1 : JS_ToUint32(context,&count,length);
   JS_FreeValue(context,length);
+  if(result<0||!count)return result;
+
+  JSAtom default_name=JS_NewAtom(context,"default");
+  if(default_name==JS_ATOM_NULL)return -1;
+  JSAtom module_exports_name=JS_NewAtom(context,"module.exports");
+  if(module_exports_name==JS_ATOM_NULL)result=-1;
   for(uint32_t i=0;result>=0&&i<count;++i) {
-    if((i&255)==0&&qaplet_execution_check(runtime))return -1;
-    JSValue name=JS_GetPropertyUint32(context,names,i);
-    size_t size;
-    const char *text=JS_IsException(name) ? NULL : JS_ToCStringLen(context,&size,name);
-    JS_FreeValue(context,name);
-    if(!text)return -1;
-    /* The engine's C module API accepts NUL-terminated export names. */
-    if(!memchr(text,0,size)&&strcmp(text,"default")&&strcmp(text,"module.exports")) {
-      result=exports ? snapshot_cjs_export(runtime,module,*exports,text) :
-                       JS_AddModuleExport(context,module,text);
+    if((i&255)==0&&qaplet_execution_check(runtime)) {
+      result=-1;
+      break;
     }
-    JS_FreeCString(context,text);
+    JSValue name=JS_GetPropertyUint32(context,names,i);
+    JSAtom atom=JS_IsException(name) ? JS_ATOM_NULL : JS_ValueToAtom(context,name);
+    JS_FreeValue(context,name);
+    if(atom==JS_ATOM_NULL) {
+      result=-1;
+      break;
+    }
+    if(atom!=default_name&&atom!=module_exports_name) {
+      result=exports ? snapshot_cjs_export(runtime,module,*exports,atom) :
+                       JS_AddModuleExportAtom(context,module,atom);
+    }
+    JS_FreeAtom(context,atom);
   }
+  JS_FreeAtom(context,module_exports_name);
+  JS_FreeAtom(context,default_name);
   return result;
 }
 
