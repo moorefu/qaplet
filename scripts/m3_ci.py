@@ -245,8 +245,9 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
-                # The lifecycle and mixed fixture emits progress after teardown.
-                # Soak may emit progress while its single Runtime is still open.
+                # Lifecycle and mixed emit after teardown every 100 cycles and at completion,
+                # with additional time-based samples possible between those milestones.
+                missing_milestones = set(range(100, count + 1, 100)) | {count}
                 for sample in map(json.loads, progress.splitlines()):
                     if sample['type'] != 'progress':
                         continue
@@ -258,6 +259,8 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                             all(type(value) is int and value == completed for value in counters) and
                             sample.get('native_cleanup_complete') is True and type(failed) is int and failed == 0,
                             'C9 progress cleanup protocol, barriers or failure count differ')
+                    missing_milestones.discard(completed)
+                require(not missing_milestones, f'C9 progress milestones missing: {sorted(missing_milestones)}')
                 interval(recorded)
                 row.update(status='pass', observations=observed)
             except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:

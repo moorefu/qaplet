@@ -156,7 +156,8 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
     report["cases"].append({"case_id":"qaplet-cli."+name,"required":True,"status":"pass" if passed else "fail",
         "commands":[command],"expected":{"exit_code":code,"stdout":digest(expected),"stderr":digest(stderr),"stderr_contains":error_contains},
         "actual":{"stdout":digest(stdout),"stderr":digest(errors)},"stdin":None if null_stdin else identity(work/"stdin.bin"),"native":native,
-        "native_cleanup_complete":passed,"scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
+        "native_cleanup_complete":None if null_stdin else passed,
+        "scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
 
 
 def run_supplied(args, report, directory, artifacts, loader, cli, modules):
