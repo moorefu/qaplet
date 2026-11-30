@@ -78,9 +78,10 @@ def dual_channel_source(childargs, controlled_read=False):
             "if(v[2].exitCode!==37)throw Error('child exit')});return 'ENTRY'})")
 
 
-def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False, output_fault=None):
+def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False,
+            output_fault=None, null_stdin=False):
     work=directory/name;work.mkdir()
-    (work/"stdin.bin").write_bytes(data)
+    if not null_stdin:(work/"stdin.bin").write_bytes(data)
     started=now(); timed_out=False; flags=[]; threads=[]; failure=None
     output=[bytearray(),bytearray()]
     if output_fault:
@@ -132,10 +133,13 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         native={"before_flags":flags,"restored_flags":restored,"full_flags_restored":flags==restored,
                 "producer_and_readers_joined":all(not t.is_alive() for t in threads),"read_chunk_bytes":4096}
     elif pipes:
-        p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        try:stdout,errors=p.communicate(data,timeout=args.timeout)
+        p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=subprocess.DEVNULL if null_stdin else subprocess.PIPE,
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                           creationflags=subprocess.CREATE_NO_WINDOW if null_stdin else 0)
+        try:stdout,errors=p.communicate(None if null_stdin else data,timeout=args.timeout)
         except subprocess.TimeoutExpired:timed_out=True;p.kill();stdout,errors=p.communicate()
         native={"route":"actual synchronous anonymous Windows pipes; SDK attachment remains unsupported"}
+        if null_stdin:native["stdin"]="Windows NUL"
     else:
         with (work/"stdin.bin").open("rb") as fi,(work/"stdout.log").open("wb") as fo,(work/"stderr.log").open("wb") as fe:
             p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,start_new_session=os.name!="nt")
@@ -151,7 +155,7 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
     report["commands"].append(command)
     report["cases"].append({"case_id":"qaplet-cli."+name,"required":True,"status":"pass" if passed else "fail",
         "commands":[command],"expected":{"exit_code":code,"stdout":digest(expected),"stderr":digest(stderr),"stderr_contains":error_contains},
-        "actual":{"stdout":digest(stdout),"stderr":digest(errors)},"stdin":identity(work/"stdin.bin"),"native":native,
+        "actual":{"stdout":digest(stdout),"stderr":digest(errors)},"stdin":None if null_stdin else identity(work/"stdin.bin"),"native":native,
         "native_cleanup_complete":passed,"scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
 
 
@@ -175,6 +179,9 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     else:
         source="import('qaplet:stdio').then(s=>s.stdin===null&&s.stdout===null&&s.stderr===null)"
         execute(args,report,directory,"synchronous-pipes-unsupported",[cli,"eval","--source",source],0,b"true\n",pipes=True)
+        execute(args,report,directory,"node-null-stdin-diagnostic",
+                [cli,"run","--compat=node",modules/"node-builtin-discovery.mjs"],1,b"",b"qaplet: code=6 UNSUPPORTED\n",
+                pipes=True,null_stdin=True)
     execute(args,report,directory,"large-result-restored",[*loader,cli,"eval","--source","'X'.repeat(200000)"],0,b"X"*200000+b"\n",pipes=True)
     for fault in ("broken","invalid"):
         execute(args,report,directory,"final-output-"+fault,[*loader,cli,"eval","--source","'saved中🙂'"],1,b"",b"qaplet: code=30 IO_ERROR",error_contains=True,output_fault=fault)

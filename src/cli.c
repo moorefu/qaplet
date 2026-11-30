@@ -189,7 +189,7 @@ static pthread_cond_t relay_condition;
 static int relay_started,relay_done;
 static qaplet_runtime *relay_runtime;
 /* The relay route is published later than Runtime ownership of stdio. */
-static int runtime_creation_entered,early_relay_retained;
+static int runtime_may_own_stdio,early_relay_retained;
 static uint64_t cleanup_remaining_ns=5000000000ull;
 static int cleanup_clock_failed;
 _Static_assert(__atomic_always_lock_free(4,0),"interrupt publication is lock free");
@@ -497,7 +497,7 @@ static int finish(int status) {
    * CLI status is a raw OS contract. Complete SDK cleanup and stdio first. */
   stop_relay();
   if(!retire_relay()){
-    if(!runtime_creation_entered)early_relay_retained=1;
+    if(!runtime_may_own_stdio)early_relay_retained=1;
     report_error(relay_started ? "qaplet: native cleanup incomplete (interrupt relay retained)\n" :
                                 "qaplet: native cleanup incomplete (interrupt relay handle retained)\n");
     status=1;
@@ -677,9 +677,9 @@ static qaplet_code render_result(const qaplet_result *result,char **out,size_t *
  * Console gets explicit UTF-16, independent of the console output code page;
  * its UTF-8 text boundary is the same strict scalar subset as the SDK adapter. */
 static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
-  /* Early CLI routes (help/version/argument errors) have no Runtime. Retire
-   * their ordinary relay before the owner consumes final-output wake hints. */
-  if(relay_started && !runtime_creation_entered && !early_relay_retained){
+  /* With no Runtime, retire the ordinary relay before the owner consumes
+   * final-output wake hints. */
+  if(relay_started && !runtime_may_own_stdio && !early_relay_retained){
     stop_relay();
     if(!retire_relay())early_relay_retained=1;
   }
@@ -698,7 +698,7 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
         /* The early verdict remains binding after any late relay join. An
          * SDK factory can own native stdio before publishing to the relay. */
         uint64_t now,window=250000000;
-        if(runtime_creation_entered || !clock_ns(&now) || now>UINT64_MAX-window)return QAPLET_IO_ERROR;
+        if(runtime_may_own_stdio || !clock_ns(&now) || now>UINT64_MAX-window)return QAPLET_IO_ERROR;
         egress_deadline=now+window;
       }else if(type==1 || type==3){
         if(!windows_asynchronous(handle,&asynchronous))return QAPLET_IO_ERROR;
@@ -933,14 +933,15 @@ int main(int argc, char **argv) {
     if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
     unsigned leased_stdio=0;
     if(!code)code=prepare_node_stdio(&host,&leased_stdio);
-    if(!code){runtime_creation_entered=1;code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);}
+    if(!code)code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
     free(raw_arguments);free(application);free(native_image);free(executable);free(entry);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
   }else{
-    runtime_creation_entered=1;
     code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
   }
+  /* A failed factory can return a Runtime that has not retired native stdio. */
+  runtime_may_own_stdio=runtime!=NULL;
   free(arguments);
   if(!code){
     __atomic_store_n(&relay_runtime,runtime,__ATOMIC_SEQ_CST);

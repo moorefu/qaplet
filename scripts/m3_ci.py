@@ -177,12 +177,18 @@ def verify_cycle_supply(supply, lineage, evidence):
     require(retained == set(expected), 'C9 retained compiler inputs must include the complete SDK and both CPU archives')
     compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
     calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
-    compile_call, link = calls
-    compile_argv = compile_call['argv']
-    require(compile_argv[-4:-1] == ['-c', str(external / 'sdk/cycles.c'), '-o'] and
-            all(row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
+    require(len(calls) == 2 and all(row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
             'Historical C9 source compile/link commands are incomplete')
-    verify_link_inputs(link['argv'], compiler, [compile_argv[-1]], str(external / 'sdk/lib/libqaplet.a'), ())
+    compile_call, link = calls
+    sdk_root = external / 'sdk'
+    work = PurePosixPath(compile_call['cwd'])
+    obj = str(work / 'cycles.o')
+    require(compile_call['argv'] == [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk_root / 'include'),
+            '-I' + str(sdk_root), '-ffile-prefix-map=' + str(external) + '=external', '-c', str(sdk_root / 'cycles.c'),
+            '-o', obj], 'Historical C9 compiler argv differs from the fixed fixture inputs')
+    require(link['cwd'] == str(work) and link['argv'][-1] == packing['repacked_output']['path'] ==
+            str(work / 'qaplet-m2-cycles.com'), 'Historical C9 link output differs from the audited repack destination')
+    verify_link_inputs(link['argv'], compiler, [obj], str(sdk_root / 'lib/libqaplet.a'), ())
     return producer_id, producer, fixture_id, artifact_id
 
 
@@ -231,11 +237,14 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                         case['progress']['path'] == str(work / 'cycles-progress.ndjson') and all(
                             recorded[key + '_log'] == str(raw / (mode + '.' + key + '.log')) for key in ('stdout', 'stderr')),
                         'C9 child command or raw log paths differ from its own execution')
+                require(evidence.read(case['progress']) == evidence.read(recorded['stdout_log']),
+                        'C9 authoritative progress differs from retained stdout')
                 observed = validate_cycle(child, producer, evidence, mode, count)
+                protocol = observed.get('fixture_protocol_version')
+                require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
                 interval(recorded)
-                evidence.read(recorded['stdout_log'])
                 row.update(status='pass', observations=observed)
             except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:
                 row['reason'] = str(error)
