@@ -263,14 +263,16 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     protocol_argv = []
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        ordinary_runners = {
-            ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
-            ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
-            ("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441),
-        }
+        # Preserve the runner that first supported the standalone lifecycle lane.
+        historical_runners = {("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441)}
+        if not long_lifecycle:
+            historical_runners.update({
+                ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
+                ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
+            })
         observed_runner = item["source"]["runner"]
         require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or
-                (not long_lifecycle and not sdk_64k and (observed_runner["sha256"], observed_runner["size_bytes"]) in ordinary_runners),
+                (not sdk_64k and (observed_runner["sha256"], observed_runner["size_bytes"]) in historical_runners),
                 "Guest journal runner source differs from current protocol")
         log = qemu["protocol"]["log"]["path"]
         protocol_argv = ["-chardev", "file,id=qaplet-evidence,path=" + log.replace(",", ",,"),
