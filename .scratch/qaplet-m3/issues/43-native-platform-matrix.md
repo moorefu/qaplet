@@ -40,3 +40,5 @@
 2026-11-30，接入五个 GitHub 原生目标的固定 Node 差分和 1,000／100 验收。Darwin 已实现原生 CPU／Rosetta、Mach-O、私有进程组及 XNU 资源观察。实际 macOS x64／ARM64 和 Linux ARM64 仍待在新供应上运行。第 43 票保持 `in_progress`。[CI 接入和原件](../validation-github-ci.md)
 
 2026-11-30，保存两轮 GitHub 五个目标的原始 ZIP。`0fb9b96` 通过两种 Linux、两种 macOS 的 1,000／100，以及 Windows 的混合 100 次。Windows 两轮在第 122 次销毁后超出资源基线，第二轮实测 150 个句柄，基线 149，线程仍为 7。两轮同供件的 Windows 本机 1,000 次严格复核均通过。五平台固定 Node 实跑保留兼容差异及必需矩阵缺项。本票为 `in_progress`。[两轮结果与原件](../validation-github-ci.md)
+
+2026-11-30，第三轮的两种 macOS 已通过修正后的 `chdir` 原生差分。两种 Linux 和两种 macOS 再次通过 1,000／100，Windows 的 100 次通过，第 122 次生命周期仍超基线，新诊断确认额外槽位类型为 `Event`。同供件 Windows 本机 1,000 次通过。五原生矩阵仍有兼容差异和 339–348 项必需目录未运行；封存 `48b9423` 的新增搬迁回读保留原供件身份。本票继续为 `in_progress`。[第三轮原始作业与矩阵](../validation-github-ci.md#第三轮验收)
