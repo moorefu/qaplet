@@ -154,6 +154,22 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'QEMU interval exceeded'):
             verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
+    def test_replay_rejects_qemu_interval_outside_host_report(self):
+        report = deepcopy(self.guest)
+        qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
+        for field in ('started_at', 'finished_at'):
+            qemu[field] = (stamp(qemu[field]) + timedelta(days=100)).isoformat()
+        with self.assertRaisesRegex(ValueError, 'QEMU interval is outside the host report'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_rejects_bounded_monotonic_elapsed_inconsistent_with_wall_time(self):
+        report = deepcopy(self.guest)
+        qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
+        wall_seconds = (stamp(qemu['finished_at']) - stamp(qemu['started_at'])).total_seconds()
+        qemu['elapsed_seconds'] = 1799 if wall_seconds < 1790 else 4
+        with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed time disagrees with wall time'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
     def test_replay_requires_finite_bounded_qemu_monotonic_elapsed(self):
         for elapsed in (None, float('nan'), -1, 1802):
             with self.subTest(elapsed=elapsed):
@@ -165,6 +181,12 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
                     qemu['elapsed_seconds'] = elapsed
                 with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed'):
                     verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_sdk_64k_rejects_the_previous_standalone_runner(self):
+        report = deepcopy(self.guest)
+        report['source']['runner'].update(PREVIOUS_RUNNER)
+        with self.assertRaisesRegex(ValueError, 'runner source differs from current protocol'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
     def test_replay_rejects_a_different_init_even_with_matching_sidecar_identity(self):
         report = deepcopy(self.guest)
@@ -199,3 +221,31 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
                 evidence = Evidence({'path_mappings': [{'source': journal['path'], 'root': replacement}]}, ROOT)
                 with self.assertRaisesRegex(ValueError, 'booted /init'):
                     verify_guest_transport(evidence, report, {}, sdk_64k=True)
+
+
+PREVIOUS_RUNNER = {
+    'sha256': 'a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716',
+    'size_bytes': 32998,
+}
+
+
+@unittest.skipUnless(os.environ.get('QAPLET_STANDALONE_LIFECYCLE_GUEST_REPORT'),
+                     'Actual standalone lifecycle guest report required')
+class ActualStandaloneLifecycleGuestTransport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.guest = Evidence({}, ROOT).report(os.environ['QAPLET_STANDALONE_LIFECYCLE_GUEST_REPORT'], 'arm64-guest')
+        verify_guest_transport(Evidence({}, ROOT), cls.guest, {}, long_lifecycle=True)
+
+    def test_replay_admits_exact_previous_runner_for_standalone_lifecycle(self):
+        report = deepcopy(self.guest)
+        report['source']['runner'].update(PREVIOUS_RUNNER)
+        verify_guest_transport(Evidence({}, ROOT), report, {}, long_lifecycle=True)
+
+        for runner in (dict(PREVIOUS_RUNNER, size_bytes=32999), {
+                'sha256': '34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f',
+                'size_bytes': 31332}):
+            with self.subTest(runner=runner):
+                report['source']['runner'].update(runner)
+                with self.assertRaisesRegex(ValueError, 'runner source differs from current protocol'):
+                    verify_guest_transport(Evidence({}, ROOT), report, {}, long_lifecycle=True)
