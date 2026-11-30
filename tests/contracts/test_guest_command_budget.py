@@ -45,13 +45,15 @@ class GuestCommandBudget(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
                 arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, long_lifecycle=True)
 
-    def test_authoritative_catalog_only_extends_the_1100_cycle_command(self):
+    def test_authoritative_catalog_only_extends_the_long_cycle_commands(self):
         commands = sdk_guest.catalog(65536)
         explicit = {c['case_id']: c['timeout_seconds'] for c in commands if 'timeout_seconds' in c}
-        self.assertEqual(explicit, {'qaplet-host.m2-process-js-cycles': 300})
-        command = next(c for c in commands if c['case_id'] in explicit)
-        self.assertIn('1000 actual create/spawn/reap/close/quiesce/destroy', command['expected_stdout'])
-        self.assertIn('100 mixed binary IO/cancel/strict-error cycles', command['expected_stdout'])
+        self.assertEqual(explicit, {'qaplet-host.m2-process-js-cycles': 300, 'qaplet-host.m3-cjs': 180})
+        by_id = {command['case_id']: command for command in commands}
+        process = by_id['qaplet-host.m2-process-js-cycles']
+        self.assertIn('1000 actual create/spawn/reap/close/quiesce/destroy', process['expected_stdout'])
+        self.assertIn('100 mixed binary IO/cancel/strict-error cycles', process['expected_stdout'])
+        self.assertIn('--m3-cjs', by_id['qaplet-host.m3-cjs']['argv'])
 
     def test_invalid_explicit_budget_is_refused_before_inputs_or_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
