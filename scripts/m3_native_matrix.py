@@ -46,6 +46,7 @@ SUITES = [
     )),
     "tests/fixtures/node-duplex/suite.json",
     "tests/fixtures/node-readline/oracle-suite.json",
+    "tests/fixtures/node-oracle/buffer-suite.json",
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"

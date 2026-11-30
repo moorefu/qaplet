@@ -1,0 +1,252 @@
+{
+  "cases": [
+    {
+      "id": "09-construction",
+      "api": "Buffer",
+      "option": "ESM/global identity, construction and shared views",
+      "fixture": "../node-buffer/construction.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-text",
+      "api": "Buffer",
+      "option": "text encodings, byteLength, write and fill",
+      "fixture": "../node-buffer/text.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-text-codecs",
+      "api": "TextEncoder and TextDecoder",
+      "option": "UTF-8 and UTF-16LE, error and streaming behavior",
+      "fixture": "../node-buffer/text-codecs.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-errors",
+      "api": "Buffer",
+      "option": "invalid arguments and synchronous error fields",
+      "fixture": "../node-buffer/errors.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-mutable",
+      "api": "Buffer",
+      "option": "resizable and transferable backing, shared growth and receiver checks",
+      "fixture": "../node-buffer/mutable.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-encoding-cases",
+      "api": "Buffer",
+      "option": "fixed Node encoding vectors and aliases",
+      "fixture": "../node-buffer/encoding-cases.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-intrinsics",
+      "api": "Buffer",
+      "option": "intrinsic stability under public overrides",
+      "fixture": "../node-buffer/intrinsics.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-identity-cjs",
+      "api": "Buffer",
+      "option": "CJS identity, cache and ESM interoperation",
+      "fixture": "../node-buffer/identity-cjs.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-copy-edges",
+      "api": "Buffer.copy",
+      "option": "offset coercion, typed targets and detached sources",
+      "fixture": "../node-buffer/copy-edges.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-subarray",
+      "api": "Buffer.subarray and Buffer.slice",
+      "option": "single start conversion and returned bytes",
+      "fixture": "../node-buffer/review-subarray.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-utf16",
+      "api": "TextDecoder",
+      "option": "UTF-16LE decoding across surrogate boundaries",
+      "fixture": "../node-buffer/review-utf16.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-concat",
+      "api": "Buffer.concat",
+      "option": "input validation and result length",
+      "fixture": "../node-buffer/review-concat.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-from-shadow",
+      "api": "Buffer.from",
+      "option": "typed array length override",
+      "fixture": "../node-buffer/review-from-shadow.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-decoder-options",
+      "api": "TextDecoder",
+      "option": "function used as decode options",
+      "fixture": "../node-buffer/review-decoder-options.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-edges",
+      "api": "Buffer and text codecs",
+      "option": "construction, conversion and codec edge cases",
+      "fixture": "../node-buffer/review-edges.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-fill-bigint",
+      "api": "Buffer.fill",
+      "option": "BigInt conversion rejection",
+      "fixture": "../node-buffer/fill-bigint.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-fill-defaults",
+      "api": "Buffer.fill",
+      "option": "value conversion with omitted and explicit offsets on empty buffers",
+      "fixture": "../node-buffer/fill-defaults.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-fill-overloads",
+      "api": "Buffer.fill",
+      "option": "ranges, encodings and overloads",
+      "fixture": "../node-buffer/fill-overloads.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-fill-side-effects",
+      "api": "Buffer.fill",
+      "option": "coercion order and side effects",
+      "fixture": "../node-buffer/fill-side-effects.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-fill-encoding-argument",
+      "api": "Buffer.fill",
+      "option": "encoding argument coercion and fallback",
+      "fixture": "../node-buffer/fill-encoding-argument.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-codec-private-state",
+      "api": "TextDecoder",
+      "option": "state under public property overrides",
+      "fixture": "../node-buffer/review-codec-private-state.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "09-review-decoder-volatile",
+      "api": "TextDecoder",
+      "option": "volatile fatal and ignoreBOM getters and decoded byte results",
+      "fixture": "../node-buffer/review-decoder-volatile.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-integers",
+      "api": "Buffer",
+      "option": "integer widths, endian modes and bounds",
+      "fixture": "../node-buffer/numeric-integers.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-bigint",
+      "api": "Buffer",
+      "option": "signed and unsigned 64-bit BigInt reads and writes",
+      "fixture": "../node-buffer/numeric-bigint.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-floats",
+      "api": "Buffer",
+      "option": "Float and Double endian modes and boundaries",
+      "fixture": "../node-buffer/numeric-floats.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-errors",
+      "api": "Buffer",
+      "option": "numeric argument errors and ordering",
+      "fixture": "../node-buffer/numeric-errors.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-receivers",
+      "api": "Buffer",
+      "option": "numeric method receiver and coercion validation",
+      "fixture": "../node-buffer/numeric-receivers.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-aliases",
+      "api": "Buffer",
+      "option": "numeric aliases and shared view behavior",
+      "fixture": "../node-buffer/numeric-aliases.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-intrinsics",
+      "api": "Buffer",
+      "option": "numeric operations under intrinsic overrides",
+      "fixture": "../node-buffer/numeric-intrinsics.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-reference",
+      "api": "Buffer",
+      "option": "numeric round trips and offset behavior",
+      "fixture": "../node-buffer/numeric-reference.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    },
+    {
+      "id": "10-numeric-coercion",
+      "api": "Buffer",
+      "option": "numeric argument conversion and side effects",
+      "fixture": "../node-buffer/numeric-coercion.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "raw", "stderr": "empty"}
+    }
+  ]
+}
