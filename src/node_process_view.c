@@ -259,7 +259,12 @@ static JSValue cwd_error(JSContext *c,int error,const char *destination){
     case EACCES:name="EACCES";if(IsWindows())number=-4092;break;
     case EPERM:name="EPERM";if(IsWindows())number=-4048;break;
     case EINVAL:name="EINVAL";if(IsWindows())number=-4071;break;
-    case ENAMETOOLONG:name="ENAMETOOLONG";if(IsWindows())number=-4064;break;
+    case ENAMETOOLONG:
+      name="ENAMETOOLONG";
+      if(IsWindows())number=-4064;
+      /* Node exposes libuv's native XNU errno for chdir. */
+      else if(IsXnu())number=-63;
+      break;
     case ELOOP:name="ELOOP";if(IsWindows())number=-4067;break;
     case EBUSY:name="EBUSY";if(IsWindows())number=-4082;break;
     case EIO:name="EIO";if(IsWindows())number=-4070;break;
