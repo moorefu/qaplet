@@ -264,7 +264,7 @@
         "portable-build"
       ],
       "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 10,
+      "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 25 || 10 }}",
       "strategy": {
         "fail-fast": false,
         "matrix": "${{ fromJSON(needs.tier-plan.outputs.native_matrix) }}"
