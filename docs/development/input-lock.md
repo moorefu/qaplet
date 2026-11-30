@@ -67,6 +67,21 @@ M3 21 复审修复沿用第 14 票的十一项 overlay，再应用原 Promise �
 Bellard Commit、Tree、VERSION 和许可。两条原组合及未修复的组合基线保留各自锁记录。
 受控供应、普通供应和回归范围见 [21 复审修复](../../.scratch/qaplet-m3/21-rejection-repair-validation.md)。
 
+### M3 43 CommonJS 命名导出
+
+新增 Atom 接口，保留 CommonJS 静态导出属性名中的 U+0000。从已核验的本地 Git 对象重建原
+Bellard Commit 和 Tree，核对原始 inventory 后应用有序补丁。旧锁、补丁清单和缓存保留原身份。
+新 patchset 为 `95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f`，
+input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`。
+
+[候选原件](../../toolchains/m3-43-cjs-nul-export-candidate.lock.json) 来自冻结提交
+`6b25cce5087c95ba4ae7b87196c517bc6042f17e`。Ubuntu 受控供应报告摘要为
+`24ffd95ceb216039261fc6d353ed6d3ea25dd59e0b3332bb66b708c986c82585`。Ubuntu WSL x64 和 Windows x64 消费
+同一 CLI，各通过固定 Node v24.21.0 的命名导出、19 项互操作、5 项 CJS 和 9 项 JSON 差分。
+两宿主各通过包外纯 C 的四个额度与退役用例，并确认静态与动态模块说明符中的 NUL 被拒绝。
+原件索引 `selected-handoff.json` 的 SHA-256 为
+`92bf36f4d1fbad53a1170a3a71ea928deb741cdab9fc71aeb9b7ebe7220c493e`。此次晋级只更改 canonical lock 的状态字段。
+
 | 字段 | 合同 |
 | --- | --- |
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |
