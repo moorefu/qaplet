@@ -56,10 +56,13 @@ disabled. Ambient `NODE_OPTIONS`, `NODE_PATH`, `NODE_EXTRA_CA_CERTS` and
 Select `tests/fixtures/node-oracle/interop-suite.json` as `--suite` for the
 declared ESM and CommonJS interop cases. It lists each syntax, load order and
 failure branch with its exact companion files. Run
-`tests/fixtures/node-oracle/interop-nul-boundary-suite.json` separately to observe
-the declared embedded NUL difference. The current native ESM export-name API
-accepts NUL-terminated names, so Qaplet omits the named slot and retains the
-property on the CommonJS default value. The SDK quota cases use
+`tests/fixtures/node-oracle/interop-nul-boundary-suite.json` separately. It compares
+`observation.json` for the named slot whose key contains U+0000, the corresponding
+property on the CommonJS default export, and the separate prefix export.
+Qaplet uses the full property atom to register and populate the named slot.
+The fixture's `known_difference` records the historical behavior. Earlier
+Qaplet builds omitted the named slot and preserved both the default property
+and the prefix export. The SDK quota cases use
 `tests/native/sdk_node_interop_quota.c` with the supplied public header and
 archives in a fresh writable directory. They exercise per-file and aggregate
 source limits, module count, and retained source after a link failure.

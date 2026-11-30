@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "806e12919a92328e6198b539f3162bb550ac11d6da36cc0669f99e3f8a13ba66",
-      "size_bytes": 43935
+      "sha256": "8aeae3c89f7c314b7149da4af5d538739cd887af4f53974033156123cc43bec0",
+      "size_bytes": 44356
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "b9157ad166409d89bf0924ae0ac5712a586c0b82f09211660169ff395cb50c5c",
-      "size_bytes": 8120
+      "sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f",
+      "size_bytes": 8541
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -118,6 +118,11 @@
       "path": "third_party/quickjs/patches/0013-node-error-stack-capture.patch",
       "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
       "size_bytes": 6963
+    },
+    {
+      "path": "third_party/quickjs/patches/0014-module-export-atoms.patch",
+      "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d",
+      "size_bytes": 3112
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -194,8 +199,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "42e1af81e081e92270ff49d6a7e35291c0b096ad8fdaf9dbb9277e2c3fe9a717",
-      "patchset_sha256": "b9157ad166409d89bf0924ae0ac5712a586c0b82f09211660169ff395cb50c5c"
+      "source_sha256": "11e0d82686086530e3e878943500fad89c9ac7528490f1ce33e08bdce9660023",
+      "patchset_sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f"
     },
     "cosmocc": {
       "archive": {
