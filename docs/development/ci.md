@@ -181,10 +181,13 @@ timing_limitation，不计入 workflow span；原始 API 保留。实际执行/�
 
 guest 通用 `--command-timeout` 仍为 1–60 秒，整个 QEMU 最多 900 秒。显式命令 manifest
 可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗；实际 shell 和报告使用该值。
-SDK 权威 catalog 仅为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明
-300 秒，原生和 guest 共用该声明；其他命令保持原限时。消费者核对声明与实际 budget，并拒绝报告自行扩大预算、
-超时、强杀、错误输出或未完成周期；Runtime 自身执行/清理期限不变。这是长循环的
-验证执行预算，不增加产品吞吐承诺。首次 60 秒失败原件保留，不追改为通过。
+SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明
+300 秒，为 `qaplet-host.m3-cjs` 的真实 1024 个 Runtime 创建、CJS 执行、关闭及销毁周期
+声明 180 秒。Fast Linux 和 Cross 原生 SDK 通过 `sdk.py run` 使用同一 catalog，64K guest
+通过 `sdk_guest.py export` 将声明写入 manifest，并在 `sdk_guest.py import` 时核对实际限时。
+其他命令保持原限时。消费者拒绝报告自行扩大预算、超时、强杀、错误输出或未完成周期。
+这是长循环的验证执行预算，Runtime 自身执行/清理期限不变，不增加产品吞吐承诺。
+M2 首次 60 秒失败原件保留，不追改为通过。
 
 1. 先按待验证的提交 SHA 找到对应 run，读取 status/conclusion。run 已 completed/success 即完成成功核验；将 SHA、run 链接和结果写回任务证据。
 2. run 失败时读取 job 摘要，定位失败步骤，再读该 job 的日志。日志只有 blocked/摘要时，从已上传的 artifact 读取具体 reason 和原始命令日志。
