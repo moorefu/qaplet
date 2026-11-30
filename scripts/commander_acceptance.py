@@ -128,8 +128,9 @@ def import_observation(stdout, side):
     if not isinstance(actual, dict):
         raise ValueError('Expected an object from the original package import fixture')
     providers = {key: actual.pop(key) for key in ('commandIsEmitter', 'childSpawn', 'childClass', 'fs', 'path', 'util')}
-    if providers != dict(commandIsEmitter=True, childSpawn='function', childClass='function',
-                         fs='function', path='function', util='active'):
+    if (providers['commandIsEmitter'] is not True or
+            providers != dict(commandIsEmitter=True, childSpawn='function', childClass='function',
+                              fs='function', path='function', util='active')):
         raise ValueError('Original package and builtin imports did not expose their API')
     if side == 'oracle':
         expected = dict(release='node', runtimeVersion='v24.21.0', node='24.21.0')

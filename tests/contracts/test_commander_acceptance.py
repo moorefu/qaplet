@@ -125,6 +125,23 @@ class CommanderReplayContract(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'help/product.*saved observations'):
                         replay(Originals([]), changed, raw, target, node, product, lock)
 
+            for command_is_emitter in (1, 1.0):
+                with self.subTest(command_is_emitter=command_is_emitter):
+                    changed = json.loads(json.dumps(receipt))
+                    observed = next(row['product'] for row in changed['cases']
+                                    if row['variant'] == 'original-imports')
+                    stdout_log = Path(observed['command']['logs']['stdout']['path'])
+                    original_stdout = stdout_log.read_bytes()
+                    observed['imports']['commandIsEmitter'] = command_is_emitter
+                    observed['stdout'] = json.dumps(observed['imports'])
+                    try:
+                        stdout_log.write_bytes(observed['stdout'].encode())
+                        observed['command']['logs']['stdout'] = identity(stdout_log)
+                        with self.assertRaisesRegex(ValueError, 'original-imports/product.*saved observations'):
+                            replay(Originals([]), changed, raw, target, node, product, lock)
+                    finally:
+                        stdout_log.write_bytes(original_stdout)
+
             with self.subTest(capture='Oracle profile aliases Commander stderr'):
                 profile_stderr.unlink()
                 try:
