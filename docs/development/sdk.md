@@ -576,7 +576,11 @@ producer-derived ARM64 loader. It emits the required public case catalog with
 `evidence_verified=false`. Import and its read-only `verify` alias replay the
 locked system/TCG command, kernel/config and signed-input identities, actual
 serial CPU/page facts, original raw logs, before/after payload hashes, cleanup
-and the authoritative process catalog. Guest results remain
+and the authoritative process catalog. For the 64 KiB profile, retain
+`evidence/<report_id>/qemu-clock.json` with the guest report. Import checks the
+exact QEMU UTC endpoints and their containment in the host report, and derives
+the elapsed time subject to the 1,800-second limit from the original monotonic
+nanosecond endpoints. Guest results remain
 `execution_mode=emulated-system`. Native coverage takes priority; qemu-user and
 cross compilation supply no kernel coverage.
 

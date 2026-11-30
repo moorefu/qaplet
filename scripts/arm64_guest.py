@@ -403,10 +403,17 @@ def execute(args, report, directory):
     sampler = ResourceSampler(directory, args.qemu, min(args.timeout, 900))
     try:
         with sampler:
-            started = time.monotonic()
+            if sdk_64k:
+                started_ns = time.monotonic_ns()
             executed, serial, errors = run(report, directory, "qemu-serial", argv, args.timeout, expected=None)
             if sdk_64k:
-                executed["elapsed_seconds"] = time.monotonic() - started
+                finished_ns = time.monotonic_ns()
+                executed["elapsed_seconds"] = (finished_ns - started_ns) / 1_000_000_000
+                clock = directory / "qemu-clock.json"
+                write_json(clock, {"report_id": report["report_id"], "started_at": executed["started_at"],
+                                   "finished_at": executed["finished_at"], "started_monotonic_ns": started_ns,
+                                   "finished_monotonic_ns": finished_ns})
+                report["qemu"]["clock"] = identity(clock)
     finally:
         report['resource_observation'] = sampler.summary()
         if long_lifecycle or sdk_64k:
