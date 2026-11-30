@@ -38,3 +38,5 @@
 2026-11-29，新供应 `48b9423` 在两端各重跑 1,000 次生命周期和 100 次混合资源，均通过。严格矩阵的 Ubuntu 行通过 85 项，Windows 行通过 84 项，各保留两项已知差异，分别还有 346 和 348 个必需项未计分。三个原生目标待执行，部分专用 C、终端／信号、子进程及原版应用报告仍待接入。执行状态为 `in_progress`。[当前供件和原件](../validation-48b9423-platform.md)
 
 2026-11-30，接入五个 GitHub 原生目标的固定 Node 差分和 1,000／100 验收。Darwin 已实现原生 CPU／Rosetta、Mach-O、私有进程组及 XNU 资源观察。实际 macOS x64／ARM64 和 Linux ARM64 仍待在新供应上运行。第 43 票保持 `in_progress`。[CI 接入和原件](../validation-github-ci.md)
+
+2026-11-30，保存两轮 GitHub 五个目标的原始 ZIP。`0fb9b96` 通过两种 Linux、两种 macOS 的 1,000／100，以及 Windows 的混合 100 次。Windows 两轮在第 122 次销毁后超出资源基线，第二轮实测 150 个句柄，基线 149，线程仍为 7。两轮同供件的 Windows 本机 1,000 次严格复核均通过。五平台固定 Node 实跑保留兼容差异及必需矩阵缺项。本票为 `in_progress`。[两轮结果与原件](../validation-github-ci.md)
