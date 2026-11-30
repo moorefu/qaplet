@@ -1,4 +1,5 @@
 {
+  "schema": "qaplet.child-process-oracle-template.v1",
   "stdio": "regular-files",
   "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"},
   "cases": [

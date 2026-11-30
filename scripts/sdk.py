@@ -243,7 +243,8 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
 RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",
            "tests/fixtures/node-oracle/child-process-flood.mjs", "tests/fixtures/node-oracle/child-process-context.mjs",
-           "tests/fixtures/node-oracle/child-process-stdio.mjs", "scripts/node_child_process_acceptance.py")
+           "tests/fixtures/node-oracle/child-process-stdio.mjs", "tests/fixtures/node-oracle/child-process-suite.json",
+           "scripts/node_child_process_acceptance.py")
 RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs", "tests/fixtures/node-oracle/child-process-edges.mjs")
 RECIPE += ("tests/fixtures/node-oracle/child-process-inherit-pipe.mjs",)
 RECIPE += ("tests/fixtures/node-oracle/child-process-execfile.mjs", "tests/fixtures/node-oracle/child-process-execfile-types.ts")

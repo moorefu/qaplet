@@ -19,6 +19,8 @@ import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
 from input_lock import InputLock, check_loader_bundle, check_portable_helper
+from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
+                                           read_child_process_template, resolve_child_cases)
 from workflow_support import identity, write_json
 
 
@@ -39,7 +41,6 @@ HISTORICAL_ORACLE_HANDOFFS = {
     HISTORICAL_HANDOFF_SHA: HISTORICAL_SOURCE,
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
-CHILD_PROCESS = "tests/fixtures/node-oracle/child-process-suite.json"
 WINDOWS_CHILD = "sdk/process-child.exe"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
@@ -78,8 +79,8 @@ BACKENDS = {
     "36-spawn-inherit-pipe-lease": (
         set(TARGETS) - {"win-x64"}, "POSIX inherited pipe status flags",
     ),
-    "37-execfile-timeout-abort": ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM"),
-    "37-execfile-overflow-abort": ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM"),
+    **{case_id: ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM")
+       for case_id in LINUX_HELD_CASES},
 }
 
 
@@ -203,15 +204,17 @@ def verify_child(originals, child, cli, target, handoff, supplier):
     require(child["path"] == str(expected_path) and same_actual_leaf(
         local, child_path(originals.file(cli), target)), "Native child is outside the selected SDK artifacts")
     if target == "win-x64":
-        expected, = [item for item in supplier["distribution"] if item["file"] == WINDOWS_CHILD]
-        member, = [item for item in supplier["package"]["members"] if item["file"] == WINDOWS_CHILD]
-        require(same(member, expected) and same(handoff["archive"], supplier["package"]),
-                "Native child differs from the SDK package inventory")
-        with zipfile.ZipFile(originals.file(handoff["archive"])) as package:
-            require(local.read_bytes() == package.read(WINDOWS_CHILD), "Native child differs from the SDK ZIP member")
+        name = WINDOWS_CHILD
+        expected, = [item for item in supplier["distribution"] if item["file"] == name]
     else:
+        name = expected_path.name
         expected, = [item for item in supplier["artifacts"] if item["name"] == "qaplet-host"]
     require(same(child, expected), "Native child differs from the selected Ubuntu supply")
+    member, = [item for item in supplier["package"]["members"] if item["file"] == name]
+    require(same(member, expected) and same(handoff["archive"], supplier["package"]),
+            "Native child differs from the SDK package inventory")
+    with zipfile.ZipFile(originals.file(handoff["archive"])) as package:
+        require(local.read_bytes() == package.read(name), "Native child differs from the SDK ZIP member")
     return local
 
 
@@ -222,28 +225,9 @@ def child_context_paths(report, target):
 
 
 def child_suite(target, fixture_directory, child, loader, context, missing):
-    definition = read(ROOT / CHILD_PROCESS)
-    cases = []
-    child_prefix = [child, "--m2-process-child"] if loader else []
-    for entry in definition["cases"]:
-        if target not in BACKENDS.get(entry["id"], (TARGETS, None))[0]:
-            continue
-        case = {**entry, "stdio": definition["stdio"], "contract": definition["contract"]}
-        mode = case.pop("child")
-        if mode == "context":
-            args = [str(context.parent.parent), context.name, *child_prefix]
-        elif mode == "missing":
-            args = [str(missing), "literal"]
-        elif loader:
-            args = [loader, *child_prefix, mode, "unused"]
-        else:
-            args = [child, mode]
-        case["arguments"] = [*entry.get("arguments", []), *args]
-        case["fixture"] = str(fixture_directory / entry["fixture"])
-        case["api"] = ("spawn, ChildProcess, stdout, stderr, exit, close" if entry["id"].startswith("36-")
-                       else "execFile, ChildProcess, callback, stdout, stderr, exit, close")
-        cases.append(case)
-    return {"cases": cases}
+    template = read_child_process_template()
+    entries = [entry for entry in template["cases"] if target in BACKENDS.get(entry["id"], (TARGETS, None))[0]]
+    return resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing)
 
 
 def collect_oracle(args):

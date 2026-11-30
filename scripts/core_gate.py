@@ -258,10 +258,15 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         # The supervisor starts the watchdog after spawn and retains raw logs after exit.
         limit = SDK_64K_RUN_TIMEOUT + 1
         start, end = interval(command)
-        require((end - start).total_seconds() <= limit, '64 KiB SDK guest QEMU interval exceeded suite watchdog')
+        wall_seconds = (end - start).total_seconds()
+        require(wall_seconds <= limit, '64 KiB SDK guest QEMU interval exceeded suite watchdog')
+        host_start, host_end = interval(item)
+        require(host_start <= start <= end <= host_end, '64 KiB SDK guest QEMU interval is outside the host report')
         elapsed = command.get('elapsed_seconds')
         require(type(elapsed) in (int, float) and 0 < elapsed <= limit,
                 '64 KiB SDK guest QEMU monotonic elapsed time missing or outside suite watchdog')
+        # The monotonic clock brackets the command wrapper and its report bookkeeping.
+        require(abs(elapsed - wall_seconds) <= 1, '64 KiB SDK guest QEMU monotonic elapsed time disagrees with wall time')
     elif not long_lifecycle:
         require(item.get('watchdog_scope') is None and command['timeout_seconds'] <= 900,
                 'Ordinary guest must execute within the ordinary watchdog')
@@ -271,13 +276,15 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     protocol_argv = []
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        # Preserve the runner that first supported the standalone lifecycle lane.
-        historical_runners = {("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441)}
+        # The first standalone lifecycle runner and the predecessor of the current protocol (904491e).
+        historical_runners = {
+            ("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441),
+            ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
+        }
         if not long_lifecycle:
             historical_runners.update({
                 ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
                 ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
-                ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
             })
         observed_runner = item["source"]["runner"]
         require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or

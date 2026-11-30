@@ -16,7 +16,7 @@ sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_oracle_case, replay_relocated,
                               verify_case_files,
-                              native_host, verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
+                              native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 import sdk_node_example
 from workflow_support import identity, write_json
@@ -420,6 +420,31 @@ class OracleInvocationContract(unittest.TestCase):
 
 
 class NativeM3MatrixContract(unittest.TestCase):
+    def test_posix_child_must_match_the_exact_sdk_zip_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cli, child, archive = (root / name for name in ("qaplet.com", "qaplet-host.com", "qaplet-sdk.zip"))
+            cli.touch()
+            child.write_bytes(b"Recorded child bytes")
+            original = "/supplied/sdk/artifacts"
+            cli_ref = {**identity(cli), "path": f"{original}/{cli.name}"}
+            child_ref = {**identity(child), "path": f"{original}/{child.name}"}
+            supplier = {"report_kind": "qaplet-sdk", "scope": "build", "status": "pass", "host": {"os": "Linux"},
+                        "sdk_recipe": {"working_tree_dirty": False, "git_commit": "source", "sha256": "recipe"},
+                        "artifacts": [{**child_ref, "name": "qaplet-host"}]}
+            handoff = {"source": "source", "recipe": "recipe"}
+            for payload in (child.read_bytes(), b"Different ZIP member"):
+                originals = Originals([f"{original}={root}"])
+                with ZipFile(archive, "w") as package:
+                    package.writestr(child.name, payload)
+                handoff["archive"] = identity(archive)
+                supplier["package"] = {**handoff["archive"], "members": [{**child_ref, "file": child.name}]}
+                if payload == child.read_bytes():
+                    self.assertEqual(verify_child(originals, child_ref, cli_ref, "linux-x64", handoff, supplier), child)
+                else:
+                    with self.assertRaisesRegex(ValueError, "differs from the SDK ZIP member"):
+                        verify_child(originals, child_ref, cli_ref, "linux-x64", handoff, supplier)
+
     def test_catalog_maps_child_process_differentials_on_applicable_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"

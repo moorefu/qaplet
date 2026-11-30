@@ -15,6 +15,38 @@ from node_oracle import identity
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/node-oracle"
+CHILD_PROCESS_TEMPLATE = "tests/fixtures/node-oracle/child-process-suite.json"
+LINUX_HELD_CASES = {"37-execfile-timeout-abort", "37-execfile-overflow-abort"}
+
+
+def read_child_process_template():
+    template = json.loads((ROOT / CHILD_PROCESS_TEMPLATE).read_bytes())
+    if template.get("schema") != "qaplet.child-process-oracle-template.v1":
+        raise ValueError("Unknown child-process Oracle template")
+    return template
+
+
+def resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing):
+    """Resolve case metadata into an executable Oracle suite for one native child."""
+    cases = []
+    child_prefix = [child, "--m2-process-child"] if loader else []
+    for entry in entries:
+        case = {**entry, "stdio": template["stdio"], "contract": template["contract"]}
+        mode = case.pop("child")
+        if mode == "context":
+            args = [str(context.parent.parent), context.name, *child_prefix]
+        elif mode == "missing":
+            args = [str(missing), "literal"]
+        elif loader:
+            args = [loader, *child_prefix, mode, "unused"]
+        else:
+            args = [child, mode]
+        case["arguments"] = [*entry.get("arguments", []), *args]
+        case["fixture"] = str(fixture_directory / entry["fixture"])
+        case["api"] = ("spawn, ChildProcess, stdout, stderr, exit, close" if entry["id"].startswith("36-")
+                       else "execFile, ChildProcess, callback, stdout, stderr, exit, close")
+        cases.append(case)
+    return {"cases": cases}
 
 
 def supplied_artifact(report, name, path):
@@ -79,15 +111,12 @@ def main():
         child = artifacts / "qaplet-host.com"
         child_source = supplied_artifact(report, "qaplet-host", child)
         child_prefix = [str(child), "--m2-process-child"]
-        arguments = [*prefix, *child_prefix, "--flood", "unused"]
     else:
         child = artifacts / "sdk/process-child.exe"
         child_source = identity(child)
         expected = next(item for item in report["distribution"] if item["file"] == "sdk/process-child.exe")
         if child_source["sha256"] != expected["sha256"]:
             raise ValueError("Supplied Windows child differs from the Ubuntu build")
-        arguments = [str(child), "--flood"]
-        child_prefix = []
     out = args.output_dir.resolve()
     out.mkdir(parents=True)
     fixture = FIXTURES / f"child-process-{args.case}.mjs"
@@ -97,83 +126,17 @@ def main():
         return run_inherit_pipe(out, command, {"supplier": identity(build_report), "source": report["sdk_recipe"],
                                 "cli": supplied_artifact(report, "qaplet", cli), "child": child_source,
                                 "fixture": identity(fixture), "loader": identity(args.loader.resolve())})
+    resolved_child = None
     if args.case == "context":
-        directory = out / "child cwd 子"
-        executables = directory / "bin"
+        executables = out / "child cwd 子" / "bin"
         executables.mkdir(parents=True)
         resolved_child = executables / ("qaplet-probe.exe" if args.target == "win-x64" else "qaplet-probe")
         shutil.copy2(args.loader if args.loader else child, resolved_child)
-        arguments = [str(directory), resolved_child.name, *child_prefix]
-        variant = "Relative PATH plus changes to instance cwd and env after spawn, explicit cwd/env and exact argv"
-    else:
-        resolved_child = None
-        variant = "Actual native direct child with independent binary stdout and stderr"
-    case = {
-        "id": f"36-spawn-{args.case}",
-        "api": "spawn, ChildProcess, stdout, stderr, exit, close",
-        "option": variant,
-        "fixture": str(fixture),
-        "arguments": arguments,
-        "stdio": "regular-files",
-        "contract": {"exit_code": 0, "stdout": "raw", "stderr": "raw"},
-    }
-    suite = {"cases": [case]}
-    if args.case == "stdio":
-        fixture_args = [*prefix, *child_prefix, "--pipe", "unused"] if prefix else [str(child), "--pipe"]
-        suite["cases"] = [
-            dict(case, id="36-spawn-inherit", arguments=["inherit", *fixture_args],
-                 stdin_bytes=[73, 0, 255, 78, 10], option="Actual authorized regular files"),
-            dict(case, id="36-spawn-pipe", arguments=["pipe", *fixture_args],
-                 option="Binary pipe stdin, both outputs and closed write end"),
-        ]
-    if args.case == "signal":
-        case["arguments"] = [*prefix, *child_prefix, "--hang", "unused"] if prefix else [str(child), "--hang"]
-        case["option"] = "Signal requested after a ready byte and confirmed by native termination"
-    if args.case == "edges":
-        def child_args(mode):
-            return [*prefix, *child_prefix, mode, "unused"] if prefix else [str(child), mode]
-        suite["cases"] = [
-            dict(case, id="36-spawn-missing", arguments=["missing", str(out/"missing-executable"), "literal"],
-                 option="Actual executable lookup failure, error fields and close"),
-            dict(case, id="36-spawn-eof", arguments=["eof", *child_args("--eof-before-exit")],
-                 option="Both output descriptors close while child still waits for stdin EOF"),
-            dict(case, id="36-spawn-epipe", arguments=["broken", *child_args("--broken-input")],
-                 option="Native EPIPE while a direct child remains alive without a stdin reader"),
-        ]
-    if args.case == "execfile":
-        modes = {
-            "success": ("--pipe", "Binary stdout and stderr, callback and close order"),
-            "order": ("--pipe", "Prepended close listener precedes the execFile callback"),
-            "missing": (None, "Actual executable lookup failure and callback error fields"),
-            "abort": ("--cancel-output", "Abort while live, preserving acquired binary output"),
-            "pre-data": ("--cancel-output", "Prepended data abort comes before output capture"),
-            "pre-abort": ("--hang", "Already aborted signal with one callback before close"),
-            "timeout": ("--hang", "Timeout with actual SIGKILL, preserving partial output"),
-            "completion": ("--pipe", "Natural exit before Abort and timeout"),
-            "boundary": ("--flood", "Default exact 1 MiB stdout plus independent stderr"),
-            "overflow": ("--flood", "Stdout overflow and exact binary prefix"),
-            "stderr": ("--exec-output", "Stderr overflow and Oracle UTF-16 slicing"),
-            "unicode": ("--exec-output", "Complete Unicode output and successful callback"),
-            "explicit-undefined": ("--exec-output", "Explicit undefined selects Buffer output"),
-            "mutated-encoding": ("--exec-output", "Changing only stdout stream encoding produces mixed callback types"),
-            "throwing-callback": ("--exec-output", "Callback exception reaches uncaughtException before later close listeners"),
-            "zero": ("--exec-output", "Zero maxBuffer keeps an empty prefix"),
-            "broken": ("--broken-input", "Actual broken child stdin with separate partial stdout"),
-        }
-        if args.target == "linux-x64":
-            modes["timeout-abort"] = ("--exec-held", "Abort still reaches a live direct child after timeout sends SIGTERM")
-            modes["overflow-abort"] = ("--exec-held", "Abort still reaches a live direct child after maxBuffer sends SIGTERM")
-        suite["cases"] = []
-        for name, (mode, description) in modes.items():
-            if mode is None:
-                child_args = [str(out / "missing-executable"), "literal"]
-            elif prefix:
-                child_args = [*prefix, *child_prefix, mode, "unused"]
-            else:
-                child_args = [str(child), mode]
-            suite["cases"].append(dict(case, id=f"37-execfile-{name}", arguments=[name, *child_args],
-                                       api="execFile, ChildProcess, callback, stdout, stderr, exit, close",
-                                       option=description))
+    template = read_child_process_template()
+    entries = [entry for entry in template["cases"] if entry["fixture"] == fixture.name
+               and (args.target == "linux-x64" or entry["id"] not in LINUX_HELD_CASES)]
+    suite = resolve_child_cases(template, entries, FIXTURES, str(child), prefix[0] if prefix else None,
+                                resolved_child, out / "missing-executable")
     suite_file = out / "suite.json"
     suite_file.write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
     product_inputs = out / "inputs.json"

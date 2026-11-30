@@ -4848,7 +4848,7 @@
       "callable": true,
       "declaration": "(size: number) => QapletBuffer",
       "cases": [
-        "09-construction"
+        "09-buffer-public-c"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -5079,7 +5079,7 @@
       "callable": true,
       "declaration": "(target: ArrayBufferView, targetStart?: number, sourceStart?: number, sourceEnd?: number) => number",
       "cases": [
-        "09-construction",
+        "09-text",
         "09-copy-edges"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
@@ -5105,7 +5105,7 @@
       "callable": true,
       "declaration": "(other: Uint8Array) => boolean",
       "cases": [
-        "09-construction"
+        "09-text"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -5130,7 +5130,7 @@
       "callable": true,
       "declaration": "(other: Uint8Array, targetStart?: number, targetEnd?: number, sourceStart?: number, sourceEnd?: number) => number",
       "cases": [
-        "09-construction"
+        "09-text"
       ],
       "difference": "Buffer/text subset only; allocUnsafe clears storage. Finite Buffer/backing capacities intersect the engine heap. Numeric methods are selected separately; unrun platform coverage remains absent. TextDecoder supports UTF-8/UTF-16LE only.",
       "evidence": []
@@ -5230,8 +5230,7 @@
       "callable": true,
       "declaration": "(input?: string) => Uint8Array",
       "cases": [
-        "09-text-codecs",
-        "09-review-edges"
+        "09-text-codecs"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
@@ -5256,8 +5255,7 @@
       "callable": true,
       "declaration": "(input: string, destination: Uint8Array) => { read: number; written: number }",
       "cases": [
-        "09-text-codecs",
-        "09-review-edges"
+        "09-text-codecs"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
@@ -5337,7 +5335,6 @@
       "declaration": "boolean",
       "cases": [
         "09-text-codecs",
-        "09-review-edges",
         "09-review-codec-private-state",
         "09-review-decoder-volatile"
       ],
@@ -5442,8 +5439,7 @@
       "callable": false,
       "declaration": "\"utf-8\"",
       "cases": [
-        "09-text-codecs",
-        "09-review-edges"
+        "09-text-codecs"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
@@ -5495,7 +5491,7 @@
       "declaration": "boolean",
       "cases": [
         "09-text-codecs",
-        "09-review-edges"
+        "09-review-decoder-volatile"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
@@ -5521,7 +5517,7 @@
       "declaration": "boolean",
       "cases": [
         "09-text-codecs",
-        "09-review-edges"
+        "09-review-decoder-volatile"
       ],
       "difference": "Selected UTF-8/UTF-16LE codec contract; unknown labels reject. Other encodings and unrun platforms remain unverified.",
       "evidence": []
@@ -5549,10 +5545,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-public-c"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5580,9 +5573,6 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
         "10-numeric-coercion"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
@@ -5610,11 +5600,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5641,11 +5627,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5672,11 +5654,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5703,11 +5681,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5734,11 +5708,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5766,8 +5736,6 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
         "10-numeric-coercion"
       ],
@@ -5796,11 +5764,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5827,11 +5791,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5859,8 +5819,6 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
         "10-numeric-coercion"
       ],
@@ -5890,8 +5848,6 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
         "10-numeric-coercion"
       ],
@@ -5920,11 +5876,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5951,11 +5903,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -5982,11 +5930,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6013,11 +5957,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6044,11 +5984,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6075,11 +6011,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6106,11 +6038,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6137,11 +6065,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6168,11 +6092,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6199,11 +6119,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6230,11 +6146,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6261,11 +6173,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6293,10 +6201,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-intrinsics"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6324,10 +6229,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-intrinsics"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6354,11 +6256,7 @@
       "cases": [
         "10-numeric-integers",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6386,9 +6284,6 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
         "10-numeric-coercion"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
@@ -6417,10 +6312,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6448,10 +6340,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6479,10 +6368,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6510,10 +6396,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6541,10 +6424,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6572,10 +6452,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6603,10 +6480,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6634,10 +6508,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6665,10 +6536,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6696,10 +6564,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6727,10 +6592,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6758,10 +6620,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6789,10 +6648,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6820,10 +6676,7 @@
         "10-numeric-integers",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6851,10 +6704,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6882,9 +6732,6 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
         "10-numeric-coercion"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
@@ -6913,10 +6760,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-intrinsics"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6945,9 +6789,7 @@
         "10-numeric-errors",
         "10-numeric-receivers",
         "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-intrinsics"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -6974,11 +6816,7 @@
       "cases": [
         "10-numeric-bigint",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7005,11 +6843,7 @@
       "cases": [
         "10-numeric-bigint",
         "10-numeric-errors",
-        "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-receivers"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7037,10 +6871,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-public-c"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7068,8 +6899,6 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
         "10-numeric-coercion"
       ],
@@ -7099,10 +6928,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7130,10 +6956,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7161,10 +6984,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7192,10 +7012,7 @@
         "10-numeric-bigint",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion"
+        "10-numeric-aliases"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run.",
       "evidence": []
@@ -7223,10 +7040,7 @@
         "10-numeric-floats",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
         "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7255,10 +7069,7 @@
         "10-numeric-floats",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
         "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7287,10 +7098,7 @@
         "10-numeric-floats",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7320,9 +7128,7 @@
         "10-numeric-errors",
         "10-numeric-receivers",
         "10-numeric-aliases",
-        "10-numeric-intrinsics",
         "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7354,7 +7160,6 @@
         "10-numeric-aliases",
         "10-numeric-intrinsics",
         "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7415,10 +7220,6 @@
         "10-numeric-floats",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
@@ -7447,10 +7248,6 @@
         "10-numeric-floats",
         "10-numeric-errors",
         "10-numeric-receivers",
-        "10-numeric-aliases",
-        "10-numeric-intrinsics",
-        "10-numeric-public-c",
-        "10-numeric-coercion",
         "10-numeric-nan-profile"
       ],
       "difference": "Selected numeric methods and Uint/BigUint aliases. Synchronous Oracle validation and existing managed backing; unrun platforms remain not_run. NaN writes use positive quiet canonical encoding. Observed Linux/Windows x86_64 NaN payload/sign roundtrip differs from Oracle; other architectures remain unrun.",
