@@ -314,3 +314,5 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 2026-11-30，`619fa22` 的第三轮已保存全部五个原生作业及其供件。两种 macOS 的 `chdir` 差分与固定 Node 一致。Fast SDK 241/241 通过，独立 CLI 消费者保留无效 stdout 的一项失败。Windows 第 122 次生命周期的新增资源确认为 `Event`，五原生仍有差分与必需覆盖缺项。已接收 44/48，第 43、44 票继续实施与验证，第 47、48 票仍等待上游。[第三轮结果](validation-github-ci.md#第三轮验收)
 
 2026-11-30，第四轮 GitHub 已复验无效 stdout 修复。Windows 生命周期新增 Event 归属到当前线程的 Cosmopolitan 缓存。第五轮候选在本机通过 Windows 1,000／100 和超基线负测、Ubuntu 实际断网双构建以及 Windows 1,206 个配方文件一致性检查。必需原生合同目录、Windows 受控 relay、当前 64 KiB 来宾 CJS 及原件总判定仍待验，累计接收 44/48。[第四轮结果](validation-github-ci.md#第四轮验收) · [第五轮本地验收](validation-github-ci.md#第五轮候选本地验收)
+
+2026-11-30，`de4170b` 的五个平台通过 1,000／100，GitHub 的离线双构建和 Full Core 通过。Windows 原生 SDK 240/240，七个隐藏输入可回读。`6e80fe9` 读取器为第五轮原件的每行新增一个内建模块发现通过项。第 43 票仍有固定差分和范围缺项，第 44 票仍有 Windows relay、Intel CJS 及实际 64 KiB 的失败待验。累计接收 44/48，第 47、48 票等待上游。[第五轮原件](validation-github-ci.md#第五轮候选本地验收)
