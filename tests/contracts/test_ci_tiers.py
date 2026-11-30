@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import shlex
 import shutil
 from pathlib import Path
 import subprocess
@@ -108,11 +109,12 @@ class CITiersContract(unittest.TestCase):
         try:
             workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
             command = next(step["run"] for step in workflow["jobs"]["offline-rebuild"]["steps"] if "scripts/offline_integrity.py run" in step.get("run", ""))
-            first = command.splitlines()[0]
+            first, *_, rebuild = command.splitlines()
             if first.startswith("mkdir -p "):
                 setup = subprocess.run([*runner, "sh", "-ec", first], cwd=work, capture_output=True, text=True, timeout=10)
                 self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
-            report = work / "out/m0/offline/offline-integrity.json"
+            arguments = shlex.split(rebuild)
+            report = work / arguments[arguments.index("--report") + 1]
             produced = subprocess.run([sys.executable, str(ROOT / "scripts/offline_integrity.py"), "preflight",
                 "--uid", str(uid), "--gid", str(gid), "--report", str(report)], cwd=ROOT, capture_output=True, text=True, timeout=90)
             self.assertEqual(produced.returncode, 0, produced.stdout + produced.stderr)
