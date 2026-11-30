@@ -561,16 +561,18 @@ python3 scripts/sdk_guest.py export --build-report out/sdk/build.json \
   --distribution out/sdk/artifacts --page-size 65536 \
   --manifest out/sdk-64k/payload.json --selection out/sdk-64k/selection.json \
   --report out/sdk-64k/export.json
-python3 scripts/arm64_guest.py run --cache /main/checkout/.cache/guests \
+python3 scripts/arm64_guest.py run --sdk-64k --cache /main/checkout/.cache/guests \
   --page-size 65536 --manifest out/sdk-64k/payload.json \
-  --timeout 900 --command-timeout 60 --report out/sdk-64k/guest.json
+  --timeout 1800 --command-timeout 60 --report out/sdk-64k/guest.json
 python3 scripts/sdk_guest.py import --selection out/sdk-64k/selection.json \
   --guest-report out/sdk-64k/guest.json --report out/sdk-64k/import.json
 ```
 
-Export verifies the current SDK product recipe, complete ZIP/distribution,
-public components, three executable slices and producer-derived ARM64 loader.
-It emits all 98 required public cases; export success has
+The explicit 64 KiB SDK profile gives the fixed `qaplet-host.m3-cjs` command
+1,200 seconds in the 1,800-second guest run. The catalog supplies each other
+command's deadline. Export verifies the current SDK product recipe, complete
+ZIP/distribution, public components, three executable slices and
+producer-derived ARM64 loader. It emits the required public case catalog with
 `evidence_verified=false`. Import and its read-only `verify` alias replay the
 locked system/TCG command, kernel/config and signed-input identities, actual
 serial CPU/page facts, original raw logs, before/after payload hashes, cleanup
