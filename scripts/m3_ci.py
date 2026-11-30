@@ -234,9 +234,14 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence)
             native['cleanup'].keys() == {'process_reaped', 'pseudoconsole_closed', 'handles_closed', 'reader_finished'} and
             all(value is True for value in native['cleanup'].values()),
             'C9 Windows native ConPTY cleanup or process outcome differs')
-    require(data[stdout] == progress and not data[stderr] and not data[native_stderr] and
-            data[native_stdout] != progress,
-            'C9 Windows supervisor progress or distinct ConPTY streams differ')
+    require(data[stdout] == progress and not data[stderr] and not data[native_stderr],
+            'C9 Windows supervisor progress or stderr differs')
+    # Progress is written to a side file. ConPTY emits control sequences, including
+    # the selected executable's window title and a final cursor-show sequence.
+    csi = rb'(?:\x1b\[[0-?]*[ -/]*[@-~])*'
+    title = rb'\x1b\]0;' + re.escape(launch[0].encode('utf-8')) + rb'(?:\x07|\x1b\\)'
+    require(re.fullmatch(csi + title + csi + rb'\x1b\[\?25h', data[native_stdout]) is not None,
+            'C9 Windows ConPTY stdout does not contain the selected APE terminal framing')
 
 
 def verify_windows_cycle_observer(samples, mode):
@@ -263,14 +268,20 @@ def verify_windows_cycle_observer(samples, mode):
             'C9 Windows initial/frozen OS handle or thread observations differ')
     for sample in (*progress, final):
         completed = sample['completed']
-        require(sample['runtime_instances'] == completed and sample['native_cleanup_complete'] is True and
-                type(sample['baseline_checks']) is int and sample['baseline_checks'] >= completed,
+        instances = sample['runtime_instances']
+        require(type(completed) is int and type(instances) is int and instances == completed and
+                sample['native_cleanup_complete'] is True and type(sample['baseline_checks']) is int and
+                sample['baseline_checks'] >= completed,
                 'C9 Windows physical Runtime or baseline barriers incomplete')
         if mode == 'mixed':
-            require(all(sample[key] == completed for key in ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped',
-                                                             'child_eof', 'producer_joined')) and
-                    sum(sample[key] for key in ('normal', 'cancelled', 'errors')) == completed,
+            resources = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
+            require(all(type(sample[key]) is int and sample[key] == completed for key in resources),
                     'C9 Windows mixed physical resource barriers incomplete')
+            # The fixture selects normal, cancelled, and error outcomes by i % 3.
+            outcomes = tuple(sample[key] for key in ('normal', 'cancelled', 'errors'))
+            expected = ((completed + 2) // 3, (completed + 1) // 3, completed // 3)
+            require(all(type(value) is int for value in outcomes) and outcomes == expected,
+                    'C9 Windows mixed outcome counts differ from the fixture sequence')
 
 
 def run_legacy_cycles(args, report, output, supply, lineage, loader):

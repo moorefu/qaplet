@@ -23,6 +23,7 @@ class M3WorkflowContract(unittest.TestCase):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
         lifecycle_counts = ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed')
+        mixed_counts = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
         producer = {'sdk': {}, 'sdk_recipe': {}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -47,6 +48,9 @@ class M3WorkflowContract(unittest.TestCase):
             windows = ((None, None), ('route', 'different supervisor'), ('argv', 'different artifact'),
                        ('native_argv', 'different artifact'), ('raw_native', 'different command'),
                        ('console_bytes', 'changed'), ('console_path', 'unbound'), ('native_stderr', 'failed'),
+                       ('console_semantics', 'empty'), ('console_semantics', 'plain-text'),
+                       ('console_semantics', 'wrong-title'), ('console_semantics', 'missing-cursor'),
+                       ('mixed_outcomes', 'progress'), ('mixed_outcomes', 'final'), ('normal', 34.0), ('tty', 100.0),
                        ('stdout', 'different supervisor stream'), ('cleanup', 'pseudoconsole_closed'),
                        ('cleanup', 'process_reaped'), ('cleanup', 'reader_finished'), ('cleanup', 'missing'),
                        ('native_exit', 1), ('native_timeout', True), ('observer_identity_verified', False),
@@ -88,14 +92,17 @@ class M3WorkflowContract(unittest.TestCase):
                                      fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
                                      baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
                                      quiescent_keepalive_tokens=0, normal=98, cancelled=1, errors=1)
-                        final.update(dict.fromkeys(('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped',
-                                                    'child_eof', 'producer_joined'), count))
+                        final.update(dict.fromkeys(mixed_counts, count))
                         if system == 'Windows':
                             final.update(owner_thread_id=72, os_resource_source='GetProcessHandleCount+Toolhelp32Threads',
                                          observer_resolutions=1, warmup_instances=3, os_initial_handles=2, os_initial_threads=1)
+                        if console:
+                            final.update(normal=34, cancelled=33, errors=33)
                         ready = dict(final, type='ready', elapsed_ms=0, completed=0)
                         ready.update(dict.fromkeys(lifecycle_counts, 0))
-                        samples = [37, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] if mode == 'lifecycle' else [100]
+                        samples = list(range(100, count + 1, 100))
+                        if mode == 'lifecycle' or console:
+                            samples.insert(0, 37)
                         rows = [ready]
                         if system == 'Windows':
                             ready.update(os_handles_before=2, warmup_instances=0)
@@ -103,6 +110,11 @@ class M3WorkflowContract(unittest.TestCase):
                         for completed in samples:
                             progress = dict(final, type='progress', elapsed_ms=1000 + completed, completed=completed)
                             progress.update(dict.fromkeys(lifecycle_counts, completed))
+                            if console and completed == 37:
+                                progress.update(dict.fromkeys(mixed_counts, completed))
+                                progress.update(normal=13, cancelled=12, errors=12)
+                                if field == 'mixed_outcomes' and value == 'progress':
+                                    progress.update(normal=12, cancelled=13)
                             if mode == 'lifecycle' and field == 'missing_progress':
                                 if value == 'all' or (value == 'interior' and completed == 500):
                                     continue
@@ -111,6 +123,8 @@ class M3WorkflowContract(unittest.TestCase):
                             elif mode == tested_mode and field in progress and completed == 100:
                                 progress[field] = value
                             rows.append(progress)
+                        if console and field == 'mixed_outcomes' and value == 'final':
+                            final.update(normal=33, cancelled=34)
                         data = b''.join(json.dumps(row).encode() + b'\n' for row in (*rows, final))
                         progress_path = work / 'cycles-progress.ndjson'
                         progress_path.write_bytes(data)
@@ -126,7 +140,15 @@ class M3WorkflowContract(unittest.TestCase):
                         if console:
                             argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
                             native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
-                            native_stdout.write_bytes(b'\x1b[2J\x1b[?25h')
+                            vt_start = b'\x1b[2J\x1b[m\x1b[H\x1b]0;'
+                            title = str(artifact).encode('utf-8')
+                            cursor = b'\x1b[?25h'
+                            framing = vt_start + title + b'\x07' + cursor
+                            if field == 'console_semantics':
+                                framing = {'empty': b'', 'plain-text': title,
+                                           'wrong-title': vt_start + b'other.com\x07' + cursor,
+                                           'missing-cursor': vt_start + title + b'\x07'}[value]
+                            native_stdout.write_bytes(framing)
                             native_stderr.write_bytes(b'failed' if field == 'native_stderr' else b'')
                             input_file = work / 'input.bin'
                             input_file.write_bytes(b'I\0\xffN\n')
@@ -175,6 +197,12 @@ class M3WorkflowContract(unittest.TestCase):
                                 reason = {'stdout': 'C9 authoritative progress', 'missing_progress': 'C9 progress milestones'}.get(
                                     field, 'C9 progress cleanup')
                                 self.assertIn(reason, report['cycles'][tested_mode]['reason'])
+                            elif field == 'console_semantics':
+                                self.assertIn('selected APE terminal framing', report['cycles']['mixed']['reason'])
+                            elif field in ('mixed_outcomes', 'normal'):
+                                self.assertIn('mixed outcome counts differ', report['cycles']['mixed']['reason'])
+                            elif field == 'tty':
+                                self.assertIn('mixed physical resource barriers', report['cycles']['mixed']['reason'])
                         self.assertEqual(report['cycles']['lifecycle' if system == 'Windows' else 'mixed']['status'], 'pass')
 
     def test_historical_c9_refuses_native_darwin_targets(self):

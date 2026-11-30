@@ -14,6 +14,9 @@ import time
 from foundation import now
 
 
+ERROR_BROKEN_PIPE = 109
+
+
 def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=None):
     """Bounded explicit CreateProcessW argv; close all handles and reap only our child."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -62,6 +65,7 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=N
     attrs = None
     initialized = False
     reader = None
+    reader_failure = None
     exit_code, timed_out, failure = None, False, None
     cleanup = {"process_reaped": False, "pseudoconsole_closed": False, "handles_closed": False, "reader_finished": False}
 
@@ -95,9 +99,17 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=N
         commandline = ctypes.create_unicode_buffer(subprocess.list2cmdline(list(map(str, argv))))
 
         def drain():
+            nonlocal reader_failure
             data, count = ctypes.create_string_buffer(4096), W.DWORD()
-            while kernel.ReadFile(pout_read, data, len(data), ctypes.byref(count), None) and count.value:
-                output.append(data.raw[:count.value])
+            while True:
+                if not kernel.ReadFile(pout_read, data, len(data), ctypes.byref(count), None):
+                    error = ctypes.get_last_error()
+                    # CreatePipe's anonymous read end reports a closed writer this way.
+                    if error != ERROR_BROKEN_PIPE:
+                        reader_failure = OSError(error, "ReadFile(ConPTY output)")
+                    return
+                if count.value:
+                    output.append(data.raw[:count.value])
 
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
@@ -106,6 +118,8 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=N
         deadline = time.monotonic() + timeout
         input_written = node_input is None
         while kernel.WaitForSingleObject(process.process, 10) == 258 and time.monotonic() < deadline:
+            if reader_failure is not None:
+                raise reader_failure
             if not input_written and ((directory / "node-input.ready").is_file() or b'tty:ready' in b''.join(output)):
                 for payload in node_input:
                     chunk, count = ctypes.create_string_buffer(payload), W.DWORD()
@@ -183,6 +197,8 @@ def conpty(argv, directory, timeout, *, resize_order_fixture=False, node_input=N
                     release(thread_handle)
                 reader.join(2)
             cleanup["reader_finished"] = not reader.is_alive()
+            if reader_failure is not None and failure is None:
+                failure = str(reader_failure)
         if len(handles) > 2:
             release(handles[2])
         release(process.thread)
