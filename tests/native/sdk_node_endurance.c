@@ -23,6 +23,7 @@
 #include "libc/nt/dll.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
+#include "libc/nt/struct/unicodestring.h"
 #include "libc/nt/synchronization.h"
 
 #define CYCLE(test) do { \
@@ -70,6 +71,22 @@ typedef struct {
 } observation;
 
 #if defined(__x86_64__)
+/* ProcessHandleInformation is a per-process ntdll ABI. Keep it diagnostic so
+ * an unavailable or changing ABI cannot alter the resource gate.
+ * https://github.com/winsiderss/systeminformer/blob/master/phnt/include/ntpsapi.h
+ */
+enum { windows_handle_info = 51, windows_object_type_info = 2,
+       windows_handle_limit = 512, windows_handle_log_limit = 16 };
+typedef struct {
+  uintptr_t slot, handle_count, pointer_count;
+  uint32_t access, type, attributes, reserved;
+} windows_handle_entry;
+typedef struct {
+  uintptr_t count, reserved;
+  windows_handle_entry entries[windows_handle_limit];
+} windows_handle_inventory;
+_Static_assert(sizeof(windows_handle_entry) == 40, "NT handle table entry ABI");
+
 static struct {
   unsigned pid,tid;
   int32_t (__msabi *get_handles)(int64_t,uint32_t *);
@@ -78,8 +95,93 @@ static struct {
   int32_t (__msabi *next)(int64_t,void *);
   uint32_t (__msabi *last_error)(void);
   void (__msabi *set_error)(uint32_t);
+  int32_t (__msabi *query_process)(int64_t, int, void *, uint32_t, uint32_t *);
+  int32_t (__msabi *query_object)(int64_t, int, void *, uint32_t, uint32_t *);
+  windows_handle_inventory baseline;
 } windows_observer;
+
+static bool windows_capture_handles(windows_handle_inventory *inventory, bool report_failure) {
+  if (!windows_observer.query_process) return false;
+  uint32_t bytes = 0;
+  int32_t status = windows_observer.query_process(GetCurrentProcess(), windows_handle_info,
+                                                  inventory, sizeof(*inventory), &bytes);
+  if (status || !inventory->count || inventory->count > windows_handle_limit ||
+      bytes != offsetof(windows_handle_inventory, entries) + inventory->count * sizeof(inventory->entries[0])) {
+    if (report_failure)
+      fprintf(stderr, "Node endurance Windows handle inventory: post-destroy unavailable status=0x%08" PRIx32
+                      " bytes=%" PRIu32 "\n", (uint32_t)status, bytes);
+    inventory->count = 0;
+    return false;
+  }
+  return true;
+}
+
+static void windows_handle_type(const windows_handle_entry *entry, char name[64]) {
+  /* ObjectTypeInformation carries the kernel's type label. Never request an
+   * object name, which can expose a file path or other private data. */
+  union { struct NtUnicodeString type; uint64_t buffer[64]; } info;
+  if (!windows_observer.query_object ||
+      windows_observer.query_object(entry->slot, windows_object_type_info, &info, sizeof(info), NULL)) return;
+  uintptr_t begin = (uintptr_t)&info, text = (uintptr_t)info.type.Data;
+  size_t bytes = info.type.Length, length = bytes / sizeof(char16_t);
+  if (!length || length >= 64 || bytes % sizeof(char16_t) || text < begin ||
+      text - begin > sizeof(info) - bytes) return;
+  for (size_t i = 0; i < length; ++i) {
+    char16_t ch = info.type.Data[i];
+    if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+          (ch >= '0' && ch <= '9') || ch == ' ')) return;
+  }
+  for (size_t i = 0; i < length; ++i) name[i] = (char)info.type.Data[i];
+  name[length] = '\0';
+}
+
+static void windows_print_handle_changes(const windows_handle_inventory *before,
+                                         const windows_handle_inventory *after, bool added) {
+  size_t changes = 0;
+  for (size_t i = 0; i < after->count; ++i) {
+    const windows_handle_entry *entry = &after->entries[i];
+    size_t j = 0;
+    for (; j < before->count; ++j) {
+      const windows_handle_entry *previous = &before->entries[j];
+      if (entry->slot == previous->slot && entry->type == previous->type &&
+          entry->access == previous->access && entry->attributes == previous->attributes) break;
+    }
+    if (j < before->count || changes++ >= windows_handle_log_limit) continue;
+    char name[64] = "unknown";
+    if (added) windows_handle_type(entry, name);
+    fprintf(stderr, "Node endurance Windows handle inventory: %s slot=0x%" PRIxPTR
+                    " type=%s type_index=%" PRIu32 " access=0x%" PRIx32 "\n",
+            added ? "added" : "removed", entry->slot, name, entry->type, entry->access);
+  }
+  if (changes > windows_handle_log_limit)
+    fprintf(stderr, "Node endurance Windows handle inventory: %zu additional %s slots\n",
+            changes - windows_handle_log_limit, added ? "added" : "removed");
+}
 #endif
+
+static void capture_handle_baseline(void) {
+#if defined(__x86_64__)
+  if (IsWindows()) (void)windows_capture_handles(&windows_observer.baseline, false);
+#endif
+}
+
+static void report_handle_delta(void) {
+#if defined(__x86_64__)
+  if (IsWindows()) {
+    const windows_handle_inventory *baseline = &windows_observer.baseline;
+    if (!baseline->count) {
+      fputs("Node endurance Windows handle inventory: baseline unavailable\n", stderr);
+      return;
+    }
+    windows_handle_inventory failed = {0};
+    if (!windows_capture_handles(&failed, true)) return;
+    fprintf(stderr, "Node endurance Windows handle inventory: baseline_slots=%zu post_destroy_slots=%zu\n",
+            (size_t)baseline->count, (size_t)failed.count);
+    windows_print_handle_changes(baseline, &failed, true);
+    windows_print_handle_changes(&failed, baseline, false);
+  }
+#endif
+}
 
 /* Cosmopolitan cannot call libproc on x86-64 Darwin. Its APE loader has no
  * dyld support. Use the XNU proc_info and thread_selfid syscall ABI on both
@@ -148,6 +250,11 @@ static int initialize_observer(void) {
     windows_observer.next=(void *)GetProcAddress(kernel,"Thread32Next");
     windows_observer.last_error=(void *)GetProcAddress(kernel,"GetLastError");
     windows_observer.set_error=(void *)GetProcAddress(kernel,"SetLastError");
+    int64_t ntdll = GetModuleHandleW(u"ntdll.dll");
+    if (ntdll) {
+      windows_observer.query_process = (void *)GetProcAddress(ntdll, "NtQueryInformationProcess");
+      windows_observer.query_object = (void *)GetProcAddress(ntdll, "NtQueryObject");
+    }
     CYCLE(pid && tid && windows_observer.get_handles && windows_observer.snapshot_threads && windows_observer.first &&
           windows_observer.next && windows_observer.last_error && windows_observer.set_error);
     windows_observer.pid=pid();windows_observer.tid=tid();CYCLE(windows_observer.pid && windows_observer.tid);
@@ -725,6 +832,7 @@ static int cycle(unsigned outcome, bool warmup, unsigned index, uint64_t *baseli
     fprintf(stderr, "Node endurance cycle %u: post-destroy handles=%" PRIu64 " baseline_handles=%" PRIu64
                     " threads=%" PRIu64 " baseline_threads=%" PRIu64 "\n",
             index, handles, baseline[0], threads, baseline[1]);
+    if (handles > baseline[0]) report_handle_delta();
     return 1;
   }
   fprintf(barriers, "{\"type\":\"cycle\",\"phase\":\"%s\",\"index\":%u,\"outcome\":%u"
@@ -807,7 +915,9 @@ static int soak(unsigned seconds, unsigned phase_ms, uint64_t *baseline) {
   fprintf(barriers, ",\"end_ms\":%" PRIu64 ",\"rounds\":%u,\"batches\":%u}\n", end, round, a.batches);
   CYCLE(!finish(&a, &token) && !close_destroy(&a));
   uint64_t handles, threads;
-  CYCLE(!os_resources(&handles, &threads) && handles <= baseline[0] && threads <= baseline[1]);
+  CYCLE(!os_resources(&handles, &threads));
+  if (handles > baseline[0]) report_handle_delta();
+  CYCLE(handles <= baseline[0] && threads <= baseline[1]);
   fprintf(barriers, "{\"type\":\"destroyed\",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64,
           handles, threads);
   identity_fields(barriers, &a);
@@ -849,6 +959,7 @@ int main(int argc, char **argv) {
   for (unsigned i = 0; i < 3; ++i) CYCLE(!cycle(only_lifecycle ? simple : i, true, i + 1, NULL));
   uint64_t baseline[2];
   CYCLE(!os_resources(&baseline[0], &baseline[1]));
+  capture_handle_baseline();
   const char *resource_source = IsWindows() ? "GetProcessHandleCount+Toolhelp32Threads" :
       IsLinux() ? "/proc/self/fd+/proc/self/task" : "XNU proc_info(PROC_PIDLISTFDS+PROC_PIDLISTTHREADIDS+PROC_PIDTASKINFO)";
   fprintf(barriers, "{\"type\":\"os-baseline\",\"source\":\"%s\",\"handles\":%" PRIu64 ",\"threads\":%" PRIu64,
