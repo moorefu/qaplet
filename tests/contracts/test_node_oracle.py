@@ -116,6 +116,61 @@ class NodeOracleContracts(unittest.TestCase):
                 with self.subTest(captured_cwd=first):
                     self.assertEqual(compare(contract, *observations), [])
 
+    def test_filehandle_constructor_difference_keeps_originals_and_checks_both_outcomes(self):
+        from node_oracle import comparison, identity
+
+        suite = ROOT / "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
+        case = json.loads(suite.read_text(encoding="utf-8"))["cases"][0]
+        fixture = identity(suite.with_name(case["fixture"]))
+        outputs = (
+            b'{"closed":true,"getterCalls":1,"asynchronousError":"guest Promise constructor","descriptorRetired":true}\n',
+            b'{"closed":true,"getterCalls":0,"descriptorRetired":true}\n',
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty = root / "empty.log"
+            empty.touch()
+
+            def capture(side, data, **changes):
+                filename = root / side / "result.json"
+                filename.parent.mkdir(exist_ok=True)
+                filename.write_bytes(data)
+                return {"status": "executed", "fixture": fixture, "fixture_after": fixture,
+                        "files": {"result.json": identity(filename)}, **changes,
+                        "command": {"exit_code": 0, "timed_out": False, "supervisor_reason": None,
+                                    "stdout_log": str(empty), "stderr_log": str(empty),
+                                    **changes.get("command", {})}}
+
+            left = capture("oracle", outputs[0])
+            right = capture("product", outputs[1])
+            actual = comparison(case, left, right, "linux-x64")
+            self.assertEqual(actual["status"], "expected_difference")
+            self.assertEqual(actual["differences"], ["file:result.json"])
+            self.assertEqual(actual["expected_difference"], case["expected_difference"])
+            self.assertIn("Both close the stream and retire the descriptor.", actual["known_difference"])
+            self.assertEqual(comparison(case, left, right, "linux-arm64")["status"], "mismatch")
+            historical = {key: value for key, value in case.items() if key != "expected_difference"}
+            self.assertEqual(comparison(historical, left, right, "linux-x64")["status"], "mismatch")
+
+            for mode, product in (
+                ("both Node outcomes", capture("product", outputs[0])),
+                ("former synchronous error", capture("product", b'{"closed":false,"getterCalls":1,"synchronousError":"guest Promise constructor","descriptorRetired":false}\n')),
+                ("altered numerical type", capture("product", outputs[1].replace(b'"getterCalls":0', b'"getterCalls":false'))),
+                ("descriptor retained", capture("product", outputs[1].replace(b'"descriptorRetired":true', b'"descriptorRetired":false'))),
+                ("extra field", capture("product", outputs[1].replace(b'"getterCalls":0', b'"getterCalls":0,"ignored":0'))),
+                ("failed invocation", capture("product", outputs[1], command={"exit_code": 1})),
+                ("timed out", capture("product", outputs[1], command={"timed_out": True})),
+                ("not executed", capture("product", outputs[1], status="not_run")),
+                ("changed fixture", capture("product", outputs[1], fixture_after=identity(empty))),
+                ("missing result", {**right, "files": {"result.json": {"exists": False}}}),
+            ):
+                with self.subTest(mode=mode):
+                    self.assertEqual(comparison(case, left, product, "linux-x64")["status"], "mismatch")
+            self.assertEqual(comparison(case, right, left, "linux-x64")["status"], "mismatch")
+            unregistered = {**case, "expected_difference": {**case["expected_difference"], "capability": "29-unknown"}}
+            with self.assertRaisesRegex(ValueError, "capability"):
+                comparison(unregistered, left, right, "linux-x64")
+
     def test_output_budget_failure_preserves_supervisor_reason(self):
         with tempfile.TemporaryDirectory() as temp:
             data = self.invoke_controlled(Path(temp), [sys.executable, "-c", "print('x' * 2000000)"],

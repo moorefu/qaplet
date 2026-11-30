@@ -229,6 +229,8 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("scripts/sdk_node_duplex.py",)
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-duplex").rglob("*")) if path.is_file())
 RECIPE += ("scripts/sdk_node_readable.py", "scripts/node_readable_acceptance.py")
+RECIPE += ("tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json",
+           "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs")
 RECIPE += ("scripts/sdk_node_stdio.py", "scripts/node_oracle.py", "tests/fixtures/node-oracle/stdio-suite.json",
            "tests/fixtures/node-oracle/stdio-redirected.mjs", "tests/fixtures/node-oracle/stdio-tail.cjs",
            "tests/fixtures/node-oracle/stdio-broken.cjs", "tests/fixtures/node-oracle/stdio-input.mjs")
