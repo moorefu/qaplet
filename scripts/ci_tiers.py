@@ -487,7 +487,10 @@ def check_tier_transport(workflow):
     require(len(uploads) == 1 and uploads[0].get("if") == "${{ always() }}" and
             uploads[0]["with"].get("path") == "out/sdk/" and uploads[0]["with"].get("include-hidden-files") is True and
             uploads[0]["with"].get("if-no-files-found") == "error", "SDK upload must preserve hidden ARM64 archive and all failure evidence")
-    native = jobs["native-startup"]["steps"]
+    native_job = jobs["native-startup"]
+    require(native_job.get("timeout-minutes") == "${{ matrix.runner == 'macos-15-intel' && 25 || 10 }}",
+            "Only Intel macOS native startup requires the longer SDK job allowance")
+    native = native_job["steps"]
     require(any(step.get("with", {}) == {"name": "m1-sdk-build-${{ github.sha }}", "path": "out/sdk"} for step in native),
             "Native jobs must download the same SDK producer bytes")
     sdk_native = [step for step in native if "scripts/sdk.py" in step.get("run", "")]

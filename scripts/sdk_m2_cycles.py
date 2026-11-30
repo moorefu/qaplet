@@ -211,6 +211,11 @@ def main():
                     "--timeout", str(args.timeout)], args.timeout + 15, work, expected=None)
                 native = json.loads(native_file.read_text(encoding="utf-8"))
                 report["native_command"] = native
+                if args.mode == "mixed":
+                    originals = [argv_file, native_file, file]
+                    originals.extend(Path(command[key + "_log"])
+                                     for command in (executed, native) for key in ("stdout", "stderr"))
+                    report["console_originals"] = {path.name: identity(path) for path in originals}
                 stdout, stderr = (Path(executed[key + "_log"]).read_bytes() for key in ("stdout", "stderr"))
                 if native["error"] or native["timed_out"] or native["exit_code"] != 0 or not all(native["cleanup"].values()):
                     raise BuildError("Console controller cleanup incomplete")

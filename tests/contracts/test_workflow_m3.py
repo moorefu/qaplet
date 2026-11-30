@@ -19,11 +19,11 @@ from m3_native_matrix import evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
-    def test_historical_c9_checks_cleanup_in_matching_retained_progress_and_stdout(self):
+    def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
         lifecycle_counts = ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed')
-        host = {'os': 'Linux', 'execution_arch': 'x86_64'}
+        mixed_counts = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
         producer = {'sdk': {}, 'sdk_recipe': {}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -40,30 +40,50 @@ class M3WorkflowContract(unittest.TestCase):
                 artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
                 compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source}]))
             fixture_id = m3_ci.identity(fixture)
-            args = SimpleNamespace(runner='ubuntu-24.04')
-
-            for field, value in ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
-                                 ('quiescent', 99), ('destroyed', 99), ('completed', 99),
-                                 ('native_cleanup_complete', False), ('failed', 1), ('fixture_protocol_version', 8),
-                                 ('missing_progress', 'all'), ('missing_progress', 'interior'),
-                                 ('missing_progress', 'final')):
-                with self.subTest(field=field, value=value):
-                    output = root / (f'{field}-{value}' if field else 'valid')
-                    report = {'host': host, 'loader': loader_id}
+            linux = ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
+                     ('quiescent', 99), ('destroyed', 99), ('completed', 99),
+                     ('native_cleanup_complete', False), ('failed', 1), ('fixture_protocol_version', 8),
+                     ('missing_progress', 'all'), ('missing_progress', 'interior'), ('missing_progress', 'final'),
+                     ('stdout', 'different direct stream'))
+            windows = ((None, None), ('route', 'different supervisor'), ('argv', 'different artifact'),
+                       ('native_argv', 'different artifact'), ('raw_native', 'different command'),
+                       ('console_bytes', 'changed'), ('console_path', 'unbound'), ('native_stderr', 'failed'),
+                       ('console_semantics', 'empty'), ('console_semantics', 'plain-text'),
+                       ('console_semantics', 'wrong-title'), ('console_semantics', 'missing-cursor'),
+                       ('mixed_outcomes', 'progress'), ('mixed_outcomes', 'final'), ('normal', 34.0), ('tty', 100.0),
+                       ('stdout', 'different supervisor stream'), ('cleanup', 'pseudoconsole_closed'),
+                       ('cleanup', 'process_reaped'), ('cleanup', 'reader_finished'), ('cleanup', 'missing'),
+                       ('native_exit', 1), ('native_timeout', True), ('observer_identity_verified', False),
+                       ('owner_thread_id', 87), ('observer_resolutions', 2), ('os_threads_before', 3),
+                       ('quiescent_keepalive_tokens', 1), ('child_eof', 0), ('producer_joined', 0))
+            scenarios = [('Linux', *mutation) for mutation in linux] + [('Windows', *mutation) for mutation in windows]
+            for system, field, value in scenarios:
+                with self.subTest(system=system, field=field, value=value):
+                    output = root / (f'{system}-{field}-{value}')
+                    native_loader = [str(loader)] if system == 'Linux' else []
+                    host = {'os': system, 'execution_arch': 'x86_64'}
+                    selected_loader = loader_id if native_loader else {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}
+                    report = {'host': host, 'loader': selected_loader}
+                    args = SimpleNamespace(runner='windows-2022' if system == 'Windows' else 'ubuntu-24.04')
+                    tested_mode = 'mixed' if system == 'Windows' else 'lifecycle'
 
                     def retain_child(argv, _):
+                        self.assertEqual(argv[argv.index('--expected-os') + 1], system)
                         mode = argv[argv.index('--mode') + 1]
                         count = int(argv[argv.index('--requested') + 1])
-                        report_id = ('1' if mode == 'lifecycle' else '2') * 36
+                        report_id = ('11111111-1111-4111-8111-111111111111' if mode == 'lifecycle'
+                                     else '22222222-2222-4222-8222-222222222222')
                         raw = output / 'evidence' / report_id
                         work = raw / mode
                         work.mkdir(parents=True)
-                        launch = [str(loader), str(artifact), '--' + mode, str(count)]
+                        launch = [*native_loader, str(artifact), '--' + mode, str(count)]
                         if mode == 'mixed':
-                            launch += [str(artifact), str(loader), str(work / 'input.bin')]
-                        stdout, stderr = (raw / (mode + suffix + '.log') for suffix in ('.stdout', '.stderr'))
+                            launch += [str(artifact), str(loader) if native_loader else '-', str(work / 'input.bin')]
+                        console = system == 'Windows' and mode == 'mixed'
+                        label = 'console-supervisor' if console else mode
+                        stdout, stderr = (raw / (label + suffix + '.log') for suffix in ('.stdout', '.stderr'))
                         command = dict(dates, argv=launch, cwd=str(work), exit_code=0, timed_out=False,
-                                       stdout_log=str(stdout), stderr_log=str(stderr))
+                                       timeout_seconds=300, stdout_log=str(stdout), stderr_log=str(stderr))
                         final = dict.fromkeys(lifecycle_counts, count)
                         final.update(type='final', mode=mode, requested=count, completed=count, failed=0,
                                      elapsed_ms=count + 1001, process_id=42, owner_thread_id=42, native_cleanup_complete=True,
@@ -72,27 +92,43 @@ class M3WorkflowContract(unittest.TestCase):
                                      fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
                                      baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
                                      quiescent_keepalive_tokens=0, normal=98, cancelled=1, errors=1)
-                        final.update(dict.fromkeys(('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped',
-                                                    'child_eof', 'producer_joined'), count))
+                        final.update(dict.fromkeys(mixed_counts, count))
+                        if system == 'Windows':
+                            final.update(owner_thread_id=72, os_resource_source='GetProcessHandleCount+Toolhelp32Threads',
+                                         observer_resolutions=1, warmup_instances=3, os_initial_handles=2, os_initial_threads=1)
+                        if console:
+                            final.update(normal=34, cancelled=33, errors=33)
                         ready = dict(final, type='ready', elapsed_ms=0, completed=0)
                         ready.update(dict.fromkeys(lifecycle_counts, 0))
-                        samples = [37, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] if mode == 'lifecycle' else [100]
+                        samples = list(range(100, count + 1, 100))
+                        if mode == 'lifecycle' or console:
+                            samples.insert(0, 37)
                         rows = [ready]
+                        if system == 'Windows':
+                            ready.update(os_handles_before=2, warmup_instances=0)
+                            rows.append(dict(ready, type='os-baseline', os_handles_before=3, warmup_instances=3))
                         for completed in samples:
                             progress = dict(final, type='progress', elapsed_ms=1000 + completed, completed=completed)
                             progress.update(dict.fromkeys(lifecycle_counts, completed))
+                            if console and completed == 37:
+                                progress.update(dict.fromkeys(mixed_counts, completed))
+                                progress.update(normal=13, cancelled=12, errors=12)
+                                if field == 'mixed_outcomes' and value == 'progress':
+                                    progress.update(normal=12, cancelled=13)
                             if mode == 'lifecycle' and field == 'missing_progress':
                                 if value == 'all' or (value == 'interior' and completed == 500):
                                     continue
                                 if value == 'final' and completed == 1000:
                                     progress['type'] = 'measurement'
-                            elif mode == 'lifecycle' and field and completed == 100:
+                            elif mode == tested_mode and field in progress and completed == 100:
                                 progress[field] = value
                             rows.append(progress)
+                        if console and field == 'mixed_outcomes' and value == 'final':
+                            final.update(normal=33, cancelled=34)
                         data = b''.join(json.dumps(row).encode() + b'\n' for row in (*rows, final))
                         progress_path = work / 'cycles-progress.ndjson'
                         progress_path.write_bytes(data)
-                        stdout.write_bytes(data)
+                        stdout.write_bytes(data if field != 'stdout' or mode != tested_mode else value.encode())
                         stderr.write_bytes(b'')
                         case = {'case_id': 'm2-' + mode, 'command': command, 'status': 'pass', 'required': True,
                                 'artifact': artifact_id, 'progress': m3_ci.identity(progress_path),
@@ -100,7 +136,50 @@ class M3WorkflowContract(unittest.TestCase):
                         child = dict(dates, **producer, schema_version=1, report_kind='qaplet-m2-cycles',
                                      scope='run', status='pass', report_id=report_id, ci=None, controlled_probe=False,
                                      host=host, producer_report=producer_id, fixture_producer=fixture_id,
-                                     loader=loader_id, cases=[case], commands=[command])
+                                     loader=selected_loader, cases=[case], commands=[command])
+                        if console:
+                            argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
+                            native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
+                            vt_start = b'\x1b[2J\x1b[m\x1b[H\x1b]0;'
+                            title = str(artifact).encode('utf-8')
+                            cursor = b'\x1b[?25h'
+                            framing = vt_start + title + b'\x07' + cursor
+                            if field == 'console_semantics':
+                                framing = {'empty': b'', 'plain-text': title,
+                                           'wrong-title': vt_start + b'other.com\x07' + cursor,
+                                           'missing-cursor': vt_start + title + b'\x07'}[value]
+                            native_stdout.write_bytes(framing)
+                            native_stderr.write_bytes(b'failed' if field == 'native_stderr' else b'')
+                            input_file = work / 'input.bin'
+                            input_file.write_bytes(b'I\0\xffN\n')
+                            native = dict(command, argv=list(launch), stdout_log=str(native_stdout), stderr_log=str(native_stderr),
+                                          actions=[], resize_order_fixture=False, error=None,
+                                          api='CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)',
+                                          cleanup=dict.fromkeys(('process_reaped', 'pseudoconsole_closed', 'handles_closed',
+                                                                 'reader_finished'), True))
+                            command.update(timeout_seconds=315, argv=[sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py'),
+                                           'console-child', '--argv-file', str(argv_file), '--work', str(work),
+                                           '--native-report', str(native_file), '--timeout', '300'])
+                            m3_ci.write_json(argv_file, [*launch[:-1], value] if field == 'argv' else launch)
+                            if field == 'route':
+                                command['argv'][1] = value
+                            elif field == 'native_argv':
+                                native['argv'][0] = value
+                            elif field == 'cleanup':
+                                if value == 'missing':
+                                    native['cleanup'].pop('handles_closed')
+                                else:
+                                    native['cleanup'][value] = False
+                            elif field in ('native_exit', 'native_timeout'):
+                                native['exit_code' if field == 'native_exit' else 'timed_out'] = value
+                            m3_ci.write_json(native_file, dict(native, error=value) if field == 'raw_native' else native)
+                            child['native_command'] = native
+                            child['console_originals'] = {path.name: m3_ci.identity(path) for path in
+                                (argv_file, native_file, native_stdout, native_stderr, stdout, stderr, input_file)}
+                            if field == 'console_bytes':
+                                native_stdout.write_bytes(value.encode())
+                            elif field == 'console_path':
+                                child['console_originals'].pop(native_stdout.name)
                         m3_ci.write_json(Path(argv[argv.index('--report') + 1]), child)
                         return 0
 
@@ -108,30 +187,39 @@ class M3WorkflowContract(unittest.TestCase):
                                       return_value=(producer_id, producer, fixture_id, artifact_id)), \
                             patch.object(m3_ci, 'invoke', side_effect=retain_child):
                         if field is None:
-                            m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, [str(loader)])
+                            m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, native_loader)
                             self.assertEqual(report['status'], 'pass')
                         else:
                             with self.assertRaisesRegex(ValueError, 'raw evidence failed'):
-                                m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, [str(loader)])
-                            reason = 'C9 progress milestones' if field == 'missing_progress' else 'C9 progress cleanup'
-                            self.assertIn(reason, report['cycles']['lifecycle']['reason'])
-                        self.assertEqual(report['cycles']['mixed']['status'], 'pass')
+                                m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, native_loader)
+                            self.assertEqual(report['cycles'][tested_mode]['status'], 'fail')
+                            if system == 'Linux':
+                                reason = {'stdout': 'C9 authoritative progress', 'missing_progress': 'C9 progress milestones'}.get(
+                                    field, 'C9 progress cleanup')
+                                self.assertIn(reason, report['cycles'][tested_mode]['reason'])
+                            elif field == 'console_semantics':
+                                self.assertIn('selected APE terminal framing', report['cycles']['mixed']['reason'])
+                            elif field in ('mixed_outcomes', 'normal'):
+                                self.assertIn('mixed outcome counts differ', report['cycles']['mixed']['reason'])
+                            elif field == 'tty':
+                                self.assertIn('mixed physical resource barriers', report['cycles']['mixed']['reason'])
+                        self.assertEqual(report['cycles']['lifecycle' if system == 'Windows' else 'mixed']['status'], 'pass')
 
-    def test_historical_c9_refuses_targets_outside_the_native_linux_pair(self):
+    def test_historical_c9_refuses_native_darwin_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / 'out'
             result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'run',
                                      '--lane', 'm2-c9', '--supply', str(root / 'missing'), '--commit', 'a' * 40,
-                                     '--target', 'win-x64', '--runner', 'windows-2022', '--output', str(output)],
+                                     '--target', 'darwin-x64', '--runner', 'macos-15-intel', '--output', str(output)],
                                     capture_output=True, check=False)
             self.assertEqual(result.returncode, 1)
             receipt = json.loads((output / 'lane.json').read_bytes())
             self.assertEqual(receipt['status'], 'fail')
-            self.assertIn('native Linux x64 and ARM64', receipt['reason'])
+            self.assertIn('native Linux x64, Linux ARM64 and Windows x64', receipt['reason'])
             self.assertIs(receipt['formal_m3'], False)
 
-    def test_historical_c9_uses_the_same_ubuntu_supply_on_the_native_linux_pair(self):
+    def test_historical_c9_uses_the_same_ubuntu_supply_on_the_selected_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']['steps']
         cycle, = [step for step in supply if step.get('run', '').startswith('python scripts/sdk_m2_cycles.py build ')]
@@ -148,7 +236,7 @@ class M3WorkflowContract(unittest.TestCase):
         native = jobs['native']['steps']
         step, = [step for step in native if '--lane m2-c9 ' in step.get('run', '')]
         self.assertEqual(step['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
-                                    "(matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}")
+                                    "(matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}")
         self.assertEqual(step['run'],
                          'python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} '
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9')

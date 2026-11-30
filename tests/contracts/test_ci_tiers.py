@@ -15,6 +15,22 @@ CLI = ROOT / "scripts/ci_tiers.py"
 
 
 class CITiersContract(unittest.TestCase):
+    def test_only_intel_native_startup_gets_the_longer_job_allowance(self):
+        original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="qaplet-native-startup-watchdog-") as temp:
+            work = Path(temp)
+            for timeout in (10, 25, "${{ matrix.os == 'Darwin' && 25 || 10 }}"):
+                with self.subTest(timeout=timeout):
+                    workflow = json.loads(original)
+                    workflow["jobs"]["native-startup"]["timeout-minutes"] = timeout
+                    path = work / "workflow.json"
+                    path.write_text(json.dumps(workflow), encoding="utf-8")
+                    checked = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                        "--workflow", str(path), "--report", str(work / "report.json")],
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+                    self.assertIn("Only Intel macOS native startup", checked.stdout + checked.stderr)
+
     def test_sdk_64k_watchdog_and_required_import_cannot_be_weakened(self):
         original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="qaplet-sdk-64k-watchdog-") as temp:

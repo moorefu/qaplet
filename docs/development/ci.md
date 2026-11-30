@@ -98,7 +98,7 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 | 路线 | 运行范围 |
 | --- | --- |
 | 公开兼容与历史 SDK | 五个目标实际执行 M0 startup 和旧模式 SDK 用例 |
-| 历史公开 C9 循环 | Ubuntu 用同次密封 SDK 构建独立公开夹具。原生 Linux x64／ARM64 分别执行 1,000 次生命周期和 100 次混合，逐项回读原始计数、资源基线和清理屏障 |
+| 历史公开 C9 循环 | Ubuntu 用同次密封 SDK 构建独立公开夹具。原生 Linux x64／ARM64 和 Windows x64 各执行 1,000 次生命周期和 100 次混合，逐项回读原始计数、资源基线和清理屏障 |
 | Node 原生循环 | 五个目标分别执行 1,000 次生命周期与 100 次混合资源，再只读复核实际屏障与资源退休 |
 | 固定 Node 差分 | 五个目标执行现有公共 CLI 差分套件并重读实际原件，原版档案由 Ubuntu 用固定 release key 验签 |
 | 原版 Commander CLI | 五个目标以同次密封 CLI 运行 12 项固定场景。Ubuntu 核验原版 npm 归档与 registry 元数据，原生目标离线物化、执行并重读原始证据 |
@@ -109,7 +109,17 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
 路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
 历史 C9 原件通过同一供应上传，包含编译输入、两个架构的 SDK 归档、原始打包输出和 APE 审计。
-任一循环失败时保留两次执行各自的原始记录。收据仅覆盖这两个平台的所选 C9 运行，历史 M2 矩阵仍有独立正式门槛。
+Linux 逐字节核对标准输出与进度文件。Windows 直接执行 PE 生命周期，混合循环通过 ConPTY
+控制器执行并核对原始参数文件、子进程进度和退出清理。独立的终端流必须有指向所选 APE
+绝对路径的窗口标题和末尾的显示光标序列。读取端以匿名管道的 `ERROR_BROKEN_PIPE` 确认 EOF，
+其它读取错误进入原命令的 error 和 stderr。Windows 原生观察器的进程与线程标识在各次采样间
+一致，句柄与线程数以预热后的实测值为基线。混合进度和最终记录按夹具轮换顺序核对三种结果，
+100 次应分别为正常 34、取消 33、错误 33。任一循环失败时保留两次执行各自的原始记录。
+收据覆盖所选 C9 运行，历史 M2 矩阵仍有独立正式门槛。
+
+`m2_tty_terminal.py` 纳入 SDK 和 M2 TTY 配方。此读取器变化将改变新构建的配方身份，
+并影响使用该读取器的消费者源身份。旧 Ubuntu SDK 与夹具的本地复验保留其原供件提交和配方。
+GitHub 同运行复验须使用新提交的 Ubuntu 供件和对应的原生作业。
 
 独立分支推送执行原生矩阵。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
 [GitHub 手动运行条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
@@ -187,7 +197,9 @@ guest 通用 `--command-timeout` 为 1–60 秒。普通 QEMU 路线最多 900 �
 可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗，实际 shell 和报告使用该值。
 SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明 300 秒。
 Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime 创建、CJS 执行、
-关闭及销毁周期声明 180 秒。
+关闭及销毁周期声明 180 秒。M0 `native-startup` 的 `macos-15-intel` 作业允许 25 分钟，
+其它四个 runner 允许 10 分钟。各 SDK 用例继续使用目录中声明的期限。此前 Intel 作业
+在运行 SDK 时触发了 10 分钟作业限时。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46437511197/job/141919404029)
 
 实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 1,800 秒。该 profile 对锁定的
 `qaplet-host.m3-cjs` 命令使用 1,200 秒。`sdk_guest.py export` 将时限写入 manifest，
