@@ -486,6 +486,7 @@ def check_tier_transport(workflow):
     sdk_uploads = [step for step in native
                    if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"]
     require(len(sdk_uploads) == 1 and sdk_uploads[0].get("if") == "${{ always() }}" and
+            sdk_uploads[0].get("uses", "").startswith("actions/upload-artifact@") and
             sdk_uploads[0]["with"].get("path") == "out/sdk-native/${{ matrix.runner }}/" and
             sdk_uploads[0]["with"].get("include-hidden-files") is True,
             "Native SDK failures, raw logs and hidden fixtures must be uploaded")

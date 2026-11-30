@@ -97,6 +97,20 @@ class CITiersContract(unittest.TestCase):
                 "--workflow", str(path), "--report", str(work / "result.json")], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
+    def test_native_sdk_evidence_requires_an_upload_artifact_action(self):
+        workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
+        upload = next(step for step in workflow["jobs"]["native-startup"]["steps"]
+                      if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}")
+        upload["uses"] = "actions/download-artifact@v8"
+        with tempfile.TemporaryDirectory(prefix="qaplet-native-sdk-upload-") as temp:
+            work = Path(temp)
+            path = work / "workflow.json"
+            path.write_text(json.dumps(workflow), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                "--workflow", str(path), "--report", str(work / "check.json")], capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Native SDK failures, raw logs and hidden fixtures must be uploaded", json.loads(result.stdout)["reason"])
+
     @unittest.skipUnless(sys.platform == "linux" and os.environ.get("QAPLET_CI_POSIX_UID"), "Explicit Ubuntu root controller and nonroot namespace fixture required")
     def test_runner_can_write_transport_receipt_after_privileged_offline_setup(self):
         self.assertEqual(os.geteuid(), 0, "Only the controlled namespace fixture setup needs root")
