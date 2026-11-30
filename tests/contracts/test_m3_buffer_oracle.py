@@ -54,6 +54,22 @@ class BufferOracleContract(unittest.TestCase):
         for case_id in ("09-buffer-public-c", "10-numeric-public-c", "10-numeric-nan-profile"):
             self.assertIsNone(catalog["cases"][case_id]["route"])
 
+        def cases_for(entry_id):
+            return {case_id for case_id, case in catalog["cases"].items()
+                    if entry_id in case.get("declarations", {}).get("linux-x64", [])}
+
+        self.assertEqual(cases_for("09-node-buffer-Buffer-allocUnsafe"), {"09-buffer-public-c"})
+        self.assertEqual(cases_for("09-node-buffer-Buffer-prototype-copy"), {"09-text", "09-copy-edges"})
+        for method in ("equals", "compare"):
+            self.assertEqual(cases_for(f"09-node-buffer-Buffer-prototype-{method}"), {"09-text"})
+        self.assertEqual(cases_for("10-prototype-readDoubleBE"), {
+            "10-numeric-floats", "10-numeric-errors", "10-numeric-receivers", "10-numeric-nan-profile",
+        })
+        self.assertIn("10-numeric-coercion", cases_for("10-prototype-writeUInt8"))
+        self.assertEqual(cases_for("10-prototype-writeUint8"), {
+            "10-numeric-integers", "10-numeric-errors", "10-numeric-receivers", "10-numeric-aliases",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

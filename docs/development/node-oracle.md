@@ -68,6 +68,18 @@ source limits, module count, and retained source after a link failure.
 with an unverified executable and a separate `--core-deadline` probe. Both
 reports mark fixed Oracle eligibility as false.
 
+The `tests/fixtures/node-oracle/child-process-suite.json` route identifies the
+child-process Oracle template. Both the native matrix and the standalone
+`node_child_process_acceptance.py` command resolve it into regular-file cases
+with exact child, loader, and fixture arguments before invoking the Oracle. In
+the native matrix, the child comes from the selected Ubuntu SDK ZIP. The
+standalone `inherit-pipe` case runs separately with an actual inherited pipe.
+
+The Buffer native Oracle suite links each method to the fixture that exercises
+it. Numeric aliases link their function identity to the canonical method's
+behavior coverage. The package-only `09-buffer-public-c` case runs `backing.mjs`
+to check `Buffer.allocUnsafe` clearing and retains its separate product scope.
+
 Each case has a unique simple `id`, `api`, `option`, `fixture` and `contract`.
 The contract states expected `exit_code` and a comparison mode for each stream:
 `empty`, byte-exact `raw`, parsed `json`, or explicitly `present` diagnostics.
