@@ -42,3 +42,5 @@
 2026-11-30，独立的 229 项旧 SDK 入口接入 CI。冻结 `48b9423` 在 Ubuntu 通过 229 项，Windows 定向补验后累计通过 228 项，一项可选 symlink 保留权限阻断。修复 stock Host 的 execFile 参数路由后，定向包外宿主通过三项 Ubuntu 和两项 Windows 实跑。正式新供件及其余原生／历史专项待验，执行状态为 `in_progress`。[CI 接入和原件](../validation-github-ci.md)
 
 2026-11-30，两轮都通过五个原生目标的启动与独立旧 SDK。首轮 M0 Fast 的 CJS 包外用例在 30 秒外层监控下超时，Ubuntu 同字节复跑于 72.243 秒通过。`0fb9b96` 设置该用例的 180 秒外层监控，GitHub 复验于 116.909 秒通过。第二轮 Fast 目录为 240/241，唯一失败为 `qaplet-host.m3-runtime` 的 50 毫秒入口断言，同字节 Ubuntu 本机连续八次通过。历史专项仍待验证，本票为 `in_progress`。[两轮结果与原件](../validation-github-ci.md)
+
+2026-11-30，第三轮五个原生目标的独立旧 SDK 均通过，Fast SDK 241/241 全部通过。Ubuntu 随后的独立 CLI 消费者 `final-output-invalid` 在继承的 stdout 无效时报告 `UNSUPPORTED`，该项要求 `IO_ERROR`，其余 70 项通过。相关原件与必需历史专项继续跟踪，本票为 `in_progress`。[第三轮原件](../validation-github-ci.md#第三轮验收)

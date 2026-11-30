@@ -52,3 +52,27 @@ Windows 第二轮仍在第 122 次失败，线程数为 7，额外句柄的来�
 第二轮 M0 Fast 的 `qaplet-host.m3-cjs` 在 116.909 秒通过。完整目录仍为 240/241，唯一失败转为 `qaplet-host.m3-runtime` 在 50 毫秒预算下的入口断言。普通 Host 的 1,000 次生命周期通过。同字节的 Runtime 用例在 Ubuntu 本机连续 8 次按预期退出，保留 GitHub 原始失败。[旧 SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46334807021) · [原件收据](../../out/m3-ci-remote/0fb9b96/artifacts-retained-20261130-013453-233069.json) · [Ubuntu 本地复跑](../../out/m3-ci-remote/0fb9b96/local-ubuntu-runtime-replay.json)
 
 第 43、44 票继续跟踪新输入的原生、终端、子进程、原版应用和历史专项。第 47、48 票等待上游必需证据。额外 10,000 次及一小时路线在这两轮中未触发，其已保存的本地结果保留原供件身份。
+
+## 第三轮验收
+
+2026-11-30，集成候选 `619fa225dd0e1f2b4147130b142bccd1092c4792` 已推送到 `codex/m3-acceptance`。Windows 在句柄超出原基线时增加有界的本进程槽位和对象类型诊断。本机用 Ubuntu 编译的对照 Host 通过 150 次生命周期，人为持有 Event 的对照仍在第 101 次失败，诊断报告与对照的实际槽位相同。macOS 的 `process.chdir` 公开 `ENAMETOOLONG` errno 与原版 Node 对齐为 `-63`。更新的同一夹具在固定 Node 和既有 Qaplet 的 Linux／Windows x64 实跑通过。[M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46357242094) · [实现证据保存收据](../../out/m3-native-relocated-replay/retained-implementation-evidence.json)
+
+Fast SDK 的 Runtime 用例核对 1,000 毫秒实际活跃预算，分别测量超过预算的宿主停留及真实驱动等待。随后用事件恢复同一待完成入口的 JavaScript，核对标记后再测试停止和清理。用原始 Fast 供件包外编译的 Ubuntu Host 连续通过 5 次该用例，同时通过 5 项相邻预算合同。去掉标记的独立对照按预期失败。[Fast SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46357242115)
+
+原生矩阵对封存 `48b9423` 的 Linux 和 Windows x64 分别重读了九条搬迁 CLI／包外 C 原始命令，核对实际环境、不同缺文件路径和真实清理结果。与该供应的原 Oracle 组合后，Linux 86 项、Windows 85 项通过，仍各有两项非通过和 345／347 项待计分。读取器从所选 SDK 配方核对不同版本的 entry fixture。五个独立坏样本均被拒绝。[封存原件组合结果](../../out/m3-native-relocated-replay/oracle-and-relocation-posix-fixed.json)
+
+Ubuntu 在固定 `619fa22` 上执行 596 项合同，345 项通过、251 项跳过、零失败。独立审查发现的原件路径、环境、参数和等待后继续执行约束均已修复并完成定向复审。[全量合同日志](../../out/m3-ci-local/contracts-619fa22.log) · [主审](../../out/m3-native-relocated-replay/review-8f0591e/) · [第一次定向复审](../../out/m3-native-relocated-replay/review-9902ef1/) · [最终定向复审](../../out/m3-native-relocated-replay/review-619fa22/)
+
+第三轮通过五个平台的启动（各 17 项）、独立旧 SDK 及 100 次混合资源。两种 Linux 和两种 macOS 通过 1,000 次生命周期。Windows 第 122 次销毁后报告 150 个句柄、基线 149，线程维持 7，新增槽位 `0x274` 的类型为 `Event`。同供件的 Windows 本机 1,000 次通过严格复核。CI 新增 Event 的创建与归属仍待证。[最终作业原件](../../out/m3-ci-remote/619fa22/jobs-20261130-052349-098195.json) · [七份 ZIP 的 SHA-256 保存收据](../../out/m3-ci-remote/619fa22/artifacts-retained-20261130-052349-497264.json) · [Windows 本机复核](../../out/m3-ci-remote/619fa22/local-windows-lifecycle-verified.json)
+
+两种 macOS 原件均确认 `07-cwd-os-limit` 与固定 Node 一致，两端各退出 0，stdout 和 stderr 为空。五个平台均重新收集 19 套差分，原件读取错误为零。旧 process identity 保留历史反例，当前 process identity 走独立通过用例。CJS NUL、Promise constructor 及 Windows 慢管道 Console 差异仍在。相同 Windows Node 字节与原监督方式在本机三次复现旧断言退出 1，附加追踪的独立复跑三次均得到 `ready`、`return`、`callback`，已写出完整 131,073 字节。GitHub Qaplet 原件则记录 `backpressure`、`return`、`drain`、`callback`。保持差分结论和必需覆盖缺项。[五个平台的原件读回](../../out/m3-ci-remote/619fa22/native-originals-619fa22.json) · [Windows Console 本机对照](../../out/m3-ci-remote/619fa22/console-windows-repro/report.json)
+
+| 原生目标 | 差分目录通过 | 非通过 | 未运行 | GitHub 原件 ID |
+| --- | ---: | ---: | ---: | --- |
+| Linux x64 | 85 | 2 | 346 | `15349021959` |
+| Linux ARM64 | 85 | 1 | 342 | `15348822272` |
+| Windows x64 | 84 | 2 | 348 | `15349116495` |
+| macOS Intel | 85 | 1 | 339 | `15349057846` |
+| macOS ARM64 | 85 | 1 | 339 | `15349326625` |
+
+第三轮 M0 的 Fast SDK 241/241 通过，包括 CJS、Runtime 及旧 Host 1,000 次生命周期。独立 CLI 消费者随后通过 70/71，`qaplet-cli.final-output-invalid` 退出 1，stderr 为 `qaplet: code=6 UNSUPPORTED`，用例要求 `code=30 IO_ERROR`，因此 M0 总作业失败。旧专项和额外耐久未在本轮完成，保留各自既有证据范围。[M0 作业](https://github.com/moorefu/qaplet/actions/runs/46357242115) · [Fast 和 CLI ZIP 原件收据](../../out/m3-ci-remote/619fa22/artifacts-retained-20261130-051617-175233.json)
