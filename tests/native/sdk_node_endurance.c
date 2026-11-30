@@ -580,6 +580,8 @@ static int snapshot(application *a, observation *o) {
   return 0;
 }
 
+static void barrier(const char *type, const char *phase, const application *a, const observation *o);
+
 static int stable_open(application *a, observation *o, unsigned tokens, const resources *baseline) {
   CYCLE(!snapshot(a, o));
   CYCLE(o->app.lifecycle == QAPLET_OPEN && o->app.application == QAPLET_APP_RUNNING &&
@@ -588,12 +590,19 @@ static int stable_open(application *a, observation *o, unsigned tokens, const re
         o->execution.active_timeout_ms == active_ms && o->execution.dispatch_limit == dispatch_limit);
   CYCLE(o->core.events_accepted == o->core.events_consumed && !o->core.events_dropped && !o->core.queue_depth);
   resources *r = &o->resource;
-  CYCLE(r->tokens == tokens && !r->timers && !r->referenced_timers && !r->uncertain &&
+  bool resources_retired = r->tokens == tokens && !r->timers && !r->referenced_timers && !r->uncertain &&
         !r->operations && !r->data && !r->io_operations && !r->io_data && !r->io_handoffs && !r->io_results &&
         !r->work_operations && !r->work_queued && !r->work_running && !r->work_results && !r->work_handoffs &&
         !r->work_data && !r->processes && !r->process_refs && !r->process_results && !r->process_helpers &&
-        !r->stream_bytes && !r->stream_items);
-  CYCLE(!baseline || !memcmp(r, baseline, sizeof(*r)));
+        !r->stream_bytes && !r->stream_items;
+  bool baseline_matches = !baseline || !memcmp(r, baseline, sizeof(*r));
+  if (!resources_retired || !baseline_matches) {
+    barrier("failed-open", resources_retired ? "baseline" : "resources", a, o);
+    fprintf(barriers, ",\"expected_tokens\":%u,\"batch\":%u}\n", tokens, a->batches);
+    fflush(barriers);
+  }
+  CYCLE(resources_retired);
+  CYCLE(baseline_matches);
   return 0;
 }
 
@@ -728,6 +737,42 @@ static int retire_child(application *a) {
   return 0;
 }
 
+static int batch_helpers_pending(application *a) {
+  qaplet_process_snapshot child = QAPLET_PROCESS_SNAPSHOT_INIT;
+  qaplet_io_snapshot io = QAPLET_IO_SNAPSHOT_INIT;
+  if (qaplet_get_process_snapshot(a->runtime, &child, NULL) ||
+      qaplet_get_io_snapshot(a->runtime, &io, NULL))
+    return -1;
+  if (child.processes != child.helper_threads || child.referenced || child.retained_results ||
+      io.pending_handoffs || io.operations != io.retained_results || io.operations > io.helper_threads)
+    return 0;
+  return child.helper_threads || io.operations;
+}
+
+static int drive_batch_retirement(application *a, uint64_t deadline) {
+  int pending = batch_helpers_pending(a);
+  if (pending <= 0) return pending < 0;
+
+  /* A released child or a completed I/O handoff can still own an OS helper.
+   * Keep the owner reactor able to wait while it attempts the physical join. */
+  qaplet_keepalive token = QAPLET_KEEPALIVE_INIT;
+  CYCLE(!qaplet_keepalive_create(a->runtime, &token, NULL));
+  while (pending > 0) {
+    uint64_t now = monotonic_ms();
+    if (now >= deadline) break;
+    uint64_t remaining = deadline - now;
+    qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+    if (step(a, remaining < 20 ? remaining : 20, &drive)) {
+      pending = -1;
+      break;
+    }
+    pending = batch_helpers_pending(a);
+  }
+  CYCLE(!qaplet_keepalive_release(a->runtime, &token, NULL));
+  /* The unchanged OPEN gate below rejects helpers retained at the deadline. */
+  return pending < 0;
+}
+
 static int check_file(void) {
   FILE *file = fopen("output.bin", "rb");
   CYCLE(file);
@@ -823,6 +868,7 @@ static int batch(application *a, unsigned outcome, unsigned tokens, const resour
   ++stdout_writes;
   ++a->batches;
   observation o;
+  CYCLE(!drive_batch_retirement(a, deadline));
   CYCLE(!stable_open(a, &o, tokens, baseline) && o.core.events_consumed == next + slots);
   barrier("batch", outcome == cancelled ? "cancel" : outcome == file_error ? "error" : "load", a, &o);
   fprintf(barriers, ",\"batch\":%u,\"previous_events\":%u,\"elapsed_ms\":%" PRIu64

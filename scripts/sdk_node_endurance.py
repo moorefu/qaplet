@@ -26,6 +26,10 @@ HOST = 'qaplet-node-endurance'
 DATA = b'node soak\0bytes\n'
 # Retained workload bytes are scoped to their original frozen product supplies.
 HISTORICAL_WORKLOADS = {
+    'fd68b868b21509b7d935659ee33de2b3eb30e3b2': (
+        ('b316c6e31de9ff8039548761885c93ae55c17a131392bbc13c7533291b2db1ba', 47870),
+        ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729),
+    ),
     '5fb8cacba47ee68d1279b97fccd84b6641831004': (
         ('56c74a1dc29dc22ffdbc2de7f9277ec97ad746bfbe42d639bc68e4fa28573613', 46341),
         ('c2c047b2c7a0f5ed2e0a3439551904f9b468fb8623deadd89d07842077a7abf4', 3729),
