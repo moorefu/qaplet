@@ -112,3 +112,21 @@ Windows 在 `core.autocrlf=true` 检出后，1,206 个 SDK 配方文件全部与
 第五轮五个原生目标的启动、旧 SDK、1,000 次生命周期和 100 次混合全部通过。Ubuntu 原始作业通过 Fast SDK 241/241、CLI 71/71、实际断网双构建和离线传输封存。两次断网构建的六个文件逐字一致，损坏输入在使用前被拒绝。M0 Full Core 独立判定通过，整体工作流保留其它所选路线失败。[M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46367631106) · [M0／SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46367631214)
 
 第四轮原始 CJS Host 在实际 ARM64 64 KiB 的独立长窗口完整复跑，用时 763 秒，执行越过全部 1,024 次循环。随后在第 128 行的 CJS 循环父模块截止期复合断言失败，退出 1。158 个 payload 文件在前后均核对原始摘要，来宾正常退出。下一次定向复跑单独核对 Runtime 创建、宿主函数注册、入口错误码和实际扫描标记。[同字节完整复跑](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-46361095419-completion/verification.json)
+
+第五轮七份原生相关 ZIP 已按 GitHub SHA-256 原样保存。用 `de4170b` 固定源码独立回读五行，所有生命周期和混合工作负载均通过复核。合入后的 `6e80fe9` 读取器又从同批原件确认每个平台的 `04-discovery`，所有工作负载和既有差异逐项相同。Linux x64 的另一份旧归档对照改写了原始 stdout 和其摘要，读取器拒绝计分。`04-missing` 仍待针对默认导出实跑。[M3 七份原件收据](../../out/m3-ci-remote/de4170b/artifacts-retained-20261130-110435-093613.json) · [精确原版五行回读](E:/qaplet-m3-build-work-20261129/archive-replay-46367631106/archive-replay-summary.json) · [合入后新增的逐目标回读](../../out/m3-ci-remote/de4170b/builtin-discovery-exact-source/summary.json) · [旧归档及改写对照](E:/qaplet-m3-build-work-20261129/43-builtin-discovery-replay/summary.json)
+
+| 原生目标 | 已通过 | 非通过 | 未运行 |
+| --- | ---: | ---: | ---: |
+| Linux x64 | 86 | 2 | 345 |
+| Windows x64 | 85 | 2 | 347 |
+| macOS Intel | 86 | 1 | 338 |
+| macOS ARM64 | 86 | 1 | 338 |
+| Linux ARM64 | 86 | 1 | 341 |
+
+第五轮 M0 原件核实 Windows 原生 SDK 240 项全部通过，七个 dot fixture 全部随 ZIP 保留。Windows 独立 CLI 仍为 77/78，挂起 relay 后退出 1、耗时 5.017 秒。Intel macOS 的原生 SDK 为 240/241，CJS 退出 1 并命中与延长来宾复跑相同的第 128、197 行，监控器记录未超时。实际 ARM64 64 KiB 的 SDK 为 239/241，CJS 仍到 180 秒上限，新增的 Runtime 旧目录失败发生在 `module_errors`，退出 1。[M0 全部作业状态](../../out/m3-ci-remote/de4170b/jobs-20261130-075341-641364.json) · [M0 七份关键原件收据](../../out/m3-ci-remote/de4170b/artifacts-retained-20261130-110643-406021.json)
+
+用冻结的 Ubuntu SDK 在实际 64 KiB 来宾重编定向 Host 后发现，20 毫秒下循环和非循环对照都在扫描标记前结束。250 和 500 毫秒下，两个对照均在约 90 毫秒进入标记。非循环对照约 190 毫秒正常完成，循环对照保留 `QAPLET_DEADLINE_EXCEEDED`，两个上限分别实测约 253、529 毫秒。正在验证单独调整这段扫描夹具和实际 64 KiB CJS 作业外层时限的候选。[扫描路径对照与独立复核](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-46361095419-cyclic/verification.json)
+
+第四轮与第五轮来宾的 Runtime 有相同的 158 个 payload SHA-256。第四轮 41 秒通过，第五轮 56 秒失败。本机同字节复跑两次通过、一次复现相同 stderr 和退出 1。拆分探针确认超长相对导入的单个模块派发约 29.6 秒后触及 Runtime 30 秒活跃预算，入口未结算。仅构造原字符串及仅导入未提供的内建各自通过。相同长字符串交给公开 `new URL` 也耗尽约 30 秒，定位到路径上限校验前的 URL 规范化。修复范围锁定无转义的单个相对路径分量，并保留错误的 `input` 和 `module` 字段及其它路径规范化语义。[同字节和拆分对照](E:/qaplet-m3-build-work-20261129/m3-44-runtime-64k-46367631214/SUMMARY.md)
+
+`904491e` 固定 SDK 在实际 `6.8.0-147-generic-64k` 来宾通过全部 241 项。两处页面 API 和 `smaps` 核对 64 KiB。CJS 实测 762 秒，退出 0、stderr 为空，跑完原有 1,024 次循环并通过后续断言。来宾关闭正常。该次执行绑定 `904491e` 的 SDK 和配方。下一份固定候选独立复跑并核对完整启动脚本，启动种子的时钟字段单独处理。[实际 241 项原始来宾报告](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-904491e-validation/guest.json)

@@ -46,3 +46,5 @@
 2026-11-30，第三轮五个原生目标的独立旧 SDK 均通过，Fast SDK 241/241 全部通过。Ubuntu 随后的独立 CLI 消费者 `final-output-invalid` 在继承的 stdout 无效时报告 `UNSUPPORTED`，该项要求 `IO_ERROR`，其余 70 项通过。相关原件与必需历史专项继续跟踪，本票为 `in_progress`。[第三轮原件](../validation-github-ci.md#第三轮验收)
 
 2026-11-30，`5fb8cac` 的 Fast SDK 241/241、Ubuntu CLI 71/71，Windows 无效 stdout 和断管用例也通过。当前隔离构建已在新候选本机实测通过，Windows 配方的 40 个换行差异已在真实检出验证修复。第四轮 Windows 原生 SDK 完成 240 个用例记录，比较输入失败。挂起 relay 的继承管道输出和实际 64 KiB 的 CJS 命令边界仍有失败原件，需要后续验证。执行状态为 `in_progress`。[第四轮原件](../validation-github-ci.md#第四轮验收) · [第五轮本地验收](../validation-github-ci.md#第五轮候选本地验收)
+
+2026-11-30，`de4170b` 的 Ubuntu 真实断网双构建、Fast SDK 241/241、CLI 71/71、Windows SDK 240/240、七个原样隐藏输入和独立 Full Core 均通过。Windows 挂起 relay 后的继承管道输出仍需修复。Intel macOS 的 CJS 失败与实际 64 KiB 单项完整复跑触发同一个循环扫描断言，定向复跑确认旧活跃时限在扫描标记前耗尽。第五轮 64 KiB 另有独立 `module_errors` 失败，正在定向复跑。执行状态保持 `in_progress`。[第五轮原件和诊断](../validation-github-ci.md#第五轮候选本地验收)

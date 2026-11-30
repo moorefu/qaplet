@@ -128,8 +128,8 @@ root controller 显式运行对应 CLI 合同：实际 namespace preflight 与 `
 
 实际 guest 在既有期限内每秒记录有界宿主 load/memory/cgroup 和直接子 QEMU 进程样本，
 保留 `host-resources.ndjson` 及摘要。观察器缺权限/字段或输出失败只记录 limitations，
-不改变产品结论或 900 秒期限。尾部 kernel soft lockup 和最后开始的用例只作诊断；
-根因 Unknown，后续调查见[独立票 07](../../.scratch/qaplet-ci-retro/issues/07-kernel-soft-lockup.md)。
+产品结论及各 profile 的期限均沿用自身判定。尾部 kernel soft lockup 和最后开始的用例
+用于诊断，根因仍待证。[独立票 07](../../.scratch/qaplet-ci-retro/issues/07-kernel-soft-lockup.md)
 
 实际 64K page job 可显式消费同仓库固定输入供给。`guests/ci-inputs.json` 绑定原
 `guests/arm64.lock.json` 的完整长度/SHA 与独立 data-only 提交；`guest_inputs.py plan`
@@ -179,15 +179,17 @@ bootstrap 编译矩阵仅含 Ubuntu runner，compiler 使用 PATH 中的 `cc`。
 未启动且无 steps 的新 job 若由 API 给出反向起止时间，其观察时长记 null 并附
 timing_limitation，不计入 workflow span；原始 API 保留。实际执行/步骤的反向时间仍拒绝。
 
-guest 通用 `--command-timeout` 仍为 1–60 秒，整个 QEMU 最多 900 秒。显式命令 manifest
-可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗；实际 shell 和报告使用该值。
-SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明
-300 秒，为 `qaplet-host.m3-cjs` 的真实 1024 个 Runtime 创建、CJS 执行、关闭及销毁周期
-声明 180 秒。Fast Linux 和 Cross 原生 SDK 通过 `sdk.py run` 使用同一 catalog，64K guest
-通过 `sdk_guest.py export` 将声明写入 manifest，并在 `sdk_guest.py import` 时核对实际限时。
-其他命令保持原限时。消费者拒绝报告自行扩大预算、超时、强杀、错误输出或未完成周期。
-这是长循环的验证执行预算，Runtime 自身执行/清理期限不变，不增加产品吞吐承诺。
-M2 首次 60 秒失败原件保留，不追改为通过。
+guest 通用 `--command-timeout` 为 1–60 秒。普通 QEMU 路线最多 900 秒，命令 manifest
+可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗，实际 shell 和报告使用该值。
+SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明 300 秒。
+Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime 创建、CJS 执行、
+关闭及销毁周期声明 180 秒。
+
+实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 1,800 秒。该 profile 对锁定的
+`qaplet-host.m3-cjs` 命令使用 1,200 秒。`sdk_guest.py export` 将时限写入 manifest，
+`sdk_guest.py import` 回读实际限时、退出码、输出和完整执行记录。消费者拒绝报告自行
+扩大预算、超时、强杀、错误输出或未完成周期。这些数字度量验收用进程的外部看门狗，
+Runtime 自身执行与清理按公开配额验收。早期 M2 和 CJS 超时原件按各自输入保留。
 
 1. 先按待验证的提交 SHA 找到对应 run，读取 status/conclusion。run 已 completed/success 即完成成功核验；将 SHA、run 链接和结果写回任务证据。
 2. run 失败时读取 job 摘要，定位失败步骤，再读该 job 的日志。日志只有 blocked/摘要时，从已上传的 artifact 读取具体 reason 和原始命令日志。
