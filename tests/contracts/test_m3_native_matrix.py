@@ -391,6 +391,13 @@ class OracleInvocationContract(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "runtime profile replay failed"):
                             verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
 
+            stdout.write_bytes(b'{"version":"v0.0.0",' + json.dumps(expected).encode()[1:])
+            stderr.write_bytes(b"")
+            probe = dict(command, exit_code=0, logs={"stdout": identity(stdout), "stderr": identity(stderr)})
+            oracle = {"executable": {"path": "node"}, "profile_inputs": inputs, "runtime": expected, "probe": probe}
+            with self.assertRaisesRegex(ValueError, "Duplicate JSON key: version"):
+                verify_profile_probe(Originals([]), oracle, lock, "linux-x64", cwd)
+
     def test_case_fixture_must_resolve_to_its_own_side_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

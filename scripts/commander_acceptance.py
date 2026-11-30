@@ -143,7 +143,9 @@ def import_observation(stdout, side):
 
 
 def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, preserved, contents):
-    checks = dict(exit_code=command['exit_code'] == case.exit_code, supervisor=command['supervisor_reason'] is None,
+    exit_code = command['exit_code']
+    checks = dict(exit_code=type(exit_code) is int and exit_code == case.exit_code,
+                  supervisor=command['supervisor_reason'] is None,
                   fixture_and_input_preserved=preserved, expected_directory_contents=contents,
                   destination=case.destination == output_bytes,
                   stdout=all(part in stdout for part in case.stdout) if case.stdout else not stdout,
@@ -246,7 +248,7 @@ def replay_cases(originals, report, raw, target, oracle_command, product_command
             'The fixed Commander CLI cases are incomplete or reordered')
     lock_sha256 = identity(NPM_LOCK)['sha256']
     path_type = PureWindowsPath if target == 'win-x64' else PurePosixPath
-    commands = []
+    commands = [report['oracle']['probe']]
     for case, row in zip(expected, rows):
         fixture = IMPORTS if case.name == 'original-imports' else APP
         case_files = {fixture.name: identity(fixture),

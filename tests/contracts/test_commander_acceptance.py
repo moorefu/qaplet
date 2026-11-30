@@ -19,7 +19,7 @@ from workflow_support import identity
 
 
 class CommanderReplayContract(unittest.TestCase):
-    def test_unchanged_captures_reject_rewritten_saved_observations(self):
+    def test_rejects_tampered_retained_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = Path(directory).resolve()
             target = 'win-x64' if os.name == 'nt' else 'linux-x64'
@@ -92,8 +92,13 @@ class CommanderReplayContract(unittest.TestCase):
                                          ('exit_code', 'supervisor', 'fixture_and_input_preserved',
                                           'expected_directory_contents', 'destination', 'stdout', 'stderr'), True))
 
+            profile_stderr = raw / 'oracle-profile-capture' / 'stderr.log'
+            profile_stderr.parent.mkdir()
+            profile_stderr.touch()
+            probe = dict(stderr_log=str(profile_stderr), logs={'stderr': identity(profile_stderr)})
             receipt = dict(schema='qaplet.commander-acceptance.v1', scope='public-cli-differential',
-                           retained_case_workspaces=True, target=target, product_path='empty', cases=rows)
+                           retained_case_workspaces=True, target=target, product_path='empty', cases=rows,
+                           oracle={'probe': probe})
             replay = commander.replay_cases
             self.assertEqual(replay(Originals([]), receipt, raw, target, node, product, lock),
                              [case.name for case in cases])
@@ -111,3 +116,21 @@ class CommanderReplayContract(unittest.TestCase):
                         observed[field] = tampered
                     with self.assertRaisesRegex(ValueError, f'{variant}/product.*saved observations'):
                         replay(Originals([]), changed, raw, target, node, product, lock)
+
+            for exit_code in (False, 0.0):
+                with self.subTest(exit_code=exit_code):
+                    changed = json.loads(json.dumps(receipt))
+                    help_row = next(row['product'] for row in changed['cases'] if row['variant'] == 'help')
+                    help_row['command']['exit_code'] = exit_code
+                    with self.assertRaisesRegex(ValueError, 'help/product.*saved observations'):
+                        replay(Originals([]), changed, raw, target, node, product, lock)
+
+            with self.subTest(capture='Oracle profile aliases Commander stderr'):
+                profile_stderr.unlink()
+                try:
+                    os.link(raw / 'help' / 'product-capture' / 'stderr.log', profile_stderr)
+                except OSError as error:
+                    self.skipTest(f'Temporary volume does not support hardlinks: {error}')
+                self.assertEqual(identity(profile_stderr), probe['logs']['stderr'])
+                with self.assertRaisesRegex(ValueError, 'same physical case file'):
+                    replay(Originals([]), receipt, raw, target, node, product, lock)
