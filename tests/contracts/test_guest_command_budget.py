@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -81,6 +82,17 @@ class GuestCommandBudget(unittest.TestCase):
                 sdk_guest.verify_deadline(dict(case, timeout_seconds=invalid), cjs)
         with self.assertRaisesRegex(Exception, 'exceeded deadline'):
             sdk_guest.verify_deadline(dict(case, finished_at='2026-11-30T00:20:01Z'), cjs)
+
+    def test_consumer_checks_guest_watchdogs_when_clock_seed_differs_from_replay(self):
+        cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
+        data = {'commands': [cjs], 'files': [], 'page_size': 65536}
+        with patch('arm64_guest.now', return_value='2026-11-30T00:00:00Z'):
+            original = arm64_guest.init_script(data, 'token', 60, sdk_64k=True)
+        with patch('arm64_guest.now', return_value='2026-11-30T00:18:00Z'):
+            sdk_guest.verify_64k_init(original, data, 'token')
+            altered = original.replace(b'timeout -s KILL 1200 ', b'timeout -s KILL 1201 ')
+            with self.assertRaisesRegex(Exception, 'init differs'):
+                sdk_guest.verify_64k_init(altered, data, 'token')
 
     def test_invalid_explicit_budget_is_refused_before_inputs_or_execution(self):
         with tempfile.TemporaryDirectory() as temporary:

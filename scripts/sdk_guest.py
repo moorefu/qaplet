@@ -65,6 +65,15 @@ def verify_deadline(case, expected):
     return start, end
 
 
+def verify_64k_init(original, manifest, token):
+    expected = init_script(manifest, token, 60, sdk_64k=True)
+    # The runner seeds the guest clock when constructing the initramfs.
+    clock_seed = re.compile(rb"(?m)^/bin/busybox date -u -s '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}' >/dev/null$")
+    normalized, seed_count = clock_seed.subn(b'', original, count=1)
+    require(seed_count == 1 and normalized == clock_seed.sub(b'', expected, count=1),
+            "SDK guest init differs from the selected 64 KiB command watchdogs")
+
+
 def producer(evidence, reference, distribution, report, expected_commit=None):
     item = evidence.report(reference, "qaplet-sdk", ("build",))
     locked = consume_identity(item, report)
@@ -174,8 +183,7 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         require(executed_payload["page_size"] == page, "SDK guest executed manifest page mismatch")
         if page == 65536:
             token = "QAPLET_" + guest["report_id"].replace("-", "")
-            require(evidence.read(guest["qemu"]["init"]) == init_script(executed_payload, token, 60, sdk_64k=True),
-                    "SDK guest init differs from the selected 64 KiB command watchdogs")
+            verify_64k_init(evidence.read(guest["qemu"]["init"]), executed_payload, token)
         all_commands = unique(executed_payload["commands"])
         require(set(all_commands) == set(cases), "SDK guest executed manifest differs from serial case coverage")
         require(unique(executed_payload["files"], "guest_path") == files, "SDK guest executed manifest differs from reported payload")
