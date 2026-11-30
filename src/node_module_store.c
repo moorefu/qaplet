@@ -3,6 +3,7 @@
 #include "node_module_store.h"
 #include "node_process.h"
 #include "node_os_error.h"
+#include "node_resources.h"
 #include "node_warnings.h"
 #include "libc/dce.h"
 #include "libc/str/str.h"
@@ -98,28 +99,40 @@ JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const cha
   return JS_Throw(c,value);
 }
 
+static JSValue url_path_limit(JSContext *c,JSValueConst self,int argc,JSValueConst *argv) {
+  (void)self;(void)argc;(void)argv;
+  return qaplet_node_limit_error(c);
+}
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *r) {
   static const char factory_source[]=
-    "(function(url){const U=url.URL,f=url.fileURLToPath,p=url.pathToFileURL,"
+    "(function(url,limit){const U=url.URL,f=url.fileURLToPath,p=url.pathToFileURL,"
     "a=Reflect.apply,d=Object.getOwnPropertyDescriptors(U.prototype),code=String.prototype.charCodeAt,"
+    "slice=String.prototype.slice,lastSlash=String.prototype.lastIndexOf,"
     "create=Object.create,define=Object.defineProperty,keys=['href','protocol','hostname','pathname'];"
-    "return function(input,base,mode){const checkObject=mode==='checkObject',fromPath=mode==='fromPath'||mode==='lookupPath',"
+    "function annotate(error,href,base){if(error!==null&&(typeof error==='object'||typeof error==='function')){"
+    "define(error,'input',{__proto__:null,value:href,writable:true,configurable:true,enumerable:true});"
+    "define(error,'module',{__proto__:null,value:base,writable:true,configurable:true,enumerable:true});}throw error;}"
+    "return function(input,base,mode){"
+    "if(mode==='pathLimit')try{limit();}catch(error){annotate(error,a(slice,base,[0,a(lastSlash,base,['/'])+1])+input,base);}"
+    "const checkObject=mode==='checkObject',fromPath=mode==='fromPath'||mode==='lookupPath',"
     "u=checkObject?input:fromPath?p(input):new U(input,base),"
     "href=a(d.href.get,u,[]),o=create(null);"
     "for(let i=0;i<4;i++){const k=keys[i];define(o,k,{__proto__:null,value:a(d[k].get,u,[])});}"
     "let invalid=false;for(let i=0;i<o.pathname.length;i++)if(o.pathname[i]==='%'){const x=a(code,o.pathname,[i+1])|32,y=a(code,o.pathname,[i+2])|32;if(x===50&&y===102||x===53&&y===99)invalid=true;}"
     "const suffix=a(d.search.get,u,[])+a(d.hash.get,u,[]);let path;"
-    "if(o.protocol==='file:'&&!checkObject&&(!invalid||mode==='requireBase'||mode==='lookupPath'))try{path=f(o);}catch(error){if(error!==null&&(typeof error==='object'||typeof error==='function')){define(error,'input',{__proto__:null,value:href,writable:true,configurable:true,enumerable:true});define(error,'module',{__proto__:null,value:base,writable:true,configurable:true,enumerable:true});}throw error;}"
+    "if(o.protocol==='file:'&&!checkObject&&(!invalid||mode==='requireBase'||mode==='lookupPath'))try{path=f(o);}catch(error){annotate(error,href,base);}"
     "return {__proto__:null,href,protocol:o.protocol,invalid,path,suffix};};})";
   JSContext *c=r->context;JSValue factory=JS_Eval(c,factory_source,sizeof(factory_source)-1,"qaplet:module-url",JS_EVAL_TYPE_GLOBAL);
   if(JS_IsException(factory))return QAPLET_MEMORY_LIMIT;
-  r->node_module_url_service=JS_Call(c,factory,JS_UNDEFINED,1,&r->node_url_value);JS_FreeValue(c,factory);
+  JSValue args[]={r->node_url_value,JS_NewCFunction(c,url_path_limit,"",0)};
+  r->node_module_url_service=JS_IsException(args[1])?JS_EXCEPTION:JS_Call(c,factory,JS_UNDEFINED,2,args);
+  JS_FreeValue(c,args[1]);JS_FreeValue(c,factory);
   return JS_IsException(r->node_module_url_service) ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
 }
 static JSValue call_url_service(qaplet_runtime *r,JSValue input,JSValue base,qaplet_module_url_mode mode) {
   static const char *const modes[]={
     [QAPLET_URL_RESOLVE]="resolve", [QAPLET_URL_FROM_PATH]="fromPath", [QAPLET_URL_CHECK_OBJECT]="checkObject",
-    [QAPLET_URL_REQUIRE_BASE]="requireBase", [QAPLET_URL_LOOKUP_PATH]="lookupPath"
+    [QAPLET_URL_REQUIRE_BASE]="requireBase", [QAPLET_URL_LOOKUP_PATH]="lookupPath", [QAPLET_URL_PATH_LIMIT]="pathLimit"
   };
   JSContext *c=r->context;JSValue args[]={input,base,JS_NewString(c,modes[mode])};
   unsigned previous=r->node_module_url_active;r->node_module_url_active=1;

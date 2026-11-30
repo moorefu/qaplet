@@ -355,6 +355,17 @@ static int node_package_specifier(qaplet_runtime *r,const char *name) {
   int url=qaplet_node_url_can_parse(r,name);
   return url<0?url:!url;
 }
+static int node_oversized_literal_component(qaplet_runtime *r,const char *name,const char *base) {
+  if(!base || strncmp(base,"file:///",8) || strncmp(name,"./",2))return 0;
+  const char *component=name+2;
+  size_t length=strlen(component);
+  /* Unreserved ASCII survives URL serialization and native decoding byte for
+   * byte. A registered plain local file URL supplies the directory verbatim. */
+  if(length<=2 || length<=r->node.limits.path_bytes || strpbrk(base,"%?#"))return 0;
+  if(IsWindows() && (!isalpha((unsigned char)base[8]) || base[9]!=':' || base[10]!='/'))return 0;
+  return strspn(component,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")==length &&
+      find_module(r,base)!=NULL;
+}
 static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const char *name,int root,JSValueConst attributes) {
   JSContext *c=r->context;JSValue normalized=JS_UNDEFINED;
   char *input=NULL,*request=NULL,*path=NULL,*suffix=NULL,*url=NULL;char *real=NULL;
@@ -395,6 +406,10 @@ static qaplet_module *resolve_node_file(qaplet_runtime *r,const char *base,const
       }
       input=!strncmp(selected,"file:",5)?native_string(r,selected):path_url(r,selected);qaplet_node_realpath_release(r,selected);if(!input)goto done;
       normalized=qaplet_node_module_url(r,input,NULL,QAPLET_URL_RESOLVE);
+    } else if(!root && node_oversized_literal_component(r,name,base)) {
+      qaplet_code code=qaplet_execution_check(r);
+      if(code){module_throw(r,code);goto done;}
+      normalized=qaplet_node_module_url(r,name+2,base,QAPLET_URL_PATH_LIMIT);
     } else normalized=qaplet_node_module_url(r,name,base,QAPLET_URL_RESOLVE);
   }
   if(JS_IsException(normalized)) {
