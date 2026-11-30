@@ -541,21 +541,28 @@ def check_tier_transport(workflow):
 def check_cli_transport(workflow):
     jobs = workflow['jobs']
     producer = [step for step in jobs['portable-build']['steps'] if 'scripts/sdk.py cli-consume' in step.get('run', '')]
-    consumer = [step for step in jobs['native-startup']['steps'] if 'scripts/sdk_cli.py ' in step.get('run', '')]
+    steps = jobs['native-startup']['steps']
+    consumers = [step for step in steps if 'scripts/sdk_cli.py ' in step.get('run', '')]
     require(len(producer) == 1 and producer[0].get('if') == "${{ needs.tier-plan.outputs.run_cli == 'true' }}" and
             not producer[0].get('continue-on-error'), 'CLI-selected Cross/Full requires Ubuntu CLI consumer production')
-    expected = ('python scripts/sdk_cli.py --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json '
+    inputs = ('--producer out/sdk/build.json --consumer out/sdk/cli/consumer.json '
                 '--supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts '
-                '--expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} '
-                '--report out/sdk-cli-native/${{ matrix.runner }}/run.json')
-    require(len(consumer) == 1 and consumer[0].get('run') == expected and
-            consumer[0].get('if') == "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
-            not consumer[0].get('continue-on-error'), 'Windows must consume the same Ubuntu CLI artifacts without compilation')
-    uploads = [step for step in jobs['native-startup']['steps'] if step.get('with', {}).get('name') == 'm2-cli-native-${{ matrix.runner }}-${{ github.sha }}']
-    require(len(uploads) == 1 and uploads[0].get('if') == "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
-            not uploads[0].get('continue-on-error') and uploads[0].get('uses', '').startswith('actions/upload-artifact@') and
-            uploads[0]['with'].get('path') == 'out/sdk-cli-native/${{ matrix.runner }}/' and
-            uploads[0]['with'].get('if-no-files-found') == 'error', 'Windows CLI failures and controlled raw traces must be retained')
+                '--expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }}')
+    routes = (('', 'sdk-cli-native', 'm2-cli-native'),
+              ('run --m3-windows-diagnostics ', 'sdk-cli-windows-diagnostics', 'm3-cli-windows-diagnostics'))
+    require(len(consumers) == len(routes), 'Windows requires both supplied CLI execution scopes')
+    for consumer, (options, directory, artifact) in zip(consumers, routes):
+        output = f'out/{directory}/' + '${{ matrix.runner }}/'
+        require(consumer.get('run') == f'python scripts/sdk_cli.py {options}{inputs} --report {output}run.json' and
+                consumer.get('if') == "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
+                not consumer.get('continue-on-error'), 'Windows must consume the same Ubuntu CLI artifacts without compilation')
+        artifact_name = artifact + '-${{ matrix.runner }}-${{ github.sha }}'
+        uploads = [step for step in steps if step.get('with', {}).get('name') == artifact_name]
+        require(len(uploads) == 1 and steps.index(consumer) < steps.index(uploads[0]) and
+                uploads[0].get('if') == "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
+                not uploads[0].get('continue-on-error') and uploads[0].get('uses', '').startswith('actions/upload-artifact@') and
+                uploads[0]['with'].get('path') == output and
+                uploads[0]['with'].get('if-no-files-found') == 'error', 'Windows CLI failures and controlled raw traces must be retained')
 
 
 def required_gate(args):

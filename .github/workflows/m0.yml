@@ -323,12 +323,28 @@
           "run": "python scripts/sdk_cli.py --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-native/${{ matrix.runner }}/run.json"
         },
         {
+          "name": "Execute supplied M3 Windows CLI diagnostics",
+          "if": "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
+          "run": "python scripts/sdk_cli.py run --m3-windows-diagnostics --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/run.json"
+        },
+        {
           "name": "Retain Windows CLI results and controlled raw traces",
           "if": "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m2-cli-native-${{ matrix.runner }}-${{ github.sha }}",
             "path": "out/sdk-cli-native/${{ matrix.runner }}/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
+          "name": "Retain M3 Windows CLI diagnostics and raw traces",
+          "if": "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-cli-windows-diagnostics-${{ matrix.runner }}-${{ github.sha }}",
+            "path": "out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/",
             "if-no-files-found": "error",
             "retention-days": 7
           }

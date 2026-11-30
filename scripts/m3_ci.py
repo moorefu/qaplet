@@ -3,6 +3,7 @@
 """Supply and run the staged M3 Actions acceptance lanes."""
 import argparse
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -237,13 +238,26 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                         case['progress']['path'] == str(work / 'cycles-progress.ndjson') and all(
                             recorded[key + '_log'] == str(raw / (mode + '.' + key + '.log')) for key in ('stdout', 'stderr')),
                         'C9 child command or raw log paths differ from its own execution')
-                require(evidence.read(case['progress']) == evidence.read(recorded['stdout_log']),
-                        'C9 authoritative progress differs from retained stdout')
+                progress = evidence.read(case['progress'])
+                require(progress == evidence.read(recorded['stdout_log']), 'C9 authoritative progress differs from retained stdout')
                 observed = validate_cycle(child, producer, evidence, mode, count)
                 protocol = observed.get('fixture_protocol_version')
                 require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
+                # The lifecycle and mixed fixture emits progress after teardown.
+                # Soak may emit progress while its single Runtime is still open.
+                for sample in map(json.loads, progress.splitlines()):
+                    if sample['type'] != 'progress':
+                        continue
+                    completed = sample.get('completed')
+                    version = sample.get('fixture_protocol_version')
+                    counters = (sample.get(key) for key in ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed'))
+                    failed = sample.get('failed')
+                    require(type(version) is int and version == 9 and type(completed) is int and 0 < completed <= count and
+                            all(type(value) is int and value == completed for value in counters) and
+                            sample.get('native_cleanup_complete') is True and type(failed) is int and failed == 0,
+                            'C9 progress cleanup protocol, barriers or failure count differ')
                 interval(recorded)
                 row.update(status='pass', observations=observed)
             except (AttributeError, BuildError, KeyError, OSError, TypeError, ValueError) as error:

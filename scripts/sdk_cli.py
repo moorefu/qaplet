@@ -179,9 +179,6 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     else:
         source="import('qaplet:stdio').then(s=>s.stdin===null&&s.stdout===null&&s.stderr===null)"
         execute(args,report,directory,"synchronous-pipes-unsupported",[cli,"eval","--source",source],0,b"true\n",pipes=True)
-        execute(args,report,directory,"node-null-stdin-diagnostic",
-                [cli,"run","--compat=node",modules/"node-builtin-discovery.mjs"],1,b"",b"qaplet: code=6 UNSUPPORTED\n",
-                pipes=True,null_stdin=True)
     execute(args,report,directory,"large-result-restored",[*loader,cli,"eval","--source","'X'.repeat(200000)"],0,b"X"*200000+b"\n",pipes=True)
     for fault in ("broken","invalid"):
         execute(args,report,directory,"final-output-"+fault,[*loader,cli,"eval","--source","'saved中🙂'"],1,b"",b"qaplet: code=30 IO_ERROR",error_contains=True,output_fault=fault)
@@ -238,10 +235,33 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     if windows:
         from m2_cli_output import append_cases
         append_cases(args,report,directory,cli,artifacts/'qaplet-cli-output-observer.com')
-        from m2_cli_relay import append_cases as relay_cases, append_egress_cases
+        from m2_cli_relay import append_cases as relay_cases
         help_bytes=next(stdout.encode() for name,_,_,stdout,_ in sdk.CLI_CASES if name=='help')
         relay_cases(args,report,directory,artifacts/'qaplet-cli-relay-retirement.com',help_bytes)
-        append_egress_cases(args,report,directory,artifacts/'qaplet-cli-relay-retirement.com',help_bytes)
+    record_supplied_cli(report, cli)
+
+
+def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules):
+    import sdk
+    from m2_cli_relay import append_egress_cases
+
+    if report["host"]["os"] != "Windows":
+        raise BuildError("M3 CLI diagnostics require native Windows")
+    relay = artifacts / "qaplet-cli-relay-retirement.com"
+    before = [identity(path) for path in (cli, relay)]
+    if before[1] not in report["artifacts"]:
+        raise BuildError("Audited Ubuntu CLI relay fixture required")
+    execute(args, report, directory, "node-null-stdin-diagnostic",
+            [cli, "run", "--compat=node", modules / "node-builtin-discovery.mjs"], 1, b"",
+            b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin=True)
+    help_bytes = next(stdout.encode() for name, _, _, stdout, _ in sdk.CLI_CASES if name == "help")
+    append_egress_cases(args, report, directory, relay, help_bytes)
+    if before != [identity(path) for path in (cli, relay)]:
+        raise BuildError("Supplied CLI/relay fixture bytes changed")
+    record_supplied_cli(report, cli)
+
+
+def record_supplied_cli(report, cli):
     report["cli_artifact"]=identity(cli)
     report["actual_parent_imports"]=[{"module":name,**identity(Path(module.__file__).resolve())} for name,module in sorted(sys.modules.items())
         if getattr(module,"__file__",None) and Path(module.__file__).is_file() and Path(module.__file__).resolve().parent==Path(__file__).resolve().parent]
@@ -251,6 +271,9 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
 def main():
     import sdk
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("operation", nargs="?", choices=("run",), default="run")
+    p.add_argument("--m3-windows-diagnostics", action="store_true",
+                   help="Run only the M3 Windows CLI diagnostics with their own report")
     for key in ("producer","consumer","supplied-host","artifact-dir","report"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--loader-dir",type=Path);p.add_argument("--loader-manifest",type=Path)
     p.add_argument("--expected-os");p.add_argument("--expected-arch");p.add_argument("--runner-label",default="local")
@@ -259,7 +282,8 @@ def main():
     guard_evidence_outputs([args.report,directory],[args.producer,args.consumer,args.loader_manifest],[args.artifact_dir,args.supplied_host.parent])
     directory.mkdir(parents=True)
     producer=json.loads(args.producer.read_text(encoding="utf-8"));consumer=json.loads(args.consumer.read_text(encoding="utf-8"))
-    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":"run","status":"not_run","started_at":now(),"ci":None,
+    scope = "m3-windows-diagnostics" if args.m3_windows_diagnostics else "run"
+    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":scope,"status":"not_run","started_at":now(),"ci":None,
         "host":host_facts(),"cases":[],"commands":[],"artifacts":[],"sdk":producer["sdk"],"sdk_recipe":producer["sdk_recipe"],
         "producer_report":identity(args.producer),"consumer_report":identity(args.consumer)}
     try:
@@ -270,8 +294,16 @@ def main():
             if sha256(path)!=artifact["sha256"] or artifact["audit"]["status"]!="pass":raise BuildError("CLI consumer differs from audited Ubuntu producer")
             report["artifacts"].append(identity(path))
         measured_host(args,report,directory);loader=select_loader(args,report)
-        run_supplied(args,report,directory,args.artifact_dir.resolve(),loader,args.supplied_host.parent.resolve()/"qaplet.com",args.supplied_host.parent.resolve()/"sdk/modules")
-        report.update(status="pass" if all(c["status"]=="pass" for c in report["cases"]) else "fail",reason="Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22")
+        supplied = args.supplied_host.parent.resolve()
+        artifacts = args.artifact_dir.resolve()
+        cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
+        if args.m3_windows_diagnostics:
+            run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
+            reason = "Actual supplied Windows CLI Node stdin refusal and controlled relay egress"
+        else:
+            run_supplied(args, report, directory, artifacts, loader, cli, modules)
+            reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"
+        report.update(status="pass" if all(c["status"]=="pass" for c in report["cases"]) else "fail", reason=reason)
     except (BuildError,OSError,ValueError,KeyError) as error:report.update(status="fail",reason=str(error))
     report["finished_at"]=now();write_evidence_report(args.report,report)
     print(json.dumps({"status":report["status"],"report":str(args.report),"reason":report["reason"]}));return report["status"]!="pass"

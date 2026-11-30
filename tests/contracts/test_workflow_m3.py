@@ -19,6 +19,92 @@ from m3_native_matrix import evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_historical_c9_checks_cleanup_in_matching_retained_progress_and_stdout(self):
+        timestamp = '2026-01-01T00:00:00+00:00'
+        dates = {'started_at': timestamp, 'finished_at': timestamp}
+        lifecycle_counts = ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed')
+        host = {'os': 'Linux', 'execution_arch': 'x86_64'}
+        producer = {'sdk': {}, 'sdk_recipe': {}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            loader = root / 'ape.elf'
+            artifact = root / 'cycles.com'
+            for path in (loader, artifact):
+                path.write_bytes(b'contract fixture')
+            loader_id = dict(m3_ci.identity(loader), os='Linux', arch='x86_64')
+            artifact_id = m3_ci.identity(artifact)
+            producer_id = {'path': '/producer/sdk/build.json'}
+            fixture = root / 'fixture.json'
+            source = m3_ci.identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+            m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
+                artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
+                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source}]))
+            fixture_id = m3_ci.identity(fixture)
+            args = SimpleNamespace(runner='ubuntu-24.04')
+
+            for field, value in ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
+                                 ('quiescent', 99), ('destroyed', 99), ('completed', 99),
+                                 ('native_cleanup_complete', False), ('failed', 1), ('fixture_protocol_version', 8)):
+                with self.subTest(field=field):
+                    output = root / (field or 'valid')
+                    report = {'host': host, 'loader': loader_id}
+
+                    def retain_child(argv, _):
+                        mode = argv[argv.index('--mode') + 1]
+                        count = int(argv[argv.index('--requested') + 1])
+                        report_id = ('1' if mode == 'lifecycle' else '2') * 36
+                        raw = output / 'evidence' / report_id
+                        work = raw / mode
+                        work.mkdir(parents=True)
+                        launch = [str(loader), str(artifact), '--' + mode, str(count)]
+                        if mode == 'mixed':
+                            launch += [str(artifact), str(loader), str(work / 'input.bin')]
+                        stdout, stderr = (raw / (mode + suffix + '.log') for suffix in ('.stdout', '.stderr'))
+                        command = dict(dates, argv=launch, cwd=str(work), exit_code=0, timed_out=False,
+                                       stdout_log=str(stdout), stderr_log=str(stderr))
+                        final = dict.fromkeys(lifecycle_counts, count)
+                        final.update(type='final', mode=mode, requested=count, completed=count, failed=0,
+                                     elapsed_ms=2, process_id=42, owner_thread_id=42, native_cleanup_complete=True,
+                                     baseline_checks=count, helper_limit=4, os_resource_source='/proc',
+                                     os_handles_before=3, os_handles_after=3, os_threads_before=1, os_threads_after=1,
+                                     fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
+                                     baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
+                                     quiescent_keepalive_tokens=0, normal=98, cancelled=1, errors=1)
+                        final.update(dict.fromkeys(('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped',
+                                                    'child_eof', 'producer_joined'), count))
+                        ready = dict(final, type='ready', elapsed_ms=0, completed=0)
+                        ready.update(dict.fromkeys(lifecycle_counts, 0))
+                        progress = dict(final, type='progress', elapsed_ms=1, completed=100)
+                        progress.update(dict.fromkeys(lifecycle_counts, 100))
+                        if mode == 'lifecycle' and field:
+                            progress[field] = value
+                        data = b''.join(json.dumps(row).encode() + b'\n' for row in (ready, progress, final))
+                        progress_path = work / 'cycles-progress.ndjson'
+                        progress_path.write_bytes(data)
+                        stdout.write_bytes(data)
+                        stderr.write_bytes(b'')
+                        case = {'case_id': 'm2-' + mode, 'command': command, 'status': 'pass', 'required': True,
+                                'artifact': artifact_id, 'progress': m3_ci.identity(progress_path),
+                                'observations': final}
+                        child = dict(dates, **producer, schema_version=1, report_kind='qaplet-m2-cycles',
+                                     scope='run', status='pass', report_id=report_id, ci=None, controlled_probe=False,
+                                     host=host, producer_report=producer_id, fixture_producer=fixture_id,
+                                     loader=loader_id, cases=[case], commands=[command])
+                        m3_ci.write_json(Path(argv[argv.index('--report') + 1]), child)
+                        return 0
+
+                    with patch.object(m3_ci, 'verify_cycle_supply',
+                                      return_value=(producer_id, producer, fixture_id, artifact_id)), \
+                            patch.object(m3_ci, 'invoke', side_effect=retain_child):
+                        if field is None:
+                            m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, [str(loader)])
+                            self.assertEqual(report['status'], 'pass')
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'raw evidence failed'):
+                                m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, [str(loader)])
+                            self.assertIn('C9 progress cleanup', report['cycles']['lifecycle']['reason'])
+                        self.assertEqual(report['cycles']['mixed']['status'], 'pass')
+
     def test_historical_c9_refuses_targets_outside_the_native_linux_pair(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
