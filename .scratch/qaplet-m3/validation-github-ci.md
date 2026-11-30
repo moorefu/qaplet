@@ -102,3 +102,13 @@ Windows 包外耐久 Host 在三次预热后初始化当前线程已有的两个
 Ubuntu Full 在断网前显式准备锁定工具链视图，旧离线验证入口保持原判定。突发的冷缓存问题在本机真实隔离环境复现，修复后两次离线构建的六个产物逐字一致，14 项拒绝、零次外部网络尝试、原输入不变，原件封存和两个真实权限检查均通过。[本地 Ubuntu 原件](E:/qaplet-m3-build-work-20261129/44-offline-native-2a08d8a/raw-out.tar.gz)
 
 Windows 在 `core.autocrlf=true` 检出后，1,206 个 SDK 配方文件全部与固定 Ubuntu 原件的摘要和字节数相同。故意保留 CRLF 的 half-open fixture 也保持原字节。Windows 本地收集了七个隐藏输入，CI 原生 SDK ZIP 已接入隐藏文件上传。Windows 管道线程清退用例的失败原件仍保留。[Windows 原样输入收据](E:/qaplet-m3-build-work-20261129/44-windows-lf-consumer-inputs/retained-consumer-inputs.json) · [受控管道失败本地复跑](../../out/44-relay-native-5fb8cac/report.json)
+
+最终修订 `de4170b` 的 Ubuntu 全量合同 598 项，347 项通过、251 项跳过、零失败。独立复审补齐原生上传 Action 的类型、名称与引用检查。错误动作、空值、数字及空引用的五个控制通过本地公开入口产生结构化失败原件。候选已推送到 `codex/m3-acceptance`。[全量合同日志](../../out/m3-ci-local/contracts-de4170b.log) · [两轴审查摘要](../../out/m3-ci-remote/5fb8cac/review-de4170b/summary.md) · [M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46367631106) · [M0／SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46367631214)
+
+第四轮实际 64 KiB 的同字节 CJS 单项在本机 300 秒外层限额仍退出 137，158 个原始 payload 输入在前后均按 SHA-256 验证。另用当期包外 SDK 构建诊断 Host，已进入 1,024 次生命周期，分别于来宾单调时间 100.963、194.732、287.575 秒完成第 128、256、384 次。三段实际进度相近，较晚的预算断言尚未执行。原始同字节完整复跑另行计时，保留已有超时判定。[同字节超时原件](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-46361095419-replay/verification.json) · [单独进度诊断](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-46361095419-progress/verification.json)
+
+第五轮 Windows GitHub 原件确认，1,000 次在 142.673 秒完成，每次销毁后均为 150 个句柄，线程 4–7，基线为 150 和 7。第 122 次也保持 150 和 7。100 次混合在 17.882 秒完成，每次销毁后均为 153 个句柄和 7 个线程，等于该工作负载独立基线。两次均通过严格原件读取。固定 Oracle 作业仍保留差异。[Windows 归档 SHA-256 收据](../../out/m3-ci-remote/de4170b/artifacts-retained-20261130-064531-980111.json) · [1,100 次原始屏障回读](../../out/m3-ci-remote/de4170b/windows-lifecycle-and-mixed.json)
+
+第五轮五个原生目标的启动、旧 SDK、1,000 次生命周期和 100 次混合全部通过。Ubuntu 原始作业通过 Fast SDK 241/241、CLI 71/71、实际断网双构建和离线传输封存。两次断网构建的六个文件逐字一致，损坏输入在使用前被拒绝。M0 Full Core 独立判定通过，整体工作流保留其它所选路线失败。[M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46367631106) · [M0／SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46367631214)
+
+第四轮原始 CJS Host 在实际 ARM64 64 KiB 的独立长窗口完整复跑，用时 763 秒，执行越过全部 1,024 次循环。随后在第 128 行的 CJS 循环父模块截止期复合断言失败，退出 1。158 个 payload 文件在前后均核对原始摘要，来宾正常退出。下一次定向复跑单独核对 Runtime 创建、宿主函数注册、入口错误码和实际扫描标记。[同字节完整复跑](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-46361095419-completion/verification.json)
