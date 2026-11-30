@@ -310,3 +310,5 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 2026-11-30，独立 CI 候选通过本地两轴复审和固定 Ubuntu 合同。五个原生目标接入同一 Ubuntu 供应的启动、旧 SDK、Node 耐久和固定 Oracle 路线。第 43、44 票已补齐相关本地实现及独立复验，执行状态继续为 `in_progress`。本地接收累计 44/48，hosted 新供件实际验证和第 47、48 票仍待完成。[CI 接入和原件](validation-github-ci.md)
 
 2026-11-30，验收分支两轮均通过五个平台的启动与独立旧 SDK。修复 macOS 耐久 Host 执行权限、Intel 计时和 Fast SDK 的 CJS 监控时限后，`0fb9b96` 的第二轮通过两种 Linux、两种 macOS 的 1,000／100，以及 Windows 的混合 100 次。第 43 票仍有 Windows 生命周期、固定 Node 差异和矩阵缺项。第 44 票仍有 Fast Runtime 和历史专项待证。已接收 44/48，第 47、48 票继续等待。[两轮 Actions 与原件索引](validation-github-ci.md)
+
+2026-11-30，`619fa22` 的第三轮已保存全部五个原生作业及其供件。两种 macOS 的 `chdir` 差分与固定 Node 一致。Fast SDK 241/241 通过，独立 CLI 消费者保留无效 stdout 的一项失败。Windows 第 122 次生命周期的新增资源确认为 `Event`，五原生仍有差分与必需覆盖缺项。已接收 44/48，第 43、44 票继续实施与验证，第 47、48 票仍等待上游。[第三轮结果](validation-github-ci.md#第三轮验收)
