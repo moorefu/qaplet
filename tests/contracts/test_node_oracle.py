@@ -116,6 +116,44 @@ class NodeOracleContracts(unittest.TestCase):
                 with self.subTest(captured_cwd=first):
                     self.assertEqual(compare(contract, *observations), [])
 
+    def test_console_slow_pipe_requires_exact_target_and_side_observations(self):
+        suite = ROOT / "tests/fixtures/node-oracle/util-console-suite.json"
+        case = next(case for case in json.loads(suite.read_text(encoding="utf-8"))["cases"]
+                    if case["id"] == "31-console-pipe-pressure")
+        payload = b"a" * 131072 + b"\n"
+        windows_trace = b'["ready","return","callback"]\n'
+        async_trace = b'["backpressure","return","drain","callback"]\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for scenario, target, oracle_out, oracle_err, product_out, product_err, exit_code, expected in (
+                ("Windows", "win-x64", payload, windows_trace, payload, async_trace, 0, []),
+                ("Linux", "linux-x64", payload, async_trace, payload, async_trace, 0, []),
+                ("wrong host", "linux-x64", payload, windows_trace, payload, async_trace, 0,
+                 ["oracle:stderr:console-pipe-trace"]),
+                ("same order on Windows", "win-x64", payload, windows_trace, payload, windows_trace, 0,
+                 ["product:stderr:console-pipe-trace"]),
+                ("short matching stdout", "win-x64", payload[:-1], windows_trace, payload[:-1], async_trace, 0,
+                 ["oracle:stdout:console-pipe-payload", "product:stdout:console-pipe-payload"]),
+                ("same size different bytes", "win-x64", b"b" + payload[1:], windows_trace, payload, async_trace, 0,
+                 ["oracle:stdout:console-pipe-payload", "stdout"]),
+                ("trailing diagnostic", "win-x64", payload, windows_trace, payload, async_trace + b"error\n", 0,
+                 ["product:stderr:console-pipe-trace"]),
+                ("wrong callback order", "win-x64", payload, windows_trace, payload,
+                 b'["backpressure","return","callback","drain"]\n', 0,
+                 ["product:stderr:console-pipe-trace"]),
+                ("nonzero product exit", "win-x64", payload, windows_trace, payload, async_trace, 1,
+                 ["product:exit_code"]),
+            ):
+                with self.subTest(scenario=scenario):
+                    sides = []
+                    for side, out, err, status in (("oracle", oracle_out, oracle_err, 0),
+                                                   ("product", product_out, product_err, exit_code)):
+                        stdout, stderr = root / f"{side}.out", root / f"{side}.err"
+                        stdout.write_bytes(out)
+                        stderr.write_bytes(err)
+                        sides.append({"command": {"exit_code": status, "stdout_log": str(stdout), "stderr_log": str(stderr)}})
+                    self.assertEqual(compare(case, *sides, target=target), expected)
+
     def test_output_budget_failure_preserves_supervisor_reason(self):
         with tempfile.TemporaryDirectory() as temp:
             data = self.invoke_controlled(Path(temp), [sys.executable, "-c", "print('x' * 2000000)"],
