@@ -197,9 +197,11 @@ guest 通用 `--command-timeout` 为 1–60 秒。普通 QEMU 路线最多 900 �
 可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗，实际 shell 和报告使用该值。
 SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明 300 秒。
 Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime 创建、CJS 执行、
-关闭及销毁周期声明 180 秒。M0 `native-startup` 的 `macos-15-intel` 作业允许 25 分钟，
-其它四个 runner 允许 10 分钟。各 SDK 用例继续使用目录中声明的期限。此前 Intel 作业
-在运行 SDK 时触发了 10 分钟作业限时。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46437511197/job/141919404029)
+关闭及销毁周期声明 180 秒。实测 Darwin x86_64 原生执行对此命令使用 360 秒。
+M0 `native-startup` 的 `macos-15-intel` 作业允许 25 分钟，其它四个 runner 允许 10 分钟。
+Intel 作业在 25 分钟内运行完整 SDK 目录，241 项中的 240 项通过，CJS 命令在原 180 秒期限
+触发强杀。历史报告由相应提交的验证器按原期限读取。
+[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46448581035/job/141958129974)
 
 实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 2,400 秒。该 profile 对锁定的
 `qaplet-host.m3-cjs` 命令使用 1,800 秒。`sdk_guest.py export` 将时限写入 manifest，
