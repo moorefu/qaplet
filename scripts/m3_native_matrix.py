@@ -7,7 +7,8 @@ from copy import deepcopy
 import hashlib
 import json
 import math
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import shutil
 import subprocess
 import tarfile
 from types import SimpleNamespace
@@ -38,6 +39,8 @@ HISTORICAL_ORACLE_HANDOFFS = {
     HISTORICAL_HANDOFF_SHA: HISTORICAL_SOURCE,
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
+CHILD_PROCESS = "tests/fixtures/node-oracle/child-process-suite.json"
+WINDOWS_CHILD = "sdk/process-child.exe"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -46,6 +49,7 @@ SUITES = [
     )),
     "tests/fixtures/node-duplex/suite.json",
     "tests/fixtures/node-readline/oracle-suite.json",
+    CHILD_PROCESS,
     "tests/fixtures/node-oracle/buffer-suite.json",
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
@@ -183,6 +187,65 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
         require(same(loader, handoff["replay"][target]["loader"]), "Loader differs from the audited #42 native replay")
 
 
+def child_path(cli, target):
+    return cli.parent / (WINDOWS_CHILD if target == "win-x64" else "qaplet-host.com")
+
+
+def verify_child(originals, child, cli, target, handoff, supplier):
+    recipe = supplier["sdk_recipe"]
+    require((supplier["report_kind"], supplier["scope"], supplier["status"], supplier["host"]["os"])
+            == ("qaplet-sdk", "build", "pass", "Linux") and recipe["working_tree_dirty"] is False
+            and recipe["git_commit"] == handoff["source"] and recipe["sha256"] == handoff["recipe"],
+            "Native child requires the exact clean Ubuntu SDK supply")
+    path_kind = PureWindowsPath if target == "win-x64" else PurePosixPath
+    expected_path = child_path(path_kind(cli["path"]), target)
+    local = originals.file(child)
+    require(child["path"] == str(expected_path) and same_actual_leaf(
+        local, child_path(originals.file(cli), target)), "Native child is outside the selected SDK artifacts")
+    if target == "win-x64":
+        expected, = [item for item in supplier["distribution"] if item["file"] == WINDOWS_CHILD]
+        member, = [item for item in supplier["package"]["members"] if item["file"] == WINDOWS_CHILD]
+        require(same(member, expected) and same(handoff["archive"], supplier["package"]),
+                "Native child differs from the SDK package inventory")
+        with zipfile.ZipFile(originals.file(handoff["archive"])) as package:
+            require(local.read_bytes() == package.read(WINDOWS_CHILD), "Native child differs from the SDK ZIP member")
+    else:
+        expected, = [item for item in supplier["artifacts"] if item["name"] == "qaplet-host"]
+    require(same(child, expected), "Native child differs from the selected Ubuntu supply")
+    return local
+
+
+def child_context_paths(report, target):
+    directory = report.with_name(report.stem + "-context")
+    executable = "qaplet-probe.exe" if target == "win-x64" else "qaplet-probe"
+    return directory / "child cwd 子" / "bin" / executable, directory / "missing-executable"
+
+
+def child_suite(target, fixture_directory, child, loader, context, missing):
+    definition = read(ROOT / CHILD_PROCESS)
+    cases = []
+    child_prefix = [child, "--m2-process-child"] if loader else []
+    for entry in definition["cases"]:
+        if target not in BACKENDS.get(entry["id"], (TARGETS, None))[0]:
+            continue
+        case = {**entry, "stdio": definition["stdio"], "contract": definition["contract"]}
+        mode = case.pop("child")
+        if mode == "context":
+            args = [str(context.parent.parent), context.name, *child_prefix]
+        elif mode == "missing":
+            args = [str(missing), "literal"]
+        elif loader:
+            args = [loader, *child_prefix, mode, "unused"]
+        else:
+            args = [child, mode]
+        case["arguments"] = [*entry.get("arguments", []), *args]
+        case["fixture"] = str(fixture_directory / entry["fixture"])
+        case["api"] = ("spawn, ChildProcess, stdout, stderr, exit, close" if entry["id"].startswith("36-")
+                       else "execFile, ChildProcess, callback, stdout, stderr, exit, close")
+        cases.append(case)
+    return {"cases": cases}
+
+
 def collect_oracle(args):
     handoff = load_supply(args.handoff, args.cli)
     host = node_oracle.measured_host()
@@ -199,19 +262,39 @@ def collect_oracle(args):
     loader_prefix = [str(args.loader.resolve())] if args.loader else []
     product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
     executions, statuses = {}, {}
+    index_inputs = {}
     for name in args.suite or SUITES:
         suite = ROOT / name
         report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
-        command = [*product_command, "--"] if name == PROCESS else product_command
+        command = [*product_command, "--"] if name in (PROCESS, CHILD_PROCESS) else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
+            if name == CHILD_PROCESS:
+                cli = identity(args.cli)
+                child = identity(child_path(args.cli.resolve(), args.target))
+                maps = []
+                if handoff.get("schema") == CI_SUPPLY:
+                    # A downloaded CI supply uses local paths for both Ubuntu originals.
+                    local = args.handoff.resolve().parent
+                    for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
+                        maps.append(handoff[key]["path"] + "=" + str(local / location))
+                originals = Originals(maps)
+                supplier = originals.read(handoff["supplier"])
+                native = verify_child(originals, child, cli, args.target, handoff, supplier)
+                context, missing = child_context_paths(report, args.target)
+                context.parent.mkdir(parents=True)
+                shutil.copy2(args.loader or native, context)
+                index_inputs.update(child=child, context_child=identity(context))
+                suite = report.with_name(report.stem + "-suite.json")
+                write_json(suite, child_suite(args.target, (ROOT / CHILD_PROCESS).parent, child["path"],
+                                              loader["path"] if loader else None, context, missing))
             node_oracle.differential(SimpleNamespace(
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
                 timeout=args.timeout, max_output_bytes=args.max_output_bytes,
             ), result)
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
         result["finished_at"] = node_oracle.now()
         write_json(report, result)
@@ -221,7 +304,7 @@ def collect_oracle(args):
     write_json(output_dir / "index.json", {"target": args.target, "host": host,
                "handoff": identity(args.handoff), "cli": identity(args.cli),
                "loader": loader, "loader_manifest": loader_manifest, "acquisition": acquisition, "suites": executions,
-               "suite_statuses": statuses})
+               "suite_statuses": statuses, **index_inputs})
     return int(any(status != "pass" for status in statuses.values()))
 
 
@@ -494,6 +577,13 @@ def verify_case_fixture(originals, fixture, cwd, name):
             "Fixture is outside its actual case directory")
 
 
+def verify_arguments(side, case, launcher, suffix):
+    argv = side["command"]["argv"]
+    require(launcher == argv[:len(launcher)], "Launcher/flags differ from selected route")
+    require(argv[len(launcher):] == [side["fixture"]["path"], *suffix, *case.get("arguments", [])],
+            "Actual command did not select the declared fixture and arguments")
+
+
 def raw_side(originals, side, case, expected, original_fixture, launcher, suffix, target, cwd):
     require(side["status"] == "executed", "Both public fixtures must actually execute")
     command = side["command"]
@@ -501,10 +591,7 @@ def raw_side(originals, side, case, expected, original_fixture, launcher, suffix
     check_command(originals, command, passed=True)
     require(side["pid"] == command["pid"] and type(side["pid"]) is int and side["pid"] > 0,
             "Missing measured fixture process")
-    require(launcher == command["argv"][:len(launcher)], "Launcher/flags differ from selected route")
-    require(command["argv"][len(launcher)] == side["fixture"]["path"]
-            and command["argv"][len(launcher) + 1:] == [*suffix, *case.get("arguments", [])],
-            "Actual command did not select the declared fixture and arguments")
+    verify_arguments(side, case, launcher, suffix)
     require(side["fixture"]["path"] == side["fixture_after"]["path"], "Fixture path changed during execution")
     require(same(side["fixture"], expected) and same(side["fixture_after"], expected),
             "Executed fixture differs from the catalog")
@@ -562,6 +649,34 @@ def verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target,
     return archive
 
 
+def replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier):
+    path_kind = PureWindowsPath if target == "win-x64" else PurePosixPath
+    report = path_kind(report_record["path"])
+    suite = report.with_name(report.stem + "-suite.json")
+    local_report = originals.file(report_record)
+    local_suite = local_report.with_name(suite.name)
+    require(receipt["suite"]["path"] == str(suite) and
+            same_actual_leaf(originals.file(receipt["suite"]), local_suite), "Wrong resolved child-process suite")
+
+    child = index["child"]
+    loader = index["loader"]
+    native = verify_child(originals, child, index["cli"], target, handoff, supplier)
+    context, missing = child_context_paths(report, target)
+    local_context, local_missing = child_context_paths(local_report, target)
+    context_child = index["context_child"]
+    require(context_child["path"] == str(context) and same(context_child, loader or child)
+            and same_actual_leaf(originals.file(context_child), local_context),
+            "Unicode PATH fixture differs from the selected executable")
+    distinct_file_ids([local_context, originals.file(loader) if loader else native])
+    require({entry.name for entry in local_missing.parent.iterdir()} == {local_context.parent.parent.name},
+            "Deliberately missing child executable is not absent from its fixture directory")
+
+    fixture_directory = path_kind(receipt["supervisor_inputs"][0]["path"]).parent.parent / Path(CHILD_PROCESS).parent.as_posix()
+    expected = child_suite(target, fixture_directory, child["path"], loader["path"] if loader else None, context, missing)
+    require(originals.read(receipt["suite"]) == expected, "Resolved child-process cases differ from the checked-in catalog")
+    return expected["cases"]
+
+
 def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition):
     receipt = originals.read(report_record)
     require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
@@ -572,8 +687,10 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     require(same(receipt["product_inputs"], handoff_ref), "Differential ran against a different supply")
     originals.file(receipt["product_inputs"])
     suite = ROOT / suite_name
-    require(same(receipt["suite"], identity(suite)), "Oracle suite differs from checked-in catalog")
-    originals.file(receipt["suite"])
+    is_child = suite_name == CHILD_PROCESS
+    if not is_child:
+        require(same(receipt["suite"], identity(suite)), "Oracle suite differs from checked-in catalog")
+        originals.file(receipt["suite"])
     lock_path = node_oracle.LOCK
     require(same(receipt["lock"], identity(lock_path)), "Oracle lock differs from the catalog")
     if "oracle" in handoff:
@@ -599,6 +716,13 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     if not historical:
         require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
                 "Oracle supervisor differs from the supplied SDK recipe")
+    if is_child:
+        require(receipt["product_inputs"]["path"] == index["handoff"]["path"] and
+                receipt["product_pagesize_claim"] == "none; Oracle host facts do not establish product 64K coverage",
+                "Child-process differential used a different product scope or supply")
+        declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
+    else:
+        declared_cases = read(suite)["cases"]
     archive = verify_signed_acquisition(originals, acquisition_ref, receipt, lock, target, historical)
     oracle = receipt["oracle"]
     require(same(oracle["archive"], archive), "Wrong fixed Node archive")
@@ -618,25 +742,33 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             "Oracle runtime profile replay failed")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
-    suffix = ["--"] if suite_name == PROCESS else []
+    suffix = ["--"] if suite_name in (PROCESS, CHILD_PROCESS) else []
     require(same(receipt["product_launcher"], index["loader"] or index["cli"])
             and receipt["product_command"] == [*route, "{fixture}", *suffix],
             "CLI or loader differs from selected route")
     originals.file(receipt["product_launcher"])
-    expected_cases = {case["id"]: case for case in read(suite)["cases"]}
+    expected_cases = {case["id"]: case for case in declared_cases}
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
     return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
                                            [oracle["executable"]["path"], *lock["flags"]], route, suffix, target,
-                                           raw / row["id"], frozen_files)
+                                           raw / row["id"], frozen_files, profile=lock["profile"] if is_child else None)
             for row in rows}
 
 
-def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files):
+def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *, profile=None):
     try:
         require(row["platform"] == target, "Case platform differs")
-        path = (suite.parent / case["fixture"]).resolve()
+        if profile is not None:
+            fields = {"api": case["api"], "option": case["option"], "profile": profile, "contract": case["contract"]}
+            fields.update({key: case.get(key, []) for key in ("normalizations", "ranges", "allowed",
+                                                             "event_orders", "stream_orders", "stream_json")})
+            require(all(row[key] == value for key, value in fields.items()), "Child-process case contract differs")
+            require(row["fixture"]["path"] == case["fixture"], "Child-process case used a different fixture path")
+        fixture = recorded_path(case["fixture"]).name if profile is not None else case["fixture"]
+        path = (suite.parent / fixture).resolve()
         frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
+        require(profile is None or frozen, "Child-process fixture is absent from the SDK recipe")
         expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
@@ -644,8 +776,15 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             for side_name in ("oracle", "product"):
                 observed = row[side_name]
                 if "command" in observed:
-                    verify_capture_paths(originals, observed["command"], directory / side_name)
+                    stdin = verify_capture_paths(originals, observed["command"], directory / side_name)
                     check_command(originals, observed["command"], passed=False)
+                    if profile is not None:
+                        launcher, separator = (oracle, []) if side_name == "oracle" else (cli, suffix)
+                        verify_arguments(observed, case, launcher, separator)
+                        require(originals.file(stdin).read_bytes() == bytes(case.get("stdin_bytes", [])),
+                                "Actual stdin bytes differ from the fixture")
+                        require(same(observed["fixture"], expected), "Executed fixture differs from the catalog")
+                        verify_case_fixture(originals, observed["fixture"], directory / side_name, path.name)
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
