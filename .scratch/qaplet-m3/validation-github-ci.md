@@ -67,6 +67,8 @@ Ubuntu 在固定 `619fa22` 上执行 596 项合同，345 项通过、251 项跳�
 
 两种 macOS 原件均确认 `07-cwd-os-limit` 与固定 Node 一致，两端各退出 0，stdout 和 stderr 为空。五个平台均重新收集 19 套差分，原件读取错误为零。旧 process identity 保留历史反例，当前 process identity 走独立通过用例。CJS NUL、Promise constructor 及 Windows 慢管道 Console 差异仍在。相同 Windows Node 字节与原监督方式在本机三次复现旧断言退出 1，附加追踪的独立复跑三次均得到 `ready`、`return`、`callback`，已写出完整 131,073 字节。GitHub Qaplet 原件则记录 `backpressure`、`return`、`drain`、`callback`。保持差分结论和必需覆盖缺项。[五个平台的原件读回](../../out/m3-ci-remote/619fa22/native-originals-619fa22.json) · [Windows Console 本机对照](../../out/m3-ci-remote/619fa22/console-windows-repro/report.json)
 
+在本机按归档 ZIP 摘要和 `619fa22` 的原供件源码独立重读五行，Oracle 计数与表一致，四平台生命周期和五平台混合资源严格通过，Windows 生命周期保留失败。Windows 默认 Git 文本转换一度把一个无扩展名的 companion 文件改成 CRLF，读取器按原输入摘要拒绝。用与 CI 一致的 LF 源码快照再次重读后恢复所有原计数。[独立归档重读](E:/qaplet-m3-build-work-20261129/archive-replay-46357242094-lf/archive-replay-summary.json)
+
 | 原生目标 | 差分目录通过 | 非通过 | 未运行 | GitHub 原件 ID |
 | --- | ---: | ---: | ---: | --- |
 | Linux x64 | 85 | 2 | 346 | `15349021959` |
@@ -76,3 +78,13 @@ Ubuntu 在固定 `619fa22` 上执行 596 项合同，345 项通过、251 项跳�
 | macOS ARM64 | 85 | 1 | 339 | `15349326625` |
 
 第三轮 M0 的 Fast SDK 241/241 通过，包括 CJS、Runtime 及旧 Host 1,000 次生命周期。独立 CLI 消费者随后通过 70/71，`qaplet-cli.final-output-invalid` 退出 1，stderr 为 `qaplet: code=6 UNSUPPORTED`，用例要求 `code=30 IO_ERROR`，因此 M0 总作业失败。旧专项和额外耐久未在本轮完成，保留各自既有证据范围。[M0 作业](https://github.com/moorefu/qaplet/actions/runs/46357242115) · [Fast 和 CLI ZIP 原件收据](../../out/m3-ci-remote/619fa22/artifacts-retained-20261130-051617-175233.json)
+
+## 第四轮验收
+
+2026-11-30，`5fb8cacba47ee68d1279b97fccd84b6641831004` 已推送到 `codex/m3-acceptance`。Ubuntu 用第三轮原 CLI 和正式 loader 复现已关闭的 stdout 被私有信号管道占用。修复将信号管道的两个端点迁到标准描述符范围外，再向信号处理器发布。独立候选 `54bc929` 的重新封装 SDK 通过原样 CLI 目录 71/71，定向重跑另通过 12 个 stdio 和 8 个实际 Linux 信号用例。以 `RLIMIT_NOFILE=4` 制造第二端迁移失败，原始系统调用确认两个端点均已关闭。[原失败系统调用](E:/qaplet-m3-build-work-20261129/m3-44-final-stdout/original-replay/) · [候选 CLI 报告](E:/qaplet-m3-build-work-20261129/m3-44-final-stdout/fresh-cli/consumer.json) · [部分初始化失败](E:/qaplet-m3-build-work-20261129/m3-44-final-stdout/partial-relocation/syscalls.log)
+
+Windows 仅在超过固定句柄基线时检查新增 Event 是否属于当前 owner 线程的 Cosmopolitan 缓存。独立 Ubuntu 构建的 Host 在本机 Windows 完成 1,000 次。正反对照各创建一个 Event，真实资源门禁按 139 个句柄对基线 137 仍判失败，两者分别记录缓存内和缓存外。已保存旧 `619fa22` 的同字节 1,000 次本机原件在新读取器下通过。GitHub 额外 Event 的归属由第四轮观察。[对照与本机原件的保存位置及摘要](E:/qaplet-m3-build-work-20261129/m3-43-event-origin/path-map.json) · [受控失败 stderr](E:/qaplet-m3-build-work-20261129/m3-43-event-origin/failure-control-v3-run/stderr.log)
+
+合入候选的 Ubuntu 合同 596 项，345 项通过、251 项跳过、零失败。独立 Standards／Spec 审查完成，分别保留原件范围与待执行的合入供件复验。[本地合同](../../out/m3-ci-local/contracts-5fb8cac.log) · [两轴审查摘要](../../out/m3-ci-remote/619fa22/review-5fb8cac/summary.md) · [M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46361095337) · [M0／SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46361095419)
+
+第四轮 Windows 初步原件已按 SHA-256 保存。第 122 次销毁后 150 个句柄对基线 149，线程数为 7。新增槽位 `0x2c4` 在资源门禁失败时属于当前 owner 线程的 Cosmopolitan Event 缓存。该结果给出了观测时的缓存归属，触发首次增长的具体 I/O 仍待证。100 次混合通过。[Windows 原始诊断](../../out/m3-ci-remote/5fb8cac/windows-owner-cache-observation.json) · [原始 Windows ZIP、Ubuntu 供件和签名输入收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-054602-275198.json)
