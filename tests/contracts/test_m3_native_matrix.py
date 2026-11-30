@@ -13,10 +13,21 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, check_invocation, collect_oracle, verify_case_files,
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_relocated, verify_case_files,
                               native_host, verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 from workflow_support import identity
+
+
+class RelocationReplayContract(unittest.TestCase):
+    def test_rejects_unbound_relocation_before_reading_originals(self):
+        linux_receipt = {"path": "absent-linux.json", "sha256": "1" * 64, "size_bytes": 41}
+        windows_receipt = {"path": "absent-windows.json", "sha256": "2" * 64, "size_bytes": 42}
+        handoff = {"replay": {"linux-x64": {"status": "local_complete", "receipt": linux_receipt}}}
+        for target, receipt in (("linux-x64", windows_receipt), ("win-x64", linux_receipt),
+                                ("darwin-arm64", linux_receipt)):
+            with self.subTest(target=target, receipt=receipt["path"]), self.assertRaisesRegex(ValueError, "bound"):
+                replay_relocated(Originals([]), receipt, target, handoff, {})
 
 
 class OracleInvocationContract(unittest.TestCase):

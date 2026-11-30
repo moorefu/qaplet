@@ -15,6 +15,7 @@ import zipfile
 
 import node_oracle
 import sdk_node_endurance
+import sdk_node_example
 from evidence import read_json
 from input_lock import InputLock, check_loader_bundle, check_portable_helper
 from workflow_support import identity, write_json
@@ -50,6 +51,7 @@ BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
+RELOCATION = "43-same-supply-relocated"
 SUPPLEMENT = {
     "03-node-file-entry": ("AC-M3-01", "Explicit Node CLI file entry and application error"),
     "03-sdk-entry-boundary": ("AC-M3-01", "Public external C one-entry ownership and legacy compatibility"),
@@ -57,7 +59,7 @@ SUPPLEMENT = {
     "38-resource-termination": ("AC-M3-08", "Combined native resource stop, failure, and physical retirement"),
     "39-typed-capabilities": ("AC-M3-07", "Type declarations, CLI and SDK capability projection"),
     "41-clack-app": ("AC-M3-12", "Pinned Clack graph on actual terminal including long wait and restoration"),
-    "43-same-supply-relocated": ("GX-11", "Relocated CLI and package-external C product byte replay"),
+    RELOCATION: ("GX-11", "Relocated CLI and package-external C product byte replay"),
 }
 BACKENDS = {
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
@@ -347,6 +349,10 @@ def verify_capture_paths(originals, command, cwd):
 
 def check_invocation(originals, command, case, target, cwd):
     stdin = verify_capture_paths(originals, command, cwd)
+    check_stdio_cleanup(originals, command, case, target, cwd, stdin)
+
+
+def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
     expected = bytes(case.get("stdin_bytes", []))
     require(originals.file(stdin).read_bytes() == expected, "Actual stdin bytes differ from the fixture")
     profile = case.get("stdio", "pipes")
@@ -686,6 +692,118 @@ def replay_workload(originals, record, mode, target, supply_ref, handoff, produc
             "resource_baseline": result["resource_baseline"], "outcomes_including_warmup": result["workloads"]}
 
 
+def replay_relocated(originals, record, target, handoff, supplier):
+    audited = handoff["replay"].get(target)
+    require(target in ("linux-x64", "win-x64") and audited and audited["status"] == "local_complete"
+            and same(record, audited["receipt"]), "Select the relocation original bound by this Ubuntu handoff")
+    report = originals.read(record)
+    require(report["scope"] == "relocated-node-sdk" and report["status"] == "pass"
+            and report["execution_directory_removed"] is True and report["host"] == audited["host"]
+            and report["relocated"]["cwd_distinct_from_artifact_and_source"] is True,
+            "Relocation did not establish a clean, native suite run")
+    native_host(report["host"], target)
+    require(all(report[key] == handoff[key] for key in ("source", "recipe", "sdk")) and
+            same(report["supplier"], handoff["supplier"]) and same(report["archive"], handoff["archive"]) and
+            same(report["archive"], supplier["package"]),
+            "Relocation used a different SDK supplier")
+    for field, expected in (("host_supplier", handoff["host_compile_receipt"]),
+                            ("original_host", handoff["host_artifact"]),
+                            ("consumer_source", handoff["relocated_consumer_source"]["entrypoint"])):
+        require(same(report[field], expected), f"Relocation {field} differs from the handoff")
+        originals.file(report[field])
+    compiled = originals.read(report["host_supplier"])
+    host, = [item for item in compiled["artifacts"] if item["name"] == "qaplet-node-example"]
+    require(compiled["status"] == "pass" and compiled["scope"] == "node-example-consume" and
+            compiled["host"]["os"] == "Linux" and compiled["package"] == supplier["package"] and
+            same(compiled["producer_report"], handoff["supplier"]) and
+            host["audit"]["status"] == "pass" and same(host, report["original_host"]),
+            "Relocation Host was not compiled and audited against the selected package")
+    require(same(report["consumer_source"], identity(sdk_node_example.__file__)),
+            "Relocation observer differs from the selected original")
+    package_reader, = [item for item in supplier["sdk_recipe"]["files"] if item["path"] == "scripts/sdk.py"]
+    require(same(report["package_reader_source"], package_reader), "Relocation package reader differs from the recipe")
+    originals.file(report["package_reader_source"])
+    loader = report["loader"] if target == "linux-x64" else None
+    require(report["loader"] == audited["loader"], "Relocation switched the recorded launch route")
+    if target == "linux-x64":
+        validate_loader(originals, target, report["host"], handoff, loader, None)
+    else:
+        require(report["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
+                "Relocation must execute the Windows PE natively")
+    root = recorded_path(report["execution_directory"])
+    names = {"host": sdk_node_example.HOST, "cli": "qaplet.com", "fixture": sdk_node_example.ENTRY,
+             "matrix": sdk_node_example.MATRIX}
+    if loader:
+        names["loader"] = recorded_path(loader["path"]).name
+    expected = sdk_node_example.selected_inputs(supplier["package"], host, loader)
+    for name, relative in names.items():
+        for phase in ("relocated", "relocated_after"):
+            relocated = report[phase][name]
+            require(same(relocated, expected[name]) and recorded_path(relocated["path"]) == root / relative,
+                    "Relocated path or bytes differ before or after execution")
+    with zipfile.ZipFile(originals.file(handoff["archive"])) as archive:
+        for name in ("cli", "fixture", "matrix"):
+            data = archive.read(names[name])
+            require(len(data) == expected[name]["size_bytes"] and hashlib.sha256(data).hexdigest() == expected[name]["sha256"],
+                    f"Relocation {name} differs from the sealed archive member")
+            if name == "matrix":
+                matrix = {**json.loads(data), "matrix_sha256": expected[name]["sha256"]}
+    missing = originals.file(report["missing_import_fixture"])
+    require(missing.read_bytes() == b"import './absent dependency.mjs';\n", "Wrong missing import fixture")
+    modes = ("stdout", "stderr", "stop", "abi", "unset", "unsafe")
+    failed_cli = ("cli-missing-entry", "cli-missing-import")
+    cases = [*("host-" + mode for mode in modes), "cli-capabilities", *failed_cli]
+    rows, commands = report["cases"], report["commands"]
+    require([row["case_id"] for row in rows] == audited["cases"] == cases and len(commands) == len(cases),
+            "Relocation requires each original host and CLI case exactly once")
+    verify_suite_capture_uniqueness(originals, commands)
+    report_dir = originals.path(record["path"]).parent
+    launcher = [str(root / names["loader"])] if loader else []
+    for name, row, command in zip(cases, rows, commands):
+        mode = name.removeprefix("host-") if name.startswith("host-") else None
+        cwd = root / "application data" / name
+        capture = report_dir / (name + "-capture")
+        if mode:
+            argv = [str(root / names["host"]), str(root / names["fixture"]), mode]
+        elif name == "cli-capabilities":
+            argv = [str(root / names["cli"]), "capabilities", "--json"]
+        else:
+            file = "absent entry.mjs" if name == "cli-missing-entry" else missing.name
+            argv = [str(root / names["cli"]), "run", "--compat=node", str(root / file)]
+        require(row["status"] == "pass" and row["required"] is True and row["commands"] == [command] and
+                row["platform_scope"] == report["host"]["os"] and
+                recorded_path(command["cwd"]) == cwd and
+                [part.replace("\\", "/") for part in command["argv"]] == launcher + argv and
+                command["exit_code"] == int(name in failed_cli), "Unexpected relocated command or result")
+        require(command["runtime_environment"]["PATH"] == "" and command["product_cleanup_claimed"] is False,
+                "Relocation requires the independent host-only environment and cleanup observations")
+        for field, path in (("stdin.bin", command["stdin"]["path"]), ("stdout.log", command["stdout_log"]),
+                            ("stderr.log", command["stderr_log"])):
+            require(same_actual_leaf(originals.path(path), capture / field),
+                    "Relocation raw capture is outside its case directory")
+        check_command(originals, command, passed=True)
+        stdio = {"stdio": "pipes" if mode == "unsafe" else "regular-files",
+                 "stdin_bytes": sdk_node_example.DATA if mode else b""}
+        check_stdio_cleanup(originals, command, stdio, target, cwd, command["stdin"])
+        stdout, stderr = [originals.file(command["logs"][stream]).read_bytes() for stream in ("stdout", "stderr")]
+        if mode:
+            sidecars = report_dir / (name + "-files")
+            paths = [originals.file(item) for item in row["local_files"]]
+            expected_files = {"host.jsonl", "instance-closed.json"}
+            if mode in ("stdout", "stderr", "stop"):
+                expected_files.update(("instance-open.json", "static.json"))
+            require(len(paths) == len(expected_files) and {path.name for path in paths} == expected_files and
+                    all(same_actual_leaf(path, sidecars / path.name) for path in paths),
+                    "Missing, wrong-directory or duplicate relocated Host sidecar")
+            trace = sdk_node_example.host_observation(mode, sidecars, stdout, stderr, matrix)
+            require(trace == row["trace"], "Relocated Host trace differs from the retained observations")
+        elif name == "cli-capabilities":
+            require(json.loads(stdout) == matrix and not stderr, "Relocated CLI capability projection differs")
+        else:
+            require(not stdout and stderr.startswith(b"qaplet: code=14 "), "Expected the module resolution refusal")
+    return {"status": "pass", "receipt": record, "source": handoff["source"], "cases": cases}
+
+
 def evaluate(args):
     require(not args.report.exists(), "Refusing to overwrite an existing report")
     local_driver = identity(sdk_node_endurance.__file__)
@@ -766,6 +884,13 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
+        if provided.get("relocated"):
+            row["cases"]["not_run"].remove(RELOCATION)
+            try:
+                row["relocated"] = replay_relocated(originals, provided["relocated"], target, handoff, supplier)
+                row["cases"]["pass"].append(RELOCATION)
+            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+                row["cases"]["nonpassing"][RELOCATION] = {"status": "invalid", "reason": str(error)}
         if not row["cases"]["not_run"] and not row["cases"]["nonpassing"] and all(
                 item["status"] == "pass" for item in row["workloads"].values()):
             row["status"] = "pass"
