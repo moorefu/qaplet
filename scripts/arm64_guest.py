@@ -152,9 +152,9 @@ def prepare(args, report, directory, lock, profile, selected):
 LONG_LIFECYCLE_CASE = 'm3-lifecycle-1000'
 LONG_LIFECYCLE_TIMEOUT = 3400
 SDK_64K_WATCHDOG = 'sdk-64k'
-SDK_64K_RUN_TIMEOUT = 1800
+SDK_64K_RUN_TIMEOUT = 2400
 SDK_64K_CJS_CASE = 'qaplet-host.m3-cjs'
-SDK_64K_CJS_TIMEOUT = 1200
+SDK_64K_CJS_TIMEOUT = 1800
 SDK_64K_CJS_ARGV = ['/payload/ape-aarch64.elf', '/payload/qaplet-host.com', '--m3-cjs',
                    '/payload/sdk/modules/cjs-entry.cjs']
 
@@ -165,7 +165,7 @@ def command_timeout(item, default, *, long_lifecycle=False, sdk_64k=False):
     if sdk_64k and item['case_id'] == SDK_64K_CJS_CASE:
         value = item.get('timeout_seconds')
         if item['argv'] != SDK_64K_CJS_ARGV or type(value) is not int or value != SDK_64K_CJS_TIMEOUT:
-            raise BuildError('64 KiB SDK command timeout requires the exact CJS Host invocation and 1200 seconds')
+            raise BuildError(f'64 KiB SDK command timeout requires the exact CJS Host invocation and {SDK_64K_CJS_TIMEOUT} seconds')
         return SDK_64K_CJS_TIMEOUT
     if long_lifecycle and item['case_id'] != LONG_LIFECYCLE_CASE:
         raise BuildError('Extended command timeout requires the M3 single lifecycle workload')

@@ -51,7 +51,7 @@ class GuestCommandBudget(unittest.TestCase):
                 arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, long_lifecycle=True)
 
     def test_authoritative_catalog_only_extends_the_long_cycle_commands(self):
-        for page, cjs_timeout in ((4096, 180), (65536, 1200)):
+        for page, cjs_timeout in ((4096, 180), (65536, 1800)):
             with self.subTest(page=page):
                 commands = sdk_guest.catalog(page)
                 explicit = {c['case_id']: c['timeout_seconds'] for c in commands if 'timeout_seconds' in c}
@@ -67,25 +67,25 @@ class GuestCommandBudget(unittest.TestCase):
         ordinary = {'case_id': 'ordinary', 'argv': ['/payload/probe']}
         data = {'commands': [cjs, ordinary], 'files': [], 'page_size': 65536}
         script = arm64_guest.init_script(data, 'token', 60, sdk_64k=True).decode()
-        self.assertIn('timeout -s KILL 1200 /payload/ape-aarch64.elf /payload/qaplet-host.com --m3-cjs /payload/sdk/modules/cjs-entry.cjs', script)
+        self.assertIn('timeout -s KILL 1800 /payload/ape-aarch64.elf /payload/qaplet-host.com --m3-cjs /payload/sdk/modules/cjs-entry.cjs', script)
         self.assertIn('timeout -s KILL 60 /payload/probe', script)
         with self.assertRaisesRegex(Exception, 'timeout'):
             arm64_guest.init_script(data, 'token', 60)
         for invalid in (dict(cjs, case_id='ordinary'), dict(cjs, argv=['/payload/probe']),
-                        dict(cjs, timeout_seconds=1199), dict(cjs, timeout_seconds=1201)):
+                        dict(cjs, timeout_seconds=1200), dict(cjs, timeout_seconds=1801)):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
                 arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, sdk_64k=True)
 
     def test_consumer_requires_exact_sdk_64k_cjs_deadline(self):
         cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
         case = {'case_id': cjs['case_id'], 'started_at': '2026-11-30T00:00:00Z',
-                'finished_at': '2026-11-30T00:13:00Z', 'timeout_seconds': 1200}
+                'finished_at': '2026-11-30T00:25:00Z', 'timeout_seconds': 1800}
         sdk_guest.verify_deadline(case, cjs)
-        for invalid in (180, 1199, 1201):
+        for invalid in (180, 1200, 1801, 1800.0):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
                 sdk_guest.verify_deadline(dict(case, timeout_seconds=invalid), cjs)
         with self.assertRaisesRegex(Exception, 'exceeded deadline'):
-            sdk_guest.verify_deadline(dict(case, finished_at='2026-11-30T00:20:01Z'), cjs)
+            sdk_guest.verify_deadline(dict(case, finished_at='2026-11-30T00:30:01Z'), cjs)
 
     def test_consumer_checks_guest_watchdogs_when_clock_seed_differs_from_replay(self):
         cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
@@ -94,7 +94,7 @@ class GuestCommandBudget(unittest.TestCase):
             original = arm64_guest.init_script(data, 'token', 60, sdk_64k=True)
         with patch('arm64_guest.now', return_value='2026-11-30T00:18:00Z'):
             sdk_guest.verify_64k_init(original, data, 'token')
-            altered = original.replace(b'timeout -s KILL 1200 ', b'timeout -s KILL 1201 ')
+            altered = original.replace(b'timeout -s KILL 1800 ', b'timeout -s KILL 1801 ')
             with self.assertRaisesRegex(Exception, 'init differs'):
                 sdk_guest.verify_64k_init(altered, data, 'token')
 
@@ -174,10 +174,10 @@ class Sdk64kOuterClock(unittest.TestCase):
 
     def test_replay_requires_raw_monotonic_endpoints_within_exact_watchdog(self):
         start_ns = self.clock['started_monotonic_ns']
-        self.clock['finished_monotonic_ns'] = start_ns + 1_800_000_000_000
-        command = dict(self.command, elapsed_seconds=1800)
+        self.clock['finished_monotonic_ns'] = start_ns + 2_400_000_000_000
+        command = dict(self.command, elapsed_seconds=2400)
         verify_sdk_64k_qemu_clock(self.evidence, self.report, command, self.original())
-        for end_ns in (None, True, '2947990595801', start_ns, start_ns - 1, start_ns + 1_800_000_000_001):
+        for end_ns in (None, True, '2947990595801', start_ns, start_ns - 1, start_ns + 2_400_000_000_001):
             with self.subTest(end_ns=end_ns), self.assertRaisesRegex(ValueError, 'monotonic interval'):
                 self.clock['finished_monotonic_ns'] = end_ns
                 verify_sdk_64k_qemu_clock(self.evidence, self.report, command, self.original())
@@ -219,8 +219,29 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
     def test_replay_rejects_qemu_wall_interval_overrun(self):
         report = deepcopy(self.guest)
         qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
-        qemu['finished_at'] = (stamp(qemu['started_at']) + timedelta(seconds=1802)).isoformat()
+        qemu['finished_at'] = (stamp(qemu['started_at']) + timedelta(seconds=qemu['timeout_seconds'] + 2)).isoformat()
         with self.assertRaisesRegex(ValueError, 'QEMU interval exceeded'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_does_not_mix_previous_and_current_sdk_64k_watchdogs(self):
+        evidence = Evidence({}, ROOT)
+        report = deepcopy(self.guest)
+        qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
+        qemu['timeout_seconds'] = {1800: 2400, 2400: 1800}[qemu['timeout_seconds']]
+        with self.assertRaisesRegex(ValueError, 'exact suite watchdog'):
+            verify_guest_transport(evidence, report, {}, sdk_64k=True)
+
+        report = deepcopy(self.guest)
+        cjs = next(case for case in report['cases'] if case['case_id'] == 'qaplet-host.m3-cjs')
+        cjs['timeout_seconds'] = {1200: 1800, 1800: 1200}[cjs['timeout_seconds']]
+        with self.assertRaisesRegex(ValueError, 'exact CJS Host deadline'):
+            verify_guest_transport(evidence, report, {}, sdk_64k=True)
+
+    def test_replay_rejects_extended_watchdog_for_another_invocation(self):
+        report = deepcopy(self.guest)
+        cjs = next(case for case in report['cases'] if case['case_id'] == 'qaplet-host.m3-cjs')
+        cjs['argv'][-1] = '/payload/another-entry.cjs'
+        with self.assertRaisesRegex(ValueError, 'exact CJS Host deadline'):
             verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
 
     def test_replay_rejects_qemu_interval_outside_host_report(self):

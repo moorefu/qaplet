@@ -201,11 +201,14 @@ Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime �
 其它四个 runner 允许 10 分钟。各 SDK 用例继续使用目录中声明的期限。此前 Intel 作业
 在运行 SDK 时触发了 10 分钟作业限时。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46437511197/job/141919404029)
 
-实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 1,800 秒。该 profile 对锁定的
-`qaplet-host.m3-cjs` 命令使用 1,200 秒。`sdk_guest.py export` 将时限写入 manifest，
+实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 2,400 秒。该 profile 对锁定的
+`qaplet-host.m3-cjs` 命令使用 1,800 秒。`sdk_guest.py export` 将时限写入 manifest，
 `sdk_guest.py import` 回读实际限时、退出码、输出和完整执行记录。消费者拒绝报告自行
 扩大预算、超时、强杀、错误输出或未完成周期。这些数字度量验收用进程的外部看门狗，
-Runtime 自身执行与清理按公开配额验收。早期 M2 和 CJS 超时原件按各自输入保留。
+Runtime 自身执行与清理按公开配额验收。托管 64 KiB SDK 的其它 240 项通过，CJS 在
+原 1,200 秒时限触发强杀。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46437511197/job/141929438863)
+原始 transport 读取器只对精确的历史 runner 摘要和长度使用原 1,200／1,800 秒时限。
+历史 SDK 完整验收使用对应提交的工具和供件。早期超时原件按各自输入保留。
 来宾在密封 journal 中记录实际启动的 `/init` 摘要，消费者将其与保留的脚本字节核对。
 主机资源诊断仍只采样约前 900 秒。
 

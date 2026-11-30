@@ -35,15 +35,16 @@ class CITiersContract(unittest.TestCase):
         original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="qaplet-sdk-64k-watchdog-") as temp:
             work = Path(temp)
-            for mode in ("missing-profile", "shorter-run", "shorter-job", "optional-import"):
+            for mode in ("missing-profile", "previous-run", "longer-run", "shorter-job", "optional-import"):
                 with self.subTest(mode=mode):
                     workflow = json.loads(original)
                     job = workflow["jobs"]["arm64-page-gaps"]
                     run = next(step for step in job["steps"] if "/sdk/payload.json --timeout" in step.get("run", ""))
                     if mode == "missing-profile":
                         run["run"] = run["run"].replace(" --sdk-64k", "")
-                    elif mode == "shorter-run":
-                        run["run"] = run["run"].replace("--timeout 1800", "--timeout 900")
+                    elif mode in ("previous-run", "longer-run"):
+                        timeout = 1800 if mode == "previous-run" else 2401
+                        run["run"] = run["run"].replace("--timeout 2400", f"--timeout {timeout}")
                     elif mode == "shorter-job":
                         job["timeout-minutes"] = 35
                     else:

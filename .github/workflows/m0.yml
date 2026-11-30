@@ -629,7 +629,7 @@
         {
           "name": "Execute actual SDK contracts on the missing locked 64K kernel",
           "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
-          "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 1800 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
+          "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 2400 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
         },
         {
           "name": "Independently verify the SDK 64K serial semantics and byte identities",
