@@ -28,7 +28,9 @@ int qaplet_utf8_valid(const char *,size_t);
 #include "libc/nt/console.h"
 #include "libc/nt/events.h"
 #include "libc/nt/dll.h"
+#include "libc/nt/errors.h"
 #include "libc/nt/ipc.h"
+#include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/synchronization.h"
 #include "libc/nt/nt/file.h"
@@ -186,6 +188,8 @@ static pthread_mutex_t relay_mutex=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t relay_condition;
 static int relay_started,relay_done;
 static qaplet_runtime *relay_runtime;
+/* The relay route is published later than Runtime ownership of stdio. */
+static int runtime_creation_entered,early_relay_retained;
 static uint64_t cleanup_remaining_ns=5000000000ull;
 static int cleanup_clock_failed;
 _Static_assert(__atomic_always_lock_free(4,0),"interrupt publication is lock free");
@@ -220,6 +224,7 @@ typedef bool32 (__msabi *ctrl_entry)(uint32_t);
 static bool32 (__msabi *raw_set_event)(int64_t);
 static bool32 (__msabi *raw_set_ctrl)(ctrl_entry,bool32);
 static bool32 (__msabi *cancel_synchronous)(int64_t);
+static bool32 (__msabi *compare_object_handles)(int64_t,int64_t);
 /* Foreign OS threads have no Cosmopolitan TLS. Only inline lock-free atomics
  * and pre-resolved raw Win32 MS-ABI calls are allowed on this path. */
 static bool32 __msabi __attribute__((no_instrument_function,no_stack_protector)) windows_interrupt(uint32_t control){
@@ -307,6 +312,8 @@ static int install_interrupts(void){
     raw_set_event=(__typeof__(raw_set_event))GetProcAddress(kernel,"SetEvent");
     raw_set_ctrl=(__typeof__(raw_set_ctrl))GetProcAddress(kernel,"SetConsoleCtrlHandler");
     cancel_synchronous=(__typeof__(cancel_synchronous))GetProcAddress(kernel,"CancelSynchronousIo");
+    intptr_t base=GetModuleHandleW(u"KernelBase.dll");
+    if(base)compare_object_handles=(__typeof__(compare_object_handles))GetProcAddress(base,"CompareObjectHandles");
     interrupt_event=CreateEvent(NULL,1,0,NULL);relay_event=CreateEvent(NULL,0,0,NULL);
     if(!raw_set_event || !raw_set_ctrl || !cancel_synchronous || !interrupt_event || !relay_event)return 0;
     /* Register only after every asynchronous target is fully initialized. */
@@ -340,8 +347,14 @@ static void stop_relay(void){
   else{unsigned char hint=0;ssize_t n;do{n=write(interrupt_pipe[1],&hint,1);}while(n<0 && errno==EINTR);
     if(n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK)__atomic_store_n(&interrupt_error,1,__ATOMIC_SEQ_CST);}
 }
+static int close_relay_handle(void){
+  if(!IsWindows())return 1;
+  int64_t native=__atomic_load_n(&relay_native_handle,__ATOMIC_SEQ_CST);
+  if(native && !CloseHandle(native))return 0;
+  __atomic_store_n(&relay_native_handle,0,__ATOMIC_SEQ_CST);return 1;
+}
 static int retire_relay(void){
-  if(!relay_started)return 1;
+  if(!relay_started)return close_relay_handle();
   uint64_t before=begin_native_wait(),deadline_ns;
   if(cleanup_clock_failed || UINT64_MAX-before<cleanup_remaining_ns)return 0;
   deadline_ns=before+cleanup_remaining_ns;
@@ -375,12 +388,8 @@ static int retire_relay(void){
   pthread_mutex_unlock(&relay_mutex);end_native_wait(before);
   if(joined){
     relay_started=0;__atomic_store_n(&relay_runtime,NULL,__ATOMIC_SEQ_CST);
-    if(IsWindows()){
-      int64_t native=__atomic_load_n(&relay_native_handle,__ATOMIC_SEQ_CST);
-      if(!CloseHandle(native))return 0;
-      __atomic_store_n(&relay_native_handle,0,__ATOMIC_SEQ_CST);
-    }
-  }return joined;
+  }
+  return joined && close_relay_handle();
 }
 
 typedef struct host_output_record {
@@ -388,13 +397,14 @@ typedef struct host_output_record {
   struct host_output_record *next;
   int64_t handle,ready,thread_handle;
   pthread_t thread;
+  uint64_t egress_deadline;
   uint32_t size,written,error;
-  int check_synchronous_pipe;
+  unsigned cancel_requested;
+  int unresolved_io;
   char data[65536];
 } host_output_record;
 static host_output_record *retained_output;
 static int host_output_incomplete;
-static int retained_pipe_pending;
 static int interrupt_reported;
 
 static int output_cancelled(void){
@@ -402,24 +412,27 @@ static int output_cancelled(void){
   return (pending&NODE_SIGNAL_OUTPUT) && (pending&(QAPLET_SIGNAL_SIGINT|QAPLET_SIGNAL_SIGTERM));
 }
 
-static uint32_t output_wait(int64_t event,const uint64_t *egress_start){
-  if(egress_start){
-    /* Ordinary byte delivery gets 250 ms per call across ready and write.
-     * The still-owned relay event belongs to the relay alone. Return on a
-     * late interrupt using the independent manual-reset event instead. */
-    uint64_t now,limit=250000000;
-    if(output_cancelled() || __atomic_load_n(&interrupted,__ATOMIC_SEQ_CST))return 1;
-    if(!clock_ns(&now) || now<*egress_start)return 258;
-    uint64_t elapsed=now-*egress_start;
-    uint32_t timeout=elapsed<limit ? (limit-elapsed)/1000000 : 0;
+static int output_interrupted(void){
+  return output_cancelled() || __atomic_load_n(&interrupted,__ATOMIC_SEQ_CST);
+}
+static uint64_t egress_remaining_ns(uint64_t deadline){
+  uint64_t now;
+  return clock_ns(&now) && now<deadline ? deadline-now : 0;
+}
+static uint32_t output_wait(int64_t event,uint64_t egress_deadline){
+  if(egress_deadline){
+    /* Every chunk shares the logical output deadline. Use the independent
+     * manual-reset interrupt event while the relay may still own its event. */
+    if(output_interrupted())return 1;
+    uint32_t timeout=egress_remaining_ns(egress_deadline)/1000000;
     int64_t events[]={event,interrupt_event};
     return WaitForMultipleObjects(2,events,0,timeout);
   }
   if(!interrupt_event)return WaitForSingleObject(event,0xffffffff);
   int64_t events[]={event,interrupt_event,relay_event};
   for(;;){
-    if(output_cancelled() || __atomic_load_n(&interrupted,__ATOMIC_SEQ_CST))return 1;
-    uint32_t result=WaitForMultipleObjects(3,events,0,0xffffffff);
+    if(output_interrupted())return 1;
+    uint32_t result=WaitForMultipleObjects(relay_started ? 2 : 3,events,0,0xffffffff);
     if(result!=1 && result!=2)return result;
     /* Either independent native hint can wake final output. The auto-reset
      * relay event can also contain its earlier ordinary shutdown hint. */
@@ -429,25 +442,50 @@ static uint32_t output_cleanup_wait(int64_t event){
   uint64_t before=begin_native_wait();uint32_t result=WaitForSingleObject(event,(uint32_t)remaining_ms());
   end_native_wait(before);return result;
 }
-static void retain_output(host_output_record *owned){
+static void retain_output(host_output_record *owned,int unresolved_io){
+  owned->unresolved_io=unresolved_io;
   owned->next=retained_output;retained_output=owned;host_output_incomplete=1;
+}
+static int route_has_unresolved_output(int64_t handle){
+  for(host_output_record *owned=retained_output;owned;owned=owned->next){
+    if(!owned->unresolved_io)continue;
+    if(owned->handle==handle)return 1;
+#if defined(__x86_64__)
+    /* Duplicate inherited HANDLEs can share a file object. Treat every
+     * comparison error other than a confirmed distinct object as unsafe. */
+    if(!compare_object_handles)return 1;
+    SetLastError(0);
+    if(compare_object_handles(owned->handle,handle) || GetLastError()!=kNtErrorNotSameObject)return 1;
+#else
+    return 1;
+#endif
+  }
+  return 0;
 }
 static int windows_asynchronous(int64_t handle,int *asynchronous){
   struct NtIoStatusBlock status={0};struct NtFileModeInformation mode={0};
   if(NtQueryInformationFile(handle,&status,&mode,sizeof(mode),kNtFileModeInformation)<0)return 0;
   *asynchronous=!(mode.Mode&0x30);return 1;
 }
+static int writer_cancelled(const host_output_record *owned){
+  return __atomic_load_n(&owned->cancel_requested,__ATOMIC_SEQ_CST) ||
+         (owned->egress_deadline && (output_interrupted() || !egress_remaining_ns(owned->egress_deadline)));
+}
 static void *synchronous_output(void *context){
   host_output_record *owned=context;int64_t native=0;
   if(!DuplicateHandle(-1,-2,-1,&native,0,0,2))owned->error=GetLastError();
   __atomic_store_n(&owned->thread_handle,native,__ATOMIC_SEQ_CST);
   SetEvent(owned->ready);
-  if(!owned->error && owned->check_synchronous_pipe){
+  if(writer_cancelled(owned))owned->error=1;
+  if(!owned->error && owned->egress_deadline){
     /* A synchronous handle query can wait behind I/O on the same file
      * object. Keep the query on the cancelable writer as well. */
     int asynchronous;
     if(!windows_asynchronous(owned->handle,&asynchronous) || asynchronous)owned->error=1;
   }
+  /* Cancellation can race a native call after its final admission check.
+   * The owner retains everything unless I/O and thread exit are proved. */
+  if(writer_cancelled(owned))owned->error=1;
   if(!owned->error && !WriteFile(owned->handle,owned->data,owned->size,&owned->written,NULL))owned->error=GetLastError();
   SetEvent(owned->operation.hEvent);return NULL;
 }
@@ -458,7 +496,15 @@ static int finish(int status) {
   /* The supplied Cosmopolitan exit path encodes POSIX wait status on PE.
    * CLI status is a raw OS contract. Complete SDK cleanup and stdio first. */
   stop_relay();
-  if(!retire_relay()){report_error("qaplet: native cleanup incomplete (interrupt relay retained)\n");status=1;}
+  if(!retire_relay()){
+    if(!runtime_creation_entered)early_relay_retained=1;
+    report_error(relay_started ? "qaplet: native cleanup incomplete (interrupt relay retained)\n" :
+                                "qaplet: native cleanup incomplete (interrupt relay handle retained)\n");
+    status=1;
+  }else if(early_relay_retained){
+    report_error("qaplet: native cleanup incomplete at first check (interrupt relay later retired)\n");
+    status=1;
+  }
   if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST)){
     if(!interrupt_reported)report_error("qaplet: EXECUTION_STOPPED (OS interrupt)\n");status=1;
   }
@@ -633,26 +679,27 @@ static qaplet_code render_result(const qaplet_result *result,char **out,size_t *
 static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
   /* Early CLI routes (help/version/argument errors) have no Runtime. Retire
    * their ordinary relay before the owner consumes final-output wake hints. */
-  if(relay_started && !__atomic_load_n(&relay_runtime,__ATOMIC_SEQ_CST)){
-    stop_relay();if(!retire_relay())host_output_incomplete=1;
+  if(relay_started && !runtime_creation_entered && !early_relay_retained){
+    stop_relay();
+    if(!retire_relay())early_relay_retained=1;
   }
   if(output_cancelled())return QAPLET_EXECUTION_STOPPED;
   if(IsWindows()){
     /* Later routes can alias a still-pending synchronous pipe. Even querying
      * that alias on the owner can block until the earlier I/O completes. */
-    if(retained_pipe_pending)return QAPLET_IO_ERROR;
     int64_t handle=GetStdHandle(-10-(int)stream);uint32_t mode=0;
-    if(!handle || handle==-1)return QAPLET_IO_ERROR;
+    if(!handle || handle==-1 || route_has_unresolved_output(handle))return QAPLET_IO_ERROR;
     int console=GetConsoleMode(handle,&mode);
     int asynchronous=0;uint32_t type=0;
-    uint64_t start;const uint64_t *egress_start=NULL;
+    uint64_t egress_deadline=0;
     if(!console){
       type=GetFileType(handle);if(!type)return QAPLET_IO_ERROR;
-      if(type==3 && relay_started){
-        /* Only an early CLI route has had a retained verdict without also
-         * having a Runtime that may still own native stdio operations. */
-        if(__atomic_load_n(&relay_runtime,__ATOMIC_SEQ_CST) || !clock_ns(&start))return QAPLET_IO_ERROR;
-        egress_start=&start;
+      if(type==3 && (relay_started || early_relay_retained)){
+        /* The early verdict remains binding after any late relay join. An
+         * SDK factory can own native stdio before publishing to the relay. */
+        uint64_t now,window=250000000;
+        if(runtime_creation_entered || !clock_ns(&now) || now>UINT64_MAX-window)return QAPLET_IO_ERROR;
+        egress_deadline=now+window;
       }else if(type==1 || type==3){
         if(!windows_asynchronous(handle,&asynchronous))return QAPLET_IO_ERROR;
         if(type==1 && asynchronous)return QAPLET_UNSUPPORTED; /* no async-file expansion */
@@ -663,6 +710,7 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
     }
     while(size){
       if(output_cancelled())return QAPLET_EXECUTION_STOPPED;
+      if(egress_deadline && !egress_remaining_ns(egress_deadline))return QAPLET_IO_ERROR;
       uint32_t written=0;
       if(!console){
         uint32_t chunk=size>65536 ? 65536 : size;
@@ -671,23 +719,23 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
            * unique OVERLAPPED/event and its copied bytes survive a pending IRP.
            * A failed completion query is not proof of physical retirement. */
           host_output_record *owned=malloc(sizeof(*owned));if(!owned)return QAPLET_MEMORY_LIMIT;
-          owned->operation=(struct NtOverlapped){0};owned->next=NULL;memcpy(owned->data,data,chunk);
+          owned->operation=(struct NtOverlapped){0};owned->handle=handle;memcpy(owned->data,data,chunk);
           owned->operation.hEvent=CreateEvent(NULL,1,0,NULL);
           if(!owned->operation.hEvent){free(owned);return QAPLET_IO_ERROR;}
           int accepted=WriteFile(handle,owned->data,chunk,NULL,&owned->operation);
           uint32_t error=accepted ? 0 : GetLastError();
           int stopped=0,terminal=1;
           if(accepted || error==997){
-            uint32_t waited=output_wait(owned->operation.hEvent,NULL);
+            uint32_t waited=output_wait(owned->operation.hEvent,0);
             if(waited==1){stopped=1;CancelIoEx(handle,&owned->operation);waited=output_cleanup_wait(owned->operation.hEvent);}
             if(waited!=0)terminal=0;
             else if(!GetOverlappedResult(handle,&owned->operation,&written,0) && GetLastError()!=995)terminal=0;
           }
           if(!terminal){
-            retain_output(owned);return QAPLET_IO_ERROR;
+            retain_output(owned,1);return QAPLET_IO_ERROR;
           }
           if(!CloseHandle(owned->operation.hEvent)){
-            owned->next=retained_output;retained_output=owned;host_output_incomplete=1;return QAPLET_IO_ERROR;
+            retain_output(owned,0);return QAPLET_IO_ERROR;
           }
           free(owned);
           if(stopped)return QAPLET_EXECUTION_STOPPED;
@@ -705,35 +753,36 @@ static qaplet_code write_output(unsigned stream,const char *data,size_t size) {
            * permits freeing its copied bytes/stack; timeout retains all of it. */
           host_output_record *owned=calloc(1,sizeof(*owned));if(!owned)return QAPLET_MEMORY_LIMIT;
           owned->handle=handle;owned->size=chunk;memcpy(owned->data,data,chunk);
-          owned->check_synchronous_pipe=egress_start!=NULL;
+          owned->egress_deadline=egress_deadline;
           owned->ready=CreateEvent(NULL,1,0,NULL);owned->operation.hEvent=CreateEvent(NULL,1,0,NULL);
-          if(!owned->ready || !owned->operation.hEvent){retain_output(owned);return QAPLET_IO_ERROR;}
+          if(!owned->ready || !owned->operation.hEvent){retain_output(owned,0);return QAPLET_IO_ERROR;}
           pthread_attr_t attr;int error=pthread_attr_init(&attr);
-          if(!error){error=pthread_attr_setstacksize(&attr,1048576);if(!error)error=pthread_create(&owned->thread,&attr,synchronous_output,owned);pthread_attr_destroy(&attr);}
-          if(error){CloseHandle(owned->ready);CloseHandle(owned->operation.hEvent);free(owned);return QAPLET_IO_ERROR;}
-          uint32_t ready=output_wait(owned->ready,egress_start);
-          int cancel=ready==1 || (egress_start && ready!=0);
-          if(cancel && output_cleanup_wait(owned->ready)!=0){
-            if(egress_start)retained_pipe_pending=1;
-            retain_output(owned);return QAPLET_IO_ERROR;
+          if(!error){
+            error=pthread_attr_setstacksize(&attr,1048576);
+            if(!error && writer_cancelled(owned))error=ECANCELED;
+            if(!error)error=pthread_create(&owned->thread,&attr,synchronous_output,owned);
+            pthread_attr_destroy(&attr);
           }
-          int64_t thread_handle=__atomic_load_n(&owned->thread_handle,__ATOMIC_SEQ_CST);
-          uint32_t waited=cancel ? ready : output_wait(owned->operation.hEvent,egress_start);
-          int stopped=waited==1;
-          int egress_failed=egress_start && waited!=0 && !stopped;
-          if(stopped || egress_failed){
+          if(error){CloseHandle(owned->ready);CloseHandle(owned->operation.hEvent);free(owned);return QAPLET_IO_ERROR;}
+          uint32_t waited=output_wait(owned->ready,egress_deadline);
+          if(!waited)waited=output_wait(owned->operation.hEvent,egress_deadline);
+          int stopped=waited==1,aborted=waited!=0;
+          if(aborted){
+            __atomic_store_n(&owned->cancel_requested,1,__ATOMIC_SEQ_CST);
 #if defined(__x86_64__)
+            int64_t thread_handle=__atomic_load_n(&owned->thread_handle,__ATOMIC_SEQ_CST);
             if(thread_handle)cancel_synchronous(thread_handle);
 #endif
             waited=output_cleanup_wait(owned->operation.hEvent);
           }
-          if(egress_start && waited!=0)retained_pipe_pending=1;
-          if(waited!=0 || !thread_handle || output_cleanup_wait(thread_handle)!=0 || pthread_tryjoin_np(owned->thread,NULL)){
-            retain_output(owned);return QAPLET_IO_ERROR;
+          if(waited!=0){retain_output(owned,1);return QAPLET_IO_ERROR;}
+          int64_t thread_handle=__atomic_load_n(&owned->thread_handle,__ATOMIC_SEQ_CST);
+          if(!thread_handle || output_cleanup_wait(thread_handle)!=0 || pthread_tryjoin_np(owned->thread,NULL)){
+            retain_output(owned,0);return QAPLET_IO_ERROR;
           }
           written=owned->written;uint32_t native_error=owned->error;
-          if(!CloseHandle(thread_handle) || !CloseHandle(owned->ready) || !CloseHandle(owned->operation.hEvent)){retain_output(owned);return QAPLET_IO_ERROR;}
-          free(owned);if(stopped)return QAPLET_EXECUTION_STOPPED;if(egress_failed || native_error)return QAPLET_IO_ERROR;
+          if(!CloseHandle(thread_handle) || !CloseHandle(owned->ready) || !CloseHandle(owned->operation.hEvent)){retain_output(owned,0);return QAPLET_IO_ERROR;}
+          free(owned);if(stopped)return QAPLET_EXECUTION_STOPPED;if(aborted || native_error)return QAPLET_IO_ERROR;
         }else if(!WriteFile(handle,data,chunk,&written,NULL))return QAPLET_IO_ERROR;
         if(!written || written>chunk)return QAPLET_IO_ERROR;
         data+=written;size-=written;
@@ -791,11 +840,10 @@ int main(int argc, char **argv) {
   if(argc>1 && !strcmp(argv[1],"capabilities")){
     if(!install_interrupts()){report_error("qaplet: interrupt setup failed\n");return finish(1);}
     if(argc!=3 || strcmp(argv[2],"--json"))return invalid_arguments();
-    static char bytes[QAPLET_CAPABILITIES_JSON_SIZE];qaplet_result out=QAPLET_RESULT_INIT;
-    out.buffer=bytes;out.capacity=sizeof(bytes);
+    static char bytes[QAPLET_CAPABILITIES_JSON_SIZE+1];qaplet_result out=QAPLET_RESULT_INIT;
+    out.buffer=bytes;out.capacity=sizeof(bytes)-1;
     qaplet_code code=qaplet_get_capabilities(&out,NULL);
-    if(!code)code=write_output(1,bytes,out.length);
-    if(!code)code=write_output(1,"\n",1);
+    if(!code){bytes[out.length]='\n';code=write_output(1,bytes,out.length+1);}
     return finish(code ? 1 : 0);
   }
   /* Remember actual inherited routes before private relay descriptors can use
@@ -885,11 +933,14 @@ int main(int argc, char **argv) {
     if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
     unsigned leased_stdio=0;
     if(!code)code=prepare_node_stdio(&host,&leased_stdio);
-    if(!code)code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);
+    if(!code){runtime_creation_entered=1;code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);}
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
     free(raw_arguments);free(application);free(native_image);free(executable);free(entry);free(env);
     if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
-  }else code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
+  }else{
+    runtime_creation_entered=1;
+    code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
+  }
   free(arguments);
   if(!code){
     __atomic_store_n(&relay_runtime,runtime,__ATOMIC_SEQ_CST);
