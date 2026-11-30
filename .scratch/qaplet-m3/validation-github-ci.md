@@ -141,3 +141,35 @@ Windows 在 `core.autocrlf=true` 检出后，1,206 个 SDK 配方文件全部与
 
 同一 GitHub 第五轮封存 SDK 和签名 Node 供件下，新接入的子进程差分在 Ubuntu WSL x64 实跑 27 项，在 Windows x64 实跑 25 项，全部通过。四个篡改对照核对参数、继承的 stdin、Unicode 路径下的执行副本和 Windows SDK 子程序。新增 Buffer 套件在两端各通过 18 项必需目录与 13 项补充夹具，改写夹具和原始输出各触发一项拒绝。两套验收在隔离工作树清理后从封存源码回读通过。其余三个原生目标需使用新作业证据。Buffer 的 C 限额与独立 NaN 表示合同继续按原范围记录。[子进程 Windows](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/win-x64-retained-matrix.json) · [子进程 Ubuntu](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/linux-x64-retained-matrix.json) · [Buffer 原件](E:/qaplet-m3-build-work-20261129/43-buffer-oracle-ci/final/)
 
+## 第六轮 GitHub 验收
+
+2026-11-30，`657c135010fba74c4e7a9cd043be4953c9e73501` 的五个原生目标通过启动、旧 SDK、1,000 次 Node 生命周期和 100 次 Node 混合资源。七份 GitHub ZIP 按 provider 大小和 SHA-256 核对，严格读取器独立重放。Linux ARM64 的独立历史 C9 通过 1,000／100。Linux x64 通过 1,000 次，混合首轮在 `cycleTimerDone` 退出。把定时器设为 250 毫秒的本地对照三次复现。等待原定时器完成后，三次延迟对照和五轮原 1 毫秒混合各 100 次均通过。超出既有截止期仍失败。[M3 原始作业](https://github.com/moorefu/qaplet/actions/runs/46437511067) · [七份 ZIP 回执](../../out/m3-ci-remote/657c135/artifacts-retained-attempt1.json) · [C9 对照](E:/qaplet-m3-build-work-20261129/m3-linux-c9-timer-evidence/verification.json)
+
+五平台保留 CJS 静态导出名 U+0000 差异，Linux x64 额外保留 Promise 构造器观察差异。Windows 慢管道对照中，两端均实写 131,073 字节。固定 Node 的观察顺序为 `ready, return, callback`，Qaplet 为 `backpressure, return, drain, callback`。原固定夹具的 Node 背压断言失败。[五行原始回读](E:/qaplet-m3-build-work-20261129/archive-replay-46437511067/archive-replay-summary.json) · [Windows 顺序对照](E:/qaplet-m3-build-work-20261129/actions-46437511067/console-pressure-controlled/observations.json)
+
+同提交 M0 通过 Ubuntu 断网双构建、Windows 完整 CLI 78 项及独立 Windows 诊断 6 项。实际 ARM64 来宾核对内核 `6.8.0-147-generic-64k` 和 65,536 字节页，SDK 通过 240/241。唯一失败 `qaplet-host.m3-cjs` 在 1,200 秒退出 137，stderr 为 `Killed`。独立启动和四组 M2 探针通过。Intel Mac 于 10 分钟作业上限取消，ARM64 Mac 原生作业取消。[M0 原始作业](https://github.com/moorefu/qaplet/actions/runs/46437511197) · [Windows CLI ZIP](https://github.com/moorefu/qaplet/actions/runs/46437511197/artifacts/15389462122) · [实际 64 KiB ZIP](https://github.com/moorefu/qaplet/actions/runs/46437511197/artifacts/15390474952)
+
+## 第七轮 GitHub 验收
+
+2026-11-30，`fd68b868b21509b7d935659ee33de2b3eb30e3b2` 的五个原生目标各通过 12 项原版 Commander，共 60 项。八份原始 GitHub ZIP 通过大小和 SHA-256 核对。用相同原件独立回读五个目标与七组 npm 原件。Linux x64、Linux ARM64、Windows x64 的独立历史 C9 各完成 1,000 次生命周期与 100 次混合。两个 Linux 目标的句柄分别保持 5 和 6，Windows 保持 143 和 146。[M3 原始作业](https://github.com/moorefu/qaplet/actions/runs/46448580863) · [ZIP 回执](../../out/m3-ci-remote/fd68b86/artifacts-retained-attempt1.json) · [Commander 独立回读](E:/qaplet-m3-build-work-20261129/archive-replay-46448580863/commander-originals-replay.json)
+
+五个目标通过 1,000 次 Node 生命周期，四个通过 100 次 Node 混合。Windows 第一次混合在完成 67 个循环后于取消批次失败，第二次在完成两个循环后再次触发相同的稳定 OPEN 资源断言。第一次的 `36-spawn-flood` 返回 `Node resource limit exceeded`，第二次该项两端输出相同。两份 ZIP 各按自己的 GitHub 工件身份保存。[Windows 第一次 ZIP](https://github.com/moorefu/qaplet/actions/runs/46448580863/artifacts/15392953911) · [Windows 第二次 ZIP](https://github.com/moorefu/qaplet/actions/runs/46448580863/artifacts/15398047321)
+
+| 原生目标 | 原件回读通过 | 不通过 | 未运行 |
+| --- | ---: | ---: | ---: |
+| Linux x64 | 131 | 2 | 300 |
+| Linux ARM64 | 131 | 1 | 296 |
+| Windows x64 | 127 | 3 | 304 |
+| macOS x64 | 129 | 1 | 295 |
+| macOS ARM64 | 129 | 1 | 295 |
+
+表中为第一次运行按该提交严格矩阵回读的结果。Commander 成绩另有原件。五端保留旧 CJS U+0000 差异，Linux x64 另保留 Promise 构造器观察差异，Windows 另保留 Console 慢管道和第一次的 `36-spawn-flood`。[第七轮五行原件回读](E:/qaplet-m3-build-work-20261129/archive-replay-46448580863/archive-replay-summary.json)
+
+同提交的 Intel Mac SDK 作业保留完整 241 行。240 项通过，`qaplet-host.m3-cjs` 达到 180 秒命令时限，进程退出 -9，两路输出为空。实际 64 KiB 的 CJS 用时 18 分 13 秒，完成 1,024 次生命周期及后续断言。该来宾 SDK 合计 240/241，`qaplet-host.m2-process-js-partial` 在约 32 秒退出 1，stderr 保留 `DEADLINE_EXCEEDED`。实际 ARM64 来宾定向复跑仅选该命令，158 个 payload 字节、命令参数、真实内核和 QEMU 均核对同一原件，三次通过。正式整批结果继续失败，偶发原因待证。[M0 原始作业](https://github.com/moorefu/qaplet/actions/runs/46448581035) · [Intel Mac SDK ZIP](https://github.com/moorefu/qaplet/actions/runs/46448581035/artifacts/15394607663) · [实际 64 KiB ZIP](https://github.com/moorefu/qaplet/actions/runs/46448581035/artifacts/15395233895) · [三次定向原件](E:/qaplet-m3-build-work-20261129/m3-44-partial-64k-46448581035-isolated/)
+
+## 第八轮候选
+
+2026-12-01，`26c6c6363bca0181d6ac2cf963f0d1a9647da0ac` 合入 `codex/qaplet-m3`，快进推送至 `codex/m3-acceptance`。该候选包含固定 QuickJS 的 CJS 导出 atom 修复、Windows Node 混合夹具的实际辅助执行者回收、Intel Mac 原生 SDK CJS 的 360 秒命令监控，以及实际 64 KiB SDK CJS 的 1,800 秒命令监控与 2,400 秒外层监控。原有历史失败按各自提交及监控边界保存。
+
+独立 Standards 与 Spec 审查均无阻塞发现，本机预检通过。固定 Ubuntu 克隆的合同初次运行有一项复用夹具被判时间异常。同一提交重跑 634 项，372 项通过、262 项按条件跳过。固定 CJS 输入 `274ec4e` 的 Ubuntu 和 Windows 原版 Node 对照各通过 34 项，包外 C 各通过四项。Windows 回收修复在 `d11607f` 固定 SDK 上以同一公开入口通过 Windows 和 Ubuntu 各 100 次混合及严格读取，Windows 另完成 15 秒 OPEN 短测。这些本机结果有各自供件身份。[Ubuntu 全量合同重跑](../../out/m3-ci-local/contracts-26c6c63-retry.log) · [CJS 固定输入证据](E:/qaplet-m3-build-work-20261129/m3-cjs-nul-export-worktree/out/input-validation/pinned-handoff.json) · [Windows 工件回读](E:/qaplet-m3-build-work-20261129/m3-windows-node-mixed-barrier-evidence/ordinary-standard-native-100/verified.json) · [M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46462506072) · [M0 与实际 64 KiB 作业](https://github.com/moorefu/qaplet/actions/runs/46462506517)
+
