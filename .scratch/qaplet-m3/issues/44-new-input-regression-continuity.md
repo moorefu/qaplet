@@ -48,3 +48,5 @@
 2026-11-30，`5fb8cac` 的 Fast SDK 241/241、Ubuntu CLI 71/71，Windows 无效 stdout 和断管用例也通过。当前隔离构建已在新候选本机实测通过，Windows 配方的 40 个换行差异已在真实检出验证修复。第四轮 Windows 原生 SDK 完成 240 个用例记录，比较输入失败。挂起 relay 的继承管道输出和实际 64 KiB 的 CJS 命令边界仍有失败原件，需要后续验证。执行状态为 `in_progress`。[第四轮原件](../validation-github-ci.md#第四轮验收) · [第五轮本地验收](../validation-github-ci.md#第五轮候选本地验收)
 
 2026-11-30，`de4170b` 的 Ubuntu 真实断网双构建、Fast SDK 241/241、CLI 71/71、Windows SDK 240/240、七个原样隐藏输入和独立 Full Core 均通过。Windows 挂起 relay 后的继承管道输出仍需修复。Intel macOS 的 CJS 失败与实际 64 KiB 单项完整复跑触发同一个循环扫描断言，定向复跑确认旧活跃时限在扫描标记前耗尽。第五轮 64 KiB 另有独立 `module_errors` 失败，正在定向复跑。执行状态保持 `in_progress`。[第五轮原件和诊断](../validation-github-ci.md#第五轮候选本地验收)
+
+2026-11-30，合并两项修复的 `9d4e68b` 通过实际 ARM64 64 KiB SDK 全部 241 项并完成独立回读。完整 Runtime 用时 17 秒，CJS 用时 764 秒，其中 1,024 次生命周期及后续循环断言全部完成。新版读取器在 `d11607f` 实跑并核对来宾实际启动脚本摘要与外层时限，原 #45 和普通 M0 记录各按原身份复核。Intel macOS 新作业、Windows 挂起 relay 与其它历史专项继续跟踪，执行状态为 `in_progress`。[新增验收及原件](../validation-github-ci.md#新增原生用例与-64-kib-验收)

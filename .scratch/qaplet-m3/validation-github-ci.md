@@ -130,3 +130,14 @@ Windows 在 `core.autocrlf=true` 检出后，1,206 个 SDK 配方文件全部与
 第四轮与第五轮来宾的 Runtime 有相同的 158 个 payload SHA-256。第四轮 41 秒通过，第五轮 56 秒失败。本机同字节复跑两次通过、一次复现相同 stderr 和退出 1。拆分探针确认超长相对导入的单个模块派发约 29.6 秒后触及 Runtime 30 秒活跃预算，入口未结算。仅构造原字符串及仅导入未提供的内建各自通过。相同长字符串交给公开 `new URL` 也耗尽约 30 秒，定位到路径上限校验前的 URL 规范化。修复范围锁定无转义的单个相对路径分量，并保留错误的 `input` 和 `module` 字段及其它路径规范化语义。[同字节和拆分对照](E:/qaplet-m3-build-work-20261129/m3-44-runtime-64k-46367631214/SUMMARY.md)
 
 `904491e` 固定 SDK 在实际 `6.8.0-147-generic-64k` 来宾通过全部 241 项。两处页面 API 和 `smaps` 核对 64 KiB。CJS 实测 762 秒，退出 0、stderr 为空，跑完原有 1,024 次循环并通过后续断言。来宾关闭正常。该次执行绑定 `904491e` 的 SDK 和配方。下一份固定候选独立复跑并核对完整启动脚本，启动种子的时钟字段单独处理。[实际 241 项原始来宾报告](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-904491e-validation/guest.json)
+
+## 新增原生用例与 64 KiB 验收
+
+固定 SDK `23c6a3f` 在实际 ARM64 64 KiB 来宾跑通 241 项，读取器独立复核全部命令、输入和日志。CJS 夹具原样执行 1,024 次生命周期，随后通过循环父模块断言，总计 749 秒。16 种原件字段改写和 5 种时限改写均被拒绝。[独立读取](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-23c6a3f-validation/import.json) · [拒绝原件](E:/qaplet-m3-build-work-20261129/m3-44-cjs-64k-23c6a3f-validation/live-contracts-recheck/)
+
+`50aabfb` 对可确定超限的单分量字面相对导入，在进入 URL 规范化前保留原有 `RangeError`、错误码、`input` 和 `module`。原供件在实际来宾触发 15 秒定向看门狗，新供件 2 秒通过，完整 Runtime 用例在原有 60 秒上限内用时 16 秒。五项同 SDK 的模块验证也在 Ubuntu 与 Windows 通过。[定向反例](E:/qaplet-m3-build-work-20261129/m3-44-relative-path-budget/focused-red/verification.json) · [ARM64 复验](E:/qaplet-m3-build-work-20261129/m3-44-relative-path-budget/guest-green/verification.json) · [Windows 复验](E:/qaplet-m3-build-work-20261129/m3-44-relative-path-budget/windows-validation-d-drive/verification.json)
+
+合并后的 `9d4e68b` 在固定内核 `6.8.0-147-generic-64k` 上实测 65,536 字节页和 64 KiB `smaps`，全部 241 项原始结果及独立读取通过。完整 Runtime 17 秒，CJS 764 秒，来宾退出且未触发看门狗。两轴复审随后补强了读取器。`d11607f` 的定向来宾从原始启动日志核对实际 `/init` 摘要，四类改写均被拒绝，先前 #45 和 17 项普通 M0 原件按各自身份通过重放。[合并版原始报告](E:/qaplet-m3-build-work-20261129/m3-44-integrated-9d4e68b-validation/guest.json) · [独立读取](E:/qaplet-m3-build-work-20261129/m3-44-integrated-9d4e68b-validation/import.json) · [新版验证与改写对照](E:/qaplet-m3-build-work-20261129/m3-44-guest-review-repair-controls/final-d11607f0318da7f61b83b9c867f213ae495bfbd9/)
+
+同一 GitHub 第五轮封存 SDK 和签名 Node 供件下，新接入的子进程差分在 Ubuntu WSL x64 实跑 27 项，在 Windows x64 实跑 25 项，全部通过。四个篡改对照核对参数、继承的 stdin、Unicode 路径下的执行副本和 Windows SDK 子程序。新增 Buffer 套件在两端各通过 18 项必需目录与 13 项补充夹具，改写夹具和原始输出各触发一项拒绝。两套验收在隔离工作树清理后从封存源码回读通过。其余三个原生目标需使用新作业证据。Buffer 的 C 限额与独立 NaN 表示合同继续按原范围记录。[子进程 Windows](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/win-x64-retained-matrix.json) · [子进程 Ubuntu](E:/qaplet-m3-build-work-20261129/43-child-oracle-ci/linux-x64-retained-matrix.json) · [Buffer 原件](E:/qaplet-m3-build-work-20261129/43-buffer-oracle-ci/final/)
+
