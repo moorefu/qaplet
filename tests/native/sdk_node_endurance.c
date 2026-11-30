@@ -106,8 +106,9 @@ static int64_t darwin_call(long number, long a, long b, long c, long d, void *bu
   register long arg4 asm("r10") = d;
   register void *arg5 asm("r8") = buffer;
   register long arg6 asm("r9") = size;
+  /* XNU also uses rdx for a second return value. */
   asm volatile("syscall\n\tjnc 1f\n\tneg %%rax\n1:"
-               : "+a"(result) : "D"(a), "S"(b), "d"(c), "r"(arg4), "r"(arg5), "r"(arg6)
+               : "+a"(result), "+d"(c) : "D"(a), "S"(b), "r"(arg4), "r"(arg5), "r"(arg6)
                : "rcx", "r11", "cc", "memory");
   return result;
 #elif defined(__aarch64__)
@@ -241,6 +242,23 @@ static void darwin_resource_fields(uint64_t handles, uint64_t threads) {
 }
 
 static uint64_t monotonic_ms(void) {
+#if defined(__x86_64__)
+  if (IsXnu()) {
+    /* XNU gettimeofday's third argument returns mach_absolute_time, in
+     * nanoseconds on x86-64. Use the kernel clock for Host elapsed evidence.
+     * https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/bsd/kern/kern_time.c
+     * https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/i386/rtclock.c
+     */
+    enum { xnu_gettimeofday = 116 };
+    uint64_t nanoseconds = 0;
+    int64_t result = darwin_call(xnu_gettimeofday, 0, 0, (intptr_t)&nanoseconds, 0, NULL, 0);
+    if (result || !nanoseconds) {
+      fprintf(stderr, "Node endurance clock: XNU gettimeofday failed result=%" PRId64 "\n", result);
+      abort();
+    }
+    return nanoseconds / 1000000;
+  }
+#endif
   struct timespec t;
   if (clock_gettime(CLOCK_MONOTONIC, &t)) abort();
   return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;

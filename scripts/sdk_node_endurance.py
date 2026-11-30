@@ -441,9 +441,9 @@ def run_host(args):
     report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
     write_json(directory / 'started.json', report)
     try:
-        if os.name != 'nt':
+        executable = Path(host['path'])
+        if os.name != 'nt' and not os.access(executable, os.X_OK):
             # Artifact transport can drop the execute bits from the verified Host.
-            executable = Path(host['path'])
             executable.chmod(executable.stat().st_mode | 0o111)
         if darwin:
             start = time.monotonic()

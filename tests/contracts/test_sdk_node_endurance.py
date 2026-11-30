@@ -57,6 +57,12 @@ class EnduranceLaunch(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(host.stat().st_mode), 0o755)
             self.assertEqual(identity(host), artifact)
 
+            status_change = host.stat().st_ctime_ns
+            repeated = subprocess.run([*command, '--output-dir', str(work / 'repeated')],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+            self.assertEqual(host.stat().st_ctime_ns, status_change)
+
 
 class EnduranceTiming(unittest.TestCase):
     def test_monotonic_host_capture_must_fit_the_supervisor_and_its_own_span(self):
