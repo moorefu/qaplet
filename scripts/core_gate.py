@@ -14,7 +14,8 @@ import uuid
 import zipfile
 
 from build_ape import BuildError, FORBIDDEN, headers
-from arm64_guest import LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, protocol_stream
+from arm64_guest import (LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT,
+                         SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG, protocol_stream)
 from ci_identity import validate_ci_identity
 from input_lock import component, attach, consume_identity, check_loader_bundle, check_portable_helper
 from evidence import read_json
@@ -208,7 +209,7 @@ class Evidence(EvidencePaths):
         return tuple(decode(self.read(record[key])) for key in ("stdout_log", "stderr_log"))
 
 
-def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False):
+def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
     lock = read_json(ROOT / "guests/arm64.lock.json")
     require(item["guest_lock"]["sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Guest lock identity mismatch")
@@ -249,19 +250,29 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     require(len(commands) == 1, "Actual full-system QEMU command required")
     command = commands[0]
     evidence.command(command, 0)
+    if sdk_64k:
+        require(page == 65536 and item.get('watchdog_scope') == SDK_64K_WATCHDOG and
+                type(command['timeout_seconds']) is int and command['timeout_seconds'] == SDK_64K_RUN_TIMEOUT,
+                '64 KiB SDK guest must execute with the exact suite watchdog')
+    elif not long_lifecycle:
+        require(item.get('watchdog_scope') is None and command['timeout_seconds'] <= 900,
+                'Ordinary guest must execute within the ordinary watchdog')
     argv = command["argv"]
     require(PurePosixPath(normalized(argv[0])).name == PurePosixPath(normalized(qemu["executable"]["path"])).name == "qemu-system-aarch64",
             "Actual locked full-system QEMU executable required; qemu-user cannot provide kernel coverage")
     protocol_argv = []
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        ordinary_runners = {
-            ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
-            ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
-        }
+        # Preserve the runner that first supported the standalone lifecycle lane.
+        historical_runners = {("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441)}
+        if not long_lifecycle:
+            historical_runners.update({
+                ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
+                ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
+            })
         observed_runner = item["source"]["runner"]
         require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or
-                (not long_lifecycle and (observed_runner["sha256"], observed_runner["size_bytes"]) in ordinary_runners),
+                (not sdk_64k and (observed_runner["sha256"], observed_runner["size_bytes"]) in historical_runners),
                 "Guest journal runner source differs from current protocol")
         log = qemu["protocol"]["log"]["path"]
         protocol_argv = ["-chardev", "file,id=qaplet-evidence,path=" + log.replace(",", ",,"),
@@ -310,6 +321,9 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     if long_lifecycle:
         require(item.get('watchdog_scope') == LONG_LIFECYCLE_CASE and set(cases) == {LONG_LIFECYCLE_CASE} and
                 LONG_LIFECYCLE_TIMEOUT < command['timeout_seconds'] <= 3600, 'Extended watchdog must apply to one M3 lifecycle command')
+    if sdk_64k:
+        require(SDK_64K_CJS_CASE in cases and cases[SDK_64K_CJS_CASE]['timeout_seconds'] == SDK_64K_CJS_TIMEOUT,
+                '64 KiB SDK guest requires the exact CJS Host deadline')
     failed_exits = observed_failed_exits or {}
     require(set(failed_exits) <= set(cases), "Selected failed guest case is missing")
     for name, case in cases.items():
@@ -323,6 +337,8 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
                 case["cwd"] == raw["CWD"] and case["started_at"] == raw["START"] and case["finished_at"] == raw["END"], "Guest case contradicts serial command")
         interval(case)
         max_case_timeout = LONG_LIFECYCLE_TIMEOUT if long_lifecycle else 300
+        if sdk_64k and name == SDK_64K_CJS_CASE:
+            max_case_timeout = SDK_64K_CJS_TIMEOUT
         require(0 < case["timeout_seconds"] <= max_case_timeout, "Guest case deadline missing")
         for field in ("stdout", "stderr"):
             actual = base64.b64decode(raw[field.upper()], validate=True)

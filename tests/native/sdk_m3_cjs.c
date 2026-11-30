@@ -124,6 +124,8 @@ static int termination(fixture_state *s){
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && execute(r,path)==QAPLET_DEADLINE_EXCEEDED);
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));
   CHECK(!write_file(s->directory,"entry.cjs","import('host:cjs').then(({act})=>{act('scan');module.parent=module;try{require('./never-created.cjs')}catch(e){}});\n"));
+  /* Allow the import and scan marker to run under full-system TCG. */
+  c.base.limits.execution_timeout_ms=500;
   c.base.limits.module_count=100000000;c.base.limits.engine_heap_bytes=268435456;
   CHECK(qaplet_create_m3(&c,&r,NULL)==QAPLET_OK && !registration(r,s) && execute(r,path)==QAPLET_DEADLINE_EXCEEDED && s->scanned);
   CHECK(qaplet_get_snapshot(r,&snapshot,NULL)==QAPLET_OK && snapshot.termination_reason==QAPLET_DEADLINE_EXCEEDED && !finish(r));return 0;

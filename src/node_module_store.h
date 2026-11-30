@@ -57,7 +57,9 @@ JSValue qaplet_node_lookup_paths(qaplet_runtime *,const char *,const char *);
 qaplet_code qaplet_node_module_store_init(qaplet_runtime *);
 typedef enum {
   QAPLET_URL_RESOLVE, QAPLET_URL_FROM_PATH, QAPLET_URL_CHECK_OBJECT,
-  QAPLET_URL_REQUIRE_BASE, QAPLET_URL_LOOKUP_PATH
+  QAPLET_URL_REQUIRE_BASE, QAPLET_URL_LOOKUP_PATH,
+  /* Annotate the path quota error for a proven oversized literal component. */
+  QAPLET_URL_PATH_LIMIT
 } qaplet_module_url_mode;
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,qaplet_module_url_mode);
 char *qaplet_node_create_require_base(qaplet_runtime *,JSValueConst,JSValue *);

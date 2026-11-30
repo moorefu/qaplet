@@ -15,6 +15,31 @@ CLI = ROOT / "scripts/ci_tiers.py"
 
 
 class CITiersContract(unittest.TestCase):
+    def test_sdk_64k_watchdog_and_required_import_cannot_be_weakened(self):
+        original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="qaplet-sdk-64k-watchdog-") as temp:
+            work = Path(temp)
+            for mode in ("missing-profile", "shorter-run", "shorter-job", "optional-import"):
+                with self.subTest(mode=mode):
+                    workflow = json.loads(original)
+                    job = workflow["jobs"]["arm64-page-gaps"]
+                    run = next(step for step in job["steps"] if "/sdk/payload.json --timeout" in step.get("run", ""))
+                    if mode == "missing-profile":
+                        run["run"] = run["run"].replace(" --sdk-64k", "")
+                    elif mode == "shorter-run":
+                        run["run"] = run["run"].replace("--timeout 1800", "--timeout 900")
+                    elif mode == "shorter-job":
+                        job["timeout-minutes"] = 35
+                    else:
+                        import_step = next(step for step in job["steps"] if "scripts/sdk_guest.py import" in step.get("run", ""))
+                        import_step["continue-on-error"] = True
+                    path = work / (mode + ".json")
+                    path.write_text(json.dumps(workflow), encoding="utf-8")
+                    checked = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                        "--workflow", str(path), "--report", str(work / (mode + "-report.json"))],
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+
     def test_fixed_guest_supply_must_precede_the_original_fetch_without_write_credentials(self):
         original = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
         steps = original["jobs"]["arm64-page-gaps"]["steps"]

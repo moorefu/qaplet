@@ -9,6 +9,7 @@ import sys
 import uuid
 import zipfile
 
+from arm64_guest import SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, init_script
 from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
@@ -45,11 +46,11 @@ def catalog(page):
             'argv': [loader, '/payload/qaplet-m2-example.com', *argv],
             'expected_exit_code': sdk_m2_example.expected(suffix)['exit_code'],
             **({'stderr_contains': 'usage: application-m2 MODE SELF LAUNCHER FILE\n'} if suffix == 'arguments' else {'expected_stderr': ''})})
-    # These 1100 actual process/Runtime cycles are lifecycle validation, not a
-    # 60-second TCG throughput promise. Keep all cycles and a finite watchdog.
+    # Actual process/Runtime cycles have finite outer watchdogs under TCG.
     for command in result:
         if command['case_id'] in sdk.HOST_TIMEOUTS:
-            command['timeout_seconds'] = sdk.HOST_TIMEOUTS[command['case_id']]
+            case = command['case_id']
+            command['timeout_seconds'] = SDK_64K_CJS_TIMEOUT if page == 65536 and case == SDK_64K_CJS_CASE else sdk.HOST_TIMEOUTS[case]
     return result
 
 
@@ -62,6 +63,15 @@ def verify_deadline(case, expected):
     start, end = interval(case)
     require((end - start).total_seconds() <= timeout, 'SDK guest command exceeded deadline: ' + case['case_id'])
     return start, end
+
+
+def verify_64k_init(original, manifest, token):
+    expected = init_script(manifest, token, 60, sdk_64k=True)
+    # The runner seeds the guest clock when constructing the initramfs.
+    clock_seed = re.compile(rb"(?m)^/bin/busybox date -u -s '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}' >/dev/null$")
+    normalized, seed_count = clock_seed.subn(b'', original, count=1)
+    require(seed_count == 1 and normalized == clock_seed.sub(b'', expected, count=1),
+            "SDK guest init differs from the selected 64 KiB command watchdogs")
 
 
 def producer(evidence, reference, distribution, report, expected_commit=None):
@@ -165,12 +175,15 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         guest = evidence.report(manifest["guest_report"], "arm64-guest")
         check_ci_commit(item, guest)
         require(same(guest["source"]["runner"], identity(ROOT / "scripts/arm64_guest.py")), "SDK guest runner source differs from current protocol")
-        files, cases = verify_guest_transport(evidence, guest, report)
+        files, cases = verify_guest_transport(evidence, guest, report, sdk_64k=page == 65536)
         require(guest["guest"]["page_size"] == page, "SDK guest measured page differs from selected target")
         executed_payload = evidence.json(guest["manifest"])
         require(same(guest["manifest"], selected["manifest"]) or selected["manifest"] in executed_payload.get("input_manifests", []),
                 "SDK guest did not execute the selected exported manifest")
         require(executed_payload["page_size"] == page, "SDK guest executed manifest page mismatch")
+        if page == 65536:
+            token = "QAPLET_" + guest["report_id"].replace("-", "")
+            verify_64k_init(evidence.read(guest["qemu"]["init"]), executed_payload, token)
         all_commands = unique(executed_payload["commands"])
         require(set(all_commands) == set(cases), "SDK guest executed manifest differs from serial case coverage")
         require(unique(executed_payload["files"], "guest_path") == files, "SDK guest executed manifest differs from reported payload")
