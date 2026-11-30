@@ -99,6 +99,36 @@ def command_for(case):
     return case.get("command") or case.get("commands", [None])[0]
 
 
+def validate_cycle(incoming, producer, evidence, mode, minimum):
+    from build_ape import identity
+    from core_gate import require, same
+    from sdk_m2_cycles import inspect
+
+    require(len(incoming["cases"]) == 1, "Exactly one actual cycle command required")
+    case = incoming["cases"][0]
+    command = command_for(case)
+    require(case["case_id"] == "m2-" + mode, "M2 lifecycle/mixed command identity differs")
+    fixture = evidence.json(incoming["fixture_producer"])
+    require(fixture["status"] == "pass" and fixture["report_kind"] == "qaplet-m2-cycles" and
+            fixture["scope"] == "build" and fixture["sdk"] == producer["sdk"] and
+            fixture["sdk_recipe"] == producer["sdk_recipe"] and same(case["artifact"], fixture["artifacts"][0]) and
+            fixture["artifacts"][0]["audit"]["status"] == "pass", "Cycle APE/SDK producer join differs")
+    evidence.read(case["artifact"])
+    source_rows = [row for row in fixture["compiler_inputs"] if Path(row["original"]["path"]).name == "cycles.c"]
+    require(len(source_rows) == 1 and same(source_rows[0]["retained"], identity(ROOT / "tests/native/sdk_m2_cycles.c")),
+            "Actual public M2 cycle source required; M1 lifetime cannot substitute")
+    for retained in fixture["compiler_inputs"]:
+        evidence.read(retained["retained"])
+    for packing in fixture["packing"]:
+        evidence.read(packing["original_packer_output"])
+    raw = evidence.read(case.get("progress", command["stdout_log"]))
+    errors = evidence.read(command["stderr_log"])
+    actual = inspect(raw, errors, command["exit_code"], mode, case["observations"]["requested"])
+    require(actual == case["observations"] and actual["completed"] >= minimum and command["timed_out"] is False,
+            "Actual M2 cycle minimum/observations differ")
+    return actual
+
+
 def auxiliary_units(group):
     def unit(*names, wraps=()):
         return {"units": ["sdk/" + name for name in names], "wrapped_symbols": list(wraps), "sdk_archive": True}
@@ -548,7 +578,6 @@ def mixed_run(args, report):
 def evaluate(args, report):
     import sdk
     import sdk_matrix
-    import sdk_m2_cycles
     from build_ape import identity
     from core_gate import Evidence, require, same, interval
     selection = json.loads(args.selection.read_text(encoding="utf-8"))
@@ -773,29 +802,8 @@ def evaluate(args, report):
                         require(not command["timed_out"] and command["exit_code"] == 0, "Backend command incomplete")
                         evidence.read(command["stdout_log"]);evidence.read(command["stderr_log"])
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
-                    require(len(incoming["cases"]) == 1, "Exactly one actual cycle command required")
-                    case = incoming["cases"][0];command = command_for(case)
-                    require(case["case_id"] == ("m2-lifecycle" if scope == "m2-lifecycle" else "m2-mixed"),
-                            "M2 lifecycle/mixed command identity differs")
-                    fixture = json.loads(evidence.read(incoming["fixture_producer"]))
-                    require(fixture["status"] == "pass" and fixture["report_kind"] == "qaplet-m2-cycles" and
-                            fixture["scope"] == "build" and fixture["sdk"] == producer["sdk"] and
-                            fixture["sdk_recipe"] == producer["sdk_recipe"] and same(case["artifact"], fixture["artifacts"][0]) and
-                            fixture["artifacts"][0]["audit"]["status"] == "pass", "Cycle APE/SDK producer join differs")
-                    evidence.read(case["artifact"])
-                    source_rows = [row for row in fixture["compiler_inputs"] if Path(row["original"]["path"]).name == "cycles.c"]
-                    require(len(source_rows) == 1 and same(source_rows[0]["retained"], identity(ROOT / "tests/native/sdk_m2_cycles.c")),
-                            "Actual public M2 cycle source required; M1 lifetime cannot substitute")
-                    for retained in fixture["compiler_inputs"]:
-                        evidence.read(retained["retained"])
-                    for packing in fixture["packing"]:
-                        evidence.read(packing["original_packer_output"])
-                    raw = evidence.read(case.get("progress", command["stdout_log"]))
-                    errors = evidence.read(command["stderr_log"])
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
-                    actual = sdk_m2_cycles.inspect(raw, errors, command["exit_code"], mode, case["observations"]["requested"])
-                    require(actual == case["observations"] and actual["completed"] >= minimum and command["timed_out"] is False,
-                            "Actual M2 cycle minimum/observations differ")
+                    validate_cycle(incoming, producer, evidence, mode, minimum)
                 elif scope == "normal":
                     loader_dir = evidence.resolve(selection["loader_dir"])
                     sdk_matrix.validate_native(SimpleNamespace(loader_dir=loader_dir, loader_manifest=None), incoming,
