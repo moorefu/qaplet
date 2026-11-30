@@ -88,3 +88,17 @@ Windows 仅在超过固定句柄基线时检查新增 Event 是否属于当前 o
 合入候选的 Ubuntu 合同 596 项，345 项通过、251 项跳过、零失败。独立 Standards／Spec 审查完成，分别保留原件范围与待执行的合入供件复验。[本地合同](../../out/m3-ci-local/contracts-5fb8cac.log) · [两轴审查摘要](../../out/m3-ci-remote/619fa22/review-5fb8cac/summary.md) · [M3 原生作业](https://github.com/moorefu/qaplet/actions/runs/46361095337) · [M0／SDK 作业](https://github.com/moorefu/qaplet/actions/runs/46361095419)
 
 第四轮 Windows 初步原件已按 SHA-256 保存。第 122 次销毁后 150 个句柄对基线 149，线程数为 7。新增槽位 `0x2c4` 在资源门禁失败时属于当前 owner 线程的 Cosmopolitan Event 缓存。该结果给出了观测时的缓存归属，触发首次增长的具体 I/O 仍待证。100 次混合通过。[Windows 原始诊断](../../out/m3-ci-remote/5fb8cac/windows-owner-cache-observation.json) · [原始 Windows ZIP、Ubuntu 供件和签名输入收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-054602-275198.json)
+
+第四轮五原生的启动、独立旧目录和混合 100 次全部通过。两种 Linux、两种 macOS 通过 1,000 次，Windows 保留上述失败。五行 Oracle 原件在固定源码上独立重读，目录计数与第三轮一致。两种 macOS 再次通过 `chdir` 差分。普通推送的额外耐久继续为 `skipped`。[最终原始作业](../../out/m3-ci-remote/5fb8cac/jobs-20261130-055812-640154.json) · [七份 ZIP 收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-055813-098835.json) · [独立归档重读](E:/qaplet-m3-build-work-20261129/archive-replay-46361095337/archive-replay-summary.json)
+
+M0 第四轮通过 Ubuntu Fast SDK 241/241、完整 CLI 71/71、受控创建回滚和独立唤醒、管道、进程、终端。Linux x64／ARM64 和 macOS Intel／ARM64 旧合同原生作业均通过。Windows 有 240 个通过的 SDK 用例记录，最后配方比较失败。对原始摘要逐项核对发现 40 个 CRLF 转换，36 项有 ZIP 内原字节可读回，另四项属于未上传的隐藏夹具。Windows 独立 CLI 77/78，关闭 stdout 和断管两个用例均通过。受控 `relay-retirement-held` 用例退出 1、耗时约 5 秒、原生线程仍保留，两路管道为空。本机在同字节制品复现。释放对照仍通过，保留早期帮助输出和诊断兼容性的欠项。[最终 M0 作业](../../out/m3-ci-remote/5fb8cac/jobs-20261130-060838-373605.json) · [Fast 和 CLI 收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-055106-286346.json) · [Windows 字节差异](../../out/m3-ci-remote/5fb8cac/windows-sdk-recipe-crlf.json) · [Windows relay 原件](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-055531-952056.json)
+
+第四轮 Full 的网络隔离成功，报告只有 loopback，外部连接失败 `ENETUNREACH`。冷缓存缺少锁定编译器的派生视图，于两次离线构建前阻断。实际 ARM64 来宾启动 `6.8.0-147-generic-64k`，两个页面 API 均测得 65,536 字节。启动 21 项和独立 M2 探针四组通过，SDK 通过 240/241。`qaplet-host.m3-cjs` 在 180 秒命令边界退出 137，SDK 来宾及最终 Full 判定保留失败。[离线原件收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-055212-922972.json) · [64 KiB 来宾原件收据](../../out/m3-ci-remote/5fb8cac/artifacts-retained-20261130-060838-928131.json)
+
+## 第五轮候选本地验收
+
+Windows 包外耐久 Host 在三次预热后初始化当前线程已有的两个 Event 缓存槽，再测固定资源基线。本机同一候选原件经 Ubuntu 工具链双架构编译，Windows 在 205.034 秒通过 1,000 次生命周期，在 21.918 秒通过 100 次混合，均通过独立原件复核。单独加入 Win32 Event 仍触发固定基线失败。缓存已有零或一个 Event、第二次获取失败及已有满缓存的对照均验证。第四轮真实失败复核继续失败。[原始复跑与故障对照索引](E:/qaplet-m3-build-work-20261129/m3-43-event-cache-baseline/summary.json)
+
+Ubuntu Full 在断网前显式准备锁定工具链视图，旧离线验证入口保持原判定。突发的冷缓存问题在本机真实隔离环境复现，修复后两次离线构建的六个产物逐字一致，14 项拒绝、零次外部网络尝试、原输入不变，原件封存和两个真实权限检查均通过。[本地 Ubuntu 原件](E:/qaplet-m3-build-work-20261129/44-offline-native-2a08d8a/raw-out.tar.gz)
+
+Windows 在 `core.autocrlf=true` 检出后，1,206 个 SDK 配方文件全部与固定 Ubuntu 原件的摘要和字节数相同。故意保留 CRLF 的 half-open fixture 也保持原字节。Windows 本地收集了七个隐藏输入，CI 原生 SDK ZIP 已接入隐藏文件上传。Windows 管道线程清退用例的失败原件仍保留。[Windows 原样输入收据](E:/qaplet-m3-build-work-20261129/44-windows-lf-consumer-inputs/retained-consumer-inputs.json) · [受控管道失败本地复跑](../../out/44-relay-native-5fb8cac/report.json)

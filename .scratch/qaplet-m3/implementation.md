@@ -312,3 +312,5 @@ Linux x86_64（Ubuntu WSL）和 Windows x86_64 消费 `1a49257` 封存供应。�
 2026-11-30，验收分支两轮均通过五个平台的启动与独立旧 SDK。修复 macOS 耐久 Host 执行权限、Intel 计时和 Fast SDK 的 CJS 监控时限后，`0fb9b96` 的第二轮通过两种 Linux、两种 macOS 的 1,000／100，以及 Windows 的混合 100 次。第 43 票仍有 Windows 生命周期、固定 Node 差异和矩阵缺项。第 44 票仍有 Fast Runtime 和历史专项待证。已接收 44/48，第 47、48 票继续等待。[两轮 Actions 与原件索引](validation-github-ci.md)
 
 2026-11-30，`619fa22` 的第三轮已保存全部五个原生作业及其供件。两种 macOS 的 `chdir` 差分与固定 Node 一致。Fast SDK 241/241 通过，独立 CLI 消费者保留无效 stdout 的一项失败。Windows 第 122 次生命周期的新增资源确认为 `Event`，五原生仍有差分与必需覆盖缺项。已接收 44/48，第 43、44 票继续实施与验证，第 47、48 票仍等待上游。[第三轮结果](validation-github-ci.md#第三轮验收)
+
+2026-11-30，第四轮 GitHub 已复验无效 stdout 修复。Windows 生命周期新增 Event 归属到当前线程的 Cosmopolitan 缓存。第五轮候选在本机通过 Windows 1,000／100 和超基线负测、Ubuntu 实际断网双构建以及 Windows 1,206 个配方文件一致性检查。必需原生合同目录、Windows 受控 relay、当前 64 KiB 来宾 CJS 及原件总判定仍待验，累计接收 44/48。[第四轮结果](validation-github-ci.md#第四轮验收) · [第五轮本地验收](validation-github-ci.md#第五轮候选本地验收)

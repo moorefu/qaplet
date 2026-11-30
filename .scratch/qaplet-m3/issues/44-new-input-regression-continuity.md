@@ -44,3 +44,5 @@
 2026-11-30，两轮都通过五个原生目标的启动与独立旧 SDK。首轮 M0 Fast 的 CJS 包外用例在 30 秒外层监控下超时，Ubuntu 同字节复跑于 72.243 秒通过。`0fb9b96` 设置该用例的 180 秒外层监控，GitHub 复验于 116.909 秒通过。第二轮 Fast 目录为 240/241，唯一失败为 `qaplet-host.m3-runtime` 的 50 毫秒入口断言，同字节 Ubuntu 本机连续八次通过。历史专项仍待验证，本票为 `in_progress`。[两轮结果与原件](../validation-github-ci.md)
 
 2026-11-30，第三轮五个原生目标的独立旧 SDK 均通过，Fast SDK 241/241 全部通过。Ubuntu 随后的独立 CLI 消费者 `final-output-invalid` 在继承的 stdout 无效时报告 `UNSUPPORTED`，该项要求 `IO_ERROR`，其余 70 项通过。相关原件与必需历史专项继续跟踪，本票为 `in_progress`。[第三轮原件](../validation-github-ci.md#第三轮验收)
+
+2026-11-30，`5fb8cac` 的 Fast SDK 241/241、Ubuntu CLI 71/71，Windows 无效 stdout 和断管用例也通过。当前隔离构建已在新候选本机实测通过，Windows 配方的 40 个换行差异已在真实检出验证修复。第四轮 Windows 原生 SDK 完成 240 个用例记录，比较输入失败。挂起 relay 的继承管道输出和实际 64 KiB 的 CJS 命令边界仍有失败原件，需要后续验证。执行状态为 `in_progress`。[第四轮原件](../validation-github-ci.md#第四轮验收) · [第五轮本地验收](../validation-github-ci.md#第五轮候选本地验收)
