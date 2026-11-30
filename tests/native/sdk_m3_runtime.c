@@ -136,17 +136,41 @@ static int64_t elapsed_ns(struct timespec start, struct timespec end) {
   return (int64_t)(end.tv_sec - start.tv_sec) * 1000000000 + end.tv_nsec - start.tv_nsec;
 }
 
+static qaplet_code mark_resumed(qaplet_runtime *r, uint64_t call, size_t argc,
+                                const qaplet_value *argv, void *opaque) {
+  (void)r;
+  (void)call;
+  (void)argc;
+  (void)argv;
+  ++*(unsigned *)opaque;
+  return QAPLET_OK;
+}
+
 static int active_budget(const char *fixture) {
   /* Allow for entry I/O and scheduling on shared runners. Both independent
    * waits below still have to exceed the effective active budget. */
   const int64_t active_ms = 1000;
   const int64_t wait_ms = active_ms + 250;
-  char *path = sibling(fixture, "node-pending.mjs");
+  char *path = sibling(fixture, "node-active-wait.mjs");
   CHECK(path);
   qaplet_m3_config c = configuration();
   c.base.limits.execution_timeout_ms = active_ms;
   qaplet_runtime *r = NULL;
   CHECK(qaplet_create_m3(&c, &r, NULL) == QAPLET_OK);
+
+  unsigned resumptions = 0;
+  qaplet_host_export mark = QAPLET_HOST_EXPORT_INIT;
+  mark.name = "mark";
+  mark.name_length = sizeof("mark") - 1;
+  mark.kind = QAPLET_HOST_FUNCTION;
+  mark.function = mark_resumed;
+  mark.userdata = &resumptions;
+  qaplet_host_module module = QAPLET_HOST_MODULE_INIT;
+  module.name = "host:node-active-wait";
+  module.name_length = sizeof("host:node-active-wait") - 1;
+  module.exports = &mark;
+  module.export_count = 1;
+  CHECK(qaplet_register_host_module(r, &module, NULL) == QAPLET_OK);
 
   qaplet_progress p = QAPLET_PROGRESS_INIT;
   qaplet_code code = qaplet_run_entry(r, path, strlen(path), &p, NULL);
@@ -180,6 +204,14 @@ static int active_budget(const char *fixture) {
   CHECK(clock_gettime(CLOCK_MONOTONIC, &end) == 0 && elapsed_ns(start, end) > active_ns);
   CHECK(d.reason == QAPLET_DRIVE_WAIT_TIMEOUT && d.phase == QAPLET_PHASE_PENDING);
   CHECK(qaplet_get_m2_snapshot(r, &after, NULL) == QAPLET_OK && after.wait_calls > before.wait_calls);
+
+  /* Resume the entry's JavaScript after both waits while its ledger is active. */
+  CHECK(!resumptions && qaplet_post_event(r, 1, 0, NULL, 0, NULL) == QAPLET_OK);
+  for (unsigned i = 0; i < 100 && !resumptions; ++i)
+    CHECK(qaplet_pump(r, &p, NULL) == QAPLET_OK && p.phase == QAPLET_PHASE_PENDING);
+  CHECK(resumptions == 1);
+  CHECK(qaplet_get_node_execution_snapshot(r, &execution, NULL) == QAPLET_OK &&
+        execution.ledger_active && execution.active_timeout_ms == active_ms);
 
   qaplet_m3_snapshot s = QAPLET_M3_SNAPSHOT_INIT;
   CHECK(qaplet_get_m3_snapshot(r, &s, NULL) == QAPLET_OK && s.lifecycle == QAPLET_OPEN &&

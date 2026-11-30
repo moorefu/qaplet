@@ -7,6 +7,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 import unittest
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +18,8 @@ from m3_native_matrix import (Originals, check_invocation, collect_oracle, repla
                               verify_case_files,
                               native_host, verify_case_fixture, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
-from workflow_support import identity
+import sdk_node_example
+from workflow_support import identity, write_json
 
 
 class RelocationReplayContract(unittest.TestCase):
@@ -29,6 +31,82 @@ class RelocationReplayContract(unittest.TestCase):
                                 ("darwin-arm64", linux_receipt)):
             with self.subTest(target=target, receipt=receipt["path"]), self.assertRaisesRegex(ValueError, "bound"):
                 replay_relocated(Originals([]), receipt, target, handoff, {})
+
+    def test_rejects_substitute_fixture_or_malformed_command_at_the_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            report_file = root / "report.json"
+            execution = root / "removed execution"
+            host_file = root / "host.com"
+            host_file.touch()
+            host = {**identity(host_file), "name": "qaplet-node-example", "audit": {"status": "pass"}}
+            package_file = root / "sdk.zip"
+            members = []
+            with ZipFile(package_file, "w") as archive:
+                for name in ("qaplet.com", sdk_node_example.ENTRY, sdk_node_example.MATRIX):
+                    payload = root / Path(name).name
+                    payload.write_bytes(b"{}")
+                    archive.write(payload, name)
+                    members.append({**identity(payload), "file": name})
+            package = {**identity(package_file), "members": members}
+            producer = root / "producer.json"
+            write_json(producer, {"package": package})
+            compiled = root / "compiled.json"
+            write_json(compiled, {"artifacts": [host], "package": package, "host": {"os": "Linux"},
+                                  "producer_report": identity(producer), "status": "pass", "scope": "node-example-consume"})
+            observer = identity(sdk_node_example.__file__)
+            package_reader = identity(ROOT / "scripts/sdk.py")
+            supplier = {"package": package, "sdk_recipe": {"files": [{**package_reader, "path": "scripts/sdk.py"}]}}
+            selected = sdk_node_example.selected_inputs(package, host, None)
+            names = dict(host=sdk_node_example.HOST, cli="qaplet.com", fixture=sdk_node_example.ENTRY,
+                         matrix=sdk_node_example.MATRIX)
+            relocated = {name: {**selected[name], "path": str(execution / relative)} for name, relative in names.items()}
+            fixture, substitute = root / "missing import.mjs", root / "absent entry.mjs"
+            fixture.write_bytes(b"import './absent dependency.mjs';\n")
+            substitute.write_bytes(fixture.read_bytes())
+            other = root / "other" / fixture.name
+            other.parent.mkdir()
+            other.write_bytes(fixture.read_bytes())
+            cases = ["host-stdout", "host-stderr", "host-stop", "host-abi", "host-unset", "host-unsafe",
+                     "cli-capabilities", "cli-missing-entry", "cli-missing-import"]
+            cwd = str(execution / "application data" / cases[0])
+            command = {"argv": [str(execution / names["host"]), str(execution / names["fixture"]), "stdout"],
+                       "cwd": cwd, "exit_code": 0, "product_cleanup_claimed": False,
+                       "runtime_environment": {"PATH": "", "LANG": "C.UTF-8", "TZ": "UTC",
+                                               "TMPDIR": cwd, "TEMP": cwd, "TMP": cwd, "SYSTEMROOT": r"C:\Windows"}}
+            native = {"os": "Windows", "execution_arch": "x86_64", "cpu": "x86_64",
+                      "kernel": "10", "page_size": 4096, "execution_mode": "native"}
+            loader = {"status": "not_applicable", "route": "Windows PE CreateProcess"}
+            report = dict(source="source", recipe="recipe", sdk="sdk", supplier=identity(producer), archive=package,
+                          scope="relocated-node-sdk", status="pass", execution_directory_removed=True, host=native,
+                          execution_directory=str(execution), relocated_after=relocated, loader=loader,
+                          relocated={**relocated, "cwd_distinct_from_artifact_and_source": True},
+                          original_host=host, host_supplier=identity(compiled), consumer_source=observer,
+                          package_reader_source=package_reader, missing_import_fixture=identity(fixture))
+            mapped_fixture = {**identity(fixture), "path": "archived-location/missing import.mjs"}
+            variants = [(identity(substitute), {}, "missing import fixture"),
+                        (identity(other), {}, "missing import fixture"),
+                        (mapped_fixture, {"argv": [1]}, "argument vector")]
+            for environment in (None, {**command["runtime_environment"], "LANG": "C"},
+                                {**command["runtime_environment"], "TMP": str(root)},
+                                {**command["runtime_environment"], "NODE_OPTIONS": "--require=extra.cjs"},
+                                {**command["runtime_environment"], "SYSTEMROOT": 1}):
+                variants.append((identity(fixture), {"runtime_environment": environment}, "host-only environment"))
+            for original, change, reason in variants:
+                with self.subTest(original=original["path"], change=change):
+                    first = {**command, **change}
+                    write_json(report_file, {**report, "missing_import_fixture": original,
+                                             "commands": [first, *({} for _ in cases[1:])],
+                                             "cases": [{"case_id": cases[0], "status": "pass", "required": True,
+                                                        "platform_scope": "Windows", "commands": [first]},
+                                                       *({"case_id": name} for name in cases[1:])]})
+                    record = identity(report_file)
+                    handoff = {**report, "host_compile_receipt": identity(compiled), "host_artifact": host,
+                               "relocated_consumer_source": {"entrypoint": observer}, "replay": {
+                                   "win-x64": {"status": "local_complete", "receipt": record, "host": native,
+                                               "loader": loader, "cases": cases}}}
+                    with self.assertRaisesRegex(ValueError, reason):
+                        replay_relocated(Originals([f"archived-location={root}"]), record, "win-x64", handoff, supplier)
 
 
 class OracleInvocationContract(unittest.TestCase):

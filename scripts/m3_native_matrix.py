@@ -752,7 +752,12 @@ def replay_relocated(originals, record, target, handoff, supplier):
                     f"Relocation {name} differs from the sealed archive member")
             if name == "matrix":
                 matrix = {**json.loads(data), "matrix_sha256": expected[name]["sha256"]}
-    missing = originals.file(report["missing_import_fixture"])
+    report_dir = originals.path(record["path"]).parent
+    missing_name = "missing import.mjs"
+    missing_record = report["missing_import_fixture"]
+    missing = originals.file(missing_record)
+    require(recorded_path(missing_record["path"]).name == missing_name
+            and same_actual_leaf(missing, report_dir / missing_name), "Wrong missing import fixture path")
     require(missing.read_bytes() == b"import './absent dependency.mjs';\n", "Wrong missing import fixture")
     modes = ("stdout", "stderr", "stop", "abi", "unset", "unsafe")
     failed_cli = ("cli-missing-entry", "cli-missing-import")
@@ -761,7 +766,6 @@ def replay_relocated(originals, record, target, handoff, supplier):
     require([row["case_id"] for row in rows] == audited["cases"] == cases and len(commands) == len(cases),
             "Relocation requires each original host and CLI case exactly once")
     verify_suite_capture_uniqueness(originals, commands)
-    report_dir = originals.path(record["path"]).parent
     launcher = [str(root / names["loader"])] if loader else []
     for name, row, command in zip(cases, rows, commands):
         mode = name.removeprefix("host-") if name.startswith("host-") else None
@@ -772,15 +776,32 @@ def replay_relocated(originals, record, target, handoff, supplier):
         elif name == "cli-capabilities":
             argv = [str(root / names["cli"]), "capabilities", "--json"]
         else:
-            file = "absent entry.mjs" if name == "cli-missing-entry" else missing.name
+            file = "absent entry.mjs" if name == "cli-missing-entry" else missing_name
             argv = [str(root / names["cli"]), "run", "--compat=node", str(root / file)]
+        recorded_argv = command.get("argv")
+        require(isinstance(recorded_argv, list) and all(isinstance(part, str) for part in recorded_argv),
+                "Malformed relocated argument vector")
         require(row["status"] == "pass" and row["required"] is True and row["commands"] == [command] and
                 row["platform_scope"] == report["host"]["os"] and
+                isinstance(command["cwd"], str) and
                 recorded_path(command["cwd"]) == cwd and
-                [part.replace("\\", "/") for part in command["argv"]] == launcher + argv and
+                [part.replace("\\", "/") for part in recorded_argv] == launcher + argv and
                 command["exit_code"] == int(name in failed_cli), "Unexpected relocated command or result")
-        require(command["runtime_environment"]["PATH"] == "" and command["product_cleanup_claimed"] is False,
-                "Relocation requires the independent host-only environment and cleanup observations")
+        working_directory = command["cwd"]
+        expected_environment = dict(PATH="", LANG="C.UTF-8", TZ="UTC",
+                                    TMPDIR=working_directory, TEMP=working_directory, TMP=working_directory)
+        environment = command.get("runtime_environment")
+        require(isinstance(environment, dict) and
+                all(isinstance(key, str) and isinstance(value, str) and "\0" not in value
+                    for key, value in environment.items()) and
+                all(environment.get(key) == value for key, value in expected_environment.items()),
+                "Relocation requires the frozen host-only environment")
+        extras = environment.keys() - expected_environment.keys()
+        allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE"} if target == "win-x64" else set()
+        normalized = {key.upper() for key in extras}
+        require(normalized <= allowed and len(extras) == len(normalized),
+                "Relocation requires the frozen host-only environment")
+        require(command["product_cleanup_claimed"] is False, "Relocation requires independent cleanup observations")
         for field, path in (("stdin.bin", command["stdin"]["path"]), ("stdout.log", command["stdout_log"]),
                             ("stderr.log", command["stderr_log"])):
             require(same_actual_leaf(originals.path(path), capture / field),
