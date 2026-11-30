@@ -211,6 +211,7 @@ class Evidence(EvidencePaths):
 
 def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
+    require(not (long_lifecycle and sdk_64k), "Guest watchdog profiles are mutually exclusive")
     lock = read_json(ROOT / "guests/arm64.lock.json")
     require(item["guest_lock"]["sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Guest lock identity mismatch")
     facts, qemu = item["guest"], item["qemu"]
@@ -242,7 +243,7 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     evidence.read(qemu["init"])
     evidence.read(qemu["serial_log"])
     token = "QAPLET_" + item["report_id"].replace("-", "")
-    serial = protocol_stream(qemu, token, evidence.read)
+    serial = protocol_stream(qemu, token, evidence.read, sdk_64k=sdk_64k)
     evidence.read(qemu["stderr_log"])
     require(item["cleanup"]["qemu_exited"] is True and item["cleanup"]["timed_out"] is False and item["cleanup"]["ram_only"] is True and
             item["cleanup"]["disks"] == [] and item["cleanup"]["network"] == "none" and item["cleanup"]["host_global_changes"] is False, "Guest transport cleanup/invocation failed")
@@ -254,6 +255,13 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         require(page == 65536 and item.get('watchdog_scope') == SDK_64K_WATCHDOG and
                 type(command['timeout_seconds']) is int and command['timeout_seconds'] == SDK_64K_RUN_TIMEOUT,
                 '64 KiB SDK guest must execute with the exact suite watchdog')
+        # The supervisor starts the watchdog after spawn and retains raw logs after exit.
+        limit = SDK_64K_RUN_TIMEOUT + 1
+        start, end = interval(command)
+        require((end - start).total_seconds() <= limit, '64 KiB SDK guest QEMU interval exceeded suite watchdog')
+        elapsed = command.get('elapsed_seconds')
+        require(type(elapsed) in (int, float) and 0 < elapsed <= limit,
+                '64 KiB SDK guest QEMU monotonic elapsed time missing or outside suite watchdog')
     elif not long_lifecycle:
         require(item.get('watchdog_scope') is None and command['timeout_seconds'] <= 900,
                 'Ordinary guest must execute within the ordinary watchdog')
@@ -269,6 +277,7 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
             historical_runners.update({
                 ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
                 ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
+                ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
             })
         observed_runner = item["source"]["runner"]
         require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or

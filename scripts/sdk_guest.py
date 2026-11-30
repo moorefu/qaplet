@@ -68,9 +68,10 @@ def verify_deadline(case, expected):
 def verify_64k_init(original, manifest, token):
     expected = init_script(manifest, token, 60, sdk_64k=True)
     # The runner seeds the guest clock when constructing the initramfs.
-    clock_seed = re.compile(rb"(?m)^/bin/busybox date -u -s '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}' >/dev/null$")
-    normalized, seed_count = clock_seed.subn(b'', original, count=1)
-    require(seed_count == 1 and normalized == clock_seed.sub(b'', expected, count=1),
+    clock_seed = re.compile(rb"(?m)^(/bin/busybox date -u -s ')\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(' >/dev/null)$")
+    timestamp = rb"\g<1><timestamp>\g<2>"
+    normalized, seed_count = clock_seed.subn(timestamp, original, count=1)
+    require(seed_count == 1 and normalized == clock_seed.sub(timestamp, expected, count=1),
             "SDK guest init differs from the selected 64 KiB command watchdogs")
 
 

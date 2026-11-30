@@ -1,9 +1,12 @@
-"""Explicit bounded budgets for the actual long lifecycle command only."""
+"""Guest watchdog limits and replay of actual 64 KiB SDK transport evidence."""
 import argparse
+from copy import deepcopy
+from datetime import timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -13,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import arm64_guest
 import sdk_guest
+from core_gate import Evidence, stamp, verify_guest_transport
 
 
 class GuestCommandBudget(unittest.TestCase):
@@ -94,6 +98,18 @@ class GuestCommandBudget(unittest.TestCase):
             with self.assertRaisesRegex(Exception, 'init differs'):
                 sdk_guest.verify_64k_init(altered, data, 'token')
 
+    def test_consumer_rejects_clock_seed_moved_into_multiline_argv(self):
+        cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
+        ordinary = {'case_id': 'ordinary', 'argv': ['/payload/probe', 'first\n\nlast']}
+        data = {'commands': [cjs, ordinary], 'files': [], 'page_size': 65536}
+        script = arm64_guest.init_script(data, 'token', 60, sdk_64k=True)
+        lines = script.splitlines(keepends=True)
+        clock_seed = next(index for index, line in enumerate(lines) if b'date -u -s' in line)
+        empty_argument_line = lines.index(b'\n')
+        lines[clock_seed], lines[empty_argument_line] = lines[empty_argument_line], lines[clock_seed]
+        with self.assertRaisesRegex(ValueError, 'init differs'):
+            sdk_guest.verify_64k_init(b''.join(lines), data, 'token')
+
     def test_invalid_explicit_budget_is_refused_before_inputs_or_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -122,3 +138,64 @@ class GuestCommandBudget(unittest.TestCase):
             sdk_guest.verify_deadline(dict(case, finished_at='2026-11-06T00:05:01Z'), expected)
         with self.assertRaisesRegex(Exception, 'timeout'):
             sdk_guest.verify_deadline(dict(case, timeout_seconds=300), {'case_id': 'ordinary'})
+
+
+@unittest.skipUnless(os.environ.get('QAPLET_SDK_64K_GUEST_REPORT'), 'Actual SDK 64 KiB guest report required')
+class ActualSdk64kGuestTransport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.guest = Evidence({}, ROOT).report(os.environ['QAPLET_SDK_64K_GUEST_REPORT'], 'arm64-guest')
+        verify_guest_transport(Evidence({}, ROOT), cls.guest, {}, sdk_64k=True)
+
+    def test_replay_rejects_qemu_wall_interval_overrun(self):
+        report = deepcopy(self.guest)
+        qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
+        qemu['finished_at'] = (stamp(qemu['started_at']) + timedelta(seconds=1802)).isoformat()
+        with self.assertRaisesRegex(ValueError, 'QEMU interval exceeded'):
+            verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_requires_finite_bounded_qemu_monotonic_elapsed(self):
+        for elapsed in (None, float('nan'), -1, 1802):
+            with self.subTest(elapsed=elapsed):
+                report = deepcopy(self.guest)
+                qemu = next(command for command in report['commands'] if '-accel' in command['argv'])
+                if elapsed is None:
+                    qemu.pop('elapsed_seconds', None)
+                else:
+                    qemu['elapsed_seconds'] = elapsed
+                with self.assertRaisesRegex(ValueError, 'QEMU monotonic elapsed'):
+                    verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_rejects_a_different_init_even_with_matching_sidecar_identity(self):
+        report = deepcopy(self.guest)
+        original = Evidence({}, ROOT).read(report['qemu']['init'])
+        changed = re.sub(rb"(?m)(^/bin/busybox date -u -s ')[^']+", rb"\g<1>2000-01-01 00:00:00", original, count=1)
+        self.assertNotEqual(changed, original)
+        with tempfile.TemporaryDirectory() as temporary:
+            sidecar = Path(temporary) / 'init'
+            sidecar.write_bytes(changed)
+            report['qemu']['init'] = {
+                'path': str(sidecar), 'sha256': hashlib.sha256(changed).hexdigest(), 'size_bytes': len(changed)}
+            with self.assertRaisesRegex(ValueError, 'booted /init'):
+                verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_requires_exactly_one_init_observation_in_the_sealed_journal(self):
+        token = ('QAPLET_' + self.guest['report_id'].replace('-', '')).encode()
+        original = Evidence({}, ROOT).read(self.guest['qemu']['protocol']['log'])
+        body = original.rpartition(token + b' JOURNAL ')[0]
+        header, _, remaining = body.partition(b'\n')
+        self.assertTrue(header.startswith(token + b' INIT_SHA256 '), header)
+        for name, changed in (('missing', remaining), ('duplicate', header + b'\n' + body)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                seal = f' JOURNAL {len(changed)} {hashlib.sha256(changed).hexdigest()}\n'.encode()
+                raw = changed + token + seal
+                report = deepcopy(self.guest)
+                journal = report['qemu']['protocol']['log']
+                journal.update(sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
+                for case in report['cases']:
+                    case['protocol_log'] = journal
+                replacement = Path(temporary) / 'qemu-evidence.log'
+                replacement.write_bytes(raw)
+                evidence = Evidence({'path_mappings': [{'source': journal['path'], 'root': replacement}]}, ROOT)
+                with self.assertRaisesRegex(ValueError, 'booted /init'):
+                    verify_guest_transport(evidence, report, {}, sdk_64k=True)
