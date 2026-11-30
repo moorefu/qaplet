@@ -9,6 +9,12 @@ import sdk_matrix
 
 
 class NativeDeadlineContract(unittest.TestCase):
+    def test_m3_cjs_requires_its_full_watchdog(self):
+        case_id = 'qaplet-host.m3-cjs'
+        sdk_matrix.validate_timeout(case_id, {'timeout_seconds': 180}, {'timeout_seconds': 180})
+        with self.assertRaises(ValueError):
+            sdk_matrix.validate_timeout(case_id, {'timeout_seconds': 30}, {'timeout_seconds': 30})
+
     def test_mutating_both_explicit_budget_fields_does_not_change_policy(self):
         case_id = 'qaplet-host.m2-process-js-cycles'
         sdk_matrix.validate_timeout(case_id, {'timeout_seconds': 300}, {'timeout_seconds': 300})

@@ -281,9 +281,12 @@ M2_RUNTIME_METADATA = {"abi_version": RUNTIME_METADATA["abi_version"],
     "capabilities": RUNTIME_METADATA["capabilities"], "instance_capabilities": RUNTIME_METADATA["capabilities"],
     "defaults": RUNTIME_METADATA["defaults"], "m2_defaults": sdk_m2_example.M2_DEFAULTS}
 M2_EXAMPLE_CASES = sdk_m2_example.CASES
-# The full 1100 process cycles have a bounded validation budget, shared with
-# the guest catalog. Ordinary cases retain the caller's usual short timeout.
-HOST_TIMEOUTS = {"qaplet-host.m2-process-js-cycles": 300}
+# The 1100 process cycles and 1024 CJS cycles have bounded validation budgets.
+# Ordinary cases retain the caller's usual short timeout.
+HOST_TIMEOUTS = {
+    "qaplet-host.m2-process-js-cycles": 300,
+    "qaplet-host.m3-cjs": 180,
+}
 
 HOST_CASES = (
     ("m2-process-cli-child", ["--m2-process-cli-child", "{cli}", "{launcher}"], "M2 process CLI child: factory environment snapshot; explicit path/argv; stdio whitelist; nested M2 creation, copied READY/EOF; actual exit/reap and quiescent cleanup: pass\n"),
