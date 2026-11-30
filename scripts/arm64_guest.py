@@ -151,9 +151,20 @@ def prepare(args, report, directory, lock, profile, selected):
 
 LONG_LIFECYCLE_CASE = 'm3-lifecycle-1000'
 LONG_LIFECYCLE_TIMEOUT = 3400
+SDK_64K_WATCHDOG = 'sdk-64k'
+SDK_64K_RUN_TIMEOUT = 1800
+SDK_64K_CJS_CASE = 'qaplet-host.m3-cjs'
+SDK_64K_CJS_TIMEOUT = 1200
+SDK_64K_CJS_ARGV = ['/payload/ape-aarch64.elf', '/payload/qaplet-host.com', '--m3-cjs',
+                   '/payload/sdk/modules/cjs-entry.cjs']
 
 
-def command_timeout(item, default, *, long_lifecycle=False):
+def command_timeout(item, default, *, long_lifecycle=False, sdk_64k=False):
+    if sdk_64k and item['case_id'] == SDK_64K_CJS_CASE:
+        value = item.get('timeout_seconds')
+        if item['argv'] != SDK_64K_CJS_ARGV or type(value) is not int or value != SDK_64K_CJS_TIMEOUT:
+            raise BuildError('64 KiB SDK command timeout requires the exact CJS Host invocation and 1200 seconds')
+        return SDK_64K_CJS_TIMEOUT
     if long_lifecycle and item['case_id'] != LONG_LIFECYCLE_CASE:
         raise BuildError('Extended command timeout requires the M3 single lifecycle workload')
     maximum = LONG_LIFECYCLE_TIMEOUT if long_lifecycle else 300
@@ -182,6 +193,7 @@ def manifest(args, path=None):
             raise BuildError("Payload SHA-256 mismatch: " + str(path))
         item.update(path=str(path), size_bytes=path.stat().st_size)
     long_lifecycle = getattr(args, 'long_lifecycle', False)
+    sdk_64k = getattr(args, 'sdk_64k', False)
     if long_lifecycle and len(data['commands']) != 1:
         raise BuildError('Extended command timeout requires exactly one lifecycle command')
     cases = set()
@@ -195,10 +207,12 @@ def manifest(args, path=None):
             raise BuildError("Command requires string argv and a supplied executable")
         if type(item.get("expected_exit_code")) is not int or not 0 <= item["expected_exit_code"] <= 255:
             raise BuildError("Command expected_exit_code must be 0..255")
-        command_timeout(item, 60, long_lifecycle=long_lifecycle)
+        command_timeout(item, 60, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
         for key in ("expected_stdout", "expected_stderr", "stderr_contains"):
             if key in item and not isinstance(item[key], str):
                 raise BuildError("Optional output assertions must be strings")
+    if sdk_64k and SDK_64K_CJS_CASE not in cases:
+        raise BuildError('64 KiB SDK watchdog requires the CJS Host command')
     return data
 
 
@@ -256,7 +270,7 @@ def cpio(files):
     return gzip.compress(bytes(archive), mtime=0)
 
 
-def init_script(data, token, timeout, *, long_lifecycle=False):
+def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     lines = ["#!/bin/sh", "export PATH=/bin:/usr/bin:/sbin", "export TMPDIR=/tmp", "export HOME=/tmp", "export LC_ALL=C", "export TZ=UTC",
              "/bin/busybox mount -t proc proc /proc", "/bin/busybox mount -t sysfs sysfs /sys", "/bin/busybox mount -t devtmpfs devtmpfs /dev",
              "/bin/busybox mkdir -p /dev/pts", "/bin/busybox mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts /dev/pts",
@@ -290,7 +304,7 @@ def init_script(data, token, timeout, *, long_lifecycle=False):
                   "export HOME=" + shlex.quote(temporary)]
         emit(prefix + " CWD", '"$(/bin/busybox pwd)"')
         emit(prefix + " START", '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
-        deadline = command_timeout(item, timeout, long_lifecycle=long_lifecycle)
+        deadline = command_timeout(item, timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
         lines.append("/bin/busybox timeout -s KILL " + str(deadline) + " " + shlex.join(item["argv"]) + " >/tmp/stdout 2>/tmp/stderr")
         lines.append("rc=$?")
         emit(prefix + " EXIT", '"$rc"')
@@ -335,8 +349,11 @@ def protocol_stream(qemu, token, read):
 def execute(args, report, directory):
     data = manifest(args)  # Reject changed payloads before touching guest inputs.
     long_lifecycle = getattr(args, 'long_lifecycle', False)
+    sdk_64k = getattr(args, 'sdk_64k', False)
     if long_lifecycle:
         report['watchdog_scope'] = LONG_LIFECYCLE_CASE
+    if sdk_64k:
+        report['watchdog_scope'] = SDK_64K_WATCHDOG
     report["manifest"] = identity(args.manifest)
     report["files"] = data["files"]
     lock, profile, selected = verify(args, report, directory)
@@ -344,7 +361,7 @@ def execute(args, report, directory):
     token = "QAPLET_" + report["report_id"].replace("-", "")
     for item in data["files"]:
         files[item["guest_path"].lstrip("/")] = (stat.S_IFREG | 0o755, Path(item["path"]).read_bytes())
-    files["init"] = (stat.S_IFREG | 0o755, init_script(data, token, args.command_timeout, long_lifecycle=long_lifecycle))
+    files["init"] = (stat.S_IFREG | 0o755, init_script(data, token, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k))
     work = args.cache / "build" / report["report_id"]
     work.mkdir(parents=True)
     initrd = work / "initramfs.cpio.gz"
@@ -376,7 +393,7 @@ def execute(args, report, directory):
             executed, serial, errors = run(report, directory, "qemu-serial", argv, args.timeout, expected=None)
     finally:
         report['resource_observation'] = sampler.summary()
-        if long_lifecycle:
+        if long_lifecycle or sdk_64k:
             report['resource_observation']['scope_limit_seconds'] = 900
         report['kernel_observation'] = kernel_observation((directory / 'qemu-serial.stdout.log', directory / 'qemu-evidence.log'))
     report["cleanup"] = {"qemu_exited": executed["exit_code"] is not None, "timed_out": executed["timed_out"],
@@ -440,7 +457,8 @@ def execute(args, report, directory):
         passed = passed and ("stderr_contains" not in item or item["stderr_contains"] in text_err)
         report["cases"].append({"case_id": item["case_id"], "status": "pass" if passed else "fail", "argv": item["argv"],
             "cwd": raw["CWD"],
-            "started_at": raw["START"], "finished_at": raw["END"], "timeout_seconds": command_timeout(item, args.command_timeout, long_lifecycle=long_lifecycle),
+            "started_at": raw["START"], "finished_at": raw["END"],
+            "timeout_seconds": command_timeout(item, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k),
             "guest_temporary_directory": "/tmp/command-" + item["case_id"],
             "expected": {key: value for key, value in item.items() if key.startswith("expected_") or key == "stderr_contains"}, "exit_code": code,
             "actual": {"stdout": text_out, "stderr": text_err, "exit_code": code},
@@ -469,7 +487,9 @@ def main():
     parser.add_argument("--keyring", type=Path, default=Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg"))
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--command-timeout", type=int, default=30)
-    parser.add_argument('--long-lifecycle', action='store_true', help='Allow one explicit extended M3 lifecycle watchdog')
+    watchdog = parser.add_mutually_exclusive_group()
+    watchdog.add_argument('--long-lifecycle', action='store_true', help='Allow one explicit extended M3 lifecycle watchdog')
+    watchdog.add_argument('--sdk-64k', action='store_true', help='Use the fixed watchdog for the 64 KiB SDK suite')
     args = parser.parse_args()
     if args.operation == "run" and not args.manifest:
         parser.error("run requires --manifest")
@@ -479,7 +499,12 @@ def main():
         parser.error("manifest and report paths must be distinct")
     if args.long_lifecycle and (args.operation != 'run' or args.page_size != 65536 or args.timeout <= LONG_LIFECYCLE_TIMEOUT):
         parser.error('The extended M3 lifecycle watchdog requires a 64 KiB run and outer timeout over 3400 seconds')
+    if args.sdk_64k and (args.operation != 'run' or args.page_size != 65536 or
+                        args.timeout != SDK_64K_RUN_TIMEOUT or args.command_timeout != 60):
+        parser.error(f'The SDK watchdog requires a 64 KiB run, --timeout {SDK_64K_RUN_TIMEOUT} and --command-timeout 60')
     outer_limit = 3600 if args.long_lifecycle else 900
+    if args.sdk_64k:
+        outer_limit = SDK_64K_RUN_TIMEOUT
     if not 1 <= args.timeout <= outer_limit or not 1 <= args.command_timeout <= 60:
         parser.error(f'timeout must be 1..{outer_limit} and command-timeout 1..60')
     args.cache, args.report = args.cache.resolve(), args.report.resolve()

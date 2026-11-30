@@ -46,14 +46,41 @@ class GuestCommandBudget(unittest.TestCase):
                 arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, long_lifecycle=True)
 
     def test_authoritative_catalog_only_extends_the_long_cycle_commands(self):
-        commands = sdk_guest.catalog(65536)
-        explicit = {c['case_id']: c['timeout_seconds'] for c in commands if 'timeout_seconds' in c}
-        self.assertEqual(explicit, {'qaplet-host.m2-process-js-cycles': 300, 'qaplet-host.m3-cjs': 180})
+        for page, cjs_timeout in ((4096, 180), (65536, 1200)):
+            with self.subTest(page=page):
+                commands = sdk_guest.catalog(page)
+                explicit = {c['case_id']: c['timeout_seconds'] for c in commands if 'timeout_seconds' in c}
+                self.assertEqual(explicit, {'qaplet-host.m2-process-js-cycles': 300, 'qaplet-host.m3-cjs': cjs_timeout})
         by_id = {command['case_id']: command for command in commands}
         process = by_id['qaplet-host.m2-process-js-cycles']
         self.assertIn('1000 actual create/spawn/reap/close/quiesce/destroy', process['expected_stdout'])
         self.assertIn('100 mixed binary IO/cancel/strict-error cycles', process['expected_stdout'])
         self.assertIn('--m3-cjs', by_id['qaplet-host.m3-cjs']['argv'])
+
+    def test_actual_sdk_64k_init_limits_the_extension_to_the_cjs_host(self):
+        cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
+        ordinary = {'case_id': 'ordinary', 'argv': ['/payload/probe']}
+        data = {'commands': [cjs, ordinary], 'files': [], 'page_size': 65536}
+        script = arm64_guest.init_script(data, 'token', 60, sdk_64k=True).decode()
+        self.assertIn('timeout -s KILL 1200 /payload/ape-aarch64.elf /payload/qaplet-host.com --m3-cjs /payload/sdk/modules/cjs-entry.cjs', script)
+        self.assertIn('timeout -s KILL 60 /payload/probe', script)
+        with self.assertRaisesRegex(Exception, 'timeout'):
+            arm64_guest.init_script(data, 'token', 60)
+        for invalid in (dict(cjs, case_id='ordinary'), dict(cjs, argv=['/payload/probe']),
+                        dict(cjs, timeout_seconds=1199), dict(cjs, timeout_seconds=1201)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
+                arm64_guest.init_script(dict(data, commands=[invalid]), 'token', 60, sdk_64k=True)
+
+    def test_consumer_requires_exact_sdk_64k_cjs_deadline(self):
+        cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
+        case = {'case_id': cjs['case_id'], 'started_at': '2026-11-30T00:00:00Z',
+                'finished_at': '2026-11-30T00:13:00Z', 'timeout_seconds': 1200}
+        sdk_guest.verify_deadline(case, cjs)
+        for invalid in (180, 1199, 1201):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Exception, 'timeout'):
+                sdk_guest.verify_deadline(dict(case, timeout_seconds=invalid), cjs)
+        with self.assertRaisesRegex(Exception, 'exceeded deadline'):
+            sdk_guest.verify_deadline(dict(case, finished_at='2026-11-30T00:20:01Z'), cjs)
 
     def test_invalid_explicit_budget_is_refused_before_inputs_or_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
