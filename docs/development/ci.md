@@ -107,6 +107,10 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 | 原版 Commander CLI | 五个目标以同次密封 CLI 运行 12 项固定场景。Ubuntu 核验原版 npm 归档与 registry 元数据，原生目标离线物化、执行并重读原始证据 |
 | 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
 
+五个原生目标的 `--current-ci` 默认运行 `stream-contracts`，覆盖 Stream 标识、两种模块格式的 Writable 和 Readable 生命周期。
+独立回读核对每个用例的有界标准流、过程清理和逻辑结果文件。已封存的 `3b80bd4` 和 `2ee7df9e`
+供件按各自固定配方保留原套件清单。使用新供件的当前 CI 收据须包括 Stream 套件。
+
 当前 CI 执行 process 套件中的 21 项现行合同，并以独立的当前 process identity 夹具核对已声明的 exit 和 stdio。
 Promise constructor 套件按能力目录的适用平台执行，目前为 Linux x64。
 差分按用例保留旧 process、CJS NUL、Promise constructor 和 Windows 慢管道 Console 的

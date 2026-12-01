@@ -105,7 +105,7 @@ class NativeFormatCReplay(unittest.TestCase):
                         environment_removed=["QAPLET_FORMAT_HOST", "QAPLET_FORMAT_ORACLE"],
                         cases={name: dict(artifact=identity(image), command=command, fixtures=fixtures)})
 
-            def replay(label, **command_fields):
+            def replay(label, *, lane_outcomes=False, **command_fields):
                 lane_path = output / "lane.json"
                 selection = root / "selection.json"
                 report = root / (label + ".json")
@@ -118,7 +118,8 @@ class NativeFormatCReplay(unittest.TestCase):
                       patch("m3_native_matrix.validate_loader")):
                     self.assertEqual(evaluate(args), 1)
                 results = json.loads(report.read_bytes())
-                return next(row["cases"] for row in results["native"] if row["target"] == target)
+                row = next(row for row in results["native"] if row["target"] == target)
+                return row["format_c"]["cases"] if lane_outcomes else row["cases"]
 
             yield replay, here, capture, fixtures, logs
 
@@ -160,6 +161,7 @@ class NativeFormatCReplay(unittest.TestCase):
         warning = b"[MODULE_TYPELESS_PACKAGE_JSON] Warning: Reparsing ES module\n"
         with self.case_replay(name, fixture_bytes, warning) as (replay, here, capture, fixtures, logs):
             self.assertEqual(replay("typed-warning")["pass"], [name])
+            self.assertEqual(replay("held-warning", lane_outcomes=True)[name]["kind"], "controlled-held-executor")
             path = capture / "stderr.log"
             for label, replacement in {
                 "silent": b"",
@@ -236,5 +238,8 @@ class NativeFormatCReplay(unittest.TestCase):
 
                 with self.case_replay(name, fixture_bytes) as (replay, *_):
                     windows = replay("unsupported-windows-pipe")
-                    self.assertIn(name, windows["not_run"])
+                    self.assertNotIn(name, windows["not_run"])
                     self.assertEqual(windows["pass"], [])
+                    raw = replay("windows-lane-scope", lane_outcomes=True)[name]
+                    self.assertEqual(raw["status"], "not_run")
+                    self.assertEqual(raw["kind"], "controlled-posix-pipe")

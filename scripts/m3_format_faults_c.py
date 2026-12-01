@@ -7,13 +7,14 @@ from functools import partial
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 
 import m3_checkpoint_c as public_c
-from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild, bound_leaf,
+from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild,
                              fingerprint, host_logs, native_launcher, record_path, require,
                              selected_file, verify_interval, verify_receipt_lineage)
-from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
+from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit
@@ -39,6 +40,7 @@ JUNCTION = 'canonical-link'
 JUNCTION_TAG = 0xA0000003
 JUNCTION_COMMAND = ('/d', '/c', 'mklink', '/J', JUNCTION, 'real')
 JUNCTION_TIMEOUT = 10
+JUNCTION_STREAMS = {'stdout': 2048, 'stderr': 0}
 
 
 @dataclass(frozen=True)
@@ -137,50 +139,67 @@ def run(output, supply, loader, report, lineage, originals):
     report.update(status='pass' if passed else 'fail', replay=results)
 
 
-def verify_junction(originals, observation, here, local):
+def preflight_junction(originals, observation, here, local):
+    from m3_native_matrix import case_file
+
     argv = observation['argv']
     require(record_path(argv[0]).parts[-2:] == ('System32', 'cmd.exe') and argv[1:] == list(JUNCTION_COMMAND)
-            and record_path(observation['cwd']) == here and observation['exit_code'] == 0,
+            and record_path(observation['cwd']) == here
+            and type(observation['exit_code']) is int and observation['exit_code'] == 0,
             'Canonical close requires actual Windows junction creation')
-    require(observation['tag'] == JUNCTION_TAG
+    require(type(observation['tag']) is int and observation['tag'] == JUNCTION_TAG
             and record_path(observation['resolves_to']) == here / 'real' and observation['removed'] is True
             and not os.path.lexists(local / JUNCTION), 'Windows junction target or retirement differs')
-    require(observation['logs'].keys() == {'stdout', 'stderr'}, 'Missing Windows junction creation streams')
-    logs = {stream: selected_file(originals, ref, here / ('junction.' + stream))
-            for stream, ref in observation['logs'].items()}
-    require(logs['stdout'].stat().st_size <= 2048, 'Windows junction creation output exceeded its budget')
-    stdout = logs['stdout'].read_bytes()
-    require(b'canonical-link <<===>> real' in stdout and not logs['stderr'].stat().st_size,
-            'Windows junction creation stdout or stderr differs')
-    return tuple(logs.values())
+    require(observation['logs'].keys() == JUNCTION_STREAMS.keys(), 'Missing Windows junction creation streams')
+    for stream, limit in JUNCTION_STREAMS.items():
+        filename = 'junction.' + stream
+        case_file(originals, observation['logs'][stream], here / filename, local / filename, [], limit=limit)
 
 
-def verify_case(originals, row, case, directory, name, launcher, target, used, fixtures, case_names):
-    from m3_native_matrix import (check_command, check_invocation, distinct_file_ids, preflight_native_c_cleanup,
-                                  same_actual_leaf)
+def inventory_case(originals, directory, local, here, case, target, observed):
+    from m3_native_matrix import owned_directory
+
+    captures = list(STREAMS.values())
+    if target.startswith('darwin-'):
+        captures.extend(f'group-{phase}.{stream}.log' for phase in ('before', 'after') for stream in ('stdout', 'stderr'))
+    capture = here.with_name(here.name + '-capture')
+    paths = [capture / name for name in captures]
+    paths.extend(here / name for name in case.files())
+    if case.kind == CANONICAL_CLOSE:
+        paths.extend(here / ('junction.' + stream) for stream in JUNCTION_STREAMS)
+    for path in paths:
+        try:
+            parent = owned_directory(originals, directory, local, path.parent)
+            info = (parent / path.name).lstat()
+        except (OSError, ValueError):
+            # The row's preflight separately validates every required original.
+            continue
+        if stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            observed.append((info.st_dev, info.st_ino))
+
+
+def preflight_case(originals, row, case, directory, local, here, launcher, target, fixtures):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
 
     require(row['kind'] == case.kind, 'Format fault scope differs from the fixed controlled case')
-    here = directory / 'cases' / name
-    local = originals.path(str(directory)) / 'cases' / name
-    capture = here.with_name(name + '-capture')
-    local_capture = local.with_name(capture.name)
-    require(same_actual_leaf(originals.path(str(here)), local)
-            and same_actual_leaf(originals.path(str(capture)), local_capture),
-            'Format fault case or capture directory was redirected')
+    capture = here.with_name(here.name + '-capture')
+    local_cwd = owned_directory(originals, directory, local, here)
+    local_capture = owned_directory(originals, directory, local, capture)
     files = case.files()
     require(row['fixtures'].keys() == files.keys(), 'Format fault fixture inventory differs')
-    staged = {}
-    for name, member in files.items():
-        path = selected_file(originals, row['fixtures'][name], here / name)
-        require(same_actual_leaf(path, local / name) and not path.samefile(fixtures[f'{FIXTURES}/{member}'])
-                and fingerprint(row['fixtures'][name]) == fingerprint(identity(fixtures[f'{FIXTURES}/{member}'])),
-                'Staged format fault fixture differs from the sealed member or aliases it')
-        staged[name] = path
+    actual_files = set(files)
     if case.kind == CANONICAL_CLOSE:
-        fixture_paths = [*staged.values(), *verify_junction(originals, row['junction'], here, local)]
+        actual_files.update('junction.' + stream for stream in JUNCTION_STREAMS)
+        preflight_junction(originals, row['junction'], here, local_cwd)
     else:
         require('junction' not in row, 'The format fault case does not use a Windows junction')
-        fixture_paths = list(staged.values())
+    verify_fixture_tree(local_cwd, actual_files, 'Format fault')
+    for name, member in files.items():
+        ref = row['fixtures'][name]
+        sealed = fixtures[f'{FIXTURES}/{member}']
+        path = case_file(originals, ref, here / name, local_cwd / name, [], limit=sealed.stat().st_size)
+        require(not path.samefile(sealed) and fingerprint(ref) == fingerprint(identity(sealed)),
+                'Staged format fault fixture differs from the sealed member or aliases it')
     entry = 'entry.mjs' if case.kind == CANONICAL_CLOSE else case.entry
     command = row['command']
     require(command['argv'] == [*launcher, row['artifact']['path'], case.mode, row['fixtures'][entry]['path']]
@@ -191,28 +210,35 @@ def verify_case(originals, row, case, directory, name, launcher, target, used, f
     require(command['logs'].keys() == {'stdout', 'stderr'}, 'Missing format fault raw streams')
     raw = {'stdin': command['stdin'], **command['logs']}
     expected = {'stdin': b'', 'stdout': case.stdout, 'stderr': b''}
-    captures = {}
-    for stream, filename in STREAMS.items():
-        path, info = bound_leaf(originals, raw[stream]['path'], capture / filename)
-        require(record_path(raw[stream]['path']) == capture / filename and same_actual_leaf(path, local_capture / filename)
-                and fingerprint(raw[stream])['size_bytes'] == info.st_size == len(expected[stream]),
-                'Format fault raw stream path or byte length differs')
-        captures[stream] = path
+    captures = {stream: case_file(originals, raw[stream], capture / filename, local_capture / filename,
+                                 [], limit=len(expected[stream]))
+                for stream, filename in STREAMS.items()}
     verify_interval(command)
-    cleanup = preflight_native_c_cleanup(originals, command, target, capture, local_capture, captures.values(), case_names)
-    physical = distinct_file_ids([*captures.values(), *fixture_paths])
-    require(used.isdisjoint(physical | cleanup) and physical.isdisjoint(cleanup),
-            'Format fault evidence aliases another original')
+    preflight_case_cleanup(originals, command, target, capture, local_capture, [])
+    return raw, captures
+
+
+def verify_case(originals, row, case, target, here, raw, captures):
+    from m3_native_matrix import check_command, check_invocation
+
+    for ref in row['fixtures'].values():
+        originals.file(ref)
+    if case.kind == CANONICAL_CLOSE:
+        logs = row['junction']['logs']
+        stdout = originals.file(logs['stdout']).read_bytes()
+        require(b'canonical-link <<===>> real' in stdout and not originals.file(logs['stderr']).read_bytes(),
+                'Windows junction creation stdout or stderr differs')
+    command = row['command']
     check_command(originals, command, passed=True)
-    check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
+    check_invocation(originals, command, {'stdio': 'regular-files'}, target, str(here))
+    expected = {'stdin': b'', 'stdout': case.stdout, 'stderr': b''}
     require({stream: path.read_bytes() for stream, path in captures.items()} == expected,
             'Format fault raw stdin, stdout or stderr differs')
-    used.update(physical | cleanup)
     return raw
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import same_actual_leaf
+    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights, same_actual_leaf
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the controlled native Format fault C lane')
@@ -225,23 +251,36 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected Format fault C case')
-    used, outcomes = set(), {}
+    local = originals.path(str(directory))
+    applicable = {name for name, case in CASES.items() if case.kind != CANONICAL_CLOSE or target == 'win-x64'}
+
+    def check(name, observed):
+        here = directory / 'cases' / name
+        case = CASES[name]
+        inventory_case(originals, directory, local, here, case, target, observed)
+        if name in cases:
+            return preflight_case(originals, cases[name], case, directory, local, here, launcher, target, fixtures)
+
+    prepared, errors = case_preflights(sorted(applicable), check)
+    outcomes = {}
     for name, case in CASES.items():
         outcome = outcomes[name] = {'kind': case.kind, 'status': 'not_run'}
-        applicable = case.kind != CANONICAL_CLOSE or target == 'win-x64'
         if name not in cases:
-            if not applicable:
+            if name not in applicable:
                 outcome['reason'] = 'Controlled CloseHandle refusal requires the Windows junction backend'
             continue
+        if name in errors:
+            outcome.update(status='fail', reason=errors[name])
+            continue
         try:
-            require(applicable, 'Canonical close cannot be scored outside the Windows junction backend')
+            require(name in applicable, 'Canonical close cannot be scored outside the Windows junction backend')
             row = cases[name]
             artifact = selected_file(originals, row['artifact'], native_build / ARTIFACTS / (case.host + '.com'))
             require(same_actual_leaf(artifact, artifacts[case.host]), 'Format fault case used a different audited Host')
-            raw = verify_case(originals, row, case, directory, name, launcher, target, used, fixtures, cases)
+            raw = verify_case(originals, row, case, target, directory / 'cases' / name, *prepared[name])
             retained = case.kind in (STREAM_CLOSE, CANONICAL_CLOSE)
             outcome.update(status='pass', raw=raw, unknown_ownership_retained=retained,
                            native_cleanup_complete=not retained)
-        except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        except CASE_REPLAY_ERRORS as error:
             outcome.update(status='fail', reason=str(error))
     return {'controlled': outcomes}

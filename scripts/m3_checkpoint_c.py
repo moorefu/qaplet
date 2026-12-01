@@ -136,8 +136,8 @@ def checked_sdk(originals, handoff):
     require((producer['report_kind'], producer['scope'], producer['status'], producer['host']['os']) ==
             ('qaplet-sdk', 'build', 'pass', 'Linux'), 'Checkpoint requires a passing Ubuntu SDK producer')
     recipe = producer['sdk_recipe']
-    require((recipe['git_commit'], recipe['sha256'], recipe['working_tree_dirty'], producer['sdk']['sha256']) ==
-            (handoff['source'], handoff['recipe'], False, handoff['sdk']) and
+    require((recipe['git_commit'], recipe['sha256'], producer['sdk']['sha256']) ==
+            (handoff['source'], handoff['recipe'], handoff['sdk']) and recipe['working_tree_dirty'] is False and
             fingerprint(producer['package']) == fingerprint(handoff['archive']),
             'Checkpoint supplier differs from the selected sealed SDK')
     consume_identity(producer, {})

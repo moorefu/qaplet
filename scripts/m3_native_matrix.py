@@ -127,9 +127,9 @@ PRE_EXIT_FINISH_CI_SUITES = (
     EXCEPTION_EVENTS,
 )
 PRE_STRONG_EXIT_CI_SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
-# The explicit Stream selection can supplement an existing sealed CI supply.
-CURRENT_CI_SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
-SUITES = (*CURRENT_CI_SUITES, m3_stream_oracle.SUITE)
+PRE_STREAM_CI_SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
+CURRENT_CI_SUITES = (*PRE_STREAM_CI_SUITES, m3_stream_oracle.SUITE)
+SUITES = CURRENT_CI_SUITES
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
@@ -150,13 +150,18 @@ HISTORICAL_CURRENT_CI_RECIPES = {
     "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
 }
+ROUND_24_CI_SOURCE = "3b80bd409dec5ed9e975b61bf38a52da229d0dda"
+PRE_STREAM_CI_RECIPES = {
+    ROUND_24_CI_SOURCE: "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
+    "2ee7df9e880c25b17b5f377b9d8352e33b713c17": "e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758",
+}
 PRE_READLINE_PIPE_DRIVER = {
     "sha256": "7233090b5050bc70fdee96b6901831827d75dc811e873b95e29c4472dd98641d",
     "size_bytes": 53226,
 }
 PRE_READLINE_PIPE_RECIPES = {
     **HISTORICAL_CURRENT_CI_RECIPES,
-    "3b80bd409dec5ed9e975b61bf38a52da229d0dda": "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
+    ROUND_24_CI_SOURCE: PRE_STREAM_CI_RECIPES[ROUND_24_CI_SOURCE],
 }
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
 HISTORICAL_ORACLE_SUITES = {
@@ -178,6 +183,9 @@ SUPPLEMENT = {
     RELOCATION: ("GX-11", "Relocated CLI and package-external C product byte replay"),
 }
 BACKENDS = {
+    "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
+    **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
+       for mode in m3_format_c.POSIX_PIPE_MODES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
     "08-windows-current": ({"win-x64"}, "Actual Windows current directory and drive-relative paths"),
     "26-windows-filemap": ({"win-x64"}, "Actual Windows mapped file"),
@@ -522,11 +530,14 @@ def collect_oracle(args):
             if name == CHECKPOINTS_ORACLE:
                 timeout = min(timeout, m3_checkpoint_cli.TIMEOUT)
                 differential = m3_checkpoint_cli.differential
+            output_limit = args.max_output_bytes
+            if name == m3_stream_oracle.SUITE:
+                output_limit = min(output_limit, m3_stream_oracle.LIMIT)
             differential(SimpleNamespace(
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
-                timeout=timeout, max_output_bytes=args.max_output_bytes,
+                timeout=timeout, max_output_bytes=output_limit,
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
@@ -642,6 +653,66 @@ def distinct_file_ids(paths):
 def same_actual_leaf(actual, expected):
     # WindowsPath equality folds case even in a case-sensitive directory.
     return actual == expected and actual.samefile(expected)
+
+
+CASE_REPLAY_ERRORS = (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError)
+DARWIN_CLEANUP_LOG_LIMIT = 1 << 20  # Independent of a child command's stdio budget.
+
+
+def owned_directory(originals, root, local, directory):
+    for part in directory.relative_to(root).parts:
+        root /= part
+        local /= part
+        info = local.lstat()
+        require(stat.S_ISDIR(info.st_mode)
+                and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and same_actual_leaf(originals.path(str(root)), local),
+                f"Evidence directory was redirected: {root}")
+    return local
+
+
+def case_file(originals, ref, expected, local, observed, *, limit):
+    """Check the claimed path and physical length before any content read."""
+    require(recorded_path(ref["path"]) == expected, f"Unexpected original path: {ref['path']}")
+    path, info = m3_checkpoint_c.bound_leaf(originals, ref["path"], expected)
+    require(same_actual_leaf(path, local), f"Evidence file was redirected: {expected}")
+    observed.append((info.st_dev, info.st_ino))
+    require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size <= limit,
+            f"Original exceeds its byte limit or differs in length: {expected}")
+    return path
+
+
+def case_preflights(cases, check):
+    prepared, errors, owners = {}, {}, {}
+    for name in cases:
+        observed = []
+        try:
+            prepared[name] = check(name, observed)
+        except CASE_REPLAY_ERRORS as error:
+            errors[name] = str(error)
+        for physical in observed:
+            owners.setdefault(physical, []).append(name)
+    for names in owners.values():
+        if len(names) > 1:
+            for name in names:
+                errors.setdefault(name, "Distinct observations alias the same physical case file")
+    return prepared, errors
+
+
+def preflight_case_cleanup(originals, command, target, capture, local, observed, *, complete=True):
+    group = (command.get("supervisor_cleanup") or {}).get("darwin_group")
+    if TARGETS[target][0] != "Darwin":
+        require(group is None, "Unexpected Darwin cleanup observations on " + target)
+    elif group is None:
+        require(not complete, "Darwin process-group cleanup requires before and after observations")
+    else:
+        require(set(group) == {"runner_pid", "before", "after"}, "Unexpected Darwin cleanup observations")
+        for phase in ("before", "after"):
+            logs = group[phase]["logs"]
+            require(logs.keys() == {"stdout", "stderr"}, "Darwin observation requires exactly stdout and stderr")
+            for stream, ref in logs.items():
+                name = f"group-{phase}.{stream}.log"
+                case_file(originals, ref, capture / name, local / name, observed, limit=DARWIN_CLEANUP_LOG_LIMIT)
 
 
 def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):
@@ -1157,8 +1228,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     report_path = recorded_path(report_record["path"])
     raw = report_path.with_name(report_path.stem + "-raw")
     rows = receipt["cases"]
-    commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
-    verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
+    expected_cases = {case["id"]: case for case in declared_cases}
+    require(sorted(row["id"] for row in rows) == sorted(expected_cases),
+            "Complete unique differential suite responses required")
+    errors = {}
+    if suite_name == m3_stream_oracle.SUITE:
+        errors = m3_stream_oracle.preflight_rows(originals, report_path, raw, target, oracle, rows, expected_cases)
+    else:
+        commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
+        verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
     verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
@@ -1167,14 +1245,16 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             and receipt["product_command"] == [*route, "{fixture}", *suffix],
             "CLI or loader differs from selected route")
     originals.file(receipt["product_launcher"])
-    expected_cases = {case["id"]: case for case in declared_cases}
-    require(sorted(row["id"] for row in rows) == sorted(expected_cases),
-            "Complete unique differential suite responses required")
     oracle_route = [oracle["executable"]["path"], *lock["flags"]]
-    outcomes = {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
-                                             oracle_route, route, suffix, target, raw / row["id"], frozen_files,
-                                             profile=lock["profile"] if is_child else None)
-                for row in rows}
+    outcomes = {}
+    for row in rows:
+        name = row["id"]
+        if name in errors:
+            outcomes[name] = {"status": "invalid", "reason": errors[name]}
+        else:
+            outcomes[name] = replay_oracle_case(originals, row, expected_cases[name], suite, oracle_route, route,
+                                                suffix, target, raw / name, frozen_files,
+                                                profile=lock["profile"] if is_child else None)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
         try:
@@ -1364,8 +1444,6 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
-        if stream_contract:
-            m3_stream_oracle.verify_result_files(originals, case, row, directory)
         verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
@@ -1772,7 +1850,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
             result["error"] = str(error)
 
 
-def historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha):
+def verify_archived_ci_supplier(originals, handoff, recipe_sha):
     producer = originals.read(handoff["supplier"])
     recipe = producer["sdk_recipe"]
     recipe_contents = {key: value for key, value in recipe.items()
@@ -1785,6 +1863,10 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
             == recipe_sha and producer["sdk"]["sha256"] == handoff["sdk"]
             and same(producer["package"], handoff["archive"]),
             "Invalid historical current CI Oracle supplier")
+
+
+def historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha):
+    verify_archived_ci_supplier(originals, handoff, recipe_sha)
     historical = (PRE_STRONG_EXIT_CI_SUITES if handoff["source"] in (ROUND_16_CI_SOURCE, ROUND_20_CI_SOURCE)
                   else PRE_EXIT_FINISH_CI_SUITES)
     suites = set(current_ci_suites(target, inventory, historical))
@@ -1809,7 +1891,12 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             expected_suites = historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha)
             scope = HISTORICAL_CURRENT_CI_SCOPE
         else:
-            expected_suites = set(current_ci_suites(target, inventory))
+            archived_recipe = PRE_STREAM_CI_RECIPES.get(handoff.get("source"))
+            if archived_recipe and handoff.get("recipe") == archived_recipe:
+                verify_archived_ci_supplier(originals, handoff, archived_recipe)
+                expected_suites = set(current_ci_suites(target, inventory, PRE_STREAM_CI_SUITES))
+            else:
+                expected_suites = set(current_ci_suites(target, inventory))
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")

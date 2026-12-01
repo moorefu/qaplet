@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import m3_checkpoint_c as public_c
-from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, bound_leaf, fingerprint,
+from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, fingerprint,
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
 from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
@@ -122,7 +122,7 @@ def run(output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import same_actual_leaf, verify_suite_capture_uniqueness
+    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights, same_actual_leaf
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native util/console lane')
@@ -139,11 +139,17 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected util/console case inventory')
-    verify_suite_capture_uniqueness(originals, [row['command'] for row in cases.values()])
+    local = originals.path(str(directory))
+    prepared, errors = case_preflights(
+        cases, lambda name, observed: preflight_case(originals, cases[name], name, CASES[name],
+                                                     directory, local, launcher, target, observed))
     ordinary, controlled = {}, {}
     for name, case in CASES.items():
         group = ordinary if case.kind == ORDINARY else controlled
         outcome = group[name] = dict(kind=case.kind, status='not_run')
+        if name in errors:
+            outcome.update(status='fail', reason=errors[name])
+            continue
         if name not in cases:
             continue
         try:
@@ -156,9 +162,9 @@ def replay(originals, lane, handoff_ref, handoff, target):
             fixture = selected_file(originals, row['sealed_fixture'], native_build / 'inputs' / member)
             require(same_actual_leaf(artifact, artifacts[case.host]) and same_actual_leaf(fixture, fixtures[member]),
                     'Util/console case used a different audited executable or sealed fixture')
-            raw = verify_case(originals, row, name, case, directory, launcher, target, cases)
+            raw = verify_case(originals, row, case, target, *prepared[name])
             outcome.update(status='pass', raw=raw)
-        except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        except CASE_REPLAY_ERRORS as error:
             outcome.update(status='fail', reason=str(error))
     return {'ordinary': ordinary, 'controlled': controlled, 'contracts': contract_results(ordinary, controlled)}
 
@@ -171,22 +177,18 @@ def contract_results(ordinary, controlled):
             '31-console-held': dict(kind=public_c.HELD, status=status, modes=modes)}
 
 
-def verify_case(originals, row, name, case, directory, launcher, target, case_names):
-    from m3_native_matrix import check_command, check_invocation, preflight_native_c_cleanup, same_actual_leaf
+def preflight_case(originals, row, name, case, directory, local, launcher, target, observed):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
 
     cwd = directory / 'cases' / name
-    local_cwd = originals.path(str(directory)) / 'cases' / name
     capture = cwd.with_name(name + '-capture')
-    local_capture = local_cwd.with_name(capture.name)
-    require(same_actual_leaf(originals.path(str(cwd)), local_cwd)
-            and same_actual_leaf(originals.path(str(capture)), local_capture),
-            'Util/console actual working or capture directory was redirected')
+    local_cwd = owned_directory(originals, directory, local, cwd)
+    local_capture = owned_directory(originals, directory, local, capture)
     fixture_ref = row['fixture']
-    fixture = selected_file(originals, fixture_ref, cwd / case.member)
-    require(same_actual_leaf(fixture, local_cwd / case.member)
-            and fixture_ref == row['fixture_after']
-            and fingerprint(fixture_ref) == fingerprint(row['sealed_fixture']),
+    require(fixture_ref == row['fixture_after'] and fingerprint(fixture_ref) == fingerprint(row['sealed_fixture']),
             'Util/console invoked fixture differs from the unchanged sealed bytes')
+    case_file(originals, fixture_ref, cwd / case.member, local_cwd / case.member, observed,
+              limit=(ROOT / 'tests/fixtures/node-util' / case.member).stat().st_size)
     command = row['command']
     require(command['argv'] == case.argv(launcher, row['artifact']['path'], fixture_ref['path'])
             and record_path(command['cwd']) == cwd
@@ -204,12 +206,20 @@ def verify_case(originals, row, name, case, directory, launcher, target, case_na
         ref, subject = raw[stream], capture / filename
         require(record_path(ref['path']) == subject and (stream == 'stdin' or command[stream + '_log'] == ref['path']),
                 'Util/console raw stream path differs')
-        path, info = bound_leaf(originals, ref['path'], subject)
-        require(same_actual_leaf(path, local_capture / filename)
-                and fingerprint(ref)['size_bytes'] == info.st_size == len(expected[stream]),
-                'Util/console raw capture path or byte length differs')
+        path = case_file(originals, ref, subject, local_capture / filename, observed,
+                         limit=len(expected[stream]))
+        require(ref['size_bytes'] == len(expected[stream]), 'Util/console raw capture byte length differs')
         paths[stream] = path
-    preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths.values(), case_names)
+    preflight_case_cleanup(originals, command, target, capture, local_capture, observed)
+    return cwd, raw, paths
+
+
+def verify_case(originals, row, case, target, cwd, raw, paths):
+    from m3_native_matrix import check_command, check_invocation
+
+    originals.file(row['fixture'])
+    command = row['command']
+    expected = {'stdin': b'', 'stdout': case.stdout, 'stderr': case.stderr}
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, str(cwd))
     require(all(paths[stream].read_bytes() == data for stream, data in expected.items()),

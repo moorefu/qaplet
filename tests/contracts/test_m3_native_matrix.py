@@ -946,12 +946,15 @@ class OracleInvocationContract(unittest.TestCase):
         from m3_native_matrix import (CI_SUPPLY, DIRECTORY_MUTATIONS, catalog, current_ci_suites,
                                       replay_target_oracle)
         from m3_exit_finish import STRONG_SUITE, SUITE
+        from m3_stream_oracle import SUITE as STREAM_SUITE
         from sdk import digest
 
         target = "linux-x64"
         inventory = catalog()
         selected = set(current_ci_suites(target, inventory))
-        historic = selected - ({STRONG_SUITE} if has_exit_finish else {SUITE, STRONG_SUITE})
+        historic = selected - {STREAM_SUITE, STRONG_SUITE}
+        if not has_exit_finish:
+            historic.remove(SUITE)
         pending = "19-strong-exit" if has_exit_finish else "20-hooks"
         recipe_content = {"version": 1, "files": []}
         recipe_hash = digest(recipe_content)
@@ -1007,6 +1010,8 @@ class OracleInvocationContract(unittest.TestCase):
                 handoff["source"] = "a" * 40
                 with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
                     replay(historic)
+                with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
+                    replay(selected - {STREAM_SUITE}, include_new_case=False)
                 self.assertEqual(replay(selected, include_new_case=False)["oracle"]["scope"], "current-ci")
 
     def test_original_checkpoint_suite_requires_a_validated_historical_inventory(self):
@@ -1073,6 +1078,16 @@ class OracleInvocationContract(unittest.TestCase):
                 rejected = "Checkpoint suite differs from the supplied SDK recipe"
                 self.assertEqual(replay("f" * 40, "current-ci", current), rejected)
                 self.assertEqual(replay(ROUND_20_CI_SOURCE, None, [CHECKPOINTS_ORACLE]), rejected)
+
+    def test_format_fault_applicability_follows_the_required_native_backend(self):
+        from m3_native_matrix import TARGETS, catalog
+
+        cases = catalog()["cases"]
+        self.assertEqual(set(cases["12-c-close-canonical"]["applicable"]), {"win-x64"})
+        self.assertEqual(set(cases["12-c-close-source"]["applicable"]), set(TARGETS))
+        self.assertEqual(set(cases["12-c-warning-drain"]["applicable"]), set(TARGETS))
+        for mode in ("deadline", "error", "stop"):
+            self.assertEqual(set(cases[f"12-c-warning-drain-{mode}"]["applicable"]), set(TARGETS) - {"win-x64"})
 
     def test_current_ci_process_replay_rejects_changed_selected_cases(self):
         legacy = json.loads((ROOT / "tests/fixtures/node-oracle/process-suite.json").read_bytes())["cases"]

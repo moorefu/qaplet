@@ -29,6 +29,7 @@ SPEC = public_c.PackageBuild(SCOPE, 'sdk/node-format', (), {HOST: (SOURCE, SOURC
                             'node_format_consumers')
 OUTPUT = b'format public C: pass\n'
 OUTPUT_LIMIT = 65536
+FIXTURE_LIMIT = 200000  # Largest padded package.json written by the reviewed Host.
 TYPELESS_WARNING = re.compile(rb'\[MODULE_TYPELESS_PACKAGE_JSON\] Warning: [^\r\n]+\n')
 STREAMS = {'stdin': 'stdin.bin', 'stdout': 'stdout.log', 'stderr': 'stderr.log'}
 ENVIRONMENT_KEYS = ('QAPLET_FORMAT_HOST', 'QAPLET_FORMAT_ORACLE')
@@ -70,6 +71,7 @@ FIXTURE_DIGESTS = {
 
 
 CASES = {'12-c-' + mode: mode for mode in FIXTURE_DIGESTS}
+CASE_KINDS = {**dict.fromkeys(POSIX_PIPE_MODES, PIPE_FIXTURE), 'warning-drain': public_c.HELD}
 
 
 def applicable_cases(target):
@@ -154,39 +156,44 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected format C case inventory')
-    outcomes, used = {}, set()
+    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights
+
+    local = originals.path(str(directory))
     applicable = applicable_cases(target)
+    prepared, errors = case_preflights(
+        (name for name in cases if name in applicable),
+        lambda name, observed: preflight_case(originals, cases[name], name, CASES[name],
+                                                     directory, local, launcher, target, observed))
+    outcomes = {}
     for name, mode in CASES.items():
-        controlled = mode in POSIX_PIPE_MODES
-        outcome = outcomes[name] = dict(kind=PIPE_FIXTURE if controlled else public_c.ORDINARY, status='not_run')
+        kind = CASE_KINDS.get(mode, public_c.ORDINARY)
+        outcome = outcomes[name] = dict(kind=kind, status='not_run')
         if name not in applicable:
             outcome['reason'] = 'The warning Host requires an owned POSIX nonblocking pipe'
             continue
-        if name in cases:
+        if name in errors:
+            outcome.update(status='fail', reason=errors[name])
+        elif name in cases:
             try:
                 row = cases[name]
                 expected_image = native_build / ARTIFACTS / (HOST + '.com')
                 require(selected_file(originals, row['artifact'], expected_image) == image,
                         'The case did not use the audited Ubuntu format Host')
-                physical = set()
-                verify_case(originals, row, name, mode, directory, launcher, target, physical, cases)
-                require(used.isdisjoint(physical), 'The format C case aliases another original')
-                used.update(physical)
+                verify_case(originals, row, mode, target, *prepared[name])
                 outcome.update(status='pass', raw={'stdin': row['command']['stdin'], **row['command']['logs']},
                                fixtures=row['fixtures'], supervisor_cleanup=row['command']['supervisor_cleanup'])
-            except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+            except CASE_REPLAY_ERRORS as error:
                 outcome.update(status='fail', reason=str(error))
     return outcomes
 
 
-def verify_case(originals, row, name, mode, directory, launcher, target, used, case_names):
-    from m3_native_matrix import check_command, check_invocation, preflight_native_c_cleanup, same_actual_leaf
+def preflight_case(originals, row, name, mode, directory, local, launcher, target, observed):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
 
     here = directory / 'cases' / name
-    local = originals.path(str(directory)) / 'cases' / name
     capture = here.with_name(name + '-capture')
-    for recorded, expected in ((here, local), (capture, local.with_name(capture.name))):
-        require(originals.path(str(recorded)) == expected, 'The format case or capture directory was redirected')
+    local_cwd = owned_directory(originals, directory, local, here)
+    local_capture = owned_directory(originals, directory, local, capture)
     command = row['command']
     require(command['argv'] == [*launcher, row['artifact']['path'], mode, command['cwd']]
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0
@@ -197,24 +204,12 @@ def verify_case(originals, row, name, mode, directory, launcher, target, used, c
     verify_interval(command)
     require(set(command['logs']) == {'stdout', 'stderr'}, 'The format Host raw stream inventory differs')
     refs = {'stdin': command['stdin'], **command['logs']}
-    local_capture = local.with_name(capture.name)
-    paths, sizes = [], {}
-    for key, filename in STREAMS.items():
-        path, info = public_c.bound_leaf(originals, refs[key]['path'], capture / filename)
-        require(same_actual_leaf(path, local_capture / filename), 'The format Host capture was redirected')
-        paths.append(path)
-        sizes[key] = info.st_size
-    stderr_limit = OUTPUT_LIMIT - len(OUTPUT) if mode == 'warning-drain' else 0
-    require(sizes['stdin'] == 0 and sizes['stdout'] == len(OUTPUT) and sizes['stderr'] <= stderr_limit,
-            'The format Host raw streams differ')
-    used.update(preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, case_names))
-    check_command(originals, command, passed=True)
-    check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
-    streams = {key: checked_case_file(originals, refs[key], capture / filename, used).read_bytes()
+    limits = {'stdin': 0, 'stdout': len(OUTPUT),
+              'stderr': OUTPUT_LIMIT - len(OUTPUT) if mode == 'warning-drain' else 0}
+    streams = {key: case_file(originals, refs[key], capture / filename, local_capture / filename,
+                              observed, limit=limits[key])
                for key, filename in STREAMS.items()}
-    stderr = streams['stderr']
-    stderr_ok = TYPELESS_WARNING.fullmatch(stderr) is not None if mode == 'warning-drain' else stderr == b''
-    require(not streams['stdin'] and streams['stdout'] == OUTPUT and stderr_ok, 'The format Host raw streams differ')
+    preflight_case_cleanup(originals, command, target, capture, local_capture, observed)
     fixtures = row['fixtures']
     expected = {'native-held': HELD_FIXTURES, 'native-held-unhandled': HELD_FIXTURES,
                 'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
@@ -222,27 +217,36 @@ def verify_case(originals, row, name, mode, directory, launcher, target, used, c
                 **dict.fromkeys(('warning-throw', 'warning-drain', *POSIX_PIPE_MODES), WARNING_FIXTURES)}
     expected_files = expected.get(mode, RESOURCE_FIXTURES)
     require(isinstance(fixtures, dict) and set(fixtures) == expected_files, 'The format Host fixture inventory differs')
+    verify_fixture_tree(local_cwd, expected_files, 'The format Host')
+    for name, ref in fixtures.items():
+        case_file(originals, ref, here / name, local_cwd / name, observed, limit=FIXTURE_LIMIT)
+    return here, streams
+
+
+def verify_fixture_tree(directory, expected_files, label):
     expected_dirs = {name.rsplit('/', 1)[0] for name in expected_files if '/' in name}
     files, directories = set(), set()
-    for path in local.rglob('*'):
+    for path in directory.rglob('*'):
         info = path.lstat()
         require(not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)),
-                'The format Host fixture tree contains a redirected original')
+                label + " fixture tree contains a redirected original")
         group = directories if stat.S_ISDIR(info.st_mode) else files
-        group.add(path.relative_to(local).as_posix())
-    require(files == expected_files and directories == expected_dirs, 'The format Host fixture originals differ')
-    observed = {}
-    for name, ref in fixtures.items():
-        path = checked_case_file(originals, ref, here / name, used)
-        observed[name] = fingerprint(identity(path))
+        group.add(path.relative_to(directory).as_posix())
+    require(files == expected_files and directories == expected_dirs, label + " fixture originals differ")
+
+
+def verify_case(originals, row, mode, target, here, paths):
+    from m3_native_matrix import check_command, check_invocation
+
+    command = row['command']
+    check_command(originals, command, passed=True)
+    check_invocation(originals, command, {'stdio': 'regular-files'}, target, str(here))
+    streams = {key: path.read_bytes() for key, path in paths.items()}
+    stderr = streams['stderr']
+    stderr_ok = TYPELESS_WARNING.fullmatch(stderr) is not None if mode == 'warning-drain' else stderr == b''
+    require(not streams['stdin'] and streams['stdout'] == OUTPUT and stderr_ok, 'The format Host raw streams differ')
+    for ref in row['fixtures'].values():
+        originals.file(ref)
+    observed = {name: fingerprint(ref) for name, ref in row['fixtures'].items()}
     require(digest(observed) == FIXTURE_DIGESTS[mode], 'The fixture bytes differ from the reviewed sealed C source')
-
-
-def checked_case_file(originals, ref, expected, used):
-    path = selected_file(originals, ref, expected)
-    info = path.stat()
-    physical = (info.st_dev, info.st_ino)
-    require(physical not in used, f'The format case file aliases another original: {expected}')
-    used.add(physical)
-    return path

@@ -74,8 +74,10 @@ class UtilConsoleRawContract(unittest.TestCase):
         self.row['command'] = self.command
 
     def replay(self):
-        return util_console.verify_case(Originals([]), self.row, self.name, self.case,
-                                        record_path(self.root), [], 'win-x64', [self.name])
+        originals = Originals([])
+        prepared = util_console.preflight_case(originals, self.row, self.name, self.case, record_path(self.root),
+                                               self.root, [], 'win-x64', [])
+        return util_console.verify_case(originals, self.row, self.case, 'win-x64', *prepared)
 
     def test_full_default_budget_on_its_original_cwd_and_both_streams(self):
         self.assertEqual(self.replay()['stdout']['size_bytes'], 1048576)

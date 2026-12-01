@@ -435,6 +435,14 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(argv[argv.index('--loader') + 1], '/supplied/ape-aarch64.elf')
             self.assertNotIn('--loader-manifest', argv)
 
+    def test_current_ci_selects_stream_on_all_native_targets(self):
+        import m3_stream_oracle
+
+        inventory = m3_ci.catalog()
+        for target in m3_ci.TARGETS:
+            with self.subTest(target=target):
+                self.assertIn(m3_stream_oracle.SUITE, m3_ci.current_ci_suites(target, inventory))
+
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

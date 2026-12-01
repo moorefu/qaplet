@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Fixed stream fixture graphs and comparison for the native matrix."""
 import json
-from pathlib import Path, PureWindowsPath
-import re
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import unquote_to_bytes
 
 from m3_checkpoint_c import bound_leaf, selected_file
 from workflow_support import identity, write_json
@@ -25,6 +25,8 @@ GROUPS = (
     "final-error", "destroy-error", "close-options", "abort", "invalid-and-after",
 )
 LIMIT = 1 << 20
+PROFILE_LIMIT = 8 << 20
+IDENTITY_STDERR_LIMIT = 16 << 10
 
 
 def cases():
@@ -97,6 +99,11 @@ def replay_suite(originals, receipt, report_path, checkout, frozen_files, matrix
     from m3_native_matrix import require, same
 
     directory = report_path.with_name(report_path.stem + "-fixtures")
+    from m3_native_matrix import case_file, owned_directory
+
+    parent = originals.path(str(report_path.parent))
+    local = owned_directory(originals, report_path.parent, parent, directory)
+    case_file(originals, receipt["suite"], directory / "suite.json", local / "suite.json", [], limit=LIMIT)
     suite = selected_file(originals, receipt["suite"], directory / "suite.json")
     recorded_directory = PureWindowsPath(str(directory)) if target == "win-x64" else directory
     declared = resolved_suite(recorded_directory)
@@ -118,26 +125,135 @@ def replay_suite(originals, receipt, report_path, checkout, frozen_files, matrix
     return declared["cases"]
 
 
-def verify_result_files(originals, case, row, directory):
-    from m3_native_matrix import recorded_path, require, require_absent_leaf
+def preflight_command(originals, command, target, cwd, capture, local_capture, observed, *,
+                      limit, complete):
+    from m3_native_matrix import case_file, preflight_case_cleanup, recorded_path, require
 
-    name, = case["files"]
-    for role in ("oracle", "product"):
-        cwd = directory / role
-        ref = row[role]["files"][name]
-        if case["id"] == IDENTITY and role == "oracle" and ref == {"exists": False}:
-            require_absent_leaf(originals.path(str(cwd)) / name, ref, "Expected Node identity trace to be absent")
-        elif ref != {"exists": False}:
-            expected = cwd / name
-            require(recorded_path(ref["path"]) == expected, "Raw stream result differs from the selected file")
-            _, info = bound_leaf(originals, ref["path"], expected)
-            require(type(ref["size_bytes"]) is int and ref["size_bytes"] == info.st_size <= LIMIT,
-                    "Raw stream result exceeds its fixed byte limit or differs in length")
+    require(recorded_path(command["cwd"]) == cwd, "Stream command directory differs from its declared case")
+    require(command["logs"].keys() == {"stdout", "stderr"}, "Stream raw output inventory differs")
+    budget = command["max_output_bytes"]
+    require(type(budget) is int and 0 < budget <= limit, "Stream command exceeds its fixed capture budget")
+    capture_report = command["capture"]
+    retained = capture_report["retained_budget_bytes"]
+    reported = capture_report["observed_temporary_bytes"]
+    require(type(retained) is int and retained == budget and reported.keys() == {"stdout", "stderr"}
+            and all(type(size) is int and size >= 0 for size in reported.values()),
+            "Stream capture counters differ from their bounded capture budget")
+    total = sum(reported.values())
+    overshoot = capture_report["observed_overshoot_bytes"]
+    truncated = capture_report["truncated"]
+    require(type(overshoot) is int and overshoot == max(0, total - budget)
+            and type(truncated) is bool and (total <= budget or truncated)
+            and (not complete or not truncated),
+            "Stream capture counters disagree about truncation")
+    refs = {"stdin": command["stdin"], **command["logs"]}
+    remaining = budget
+    for name, filename in (("stdin", "stdin.bin"), ("stdout", "stdout.log"), ("stderr", "stderr.log")):
+        ref = refs[name]
+        size = 0 if name == "stdin" else min(remaining, reported[name])
+        require(name == "stdin" or command[name + "_log"] == ref["path"], "Stream raw output path differs")
+        case_file(originals, ref, capture / filename, local_capture / filename, observed, limit=size)
+        require(ref["size_bytes"] == size, "Stream raw length differs from its capture counters")
+        remaining -= size
+    preflight_case_cleanup(originals, command, target, capture, local_capture, observed, complete=complete)
+
+
+def preflight_rows(originals, report_path, raw, target, oracle, rows, cases):
+    from m3_native_matrix import case_file, case_preflights, owned_directory, require, require_absent_leaf
+
+    root = report_path.parent
+    local = originals.path(str(root))
+    owned_directory(originals, root, local, raw)
+    profile = "oracle-profile"
+    observed_rows = {row["id"]: row for row in rows}
+
+    def command_at(name, role, command, observed, *, limit, complete):
+        cwd = raw / name / role if role else raw / name
+        capture = cwd.with_name(cwd.name + "-capture")
+        local_cwd = owned_directory(originals, root, local, cwd)
+        local_capture = owned_directory(originals, root, local, capture)
+        preflight_command(originals, command, target, cwd, capture, local_capture, observed,
+                          limit=limit, complete=complete)
+        return cwd, local_cwd
+
+    def check(name, observed):
+        if name == profile:
+            probe = oracle["probe"]
+            cwd, local_cwd = command_at(name, None, probe, observed, limit=PROFILE_LIMIT, complete=True)
+            require(probe["max_output_bytes"] == PROFILE_LIMIT and probe["logs"]["stderr"]["size_bytes"] == 0
+                    and 0 < probe["logs"]["stdout"]["size_bytes"] <= 512, "Stream profile capture differs")
+            package = cwd / "node_modules/qaplet-oracle-profile"
+            local_package = owned_directory(originals, cwd, local_cwd, package)
+            by_name = {PurePosixPath(ref["path"].replace("\\", "/")).name: ref for ref in oracle["profile_inputs"]}
+            names = {"addons.cjs", "fallback.cjs", "sync.mjs", "package.json"}
+            require(len(oracle["profile_inputs"]) == len(names) and by_name.keys() == names,
+                    "Unexpected Stream profile inputs")
+            for filename, ref in by_name.items():
+                case_file(originals, ref, package / filename, local_package / filename, observed, limit=512)
+            return
+
+        row, case = observed_rows[name], cases[name]
+        complete = row["status"] not in ("run_failed", "not_run")
+        for role in ("oracle", "product"):
+            side = row[role]
+            if "command" not in side and not complete:
+                continue
+            command = side["command"]
+            cwd, local_cwd = command_at(name, role, command, observed, limit=LIMIT, complete=complete)
+            if row["status"] in ("match", "expected_difference"):
+                stderr_limit = IDENTITY_STDERR_LIMIT if name == IDENTITY and role == "oracle" else 0
+                require(command["logs"]["stdout"]["size_bytes"] == 0
+                        and command["logs"]["stderr"]["size_bytes"] <= stderr_limit,
+                        "Stream raw stdio differs from the declared contract")
+            fixture = PurePosixPath(case["fixture"].replace("\\", "/")).name
+            case_file(originals, side["fixture"], cwd / fixture, local_cwd / fixture, observed, limit=LIMIT)
+            for key, mapping in (("inputs", {item: value["after"] for item, value in side["inputs"].items()}),
+                                 ("files", side["files"])):
+                require(mapping.keys() == set(case[key]), "Stream file inventory differs")
+                for filename, ref in mapping.items():
+                    if ref == {"exists": False}:
+                        require_absent_leaf(local_cwd / filename, ref, "Absent Stream result or input exists")
+                    else:
+                        case_file(originals, ref, cwd / filename, local_cwd / filename, observed, limit=LIMIT)
+
+    _, errors = case_preflights([profile, *observed_rows], check)
+    require(profile not in errors, errors.get(profile))
+    return errors
 
 
 NODE_PIPE_ERROR = b"Error: legacy base pipe stays absent"
-NODE_ERROR_HEADING = re.compile(rb"[A-Za-z]*Error(?: \[[^\]]+\])?:")
+CHECK_SOURCE = b"const check = (condition, property) => { if (!condition) throw Error(property); };"
 IDENTITY_DIFFERENCE = "The legacy base pipe is absent from Qaplet Stream.prototype"
+
+
+def identity_diagnostic(side, target):
+    from node_oracle import LOCK, load
+
+    path = Path(side["command"]["stderr_log"])
+    with path.open("rb") as stream:
+        data = stream.read(IDENTITY_STDERR_LIMIT + 1)
+    if len(data) > IDENTITY_STDERR_LIMIT:
+        return False
+    path_type = PureWindowsPath if target == "win-x64" else PurePosixPath
+    uri = path_type(side["fixture"]["path"]).as_uri().encode("ascii")
+    version = load(LOCK)["version"].encode("ascii")
+    # Bind the fixed assertion and its local file URL. The locked Node release
+    # supplies the finite ESM stack, with no additional logged diagnostic lines.
+    lines = data.replace(b"\r\n", b"\n").split(b"\n")
+    expected = [
+        uri + b":8", CHECK_SOURCE, b" " * 63 + b"^", b"", NODE_PIPE_ERROR,
+        b"    at check (" + uri + b":8:64)", b"    at " + uri + b":16:1",
+        b"    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)",
+        b"    at async node:internal/modules/esm/loader:647:26",
+        b"    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)",
+        b"", b"Node.js " + version, b"",
+    ]
+    if len(lines) != len(expected):
+        return False
+    for i in (0, 5, 6):
+        lines[i] = unquote_to_bytes(lines[i])
+        expected[i] = unquote_to_bytes(expected[i])
+    return lines == expected
 
 
 def comparison(case, left, right, target, read_file):
@@ -147,10 +263,9 @@ def comparison(case, left, right, target, read_file):
         oracle = left["command"]
         product = right["command"]
         result_file = "result.txt"
-        stderr = Path(oracle["stderr_log"]).read_bytes().splitlines()
         if (type(oracle["exit_code"]) is int and oracle["exit_code"] == 1
                 and type(product["exit_code"]) is int and product["exit_code"] == 0
-                and [line for line in stderr if NODE_ERROR_HEADING.match(line)] == [NODE_PIPE_ERROR]
+                and identity_diagnostic(left, target)
                 and left["files"][result_file] == {"exists": False}
                 and not any(Path(command[name]).read_bytes() for command, name in (
                     (oracle, "stdout_log"), (product, "stdout_log"), (product, "stderr_log")))
