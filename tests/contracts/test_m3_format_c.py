@@ -74,7 +74,7 @@ class NativeFormatCReplay(unittest.TestCase):
             command = dict(argv=[str(image), name.removeprefix("12-c-"), str(here)], cwd=str(here), exit_code=0,
                            timed_out=False, timeout_seconds=30, max_output_bytes=65536,
                            started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
-                           supervisor_reason=None, capture={"truncated": False}, pid=42,
+                           supervisor_reason=None, pid=42,
                            stdin=logs["stdin"], stdout_log=logs["stdout"]["path"], stderr_log=logs["stderr"]["path"],
                            logs={key: logs[key] for key in ("stdout", "stderr")},
                            stdio={"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
@@ -109,7 +109,13 @@ class NativeFormatCReplay(unittest.TestCase):
                 lane_path = output / "lane.json"
                 selection = root / "selection.json"
                 report = root / (label + ".json")
-                selected_case = dict(lane["cases"][name], command={**command, **command_fields})
+                budget = command["max_output_bytes"]
+                observed = {stream: ref["size_bytes"] for stream, ref in command["logs"].items()}
+                overshoot = max(0, sum(observed.values()) - budget)
+                capture_report = dict(retained_budget_bytes=budget, observed_temporary_bytes=observed,
+                                      observed_overshoot_bytes=overshoot, truncated=overshoot > 0)
+                selected_command = {**command, "capture": capture_report, **command_fields}
+                selected_case = dict(lane["cases"][name], command=selected_command)
                 write_json(lane_path, dict(lane, cases={name: selected_case}))
                 write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(handoff),
                                            native={target: {"format_c": identity(lane_path)}}))
