@@ -71,8 +71,9 @@ class PackageBuild:
     def input_sources(self):
         sources = {f'sdk/{source}': f'tests/native/{repo}' for source, repo, _ in self.hosts.values()}
         sources[PUBLIC_HEADER] = 'include/qaplet.h'
-        fixture_source = 'tests/fixtures/' + PurePosixPath(self.fixtures).name
-        sources.update({f'{self.fixtures}/{name}': f'{fixture_source}/{name}' for name in self.fixture_files})
+        for name in self.fixture_files:
+            member = PurePosixPath(self.fixtures) / name
+            sources[str(member)] = 'tests/fixtures/' + str(member.relative_to('sdk'))
         return sources
 
 

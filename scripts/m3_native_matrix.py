@@ -36,6 +36,7 @@ import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
+import m3_stream_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1687,7 +1688,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("abort_c", m3_abort_c), ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("buffer_c", m3_buffer_c),
-                          ("product_cli", m3_product_cli), ("readline_c", m3_readline_c)):
+                          ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
+                          ("readline_c", m3_readline_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
