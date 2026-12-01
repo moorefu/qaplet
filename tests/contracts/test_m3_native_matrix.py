@@ -16,7 +16,7 @@ sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_current_process_suite,
                               replay_oracle_case, replay_relocated,
-                              verify_case_files,
+                              verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 import sdk_node_example
@@ -24,6 +24,18 @@ from workflow_support import identity, write_json
 
 
 class PackageResolutionRouteContract(unittest.TestCase):
+    def test_fixed_package_tree_requires_exact_companion_spelling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "entry.cjs").touch()
+            wrong_spelling = "node_modules/sample/Package.json"
+            package = root / wrong_spelling
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"{}")
+            verify_package_tree(Originals([]), str(root), "entry.cjs", [wrong_spelling])
+            with self.assertRaisesRegex(ValueError, "case tree differs from the fixed graph"):
+                verify_package_tree(Originals([]), str(root), "entry.cjs", ["node_modules/sample/package.json"])
+
     def test_catalog_routes_only_source_asserted_package_contracts(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"

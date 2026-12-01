@@ -844,11 +844,13 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
 
 def verify_package_tree(originals, cwd, fixture, companions):
     root = originals.path(cwd)
-    files = {Path(name) for name in (fixture, *companions)}
-    directories = {parent for path in files for parent in path.parents if parent != Path(".")}
-    actual = {path.relative_to(root) for path in root.rglob("*")}
-    require(actual == files | directories
-            and all((root / parent).resolve() == root / parent for parent in directories),
+    # WindowsPath equality folds case even in case-sensitive directories.
+    files = [Path(name) for name in (fixture, *companions)]
+    directories = {parent.as_posix() for path in files for parent in path.parents if parent.parts}
+    expected = {path.as_posix() for path in files} | directories
+    actual = {path.relative_to(root).as_posix() for path in root.rglob("*")}
+    parents = (root / name for name in directories)
+    require(actual == expected and all(path.resolve().as_posix() == path.as_posix() for path in parents),
             "Package resolution case tree differs from the fixed graph")
 
 
