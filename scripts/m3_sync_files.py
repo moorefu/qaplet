@@ -37,7 +37,8 @@ def preflight_file(originals, ref, recorded, local, limit, *, exact=None):
 
 
 def preflight_capture(originals, command, target, cwd, local, limit):
-    from m3_native_matrix import DARWIN_CLEANUP_LOG_LIMIT, TARGETS, verify_differential_execution
+    from m3_native_matrix import (DARWIN_CLEANUP_LOG_LIMIT, TARGETS, preflight_successful_capture,
+                                  verify_differential_execution)
 
     require(record_path(command['cwd']) == cwd, 'Filesystem command working directory differs')
     require(type(command['pid']) is int and command['pid'] > 0, 'Filesystem command requires a positive PID')
@@ -68,6 +69,7 @@ def preflight_capture(originals, command, target, cwd, local, limit):
                                exact=0 if name == 'stdin.bin' else None) for name, ref in files.items()]
     require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= budget,
             'Filesystem combined capture exceeds its budget')
+    preflight_successful_capture(command)
     require(len(set(physical)) == len(physical), 'Filesystem captures share a physical file')
     return refs, set(physical)
 

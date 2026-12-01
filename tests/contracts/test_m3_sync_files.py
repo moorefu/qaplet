@@ -36,7 +36,10 @@ class SyncFileCatalog(unittest.TestCase):
             command = {
                 'cwd': str(cwd), 'pid': 1, 'exit_code': 0,
                 'started_at': '2026-01-01T00:00:00+00:00', 'finished_at': '2026-01-01T00:00:01+00:00',
-                'max_output_bytes': 1, 'capture': {'retained_budget_bytes': 1},
+                'timed_out': False, 'supervisor_reason': None, 'max_output_bytes': 1,
+                'capture': {'retained_budget_bytes': 1, 'truncated': False,
+                            'observed_temporary_bytes': {'stdout': 1, 'stderr': 1},
+                            'observed_overshoot_bytes': 0},
                 'stdin': identity(raw / 'stdin.bin'), 'logs': streams, 'supervisor_cleanup': {},
                 **{name + '_log': ref['path'] for name, ref in streams.items()},
             }
@@ -55,7 +58,24 @@ class SyncFileCatalog(unittest.TestCase):
                 preflight()
             command['max_output_bytes'] = command['capture']['retained_budget_bytes'] = 2
             preflight()
+            preflight('win-x64')
 
+            capture = command['capture']
+            capture['observed_temporary_bytes']['stdout'] = 12345
+            with self.assertRaisesRegex(ValueError, 'Completed capture counters'):
+                preflight()
+            capture['observed_temporary_bytes']['stdout'] = 1
+            capture['observed_overshoot_bytes'] = 67890
+            with self.assertRaisesRegex(ValueError, 'Completed capture counters'):
+                preflight('win-x64')
+            capture['truncated'] = True
+            preflight()
+            capture['truncated'] = False
+            command['exit_code'] = 1
+            preflight()
+
+            command['exit_code'] = 0
+            capture['observed_overshoot_bytes'] = 0
             group = {}
             for phase in ('before', 'after'):
                 logs = {}

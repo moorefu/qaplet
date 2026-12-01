@@ -761,6 +761,12 @@ def preflight_complete_capture(command):
             "Completed capture counters differ from the retained stdout, stderr or budget")
 
 
+def preflight_successful_capture(command):
+    if (command["exit_code"] == 0 and command["timed_out"] is False
+            and command["supervisor_reason"] is None and command["capture"]["truncated"] is False):
+        preflight_complete_capture(command)
+
+
 def preflight_case_cleanup(originals, command, target, capture, local, *, complete=True):
     group = (command.get("supervisor_cleanup") or {}).get("darwin_group")
     if TARGETS[target][0] != "Darwin":

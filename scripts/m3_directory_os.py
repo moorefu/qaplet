@@ -314,7 +314,8 @@ def physical_aliases(originals, directory, target, ordinary):
 
 
 def preflight_side(originals, side, local_root, case_root, case, role, target):
-    from m3_native_matrix import mutation_tree_entries, recorded_path, require, same_actual_leaf
+    from m3_native_matrix import (mutation_tree_entries, preflight_successful_capture, recorded_path,
+                                  require, same_actual_leaf)
 
     def bind(ref, relative, limit, exact=None):
         expected = case_root / relative
@@ -344,6 +345,7 @@ def preflight_side(originals, side, local_root, case_root, case, role, target):
         require(stream == "stdin" or ref["path"] == command[stream + "_log"], "Directory OS raw stream path differs")
         output_size += bind(ref, capture + name, budget, 0 if stream == "stdin" else None)
     require(output_size <= budget, "Directory OS combined capture exceeds its budget")
+    preflight_successful_capture(command)
     cleanup = command["supervisor_cleanup"]
     if target.startswith("darwin-"):
         group = cleanup["darwin_group"]
