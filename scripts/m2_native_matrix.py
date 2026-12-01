@@ -99,6 +99,42 @@ def command_for(case):
     return case.get("command") or case.get("commands", [None])[0]
 
 
+def verify_backend_commands(incoming, evidence):
+    from core_gate import interval, require
+
+    host = incoming["host"]
+    intel_darwin = (host["os"], host["cpu"], host["execution_arch"], host["execution_mode"]) == (
+        "Darwin", "x86_64", "x86_64", "native")
+    commands = incoming["commands"]
+    for command in commands:
+        code = command["exit_code"]
+        require(command["timed_out"] is False and type(code) is int, "Backend command incomplete")
+        stdout = evidence.read(command["stdout_log"])
+        stderr = evidence.read(command["stderr_log"])
+        if code == 0:
+            continue
+
+        argv = command["argv"]
+        require(intel_darwin and code == 1 and isinstance(argv, list) and len(argv) == 3 and
+                argv[:2] == ["/usr/sbin/sysctl", "-n"] and
+                argv[2] in ("sysctl.proc_translated", "hw.optional.arm64"), "Backend command incomplete")
+        key = argv[2]
+        require(sum(other["argv"] == argv for other in commands) == 1 and
+                all(not case or all(case.get(log) != command[log] for log in ("stdout_log", "stderr_log"))
+                    for case in (command_for(row) for row in incoming["cases"])),
+                "Unavailable Intel Darwin host probe cannot replace a backend command")
+        require(all(isinstance(command.get(field), str) for field in ("started_at", "finished_at")),
+                "Backend host probe requires recorded timestamps")
+        timeout = command["timeout_seconds"]
+        require(type(timeout) is int and timeout > 0, "Backend host probe requires a positive recorded deadline")
+        interval(command)
+        expected = f"sysctl: unknown oid '{key}'\n"
+        recorded = host.get("translation", {}).get(key, {})
+        require(not stdout and stderr == expected.encode("utf-8") and type(recorded.get("exit_code")) is int and
+                recorded == {"exit_code": 1, "stdout": "", "stderr": expected},
+                "Intel Darwin host probe differs from retained output")
+
+
 def validate_cycle(incoming, producer, evidence, mode, minimum):
     from build_ape import identity
     from core_gate import require, same
@@ -798,9 +834,7 @@ def evaluate(args, report):
                     else:
                         for row in cases:
                             require(module.matches_contract(row, observed), "Actual backend semantics differ")
-                    for command in incoming["commands"]:
-                        require(not command["timed_out"] and command["exit_code"] == 0, "Backend command incomplete")
-                        evidence.read(command["stdout_log"]);evidence.read(command["stderr_log"])
+                    verify_backend_commands(incoming, evidence)
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
                     validate_cycle(incoming, producer, evidence, mode, minimum)
