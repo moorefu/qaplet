@@ -57,6 +57,28 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c')
 
+    def test_stream_c_routes_an_ubuntu_link_to_all_five_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        steps = supply['steps']
+        build, = [step for step in steps if 'build-stream-c ' in step.get('run', '')]
+        seal = next(step for step in steps if step.get('id') == 'seal')
+        upload = next(step for step in steps if step.get('id') == 'upload-supply')
+        self.assertLess(steps.index(seal), steps.index(build))
+        self.assertLess(steps.index(build), steps.index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-stream-c --supply out/m3-ci/supply '
+                                      '--commit ${{ github.sha }}')
+        native = jobs['native']
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if '--lane stream-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane stream-c --supply out/m3-ci/supply '
+                                    '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c')
+
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
