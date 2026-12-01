@@ -45,9 +45,8 @@ class PackageResolutionRouteContract(unittest.TestCase):
             catalog = json.loads(report.read_bytes())
         suite = "tests/fixtures/node-package/oracle-suite.json"
         cases = catalog["cases"]
-        formal = {"13-conditions.cjs", "13-conditions.mjs", "13-targets.cjs", "13-targets.mjs", "13-create-require.mjs"}
-        self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, formal)
+        formal = {"13-conditions.cjs", "13-conditions.mjs", "13-targets.cjs", "13-targets.mjs",
+                  "13-create-require.mjs", "13-search.cjs", "13-search.mjs"}
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         for case_id in formal:
             with self.subTest(case_id=case_id):
@@ -56,7 +55,15 @@ class PackageResolutionRouteContract(unittest.TestCase):
                 self.assertEqual((ROOT / cases[case_id]["source"]), (ROOT / suite).parent / entries[run_id]["fixture"])
                 self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in catalog["native"]})
         self.assertEqual(set(entries) - {case_id.replace(".", "-") for case_id in formal},
-                         {"13-entry-cjs", "13-search-cjs", "13-search-mjs"})
+                         {"13-entry-cjs"})
+        additional = {"13-bare-fallback", "13-colon-imports", "13-encoded-subpath", "13-legacy.cjs", "13-legacy.mjs"}
+        self.assertEqual({case_id for case_id, case in cases.items()
+                          if case["route"] and case["route"]["suite"] == suite}, formal | additional)
+        for case_id in additional:
+            with self.subTest(case_id=case_id):
+                self.assertEqual(cases[case_id]["route"], {"suite": suite, "cases": [case_id]})
+                self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in catalog["native"]})
+        self.assertIsNone(cases["13-os-packages"]["route"])
         for entry in entries.values():
             self.assertEqual(entry["stdio"], "regular-files")
             self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
@@ -674,7 +681,7 @@ class OracleInvocationContract(unittest.TestCase):
                 def observe(args, report):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
-                    report["cases"] = []
+                    report.update(cases=[], oracle={"executable": {"path": "test-node"}}, flags=[])
                     if args.suite == checkpoints:
                         self.assertEqual(os.environ["QAPLET_CHECKPOINT_FORBIDDEN"], "checkpoint-forbidden")
                         self.assertEqual(os.environ["NODE_OPTIONS"], "qaplet-checkpoint-sentinel-NODE_OPTIONS")
@@ -695,11 +702,13 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
+                        patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
+                collect_packages.assert_called_once()
 
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
