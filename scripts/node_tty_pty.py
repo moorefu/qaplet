@@ -2,14 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Run a public terminal fixture on a Linux controlling PTY."""
 import argparse
-import fcntl
 import os
-import pty
 import select
 import signal
 import struct
 import subprocess
-import termios
 import time
 from pathlib import Path
 
@@ -17,6 +14,8 @@ from foundation import host_facts
 from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD
 from workflow_support import identity, now, write_json
 
+PTY_WATCHDOG_SECONDS = 10
+PTY_REAP_SECONDS = 5
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 SIGNAL_CASES = {
@@ -32,7 +31,12 @@ SIGNAL_CASES = {
 }
 
 
-def run(command, log, case, cwd=None):
+def run(command, log, case, cwd=None, *, env=None):
+    import fcntl
+    import pty
+    import termios
+
+    started_ns = time.monotonic_ns() if env is not None else None
     started = now()
     inputs = [identity(arg) for arg in command if Path(arg).is_file()]
     master, slave = pty.openpty()
@@ -68,9 +72,10 @@ def run(command, log, case, cwd=None):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         before = termios.tcgetattr(slave)
         shared_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+        environment = os.environ if env is None else env
         child = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
-                                 preexec_fn=controlling_terminal, env={**os.environ, 'TERM': 'xterm-256color'})
-        deadline = time.monotonic() + 10
+                                 preexec_fn=controlling_terminal, env={**environment, 'TERM': 'xterm-256color'})
+        deadline = time.monotonic() + PTY_WATCHDOG_SECONDS
         raw = None
         ready = False
         while time.monotonic() < deadline:
@@ -112,7 +117,7 @@ def run(command, log, case, cwd=None):
         killed = child.poll() is None
         if killed:
             child.kill()
-        child.wait(timeout=5)
+        child.wait(timeout=PTY_REAP_SECONDS)
         after = termios.tcgetattr(slave)
         after_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
         os.write(slave, b'tty:borrower\n')
@@ -154,7 +159,9 @@ def run(command, log, case, cwd=None):
         log.write_bytes(transcript)
         modes = [[*mode[:6], [value[0] if isinstance(value, bytes) else value for value in mode[6]]]
                  if mode is not None else None for mode in (before, raw, after)]
-        return {'argv': command, 'case': case, 'started_at': started, 'finished_at': now(),
+        finished = now()
+        finished_ns = time.monotonic_ns() if started_ns is not None else None
+        result = {'argv': command, 'case': case, 'started_at': started, 'finished_at': finished,
                 'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
                 'actions': actions, 'exit_hook': identity(exit_hook) if signal_case and exit_hook.is_file() else None,
                 'busy_gate': identity(busy_gate) if signal_case and busy_gate.is_file() else None,
@@ -162,10 +169,14 @@ def run(command, log, case, cwd=None):
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
                 'transcript': identity(log), 'status': 'pass' if all(checks.values()) else 'fail'}
+        if started_ns is not None:
+            result['watchdog'] = {'timeout_seconds': PTY_WATCHDOG_SECONDS, 'reap_timeout_seconds': PTY_REAP_SECONDS,
+                                  'started_monotonic_ns': started_ns, 'finished_monotonic_ns': finished_ns}
+        return result
     finally:
         if child is not None and child.poll() is None:
             child.kill()
-            child.wait(timeout=5)
+            child.wait(timeout=PTY_REAP_SECONDS)
         os.close(slave)
         os.close(master)
 

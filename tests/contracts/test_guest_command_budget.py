@@ -435,6 +435,51 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
                     verify_guest_transport(evidence, report, {}, sdk_64k=True)
 
 
+    def test_replay_requires_sequential_guest_uptime_and_manifest_order(self):
+        if len(self.guest['cases']) < 3 or 'elapsed_centiseconds' not in self.guest['cases'][0]:
+            self.skipTest('Three timed SDK guest commands required')
+        token = ('QAPLET_' + self.guest['report_id'].replace('-', '')).encode()
+        body = Evidence({}, ROOT).read(self.guest['qemu']['protocol']['log']).rpartition(token + b' JOURNAL ')[0]
+        second, third = self.guest['cases'][1:3]
+
+        def rows(case):
+            prefix = token + f" CASE {case['case_id']} ".encode()
+            return b''.join(line for line in body.splitlines(keepends=True) if line.startswith(prefix))
+
+        second_rows, third_rows = rows(second), rows(third)
+        prior_finish = re.search(rb' UPTIME [0-9.]+ ([0-9.]+)\n', second_rows)[1]
+        previous = int(prior_finish.replace(b'.', b''))
+        original = next(line for line in third_rows.splitlines(keepends=True) if b' UPTIME ' in line)
+        prefix = original.split(b' UPTIME ')[0] + b' UPTIME '
+
+        def sample(ticks):
+            return f'{ticks // 100}.{ticks % 100:02}'.encode()
+
+        def substitute(start):
+            row = prefix + sample(start) + b' ' + sample(start + third['elapsed_centiseconds']) + b'\n'
+            return body.replace(original, row, 1)
+
+        for changed, reason in (
+            (substitute(previous), None),
+            (substitute(previous - 1), 'guest command uptime overlaps its predecessor'),
+            (body.replace(second_rows + third_rows, third_rows + second_rows, 1), 'journal command order'),
+        ):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temporary:
+                raw = changed + token + f' JOURNAL {len(changed)} {hashlib.sha256(changed).hexdigest()}\n'.encode()
+                report = deepcopy(self.guest)
+                journal = report['qemu']['protocol']['log']
+                journal.update(sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
+                for case in report['cases']:
+                    case['protocol_log'] = journal
+                replacement = Path(temporary) / 'qemu-evidence.log'
+                replacement.write_bytes(raw)
+                evidence = Evidence({'path_mappings': [{'source': journal['path'], 'root': replacement}]}, ROOT)
+                if reason is None:
+                    verify_guest_transport(evidence, report, {}, sdk_64k=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify_guest_transport(evidence, report, {}, sdk_64k=True)
+
 PREVIOUS_RUNNER = {
     'sha256': 'a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716',
     'size_bytes': 32998,

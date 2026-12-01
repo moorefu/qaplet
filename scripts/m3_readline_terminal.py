@@ -11,12 +11,15 @@ import m3_readline_c as readline
 import m3_readline_console as console
 import m3_tty as tty
 import m3_tty_classic_console as classic
+from core_gate import interval
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, fingerprint, host_logs,
-                             native_launcher, record_path, require, selected_file, verify_interval,
+                             native_launcher, record_path, require, selected_file,
                              verify_receipt_lineage)
 from m3_format_c import compile_consumer
+from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 from node_oracle import require_native_host, supervised
 from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES
+from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS, run as run_pty
 from startup import check_ci_commit
 from workflow_support import identity, write_json
 
@@ -41,6 +44,11 @@ REVIEWED = {
 }
 RECIPE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_evidence.py', readline.DRIVER, 'scripts/sdk_node_tty.py')
 WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
+LINUX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
+PTY_COMMON_CHECKS = {'mode_restored', 'flags_restored', 'borrower_usable', 'process_reaped', 'exit_ok'}
+PTY_INTERACTIVE_CHECKS = {'resize_observed', 'raw_observed', 'terminal_payload_observed', 'raw_ctrl_c', 'readline_closed'}
+# The outer measurement includes PTY setup, capture polling and evidence writes.
+PTY_INTERVAL_SECONDS = PTY_WATCHDOG_SECONDS + PTY_REAP_SECONDS + 1
 PTY_OBSERVATION = 'pty-observation.json'
 RAW_LIMITS = {**classic.RAW_LIMITS, console.INPUT_READY: 0, tty.PTY_LOG: 65536, PTY_OBSERVATION: 16384,
               tty.MODE_LOG: 8192}
@@ -66,8 +74,13 @@ def verify_build(originals, build_ref, handoff_ref, handoff):
     return public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver=readline.DRIVER)
 
 
+def recipe_drivers(target):
+    return RECIPE_DRIVERS if target == 'win-x64' else (*RECIPE_DRIVERS, LINUX_ENVIRONMENT_DRIVER)
+
+
 def driver_names(target):
-    return (*RECIPE_DRIVERS, *WINDOWS_DRIVERS) if target == 'win-x64' else RECIPE_DRIVERS
+    names = recipe_drivers(target)
+    return (*names, *WINDOWS_DRIVERS) if target == 'win-x64' else names
 
 
 def stage_drivers(output, report):
@@ -89,7 +102,7 @@ def check_drivers(originals, directory, lane, producer):
         taken, saved = record['executed'], record['retained']
         require(record_path(taken['path']) == workspace / name and fingerprint(taken) == fingerprint(saved) == expected,
                 'Readline terminal driver differs: ' + name)
-        if name in RECIPE_DRIVERS:
+        if name in recipe_drivers(lane['target']):
             require(recipe[name] == expected, 'Readline terminal driver differs from the SDK recipe: ' + name)
         selected_file(originals, saved, directory / 'drivers' / Path(name).name)
 
@@ -120,6 +133,17 @@ def terminal_argv(lane, loader, oracle, side):
     if side == console.ORACLE:
         return [*oracle, fixture, 'oracle']
     return [*loader, lane['product']['path'], 'run', '--compat=node', fixture]
+
+
+def pty_environment_profile():
+    return {'profile': 'node-sanitized', 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES)}
+
+
+def run_linux_pty(argv, here, side):
+    command = run_pty(argv, here / tty.PTY_LOG, 'host' if side == console.SDK else 'readline',
+                      cwd=here, env=node_environment())
+    command['environment'] = pty_environment_profile()
+    return command
 
 
 def run(args, output, supply, loader, report, lineage, originals):
@@ -158,9 +182,7 @@ def run(args, output, supply, loader, report, lineage, originals):
                 bridge = report['bridge']
                 command = classic.run(here, bridge['executable']['path'], bridge['driver']['path'], [side, *argv])
             else:
-                from node_tty_pty import run as run_pty
-
-                command = run_pty(argv, here / tty.PTY_LOG, 'host' if side == console.SDK else 'readline', cwd=here)
+                command = run_linux_pty(argv, here, side)
                 write_json(here / PTY_OBSERVATION, command)
             rows[side] = {'command': command, 'raw': retained_outputs(here, raw_names(case_id, side, windows))}
     work = output / 'cases' / LIMITS
@@ -224,12 +246,27 @@ def preflight(originals, directory, cases, windows):
 def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
     command = json.loads(paths[PTY_OBSERVATION].read_bytes())
     require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
-    verify_interval(command)
+    checks = command['checks']
+    expected_checks = PTY_COMMON_CHECKS if side == console.SDK else PTY_COMMON_CHECKS | PTY_INTERACTIVE_CHECKS
+    require(command['status'] == 'pass' and isinstance(checks, dict) and set(checks) == expected_checks
+            and all(value is True for value in checks.values()), 'Readline PTY driver reported a nonpassing observation')
+    start, finish = interval(command)
+    require((finish - start).total_seconds() <= PTY_INTERVAL_SECONDS,
+            'Readline PTY wall interval exceeded the watchdog allowance')
+    watchdog = command['watchdog']
+    started_ns, finished_ns = watchdog['started_monotonic_ns'], watchdog['finished_monotonic_ns']
+    require(type(watchdog['timeout_seconds']) is int and watchdog['timeout_seconds'] == PTY_WATCHDOG_SECONDS
+            and type(watchdog['reap_timeout_seconds']) is int and watchdog['reap_timeout_seconds'] == PTY_REAP_SECONDS
+            and type(started_ns) is int and type(finished_ns) is int
+            and 0 <= started_ns < finished_ns <= started_ns + PTY_INTERVAL_SECONDS * 10**9,
+            'Readline PTY monotonic interval or watchdog differs')
+    require(classic.same_typed(command['environment'], pty_environment_profile()),
+            'Readline PTY environment profile differs')
     require(command['argv'] == argv and record_path(command['cwd']) == here
             and command['case'] == ('host' if side == console.SDK else 'readline')
             and command['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
             and command['timed_out_and_killed'] is False and type(command['exit_code']) is int
-            and command['exit_code'] == 0 and command['checks']['process_reaped'] is True
+            and command['exit_code'] == 0
             and command['exit_hook'] is None and command['busy_gate'] is None,
             'Readline PTY controlling process, profile or exit differs')
     require_native_host(command['host'], 'linux-x64')

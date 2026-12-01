@@ -338,6 +338,7 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     require(item["signature_chain"]["status"] == "pass" and item["signature_chain"]["signer_fingerprint"] == lock["signer_fingerprint"], "Guest signature provenance mismatch")
     token = "QAPLET_" + item["report_id"].replace("-", "")
     observed_facts, hashes, after, records, done = {}, {}, {}, {}, 0
+    case_fields = []
     for line in serial.splitlines():
         if not line.startswith(token + " "):
             continue
@@ -355,6 +356,8 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
             name, field, content = value.split(" ", 2)
             require(field not in records.setdefault(name, {}), "Duplicate serial case field")
             records[name][field] = content
+            if timed_sdk_64k:
+                case_fields.append((name, field))
         elif kind == "DONE":
             done += 1
         else:
@@ -377,8 +380,11 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     failed_exits = observed_failed_exits or {}
     require(set(failed_exits) <= set(cases), "Selected failed guest case is missing")
     fields = {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}
+    previous_finish = None
     if timed_sdk_64k:
         fields.add("UPTIME")
+        executed = unique(evidence.json(item["manifest"])["commands"])
+        require(list(cases) == list(executed), "SDK guest case order differs from executed manifest")
     for name, case in cases.items():
         if qemu.get("protocol") is not None:
             require(case.get("protocol_log") == qemu["protocol"]["log"], "Guest case refers to different protocol evidence")
@@ -399,11 +405,19 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
                     "SDK guest command elapsed time differs from sealed journal: " + name)
             require(type(case["timeout_seconds"]) is int and actual <= case["timeout_seconds"] * 100,
                     "SDK guest command exceeded deadline: " + name)
+            start = int(raw["UPTIME"].split()[0].replace(".", ""))
+            require(previous_finish is None or start >= previous_finish,
+                    "SDK guest command uptime overlaps its predecessor: " + name)
+            previous_finish = start + actual
         else:
             require("elapsed_centiseconds" not in case, "Unexpected guest elapsed time without uptime evidence")
         for field in ("stdout", "stderr"):
             actual = base64.b64decode(raw[field.upper()], validate=True)
             require(actual == evidence.read(case[field + "_log"]) and actual.decode("utf-8", "replace") == case["actual"][field], "Guest raw payload differs from serial")
+    if timed_sdk_64k:
+        field_order = ("CWD", "START", "UPTIME", "EXIT", "STDOUT", "STDERR", "END")
+        require(case_fields == [(name, field) for name in executed for field in field_order],
+                "SDK guest journal command order differs from executed manifest")
     return files, cases
 
 
