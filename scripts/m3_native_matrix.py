@@ -46,9 +46,11 @@ CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
+PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
+    PATH_URL: "Path/URL",
 }
 # Credit direct evidence for the declared APIs. Entry and relative search
 # remain supplementary observations.
@@ -71,6 +73,7 @@ SUITES = [
     CHILD_PROCESS,
     "tests/fixtures/node-oracle/buffer-suite.json",
     MODULE_FORMAT,
+    PATH_URL,
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
 ]
@@ -803,7 +806,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name == PACKAGE_RESOLUTION:
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
