@@ -18,6 +18,7 @@ from build_ape import BuildError
 from core_gate import interval
 import node_oracle
 import m3_abort_c
+import m3_application_evidence
 import m3_checkpoint_c
 import m3_format_c
 import m3_package_c
@@ -195,6 +196,9 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
+    for case_id, route in m3_application_evidence.routes(TARGETS).items():
+        require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
+        cases[case_id]["application_route"] = route
     return {
         "schema": "qaplet-m3-native-catalog.v1", "matrix": identity(MATRIX),
         "declarations": {entry["id"]: {key: entry[key] for key in ("status", "profiles", "difference")}
@@ -1268,6 +1272,16 @@ def evaluate(args):
     except (OSError, ValueError, KeyError, TypeError) as error:
         evidence["error"] = str(error)
         handoff = None
+    application_inputs = None
+    application_error = None
+    if handoff and any(lane in provided for lane in m3_application_evidence.LANES
+                       for provided in selection["native"].values()):
+        evidence["npm_acquisition"] = selection.get("npm_acquisition")
+        evidence["oracle_acquisition"] = selection.get("oracle_acquisition")
+        try:
+            application_inputs = m3_application_evidence.read_inputs(originals, selection, handoff, supplier)
+        except m3_application_evidence.REPLAY_ERRORS as error:
+            application_error = str(error)
     for slot in inventory["native"]:
         target = slot["target"]
         provided = selection["native"].get(target)
@@ -1295,6 +1309,8 @@ def evaluate(args):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row)
+        replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
+                                 application_inputs, application_error)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
@@ -1309,6 +1325,31 @@ def evaluate(args):
         evidence["status"] = "pass"
     write_json(args.report, evidence)
     return evidence["status"] != "pass"
+
+
+def replay_application_cases(originals, provided, target, selection, supply, producer, inventory, row, inputs, input_error):
+    required = row["cases"]
+    for lane in m3_application_evidence.LANES:
+        if lane not in provided:
+            continue
+        reference = provided[lane]
+        try:
+            routes = {case_id: route["cases"][target] for case_id in required["not_run"]
+                      if (route := inventory["cases"][case_id].get("application_route"))
+                      and route["lane"] == lane and target in route["cases"]}
+            require(routes, f"No collected {lane} application backend for {target}")
+            require(inputs, input_error)
+            report = m3_application_evidence.replay(originals, reference, lane, target, selection, supply,
+                                                    producer, inputs)
+            verified = set(report["verified_cases"])
+            require(all(set(variants) <= verified for variants in routes.values()),
+                    "Application replay did not verify all formal case variants")
+            row[lane] = {"receipt": reference, **report}
+            for case_id in routes:
+                required["not_run"].remove(case_id)
+                required["pass"].append(case_id)
+        except m3_application_evidence.REPLAY_ERRORS as error:
+            row[lane] = {"receipt": reference, "status": "invalid", "reason": str(error)}
 
 
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
@@ -1406,7 +1447,9 @@ def main():
     oracle.add_argument("--timeout", type=float, default=30)
     oracle.add_argument("--max-output-bytes", type=int, default=1024 * 1024)
     replay = sub.add_parser("evaluate")
-    replay.add_argument("--selection", required=True, type=Path)
+    replay.add_argument("--selection", required=True, type=Path,
+                        help="Native receipt selection. Commander and Clack require their lane.json plus "
+                             "independent oracle_acquisition and npm_acquisition references.")
     replay.add_argument("--report", required=True, type=Path)
     replay.add_argument("--path-map", action="append", default=[])
     replay.add_argument("--endurance-driver", type=Path, help="Select a reviewed original collection driver")
