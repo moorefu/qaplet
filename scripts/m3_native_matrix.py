@@ -22,6 +22,7 @@ import m3_checkpoint_c
 import m3_format_c
 import m3_package_c
 import m3_path_url_c
+import m3_product_cli
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1286,7 +1287,7 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
-        replay_public_c(originals, provided, target, supply_ref, handoff, row)
+        replay_public_cases(originals, provided, target, supply_ref, handoff, row)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
@@ -1303,15 +1304,16 @@ def evaluate(args):
     return evidence["status"] != "pass"
 
 
-def replay_public_c(originals, provided, target, supply_ref, handoff, row):
+def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
     for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("format_c", m3_format_c), ("abort_c", m3_abort_c), ("package_c", m3_package_c)):
+                          ("format_c", m3_format_c), ("abort_c", m3_abort_c), ("package_c", m3_package_c),
+                          ("product_cli", m3_product_cli)):
         receipt = provided.get(key)
         if not receipt:
             continue
         result = row[key] = {"receipt": receipt}
         try:
-            require(handoff.get("schema") == CI_SUPPLY, "Public C lane requires its matching Ubuntu CI supply")
+            require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
             lane = originals.read(receipt)
             m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
             outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)

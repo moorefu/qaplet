@@ -363,6 +363,11 @@
           "run": "python scripts/m3_ci.py run --lane package-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-c"
         },
         {
+          "name": "Run Qaplet-only public CLI contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane product-cli --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/product-cli"
+        },
+        {
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
