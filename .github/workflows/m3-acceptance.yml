@@ -418,6 +418,11 @@
           "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
+          "name": "Record Buffer NaN representation profile",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane numeric-nan-profile --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/numeric-nan-profile --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
           "id": "download-npm",
           "uses": "actions/download-artifact@v8",
           "if": "${{ !cancelled() && needs.oracle-inputs.outputs.npm-artifact-id != '' }}",
