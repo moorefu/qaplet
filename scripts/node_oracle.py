@@ -369,7 +369,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     cwd = directory if cwd is None else cwd
     record = {"argv": argv, "cwd": str(cwd), "started_at": started, "exit_code": None,
               "timeout_seconds": timeout, "timed_out": False, "supervisor_reason": None,
-              "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False}
+              "max_output_bytes": max_output_bytes, "product_cleanup_claimed": False,
+              "leader_observation": None}
     capture = directory.parent / (directory.name + "-capture")
     capture.mkdir()
     input_path = capture / "stdin.bin"
@@ -453,23 +454,36 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                        for name, path in pending.items()] if not capture_files else []
             for reader in readers:
                 reader.start()
-            deadline = time.monotonic() + timeout
+            watchdog_start = time.monotonic()
+            deadline = watchdog_start + timeout
+            running_at = 0.0
             while not limit.is_set():
+                sample_started = time.monotonic()
                 if darwin:
                     darwin_sample = darwin_group_sample(proc.pid)
                     exited, live = darwin_sample[3]
                     if live is None:
                         record['supervisor_reason'] = 'descendant_observation_unavailable'
                         break
-                    if exited and live == 0:
-                        break
-                elif done():
-                    remaining_processes = proc.live_descendants() if os.name=='nt' else posix_group_live(proc.pid, proc_root)
-                    if remaining_processes is None:
+                else:
+                    exited = done()
+                if exited:
+                    if record['leader_observation'] is None:
+                        # Bound the exit between the last live observation and the
+                        # first exit observation on the same clock as the watchdog.
+                        record['leader_observation'] = {
+                            'running_at_seconds': running_at,
+                            'exited_by_seconds': time.monotonic() - watchdog_start,
+                        }
+                    if not darwin:
+                        live = proc.live_descendants() if os.name == 'nt' else posix_group_live(proc.pid, proc_root)
+                    if live is None:
                         record['supervisor_reason'] = 'descendant_observation_unavailable'
                         break
-                    if remaining_processes == 0:
+                    if live == 0:
                         break
+                else:
+                    running_at = sample_started - watchdog_start
                 if capture_files and sum(path.stat().st_size for path in pending.values()) > max_output_bytes:
                     limit.set()
                     break

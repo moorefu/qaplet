@@ -25,12 +25,19 @@ class RootWaitRoute(unittest.TestCase):
             "finished_at": "2026-12-01T00:00:31.050000+00:00",
             "timeout_seconds": 60,
             "exit_code": 0,
+            "leader_observation": {"running_at_seconds": 30.9, "exited_by_seconds": 31.05},
         }
         m3_native_matrix.verify_root_wait(command)
+        m3_native_matrix.verify_root_wait({**command, "finished_at": "2026-12-01T00:01:00.500000+00:00"})
         for wrong in (
-            {"finished_at": "2026-12-01T00:00:30+00:00"},
-            {"finished_at": "2026-12-01T00:01:00.500000+00:00"},
+            {"finished_at": "2026-11-30T23:59:59+00:00"},
             {"finished_at": None},
+            {"leader_observation": None},
+            {"leader_observation": {"running_at_seconds": 30, "exited_by_seconds": 31.05}},
+            {"leader_observation": {"running_at_seconds": 1, "exited_by_seconds": 31.05}},
+            {"leader_observation": {"running_at_seconds": 31.5, "exited_by_seconds": 31.05}},
+            {"leader_observation": {"running_at_seconds": 60.5, "exited_by_seconds": 61}},
+            {"leader_observation": {"running_at_seconds": 31, "exited_by_seconds": float("inf")}},
             {"timeout_seconds": 30},
             {"timeout_seconds": True},
             {"timeout_seconds": float("inf")},

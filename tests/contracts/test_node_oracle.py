@@ -218,6 +218,17 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertEqual(side["command"]["supervisor_reason"], "output_limit")
             self.assertFalse(side["command"]["product_cleanup_claimed"])
 
+    def test_natural_exit_reports_ordered_monotonic_leader_observations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = self.invoke_controlled(Path(temp), [sys.executable, '-c', 'import time; time.sleep(.25)'],
+                                          timeout=5, stdio='regular-files')
+            command = data['cases'][0]['product']['command']
+            observed = command['leader_observation']
+            self.assertIsNone(command['supervisor_reason'])
+            self.assertEqual(command['exit_code'], 0)
+            self.assertGreaterEqual(observed['running_at_seconds'], 0)
+            self.assertGreaterEqual(observed['exited_by_seconds'], observed['running_at_seconds'])
+
     def test_regular_capture_retains_only_budget_and_reports_overshoot(self):
         with tempfile.TemporaryDirectory() as temp:
             data = self.invoke_controlled(Path(temp), [sys.executable, '-c',

@@ -44,6 +44,32 @@ class NativeTimerRoute(unittest.TestCase):
             self.assertEqual(case["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
         self.assertIsNone(catalog["cases"]["17-timer-shape"]["route"])
 
+    def test_timer_watchdog_depends_on_observed_liveness(self):
+        from m3_native_matrix import verify_timer_wait
+
+        command = {
+            "started_at": "2026-12-01T00:00:00+00:00",
+            "finished_at": "2026-12-01T00:00:15+00:00",
+            "timeout_seconds": 10,
+            "exit_code": 0,
+            "leader_observation": {"running_at_seconds": 9.9, "exited_by_seconds": 10.02},
+        }
+        verify_timer_wait(command)
+        for bounds in (
+            None, {},
+            {"running_at_seconds": 10.01, "exited_by_seconds": 10.02},
+            {"running_at_seconds": 0, "exited_by_seconds": float("inf")},
+            {"running_at_seconds": -0.01, "exited_by_seconds": 1},
+            {"running_at_seconds": False, "exited_by_seconds": 1},
+            {"running_at_seconds": 0, "exited_by_seconds": True},
+        ):
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                verified = {**command, "finished_at": "2026-12-01T00:00:09+00:00", "leader_observation": bounds}
+                verify_timer_wait(verified)
+        for wrong in ({"timeout_seconds": 11}, {"timeout_seconds": True}, {"exit_code": 0.0}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                verify_timer_wait({**command, **wrong})
+
     def test_collection_bounds_the_timer_supervisor_without_raising_a_stricter_timeout(self):
         host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                 "kernel": "10", "page_size": 4096}

@@ -892,11 +892,31 @@ def verify_differential_execution(command):
     return (finish - start).total_seconds()
 
 
+def observed_leader_running_time(command):
+    verify_differential_execution(command)
+    observation = command.get("leader_observation")
+    require(isinstance(observation, dict), "Missing monotonic leader observations")
+    running = observation.get("running_at_seconds")
+    exited = observation.get("exited_by_seconds")
+    require(type(running) in (int, float) and type(exited) in (int, float) and
+            0 <= running <= exited < math.inf, "Malformed monotonic leader observations")
+    return running
+
+
+def verify_timer_wait(command):
+    limit = command.get("timeout_seconds")
+    # A poll can observe exit after the cap if the supervisor was descheduled.
+    # Only a live observation past the deadline establishes that it overran.
+    require(type(limit) in (int, float) and 0 < limit <= TIMER_TIMEOUT and
+            observed_leader_running_time(command) <= limit,
+            "Timer command did not complete within bounded supervision")
+
+
 def verify_root_wait(command):
     limit = command.get("timeout_seconds")
     require(type(limit) in (int, float) and ROOT_WAIT_TIMEOUT <= limit < math.inf,
             "Root wait requires at least 60 seconds of outer supervision")
-    require(30 < verify_differential_execution(command) <= limit,
+    require(30 < observed_leader_running_time(command) <= limit,
             "Raw command did not sustain the required root wait")
 
 
@@ -946,14 +966,12 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE, ROOT / TIMERS):
+        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE):
             for side in (left, right):
-                command = side["command"]
-                elapsed = verify_differential_execution(command)
-                if suite == ROOT / TIMERS:
-                    limit = command.get("timeout_seconds")
-                    require(type(limit) in (int, float) and 0 < limit <= TIMER_TIMEOUT and elapsed <= limit,
-                            "Timer command did not complete within bounded supervision")
+                verify_differential_execution(side["command"])
+        if suite == ROOT / TIMERS:
+            for side in (left, right):
+                verify_timer_wait(side["command"])
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
