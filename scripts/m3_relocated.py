@@ -145,7 +145,7 @@ def verify_environment(command, target, cwd):
 
 def verify_capture(originals, command, directory, name, cwd, target, argv, code, stdin):
     from m3_native_matrix import (DARWIN_CLEANUP_LOG_LIMIT, check_command, check_stdio_cleanup,
-                                  preflight_complete_capture, verify_differential_execution)
+                                  observed_leader_running_time, preflight_complete_capture)
 
     require(command['argv'] == argv and command['cwd'] == cwd and type(command['exit_code']) is int
             and command['exit_code'] == code and command['product_cleanup_claimed'] is False,
@@ -154,7 +154,8 @@ def verify_capture(originals, command, directory, name, cwd, target, argv, code,
             type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT and
             type(command['max_output_bytes']) is int and command['max_output_bytes'] == OUTPUT_LIMIT,
             f'Relocation process or execution bounds differ: {name}')
-    verify_differential_execution(command)
+    require(observed_leader_running_time(command) <= TIMEOUT,
+            f'Relocation command exceeded its watchdog bounds: {name}')
     verify_environment(command, target, cwd)
     require(command['logs'].keys() == {'stdout', 'stderr'}, 'Relocation capture stream inventory differs')
     refs = {'stdin': command['stdin'], **command['logs']}

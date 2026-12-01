@@ -491,9 +491,11 @@ def score_discovery(row):
         return
     absent = {'status': 'not_run'}
     differential = row.get('oracle', {}).get('builtin_discovery', absent)
-    native = row.get('builtin_capabilities', {}).get('contracts', {}).get(DISCOVERY, absent)
+    lane = row.get('builtin_capabilities', {})
+    native = (dict(status='invalid', reason=lane['error']) if 'error' in lane
+              else lane.get('contracts', {}).get(DISCOVERY, absent))
     statuses = {differential['status'], native['status']}
-    if 'not_run' in statuses and statuses <= {'pass', 'not_run'}:
+    if 'not_run' in statuses and statuses <= {'pass', 'not_run'} and (not lane or native['status'] == 'pass'):
         return
     required['not_run'].remove(DISCOVERY)
     if statuses == {'pass'}:

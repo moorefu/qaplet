@@ -421,7 +421,9 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
         require(restoration_proven(modes, routes)
                 and all(sdk_mode(row[stage], windows) for row in modes for stage in ('before', 'raw', 'after')),
                 'Native SDK terminal lifecycle mode inventory or restoration differs')
-        require(native_handle_limit_proven(json.loads(paths[HANDLE_LOG].read_bytes()), windows=windows),
+        handles = json.loads(paths[HANDLE_LOG].read_bytes())
+        require(native_handle_limit_proven(handles, windows=windows)
+                and all(sdk_mode(handles[stage], windows) for stage in ('before', 'after_refusal', 'after_retry')),
                 'Native SDK handle limit rejection, rollback, or retry differs')
         if not windows:
             typed = {'natural': (0, 6), 'exception': (7, 2), 'exit': (0, 5), 'stop': (23, 3),

@@ -1954,7 +1954,7 @@ def evaluate(args):
         if provided.get("oracle"):
             try:
                 replay_target_oracle(originals, provided["oracle"], target, supply_ref, handoff, inventory, row,
-                                     selected_acquisition)
+                                     selected_acquisition, builtin_selected="builtin_capabilities" in provided)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row,
@@ -2037,7 +2037,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
                           ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli)):
         receipt = provided.get(key)
-        if not receipt:
+        if not receipt and not (consumer is m3_builtin_capabilities and key in provided):
             continue
         result = row[key] = {"receipt": receipt}
         try:
@@ -2106,7 +2106,8 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
     return suites
 
 
-def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition):
+def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition,
+                         *, builtin_selected=False):
     index = originals.read(index_ref)
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
     native_host(index["host"], target)
@@ -2175,7 +2176,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     builtin = suites.get(m3_builtin_capabilities.SUITE, {})
     discovery = builtin.get("04-builtin-common")
     frozen_discovery = discovery and (archived_discovery or discovery.get("historical_builtin"))
-    if discovery and not frozen_discovery:
+    if frozen_discovery and builtin_selected:
+        row["oracle"]["builtin_discovery"] = {**discovery, "historical_builtin": True}
+    elif discovery and not frozen_discovery:
         row["oracle"]["builtin_discovery"] = discovery
     missing = builtin.get(m3_builtin_capabilities.MISSING)
     if missing and not missing.get("historical_builtin"):
@@ -2184,7 +2187,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     for case_id in required["not_run"][:]:
         contract = inventory["cases"][case_id]
         route = contract["route"]
-        historical_discovery = case_id == m3_builtin_capabilities.DISCOVERY and frozen_discovery
+        historical_discovery = case_id == m3_builtin_capabilities.DISCOVERY and frozen_discovery and not builtin_selected
         if (not route or route["suite"] not in suites or contract.get("c_route")
                 or contract.get("native_route") and not historical_discovery):
             continue
