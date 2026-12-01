@@ -109,7 +109,7 @@ class M3WorkflowContract(unittest.TestCase):
                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c')
 
-    def test_sync_files_execution_and_capabilities_are_supplied_and_run_on_all_native_targets(self):
+    def test_public_c_lanes_are_supplied_and_run_on_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
         native = jobs['native']
@@ -119,7 +119,7 @@ class M3WorkflowContract(unittest.TestCase):
         steps = supply['steps']
         seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
         upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
-        for lane in ('sync-files-c', 'execution-c', 'builtin-capabilities'):
+        for lane in ('sync-files-c', 'execution-c', 'builtin-capabilities', 'signals-c'):
             with self.subTest(lane=lane):
                 build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
                 self.assertLess(seal, steps.index(build))
@@ -134,6 +134,15 @@ class M3WorkflowContract(unittest.TestCase):
                                  f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
                                  '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
                                  f'--output out/m3-ci/results/{lane}')
+
+    def test_system_signals_run_only_with_the_declared_native_backends_and_signed_oracle(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        run, = [step for step in jobs['native']['steps'] if '--lane signals-cli ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' "
+                                    "&& (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+        self.assertIn('--oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json',
+                      run['run'])
 
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'

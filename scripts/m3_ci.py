@@ -33,6 +33,8 @@ import m3_package_c
 import m3_path_url_c
 import m3_process_diagnostics
 import m3_process_view_c
+import m3_signals_c
+import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
 import m3_stream_c
@@ -73,7 +75,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
-            m3_execution_c.SCOPE: m3_execution_c}
+            m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 
@@ -443,12 +445,14 @@ def run(args):
         require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
                 'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
-        if args.lane in NATIVE_PUBLIC_CASES:
+        if args.lane in NATIVE_PUBLIC_CASES or args.lane == m3_signals_cli.SCOPE:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
             if args.lane == m3_tty.SCOPE:
                 m3_tty.run(args, output, supply, loader, report, lineage, originals)
+            elif args.lane == m3_signals_cli.SCOPE:
+                m3_signals_cli.run(args, output, supply, loader, report, lineage, originals)
             else:
                 case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
                                if args.lane == m3_process_diagnostics.SCOPE else {})
@@ -745,7 +749,7 @@ def main():
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', *NATIVE_PUBLIC_CASES))
+                                 'm2-c9', m3_signals_cli.SCOPE, *NATIVE_PUBLIC_CASES))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
@@ -753,8 +757,11 @@ def main():
     runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
-        if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE) and not (args.oracle_cache and args.oracle_receipt):
+        if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE) and not (
+                args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
+        if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
+            parser.error('System signal acceptance requires Linux or Windows x64')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:

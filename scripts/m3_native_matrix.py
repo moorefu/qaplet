@@ -41,6 +41,8 @@ import m3_package_cli
 import m3_path_url_c
 import m3_process_diagnostics
 import m3_process_view_c
+import m3_signals_c
+import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
 import m3_stream_c
@@ -289,7 +291,7 @@ def catalog():
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
                             ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
-                            ("execution_c", m3_execution_c.CONTRACTS)):
+                            ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS)):
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
@@ -297,6 +299,10 @@ def catalog():
         "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
     }
     cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
+    for target, (case_id, driver) in m3_signals_cli.BACKENDS.items():
+        require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
+                f"Wrong or overlapping system signal evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "signals_cli", "target": target, "driver": driver}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -1990,14 +1996,17 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
-                           ("readline_c", m3_readline_c), ("tty_c", m3_tty),
-                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
+                          ("readline_c", m3_readline_c), ("tty_c", m3_tty),
+                          ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
+                          ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli)):
         receipt = provided.get(key)
         if not receipt:
             continue
         result = row[key] = {"receipt": receipt}
         try:
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
+            if consumer is m3_signals_cli:
+                require(target in m3_signals_cli.BACKENDS, "No declared system signal route on this target")
             if consumer is m3_execution_c:
                 result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
                 lane = consumer.read_lane(originals, receipt)
