@@ -1,0 +1,115 @@
+{
+  "cases": [
+    {
+      "id": "21-root-handled",
+      "api": "process uncaughtExceptionMonitor/uncaughtException",
+      "option": "Root error identity, event order, origin and natural exit",
+      "fixture": "root-handled.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "files": ["events.log"],
+      "trace": {
+        "file": "events.log",
+        "events": [
+          ["monitor", true, "TypeError", "E_ORIGINAL", "uncaughtException"],
+          ["uncaught", true, "TypeError", "E_ORIGINAL", "uncaughtException"],
+          ["exit", 0]
+        ]
+      }
+    },
+    {
+      "id": "21-exception-error-channels",
+      "api": "node:fs and node:timers/promises",
+      "option": "Sync and callback errors, distinct Promise rejection and fixed error fields",
+      "fixture": "channels.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "files": ["events.log", "missing-ticket-21-entry.data"],
+      "absent_files": ["missing-ticket-21-entry.data"],
+      "trace": {
+        "file": "events.log",
+        "events": [
+          ["sync", "Error", "ENOENT", true, "open", "missing-ticket-21-entry.data", false],
+          ["returned-promise", true],
+          ["rejection", "AbortError", "ABORT_ERR", true, true, false, false, false],
+          ["callback", "uncaughtException", "Error", "ENOENT", true, "open", "missing-ticket-21-entry.data", false]
+        ]
+      }
+    },
+    {
+      "id": "21-initial-rejection-batch",
+      "api": "process unhandledRejection",
+      "option": "Early handler addition within the initial rejection batch",
+      "fixture": "initial-batch.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "arguments": ["trace.json"],
+      "files": ["trace.json"],
+      "trace": {
+        "file": "trace.json",
+        "events": [
+          ["unhandled", "first", true],
+          ["unhandled", "second", true],
+          "second caught"
+        ]
+      }
+    },
+    {
+      "id": "21-listener-throw-batch",
+      "api": "process unhandledRejection and uncaughtException",
+      "option": "Throwing listener ends the rejection batch before exception delivery",
+      "fixture": "listener-throw-batch.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "arguments": ["trace.json"],
+      "files": ["trace.json"],
+      "trace": {
+        "file": "trace.json",
+        "events": [
+          ["unhandled", "first"],
+          ["caught", "listener threw", "uncaughtException"]
+        ]
+      }
+    },
+    {
+      "id": "21-deleted-error-stack",
+      "api": "process uncaughtExceptionMonitor/uncaughtException",
+      "option": "Rejected Error with deleted stack follows the ordinary rejection promotion",
+      "fixture": "deleted-error-stack.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "arguments": ["trace.json"],
+      "files": ["trace.json"],
+      "trace": {
+        "file": "trace.json",
+        "events": [
+          ["monitor", false, "UnhandledPromiseRejection", "ERR_UNHANDLED_REJECTION", "unhandledRejection"],
+          ["caught", false, "UnhandledPromiseRejection", "ERR_UNHANDLED_REJECTION", "unhandledRejection"]
+        ]
+      }
+    },
+    {
+      "id": "21-late-warning-cutoff",
+      "api": "process rejectionHandled and unhandledRejection",
+      "option": "Late handlers, reentrant jobs and next rejection checkpoint preserve order",
+      "fixture": "late-warning-cutoff.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "arguments": ["trace.json"],
+      "files": ["trace.json"],
+      "trace": {
+        "file": "trace.json",
+        "events": [
+          ["unhandled", "first"],
+          ["unhandled", "second"],
+          "first catch",
+          ["handled", "first"],
+          ["handled", "second"],
+          ["unhandled", "third"],
+          "second catch",
+          "from first handled job"
+        ]
+      }
+    }
+  ]
+}

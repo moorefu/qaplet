@@ -57,6 +57,7 @@ TIMERS = "tests/fixtures/node-timers/oracle-suite.json"
 TIMER_TIMEOUT = 10
 ROOT_WAIT = "tests/fixtures/node-execution/oracle-root-wait-suite.json"
 ROOT_WAIT_TIMEOUT = 60
+EXCEPTION_EVENTS = "tests/fixtures/node-exceptions/oracle-suite.json"
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
@@ -65,6 +66,7 @@ RECIPE_BOUND_FIXTURE_SUITES = {
     DIRECTORY_METADATA: "Directory/metadata",
     TIMERS: "Timers",
     ROOT_WAIT: "Root wait",
+    EXCEPTION_EVENTS: "Exception events",
 }
 # Match differential IDs to independently named formal cases.
 ORACLE_CASE_ALIASES = {
@@ -96,10 +98,12 @@ SUITES = [
     PERFORMANCE,
     TIMERS,
     ROOT_WAIT,
+    EXCEPTION_EVENTS,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
+ARGUMENT_SEPARATOR_SUITES = (PROCESS, CHILD_PROCESS, EXCEPTION_EVENTS)
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
 PROMISE_HOOKS = "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
 CURRENT_CI_SCOPE = "current-ci"
@@ -331,7 +335,7 @@ def collect_oracle(args):
     for name in selected:
         suite = ROOT / name
         report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
-        command = [*product_command, "--"] if name in (PROCESS, CHILD_PROCESS) else product_command
+        command = [*product_command, "--"] if name in ARGUMENT_SEPARATOR_SUITES else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
             if current_ci and name == PROCESS:
@@ -831,7 +835,8 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS, ROOT_WAIT):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS, ROOT_WAIT,
+                              EXCEPTION_EVENTS):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -858,7 +863,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
-    suffix = ["--"] if suite_name in (PROCESS, CHILD_PROCESS) else []
+    suffix = ["--"] if suite_name in ARGUMENT_SEPARATOR_SUITES else []
     require(same(receipt["product_launcher"], index["loader"] or index["cli"])
             and receipt["product_command"] == [*route, "{fixture}", *suffix],
             "CLI or loader differs from selected route")
@@ -890,6 +895,28 @@ def verify_differential_execution(command):
             "Differential command requires start and finish timestamps")
     start, finish = interval(command)
     return (finish - start).total_seconds()
+
+
+def verify_exception_events(originals, case, sides):
+    trace = case["trace"]
+    name = trace["file"]
+    events = trace["events"]
+    if name == "events.log":
+        expected = "".join(json.dumps(event, separators=(",", ":")) + "\n" for event in events)
+    else:
+        expected = json.dumps(events, separators=(",", ":"))
+    expected_bytes = expected.encode("utf-8")
+    for side in sides:
+        observed = side["files"][name]
+        require(observed.get("exists") is not False, "Missing required exception trace: " + name)
+        raw = originals.file(observed)
+        require(raw.stat().st_size == len(expected_bytes) and raw.read_bytes() == expected_bytes,
+                "Exception trace differs from the fixed event contract: " + name)
+        cwd = originals.path(side["command"]["cwd"])
+        for relative in case.get("absent_files", []):
+            path = cwd / relative
+            require(side["files"][relative] == {"exists": False} and not path.exists() and not path.is_symlink(),
+                    "Expected absent exception input: " + relative)
 
 
 def verify_root_wait(command):
@@ -946,7 +973,7 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE, ROOT / TIMERS):
+        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE, ROOT / TIMERS, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 command = side["command"]
                 elapsed = verify_differential_execution(command)
@@ -957,6 +984,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
+        if suite == ROOT / EXCEPTION_EVENTS:
+            verify_exception_events(originals, case, (left, right))
         if suite == ROOT / ROOT_WAIT:
             for side in (left, right):
                 verify_root_wait(side["command"])

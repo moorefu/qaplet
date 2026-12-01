@@ -113,6 +113,9 @@ Promise constructor 套件按能力目录的适用平台执行，目前为 Linux
 Windows 原版 Node 的回调轨迹为 `ready,return,callback`。Qaplet 和 POSIX 原版 Node 的轨迹为
 `backpressure,return,drain,callback`。读取器按实测平台和原始 stderr 字节逐侧核对，并在
 Windows 收据中保留两条轨迹。旧用例的结果由其原 fixture 和时序要求重放。
+异常事件套件覆盖六个公开 CLI 场景。读取器从两端各自的原始事件文件复核事件顺序、错误字段、
+对象身份判断和退出结果。错误通道夹具同时核验故意缺失的输入，公开 C 与受控探针另行留证。
+
 实际 Node 可执行文件和差分原件一起上传。真实终端、其他应用和专用 SDK 路线继续
 由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
 路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
