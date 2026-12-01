@@ -60,7 +60,8 @@ class ReadlinePipeContract(unittest.TestCase):
                                      stdio=profile, stdin_bytes=payload)
                 originals = Originals([])
                 check_command(originals, command, passed=True)
-                self.assertEqual(command['exit_code'], 0, originals.file(command['logs']['stderr']).read_text())
+                self.assertEqual(command['exit_code'], 0,
+                                 originals.file(command['logs']['stderr']).read_text(encoding='utf-8'))
                 options = {'stdio': profile, 'stdin_bytes': payload}
                 check_invocation(originals, command, options, target, str(work))
                 self.assertEqual(originals.file(command['logs']['stdout']).read_bytes().replace(b'\r\n', b'\n'),

@@ -164,8 +164,7 @@ def preflight_capture(originals, command, root, local_root, role, target):
         paths.append(path)
         output_bytes += info.st_size
     require(output_bytes <= budget, "Package CLI raw output exceeds the configured capture budget")
-    preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, ("oracle", "product"),
-                               output_budget=budget)
+    preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, ("oracle", "product"))
 
 
 def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary_commands):

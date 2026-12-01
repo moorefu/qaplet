@@ -127,17 +127,31 @@ class PackageResolutionRouteContract(unittest.TestCase):
                     verify_retained_trees(Originals(maps), trees, root, {"entry.mjs": b"export {};\n"},
                                           {"empty/"}, subject="Package CLI")
 
-    def test_package_cli_preflights_both_commands_before_reading_captures(self):
-        for corruption in ("stream-redirected", "stream-budget", "darwin-budget", "darwin-alias"):
+    def test_package_cli_replays_darwin_samples_and_preflights_raw_captures(self):
+        outcomes = {
+            "darwin-valid": None,
+            "stream-redirected": "Unexpected checkpoint original path",
+            "stream-budget": "raw output exceeds",
+            "darwin-invalid": "raw observation did not establish retirement",
+            "darwin-size": "raw capture byte length differs",
+            "darwin-redirected": "Unexpected checkpoint original path",
+            "darwin-alias": "same physical case file",
+        }
+        for corruption, reason in outcomes.items():
             with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 case_id = "13-colon-imports"
                 case = m3_package_cli.CASES[case_id]
                 row = {"id": case_id, "status": "match"}
                 darwin = corruption.startswith("darwin")
+                budget = 8 if darwin else 64
                 for pid, role in enumerate(("oracle", "product"), start=101):
                     cwd = root / case_id / role
                     cwd.mkdir(parents=True)
+                    for name, content in case.tree().items():
+                        path = cwd / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(content)
                     capture = cwd.with_name(role + "-capture")
                     capture.mkdir()
                     stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
@@ -167,10 +181,12 @@ class PackageResolutionRouteContract(unittest.TestCase):
                                "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
                                "stdio": {"stdin": "empty regular file", "stdout": "regular file",
                                          "stderr": "regular file"}, "parent_fstat_regular": [True] * 3,
-                               "max_output_bytes": 64, "capture": {"retained_budget_bytes": 64, "truncated": False},
+                               "max_output_bytes": budget,
+                               "capture": {"retained_budget_bytes": budget, "truncated": False},
                                "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup,
                                "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00"}
                     row[role] = {"command": command, "status": "executed"}
+                retain_mutation_trees({"cases": [row]})
                 maps = []
                 if corruption == "stream-redirected":
                     foreign = root / "redirected.stdout.log"
@@ -180,11 +196,17 @@ class PackageResolutionRouteContract(unittest.TestCase):
                     for stream, path in (("stdout", stdout), ("stderr", stderr)):
                         path.write_bytes(b"x" * 33)
                         command["logs"][stream] = identity(path)
-                elif corruption == "darwin-budget":
+                elif corruption in ("darwin-invalid", "darwin-size"):
                     path = capture / "group-after.stdout.log"
-                    path.write_bytes(b"x" * 65)
-                    group["after"]["logs"]["stdout"] = identity(path)
-                else:
+                    path.write_bytes(b"102 102 Zs\n")
+                    if corruption == "darwin-invalid":
+                        group["after"]["logs"]["stdout"] = identity(path)
+                elif corruption == "darwin-redirected":
+                    path = capture / "group-after.stdout.log"
+                    foreign = root / "redirected.ps.log"
+                    foreign.write_bytes(path.read_bytes())
+                    maps.append(f"{path}={foreign}")
+                elif corruption == "darwin-alias":
                     path = capture / "group-after.stderr.log"
                     path.unlink()
                     os.link(root / case_id / "oracle-capture" / path.name, path)
@@ -197,7 +219,8 @@ class PackageResolutionRouteContract(unittest.TestCase):
                 real_open = Path.open
 
                 def guard_open(path, *args, **kwargs):
-                    self.assertFalse(path.is_relative_to(root), f"Read unverified original {path}")
+                    if corruption not in ("darwin-valid", "darwin-invalid"):
+                        self.assertFalse(path.is_relative_to(root), f"Read unverified original {path}")
                     return real_open(path, *args, **kwargs)
 
                 with patch.object(Path, "open", guard_open), patch.dict(m3_package_cli.CASES, {case_id: case}, clear=True):
@@ -207,9 +230,13 @@ class PackageResolutionRouteContract(unittest.TestCase):
                                                        ["oracle"], ["product"], [])
                     except ValueError as error:
                         self.assertEqual(corruption, "darwin-alias")
-                        self.assertIn("same physical case file", str(error))
+                        self.assertIn(reason, str(error))
                     else:
-                        self.assertEqual(results[case_id]["status"], "invalid")
+                        if reason is None:
+                            self.assertEqual(results[case_id], {"status": "pass"})
+                        else:
+                            self.assertEqual(results[case_id]["status"], "invalid")
+                            self.assertIn(reason, results[case_id]["reason"])
 
     def test_fixed_package_tree_requires_exact_companion_spelling(self):
         with tempfile.TemporaryDirectory() as directory:

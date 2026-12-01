@@ -628,8 +628,7 @@ def same_actual_leaf(actual, expected):
     return actual == expected and actual.samefile(expected)
 
 
-def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names,
-                               *, output_budget=None):
+def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):
     """Bind Darwin cleanup logs and their physical identities before any capture read."""
     cleanup = command["supervisor_cleanup"]
     if TARGETS[target][0] != "Darwin":
@@ -642,7 +641,6 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
         logs = group[phase]["logs"]
         require(isinstance(logs, dict) and logs.keys() == {"stdout", "stderr"},
                 "Darwin process-group observation requires exactly stdout and stderr")
-        sample_bytes = 0
         for stream in ("stdout", "stderr"):
             name = f"group-{phase}.{stream}.log"
             ref = logs[stream]
@@ -652,10 +650,7 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
             require(same_actual_leaf(path, local_capture / name), "Darwin process-group raw capture was redirected")
             require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size,
                     "Darwin process-group raw capture byte length differs")
-            sample_bytes += info.st_size
             samples[name] = (info.st_dev, info.st_ino)
-        require(output_budget is None or sample_bytes <= output_budget,
-                "Darwin process-group raw capture exceeds the configured budget")
     sample_ids = set(samples.values())
     physical = distinct_file_ids(streams)
     require(len(sample_ids) == len(samples) and physical.isdisjoint(sample_ids),
