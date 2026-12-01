@@ -62,3 +62,5 @@
 2026-12-01，Ubuntu WSL x64 和 Windows x64 使用同一供件完成并独立回读八项 Abort／EventTarget 包外 C 合同。旧夹具在应用自然结束后仍要求保留监听的五项失败各自留存。新夹具核对自然结束、监听与 timer 退役，受控内存及 GC 回归单列。其余原生目标待新一轮实跑，第 43 票继续为 `in_progress`。[证据原件与拒绝对照](../validation-43-abort-c.md)
 
 2026-12-01，第十二轮 `ba7d249` 五个 GitHub 原生目标均通过当前接入的验收与 1,000／100 耐久。独立复核涵盖八份原件、五个平台的 Commander 和两端真实终端的 Clack。五端每行仍有 207–216 个必需合同待执行，本票继续为 `in_progress`。[第十二轮原件和回读](../validation-43-round12-verified.md)
+
+2026-12-01，第十三轮 `fba4ca49` 的五个 GitHub 原生目标通过当前接入的验收与 1,000／100 耐久。独立回放确认实际长等待和本轮新增的 AbortSignal C、定时器结果。五端每行仍有 193–202 个必需合同待执行，本票继续为 `in_progress`。[第十三轮原件和回读](../validation-43-round13-verified.md)
