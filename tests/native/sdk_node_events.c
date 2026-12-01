@@ -17,7 +17,7 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
      qaplet_get_m2_snapshot(r,&limits,NULL) || qaplet_get_resource_snapshot(r,&native,NULL) ||
      native.operation_data_bytes>limits.m2_limits.operation_data_bytes ||
      native.operation_data_bytes_peak>limits.m2_limits.operation_data_bytes ||
-     (o->warning_handles && !o->checks && native.native_handles!=limits.m2_limits.native_handles))return QAPLET_HOST_ERROR;
+     (o->warning_handles && !o->checks && limits.native_handles!=limits.m2_limits.native_handles))return QAPLET_HOST_ERROR;
   ++o->checks;return QAPLET_OK;
 }
 static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
@@ -118,7 +118,9 @@ static int run_case(const char *mode,const char *file){
   CHECK(qaplet_quiesce(r,1000,&d,NULL)==QAPLET_OK && d.reason==QAPLET_DRIVE_QUIESCENT);
   qaplet_resource_snapshot native=QAPLET_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_resource_snapshot(r,&native,NULL)==QAPLET_OK && !native.operations &&
-    !native.operation_data_bytes && !native.helper_threads && !native.native_handles);
+    !native.operation_data_bytes && !native.helper_threads);
+  qaplet_m2_snapshot retired=QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m2_snapshot(r,&retired,NULL)==QAPLET_OK && !retired.native_handles && !retired.native_uncertain_handles);
   CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);
   printf("EventEmitter public C %s: listener quota, first cause, no cleanup callbacks, quiescent destruction: pass\n",mode);return 0;
 }

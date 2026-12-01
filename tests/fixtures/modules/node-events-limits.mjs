@@ -1,5 +1,5 @@
 import EventEmitter from 'node:events';
-import {check} from 'host:ee';
+import {check,mark} from 'host:ee';
 function assert(v) { if (!v) throw new Error('listener hard quota'); }
 let poisonCalls = 0;
 Object.defineProperty(RangeError.prototype,'code',{set() { ++poisonCalls;throw new Error('inherited setter'); },configurable:true});
@@ -23,7 +23,7 @@ assert(order.join(',') === 'snapshot');check(2);
 delete RangeError.prototype.code;
 // Native final cleanup releases these records without invoking user hooks.
 a.removeAllListeners();b.removeAllListeners();
-a.on('removeListener', () => { throw new Error('native shutdown invoked JS'); });
+a.on('removeListener', () => { mark();throw new Error('native shutdown invoked JS'); });
 a.on('retained', fn);check(2);
 globalThis.retainedEmitter = a;
 // Keep the entry pending until the public Host closes the live instance.
