@@ -51,6 +51,21 @@ exports.percentEncodeAfterEncoding = (encoding, input, set) => {
                 if source.count(old)!=1:raise ValueError('URL adaptation drift '+old)
                 source=source.replace(old,new)
         if key=='whatwg-url/lib/url-state-machine.js':
+            # Advance only within a path segment. The original delimiter
+            # branch still owns dot segments and the query/fragment transitions.
+            marker='''    this.validateURLUnit(c);
+
+    this.buffer += utf8PercentEncodeCodePoint(c, isPathPercentEncode);'''
+            if source.count(marker)!=1:
+                raise ValueError('URL path run adaptation drift')
+            source=source.replace(marker,'''    if (this.validationErrors === null) {
+      const run = _qPathRun(this.input, this.pointer, isSpecial(this.url), this.stateOverride);
+      this.buffer += run.text;
+      this.pointer = run.end - 1;
+    } else {
+      this.validateURLUnit(c);
+      this.buffer += utf8PercentEncodeCodePoint(c, isPathPercentEncode);
+    }''')
             # Without diagnostic collection, query handling only needs the
             # remaining code points up to the same fragment delimiter.
             marker='''    this.validateURLUnit(c);
