@@ -33,6 +33,7 @@ import m3_package_c
 import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
+import m3_util_console_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1622,7 +1623,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("abort_c", m3_abort_c), ("package_c", m3_package_c),
-                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli)):
+                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli),
+                          ("util_console_c", m3_util_console_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
@@ -1636,7 +1638,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                outcomes = outcomes["contracts" if consumer is m3_exit_finish_c else "ordinary"]
+                outcomes = outcomes["contracts" if consumer in (m3_exit_finish_c, m3_util_console_c) else "ordinary"]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
                 if case_id not in required["not_run"] or outcome["status"] == "not_run":
