@@ -22,6 +22,7 @@ import m3_abort_c
 import m3_buffer_c
 import m3_builtin_capabilities
 import m3_checkpoint_c
+import m3_cjs_interop_c
 import m3_child_sdk_c
 import m3_exit_finish_c
 import m3_execution_c
@@ -74,6 +75,7 @@ CYCLE_TIMEOUT = 300
 PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_process_view_c.SCOPE: m3_process_view_c,
             m3_process_diagnostics.SCOPE: m3_process_diagnostics,
+            m3_cjs_interop_c.SCOPE: m3_cjs_interop_c,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,

@@ -207,6 +207,11 @@
           "run": "python scripts/m3_ci.py build-async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the package-external CJS and staged interop C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the package-external execution control C consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -551,6 +556,11 @@
           "name": "Run the package-external Linux async FIFO contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}",
           "run": "python scripts/m3_ci.py run --lane async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/async-files-c"
+        },
+        {
+          "name": "Run the package-external CJS and staged interop C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-interop-c"
         },
         {
           "name": "Run the package-external execution control C contracts",
