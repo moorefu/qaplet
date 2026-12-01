@@ -6,15 +6,17 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_relocated
 from m3_checkpoint_c import record_path
-from m3_native_matrix import Originals, TARGETS, catalog
+from m3_native_matrix import Originals, TARGETS, catalog, replay_relocation_cases
 from node_oracle import supervised
-from sdk_node_example import runtime_environment
+from sdk_node_example import ENTRY, HOST, MATRIX, runtime_environment
+from workflow_support import identity
 
 
 class RelocationWorkflow(unittest.TestCase):
@@ -45,6 +47,56 @@ class RelocationWorkflow(unittest.TestCase):
 
 
 class RelocationCaptureContract(unittest.TestCase):
+    def test_replay_binds_same_basename_sdk_member_and_selected_loader_independently(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            archive = root / 'qaplet-sdk.zip'
+            member_name = 'ape-aarch64.elf'
+            with ZipFile(archive, 'w') as package:
+                for name in ('qaplet.com', ENTRY, MATRIX, member_name):
+                    package.writestr(name, b'sealed SDK helper' if name == member_name else b'{}')
+                package.extractall(root / 'package')
+            selected = root / member_name
+            selected.write_bytes(b'official runtime helper')
+            loader = {**identity(selected), 'path': '/supply/official-arm64/' + member_name}
+            host = identity(root / 'package/qaplet.com')
+            members = {name: {**identity(root / 'package' / name), 'file': name}
+                       for name in ('qaplet.com', ENTRY, MATRIX, member_name)}
+            package_ref = identity(archive)
+            supplier = {'package': {**package_ref, 'members': list(members.values())}}
+            missing = root / 'missing import.mjs'
+            missing.write_bytes(b"import './absent dependency.mjs';\n")
+            execution = '/tmp/qaplet SDK relocated fixture'
+            launcher = execution + '/native-launcher/' + member_name
+            relocated = {
+                name: {**ref, 'path': execution + '/' + path}
+                for name, ref, path in (
+                    ('host', host, HOST), ('cli', members['qaplet.com'], 'qaplet.com'),
+                    ('fixture', members[ENTRY], ENTRY), ('matrix', members[MATRIX], MATRIX),
+                    ('loader', loader, 'native-launcher/' + member_name),
+                )
+            }
+            report = {'execution_directory': execution, 'relocated': relocated, 'relocated_after': relocated,
+                      'missing_import_fixture': identity(missing), 'cases': [], 'commands': []}
+            report_file = root / 'observations.json'
+            report_file.touch()
+
+            def reject(observation, reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    replay_relocation_cases(Originals([]), identity(report_file),
+                                            observation, 'linux-arm64', {'archive': package_ref}, supplier,
+                                            host, loader, (), current=True)
+
+            # The fixture ends at the omitted commands, after all selected inputs were validated.
+            reject(report, 'requires each original host and CLI case')
+            for alternate in ({**members[member_name], 'path': launcher},
+                              {**loader, 'path': execution + '/' + member_name}):
+                with self.subTest(alternate=alternate):
+                    reject({**report, 'relocated_after': {**relocated, 'loader': alternate}},
+                           'Relocated path or bytes differ')
+            members[member_name].update(sha256=loader['sha256'], size_bytes=loader['size_bytes'])
+            reject(report, 'sealed archive member')
+
     def test_running_leader_cannot_exceed_the_watchdog(self):
         system = platform.system()
         target = "win-x64" if system == "Windows" else "linux-x64"

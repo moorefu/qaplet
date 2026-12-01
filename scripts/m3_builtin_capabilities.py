@@ -57,6 +57,7 @@ FALLBACK_PACKAGE = {
 CONTRACTS = {'04-budget': (PACKAGE,), '04-sdk-copy': (PACKAGE, ATTACHED)}
 DISCOVERY_CASES = (STATIC, RELOCATED, REGISTRY)
 QUERY_CASES = (*DISCOVERY_CASES, ATTACHED)
+ANCHORED_QUERIES = (STATIC, REGISTRY, ATTACHED)
 SCORED = {**CONTRACTS, DISCOVERY: DISCOVERY_CASES, REJECTION: (REJECTION,)}
 MARKER = b'M3 copied static/instance capabilities and truthful Node module discovery: pass\n'
 ATTACHED_MARKER = b'M3 actual inherited file attachment and Host output survive close: pass'
@@ -276,6 +277,11 @@ def collect_queries(rows, output, launcher, cli, host, fixture, matrix):
         directory.mkdir()
         image = host if case == ATTACHED else cli
         row = rows[case] = {'artifact': identity(image)}
+        if case in ANCHORED_QUERIES:
+            # Artifact uploads carry files and omit empty working directories.
+            anchor = directory / ANCHOR
+            anchor.touch(exist_ok=False)
+            row['anchor'] = identity(anchor)
         if case == RELOCATED:
             copy = directory / cli.name
             shutil.copyfile(cli, copy)
@@ -399,12 +405,21 @@ def verify_query(originals, case, row, directory, target, native_build, artifact
     image = row['artifact']
     image_path, fixture_path = image['path'], None
     expected_files = set()
+    if case in ANCHORED_QUERIES:
+        require('anchor' in row, 'Missing builtin query working directory anchor')
+        anchor = row['anchor']
+        file_id = preflight_file(originals, anchor, directory / ANCHOR, local / ANCHOR, 0, exact=0)
+        require(file_id not in physical, 'Builtin query working directory anchor aliases a capture')
+        originals.file(anchor)
+        refs['anchor'] = anchor
+        expected_files.add(ANCHOR)
     if case == ATTACHED:
         require(selected_file(originals, image, native_build / ARTIFACTS / f'{HOST}.com') == artifacts[HOST],
                 'Attached builtin C did not run the audited Ubuntu consumer')
     else:
         verify_cli(originals, image, native_build.parent, handoff)
     if case == RELOCATED:
+        require('anchor' not in row, 'Unexpected builtin relocated query anchor')
         copy = row['relocated']
         expected = directory / Path(CLI).name
         file_id = preflight_file(originals, copy, expected, local / expected.name, image['size_bytes'],
