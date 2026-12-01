@@ -670,6 +670,8 @@ class OracleInvocationContract(unittest.TestCase):
                 def observe(args, report):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
+                    report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
+                                       for case_id in case_ids]
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
                                                       (target == "win-x64" and hook in case_ids)) else "pass"
 
@@ -682,6 +684,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
+                        patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
@@ -690,6 +693,7 @@ class OracleInvocationContract(unittest.TestCase):
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
+                self.assertIn("20-hooks", seen["node-oracle-exit-finish-suite-resolved"][0])
                 hooks = [value for value in seen.values() if hook in value[0]]
                 self.assertEqual(len(hooks), int(target == "linux-x64"))
                 index = json.loads((args.output_dir / "index.json").read_bytes())

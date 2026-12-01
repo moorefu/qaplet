@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {"id": "19-exit-code", "api": "process.exitCode", "option": "Int32 conversion and invalid input", "fixture": "node-exit/exit-code.cjs", "application_code": 0},
+    {"id": "19-exit-listeners", "api": "process.exit", "option": "listener throw and retry", "fixture": "node-exit/listener-throw.cjs", "application_code": 44},
+    {"id": "19-listener-order", "api": "process.exit", "option": "listener order", "fixture": "node-exit/listener-order.cjs", "application_code": 38},
+    {"id": "19-listener-nested", "api": "process.exit", "option": "nested listener exit", "fixture": "node-exit/listener-nested.cjs", "application_code": 40},
+    {"id": "19-listener-code", "api": "process.exit", "option": "listener updates exitCode", "fixture": "node-exit/listener-code.cjs", "application_code": 42},
+    {"id": "20-hooks", "api": "process", "option": "beforeExit revival and signed exit", "fixture": "node-finish/hooks.mjs"},
+    {"id": "20-unsettled-zero", "api": "process", "option": "unsettled root with explicit zero", "fixture": "node-finish/unsettled-zero.mjs"},
+    {"id": "20-unsettled-throw", "api": "process", "option": "unsettled root and throwing exit hook", "fixture": "node-finish/unsettled-throw.mjs"},
+    {"id": "20-unsettled-tagged", "api": "process", "option": "unsettled root and tagged exit error", "fixture": "node-finish/unsettled-tagged.mjs"},
+    {"id": "20-settled-tagged", "api": "process", "option": "settled root and tagged exit error", "fixture": "node-finish/settled-tagged.mjs"}
+  ]
+}
