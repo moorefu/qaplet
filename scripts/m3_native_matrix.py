@@ -919,6 +919,14 @@ def verify_timer_wait(command):
             "Timer command did not complete within bounded supervision")
 
 
+def require_absent_leaf(path, observed, reason):
+    require(observed == {"exists": False}, reason)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError(reason)
+
 def verify_exception_events(originals, case, sides):
     trace = case["trace"]
     name = trace["file"]
@@ -936,9 +944,8 @@ def verify_exception_events(originals, case, sides):
                 "Exception trace differs from the fixed event contract: " + name)
         cwd = originals.path(side["command"]["cwd"])
         for relative in case.get("absent_files", []):
-            path = cwd / relative
-            require(side["files"][relative] == {"exists": False} and not path.exists() and not path.is_symlink(),
-                    "Expected absent exception input: " + relative)
+            require_absent_leaf(cwd / relative, side["files"][relative],
+                                "Expected absent exception input: " + relative)
 
 
 def verify_root_wait(command):

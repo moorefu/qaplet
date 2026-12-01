@@ -975,6 +975,31 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                                                    {"events.log": wanted}, ("--",))
         self.assertEqual(replay()["status"], "pass")
         missing = "missing-ticket-21-entry.data"
+        rejected = {"status": "invalid", "reason": "Expected absent exception input: " + missing}
+        for role in ("oracle", "product"):
+            with self.subTest(role=role):
+                created = root / role / missing
+                created.mkdir()
+                self.assertEqual(replay(), rejected)
+                created.rmdir()
+
+                target = root / role / "missing-target"
+                if os.name == "nt":
+                    target.mkdir()
+                    subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(created), str(target)],
+                                   capture_output=True, check=True, timeout=10)
+                    target.rmdir()
+                else:
+                    created.symlink_to(target)
+                try:
+                    self.assertFalse(created.exists())
+                    self.assertEqual(replay(), rejected)
+                finally:
+                    if os.name == "nt":
+                        created.rmdir()
+                    else:
+                        created.unlink()
+        self.assertEqual(replay()["status"], "pass")
         for role in ("oracle", "product"):
             created = root / role / missing
             created.touch()
