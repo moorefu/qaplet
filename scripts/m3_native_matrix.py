@@ -7,6 +7,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import stat
@@ -347,7 +348,8 @@ def mutation_tree_entries(root):
             entries[name + "/" if kind == stat.S_IFDIR else name] = path
         if kind == stat.S_IFDIR:
             # Keep scan errors visible instead of treating an unreadable subtree as empty.
-            pending.extend(path.iterdir())
+            with os.scandir(path) as children:
+                pending.extend(path / child.name for child in children)
     return entries
 
 

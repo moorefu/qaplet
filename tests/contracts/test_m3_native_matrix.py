@@ -955,15 +955,14 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         self.assertEqual(replay()["status"], "pass")
         unreadable = root / "product/mutations/a"
         (unreadable / "unverified").touch()
-        scandir, listdir = os.scandir, os.listdir
+        scandir = os.scandir
 
-        def deny_scan(scan, path):
+        def deny_scan(path):
             if Path(path) == unreadable:
                 raise PermissionError("Cannot scan retained mutation directory")
-            return scan(path)
+            return scandir(path)
 
-        with (patch("os.scandir", side_effect=lambda path: deny_scan(scandir, path)),
-              patch("os.listdir", side_effect=lambda path: deny_scan(listdir, path))):
+        with patch("os.scandir", side_effect=deny_scan):
             self.assertEqual(replay(), {"status": "invalid", "reason": "Cannot scan retained mutation directory"})
 
     def test_mutation_replay_rejects_nonobject_archive_identity(self):
