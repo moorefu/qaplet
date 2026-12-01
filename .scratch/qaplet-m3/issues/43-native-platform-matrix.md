@@ -70,3 +70,5 @@
 2026-12-01，第二十轮 `c2c8543f` 的五个 GitHub 原生目标通过当前接入的验收与 1,000／100 耐久。独立回读核对八份原始归档和 Intel Mac 参数恢复。同提交 M0 Full 已通过，实测 64 KiB 来宾的 241 项均通过。五端每行仍有 136–143 个必需合同待执行，本票继续为 `in_progress`。[第二十轮原件和回读](../validation-43-round20-verified.md)
 
 2026-12-01，Windows x64 和 Ubuntu WSL2 x64 在同一份 R20 本地封存 SDK 上通过并独立重放 `22-writable-budget`、`23-readable-budget` 及既有产品 CLI 的 `23-readable-default-limits`。Windows 与 Ubuntu 分别核对完整退役和标准流原件。另三个原生目标、Stream identity 和 Node Oracle 对照仍待接入。第 43 票继续为 `in_progress`。[本地原件与拒绝对照](../validation-43-stream-c.md)
+
+2026-12-02，第二十四轮的五个 GitHub 原生目标均通过 1,000 次生命周期和 100 次混合资源验收。独立回读逐一复核八份原始 ZIP，每台新增 13 项通过，并保留八项 process 视图 C 的归档缺项。两台本地宿主已验证归档修复，五个平台仍待回读新原件。本票继续为 `in_progress`。[第二十四轮原件和回读](../validation-43-round24-verified.md)
