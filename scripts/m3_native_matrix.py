@@ -23,6 +23,7 @@ import node_oracle
 import m3_abort_c
 import m3_application_evidence
 import m3_checkpoint_c
+import m3_checkpoint_cli
 import m3_exit_finish
 import m3_exit_finish_c
 import m3_files_c
@@ -129,7 +130,9 @@ ROUND_14_CI_SOURCE = "0d8794b9b3910229064a96e6effdc0557d52c69a"
 # Round 15's ZIP layout and published encoding commits share a supplier recipe and CI inventory.
 ROUND_15_CI_RECIPE = "b939deb86f0e7bf1345295cc95f3f471790485ef7801df4eda35f2ff1de3d3f6"
 ROUND_16_CI_SOURCE = "0cbd0bf218e120bc4e5d1357cf223921e921a511"
+ROUND_20_CI_SOURCE = "c2c8543fece898ccc2a66110ab65df0c2c655b39"
 HISTORICAL_CURRENT_CI_RECIPES = {
+    ROUND_20_CI_SOURCE: "46af470acb668ec4ac2bbe3316e34905187ccee810a4839e278cc2f9197c16c4",
     ROUND_16_CI_SOURCE: ROUND_15_CI_RECIPE,
     ROUND_14_CI_SOURCE: "8cf2dd05a41cbb61d0edb4138ad71154141afb308b16f5a77cd05ca13800d279",
     "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
@@ -482,7 +485,11 @@ def collect_oracle(args):
                 timeout = min(timeout, TIMER_TIMEOUT)
             elif name == ROOT_WAIT:
                 timeout = max(timeout, ROOT_WAIT_TIMEOUT)
-            node_oracle.differential(SimpleNamespace(
+            differential = node_oracle.differential
+            if name == CHECKPOINTS_ORACLE:
+                timeout = min(timeout, m3_checkpoint_cli.TIMEOUT)
+                differential = m3_checkpoint_cli.differential
+            differential(SimpleNamespace(
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
@@ -982,12 +989,25 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     else:
         historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
         expected_suite = historical_suite or identity(suite)
-        require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
         if not historical and suite_name == UTIL_CONSOLE:
             require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
         if suite_name == CHECKPOINTS_ORACLE:
-            require(suite_name in frozen_files and same(frozen_files[suite_name], expected_suite),
+            frozen_suite = frozen_files[suite_name]
+            require(same(frozen_suite, expected_suite) or same(frozen_suite, m3_checkpoint_cli.ORIGINAL_SUITE),
                     "Checkpoint suite differs from the supplied SDK recipe")
+            expected_suite = frozen_suite
+            if not same(frozen_suite, m3_checkpoint_cli.ORIGINAL_SUITE):
+                driver = receipt["checkpoint_driver"]
+                checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+                require(recorded_path(driver["path"]) == checkout / m3_checkpoint_cli.DRIVER
+                        and same(driver, identity(ROOT / m3_checkpoint_cli.DRIVER))
+                        and same(driver, frozen_files[m3_checkpoint_cli.DRIVER]),
+                        "Checkpoint CLI driver differs from the supplied SDK recipe")
+                originals.file(driver)
+                require(receipt["checkpoint_environment"] == m3_checkpoint_cli.ENVIRONMENT
+                        and receipt["removed_oracle_environment_keys"] == list(m3_checkpoint_cli.SENTINELS),
+                        "Checkpoint CLI environment differs from the fixed sentinel inputs")
+        require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
         declared_cases = originals.read(receipt["suite"])["cases"]
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
@@ -1156,6 +1176,10 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(row["fixture"]["path"] == case["fixture"], "Child-process case used a different fixture path")
         fixture = recorded_path(case["fixture"]).name if profile is not None else case["fixture"]
         exit_finish = suite.relative_to(ROOT).as_posix() in m3_exit_finish.NATIVE_SUITES
+        checkpoint_cli = suite == ROOT / CHECKPOINTS_ORACLE and m3_checkpoint_cli.extended_case(case)
+        if checkpoint_cli:
+            require(all(row[key] == case[key] for key in ("api", "option", "contract")),
+                    "Checkpoint CLI receipt differs from the fixed case contract")
         fixture_base = ROOT / m3_exit_finish.FIXTURE_ROOT if exit_finish else suite.parent
         path = (fixture_base / fixture).resolve()
         frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
@@ -1194,7 +1218,7 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if exit_finish or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
+        if exit_finish or checkpoint_cli or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
                                     ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 verify_differential_execution(side["command"])
@@ -1215,8 +1239,12 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
         try:
-            result = (m3_exit_finish.comparison(case, left, right, target, originals.file) if exit_finish else
-                      node_oracle.comparison(case, left, right, target))
+            if exit_finish:
+                result = m3_exit_finish.comparison(case, left, right, target, originals.file)
+            elif checkpoint_cli:
+                result = m3_checkpoint_cli.comparison(case, left, right, target, originals.path)
+            else:
+                result = node_oracle.comparison(case, left, right, target)
         except (ValueError, KeyError, TypeError) as error:
             result = {"status": "mismatch", "differences": ["observation:" + str(error)],
                       "known_difference": case.get("known_difference")}
@@ -1591,7 +1619,8 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
             == recipe_sha and producer["sdk"]["sha256"] == handoff["sdk"]
             and same(producer["package"], handoff["archive"]),
             "Invalid historical current CI Oracle supplier")
-    historical = PRE_STRONG_EXIT_CI_SUITES if handoff["source"] == ROUND_16_CI_SOURCE else PRE_EXIT_FINISH_CI_SUITES
+    historical = (PRE_STRONG_EXIT_CI_SUITES if handoff["source"] in (ROUND_16_CI_SOURCE, ROUND_20_CI_SOURCE)
+                  else PRE_EXIT_FINISH_CI_SUITES)
     suites = set(current_ci_suites(target, inventory, historical))
     if handoff["source"] == ROUND_14_CI_SOURCE:
         suites.remove(DIRECTORY_MUTATIONS)
@@ -1633,7 +1662,11 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         route = inventory["cases"][case_id]["route"]
         if not route or route["suite"] not in suites or inventory["cases"][case_id].get("c_route"):
             continue
-        results = {name: suites[route["suite"]][name] for name in route["cases"]}
+        cases = suites[route["suite"]]
+        if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
+            # The byte-bound original seven-case suite cannot attest the additions.
+            continue
+        results = {name: cases[name] for name in route["cases"]}
         required["not_run"].remove(case_id)
         if all(item["status"] == "pass" for item in results.values()):
             required["pass"].append(case_id)
