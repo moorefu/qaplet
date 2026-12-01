@@ -364,6 +364,35 @@ def retain_prefixes(pending, paths, budget):
     return observed
 
 
+SDK_PIPE_INPUT = ('sdk-fed-pipe', 'sdk-held-pipe')
+
+
+def sdk_pipe_description(profile, system):
+    backend = 'overlapped byte pipe' if system == 'Windows' else 'nonblocking pipe'
+    return ('prefilled ' + backend if profile == 'sdk-fed-pipe' else 'empty ' + backend + ' with writer held')
+
+
+def windows_sdk_input_pipe():
+    import _winapi
+    from asyncio.windows_utils import pipe
+    import msvcrt
+
+    # The SDK requires a FILE_FLAG_OVERLAPPED read handle. PIPE_NOWAIT on a
+    # synchronous anonymous pipe still leaves it unsupported by qaplet_create_m3.
+    reader, writer = pipe(overlapped=(True, False))
+    read_fd = None
+    try:
+        read_fd = msvcrt.open_osfhandle(reader, os.O_RDONLY | os.O_BINARY)
+        return read_fd, msvcrt.open_osfhandle(writer, os.O_WRONLY | os.O_BINARY)
+    except BaseException:
+        if read_fd is None:
+            _winapi.CloseHandle(reader)
+        else:
+            os.close(read_fd)
+        _winapi.CloseHandle(writer)
+        raise
+
+
 def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="pipes", proc_root=Path('/proc'), *, cwd=None, stdin_bytes=b''):
     started = now()
     cwd = directory if cwd is None else cwd
@@ -375,16 +404,21 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     capture.mkdir()
     input_path = capture / "stdin.bin"
     input_path.write_bytes(stdin_bytes)
-    if stdio not in ("pipes", "regular-files", "slow-pipes", "broken-output-pipe", "fed-pipe"):
+    if stdio not in ("pipes", "regular-files", "slow-pipes", "broken-output-pipe", "fed-pipe", *SDK_PIPE_INPUT):
         raise ValueError("Unknown explicit stdio profile")
     regular = stdio == "regular-files"
     slow = stdio == "slow-pipes"
     broken = stdio == "broken-output-pipe"
-    fed = stdio == "fed-pipe"
+    sdk_pipe = stdio in SDK_PIPE_INPUT
+    held = stdio == 'sdk-held-pipe'
+    fed = stdio in ('fed-pipe', 'sdk-fed-pipe')
+    if held and stdin_bytes:
+        raise ValueError('Held stdin pipe must be empty')
     if fed and len(stdin_bytes)>512:
         raise ValueError("Prefilled stdin must fit the minimum pipe capacity")
     capture_files = regular or broken
-    record["stdio"] = {"stdin": "prefilled pipe" if fed else "regular file" if stdin_bytes else "empty regular file",
+    input_kind = ("prefilled pipe" if fed else "regular file" if stdin_bytes else "empty regular file")
+    record["stdio"] = {"stdin": sdk_pipe_description(stdio, platform.system()) if sdk_pipe else input_kind,
         "stdout": "pipe with reader closed before start" if broken else "slow pipe" if slow else "regular file" if regular else "pipe",
         "stderr": "regular file" if capture_files else "pipe"}
     record["stdin"] = identity(input_path)
@@ -418,11 +452,21 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
     darwin_sample = None
     try:
         with ExitStack() as opened:
-            if fed:
-                reader, writer = os.pipe()
+            if fed or held:
+                windows_overlapped = sdk_pipe and os.name == 'nt'
+                reader, writer = windows_sdk_input_pipe() if windows_overlapped else os.pipe()
                 input_stream = opened.enter_context(os.fdopen(reader, 'rb'))
-                with os.fdopen(writer, 'wb') as feed:
+                feed = opened.enter_context(os.fdopen(writer, 'wb'))
+                if sdk_pipe:
+                    record['parent_input_pipe'] = {'writer_open_at_leader_exit': None}
+                    if windows_overlapped:
+                        record['parent_input_pipe']['overlapped_read_handle'] = True
+                    else:
+                        os.set_blocking(reader, False)
+                        record['parent_input_pipe']['nonblocking_read_fd'] = not os.get_blocking(reader)
+                if fed:
                     feed.write(stdin_bytes)
+                    feed.close()
             else:
                 input_stream = opened.enter_context(input_path.open('rb'))
             outputs = {name:opened.enter_context(path.open('wb')) for name,path in pending.items()} if regular else {}
@@ -469,6 +513,8 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                     exited = done()
                 if exited:
                     if record['leader_observation'] is None:
+                        if sdk_pipe:
+                            record['parent_input_pipe']['writer_open_at_leader_exit'] = not feed.closed
                         # Bound the exit between the last live observation and the
                         # first exit observation on the same clock as the watchdog.
                         record['leader_observation'] = {

@@ -20,12 +20,224 @@ from m3_native_matrix import (Originals, TIMERS, check_invocation, collect_oracl
                               replay_oracle_case, replay_relocated, retain_mutation_trees,
                               verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
-                              verify_suite_capture_uniqueness)
+                              verify_retained_trees, verify_suite_capture_uniqueness)
+import m3_package_cli
 import sdk_node_example
+from node_oracle import DARWIN_PS
 from workflow_support import identity, write_json
 
 
 class PackageResolutionRouteContract(unittest.TestCase):
+    def test_invalid_or_incomplete_supplement_keeps_the_original_package_rows(self):
+        from m3_native_matrix import MATRIX, PACKAGE_RESOLUTION, oracle_suite
+        import node_oracle
+
+        target = "linux-x64"
+        host = {"os": "Linux", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        suite = ROOT / PACKAGE_RESOLUTION
+        cases = json.loads(suite.read_bytes())["cases"]
+        ordinary = {row["id"] for row in cases}
+        sources = {suite, MATRIX, ROOT / "scripts/node_oracle.py", *(ROOT / name for name in (
+            m3_package_cli.LEGACY_RUNNER, m3_package_cli.REVIEW_RUNNER,
+            *(case.source for case in m3_package_cli.CASES.values()),
+            *(f"{m3_package_cli.FIXTURES}/{name}" for case in m3_package_cli.CASES.values()
+              for name in case.companions),
+        ))}
+        for case in cases:
+            fixture = suite.parent / case["fixture"]
+            sources.add(fixture)
+            sources.update(fixture.parent / name for name in case.get("inputs", []))
+        files = [{**identity(source), "path": source.relative_to(ROOT).as_posix()} for source in sources]
+        lock = node_oracle.load(node_oracle.LOCK)
+        driver = identity(ROOT / "scripts/m3_package_cli.py")
+        archive = {"sha256": "oracle", "size_bytes": 1}
+        acquisition = {"sha256": "acquisition", "size_bytes": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            report, producer, supply, cli = (root / name for name in ("run.json", "build.json", "supply.json", "qaplet.com"))
+            cli.touch()
+            write_json(producer, {"sdk_recipe": {"files": files}})
+            write_json(supply, {"supply": "test"})
+            handoff_ref = identity(supply)
+            handoff = {"supplier": identity(producer), "source": "test"}
+            index = {"host": host, "cli": identity(cli), "loader": None}
+            receipt = {"schema": "qaplet.node-oracle.v1", "action": "run", "scope": "public-cli-differential",
+                       "target": target, "host": host, "product_inputs": handoff_ref, "lock": identity(node_oracle.LOCK),
+                       "flags": lock["flags"], "profile": lock["profile"], "acquisition": {"report": acquisition},
+                       "supervisor_inputs": [identity(ROOT / "scripts/node_oracle.py")], "suite": identity(suite),
+                       "cases": [{"id": row["id"], "oracle": {}, "product": {}} for row in cases],
+                       "oracle": {"archive": archive, "executable": {"path": "node"}, "probe": {}},
+                       "product_launcher": index["cli"], "product_command": [str(cli), "run", "--compat=node", "{fixture}"]}
+            for supplemental in ({"driver": driver, "cases": []}, {"driver": driver, "cases": [None]}, None):
+                with (
+                    self.subTest(supplemental=supplemental),
+                    patch("m3_native_matrix.verify_signed_acquisition", return_value=archive),
+                    patch.object(Originals, "oracle_executable"),
+                    patch("m3_native_matrix.verify_profile_probe"),
+                    patch("m3_native_matrix.replay_oracle_case", return_value={"status": "pass"}),
+                ):
+                    receipt["package_cli"] = supplemental
+                    write_json(report, receipt)
+                    results = oracle_suite(Originals([]), identity(report), PACKAGE_RESOLUTION, target,
+                                           handoff_ref, handoff, index, acquisition)
+                    self.assertEqual({name for name, row in results.items() if row["status"] == "pass"}, ordinary)
+                    if supplemental and supplemental["cases"] == []:
+                        self.assertEqual(results.keys(), ordinary)
+                    else:
+                        self.assertEqual({name for name, row in results.items() if row["status"] == "invalid"},
+                                         m3_package_cli.CASES.keys())
+
+    def test_legacy_warning_requires_qaplets_generic_detail(self):
+        case = m3_package_cli.CASES["13-legacy.cjs"]
+        self.assertTrue(m3_package_cli.matches_warning(case, "product",
+                        b"[DEP0128] DeprecationWarning: Legacy package main resolution is deprecated\r\n", 12))
+        self.assertFalse(m3_package_cli.matches_warning(case, "product",
+                         b"[DEP0128] DeprecationWarning: Legacy package main in /tmp/pkg/package.json\n", 12))
+
+    def test_retained_tree_preflights_both_roles_before_opening_originals(self):
+        for corruption in ("archive-path", "archive-length", "loose-length", "alias"):
+            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                rows = {}
+                for role in ("oracle", "product"):
+                    cwd = root / role
+                    cwd.mkdir()
+                    (cwd / "empty").mkdir()
+                    (cwd / "entry.mjs").write_bytes(b"export {};\n")
+                    rows[role] = {"status": "executed", "command": {"cwd": str(cwd)}}
+                retain_mutation_trees({"cases": [rows]})
+                trees = rows["mutation_trees"]
+                archive = root / "product-tree.zip"
+                loose = root / "product/entry.mjs"
+                maps = []
+                if corruption == "archive-path":
+                    redirected = root / "redirected.zip"
+                    redirected.write_bytes(archive.read_bytes())
+                    maps.append(f"{archive}={redirected}")
+                elif corruption == "archive-length":
+                    archive.write_bytes(b"oversized" * 1024)
+                elif corruption == "loose-length":
+                    loose.write_bytes(b"oversized" * 1024)
+                else:
+                    loose.unlink()
+                    os.link(root / "oracle/entry.mjs", loose)
+                with patch.object(Path, "open", side_effect=AssertionError("must preflight before reading")), \
+                        self.assertRaises(ValueError):
+                    verify_retained_trees(Originals(maps), trees, root, {"entry.mjs": b"export {};\n"},
+                                          {"empty/"}, subject="Package CLI")
+
+    def test_package_cli_replays_darwin_samples_and_preflights_raw_captures(self):
+        outcomes = {
+            "darwin-valid": None,
+            "stream-redirected": "Unexpected checkpoint original path",
+            "stream-budget": "raw output exceeds",
+            "darwin-invalid": "raw observation did not establish retirement",
+            "darwin-size": "raw capture byte length differs",
+            "darwin-redirected": "Unexpected checkpoint original path",
+            "darwin-alias": "same physical case file",
+        }
+        for corruption, reason in outcomes.items():
+            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                case_id = "13-colon-imports"
+                case = m3_package_cli.CASES[case_id]
+                row = {"id": case_id, "status": "match"}
+                darwin = corruption.startswith("darwin")
+                budget = 8 if darwin else 64
+                for pid, role in enumerate(("oracle", "product"), start=101):
+                    cwd = root / case_id / role
+                    cwd.mkdir(parents=True)
+                    for name, content in case.tree().items():
+                        path = cwd / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(content)
+                    capture = cwd.with_name(role + "-capture")
+                    capture.mkdir()
+                    stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
+                    for path in (stdin, stdout, stderr):
+                        path.touch()
+                    if darwin:
+                        group = {"runner_pid": 100}
+                        for phase in ("before", "after"):
+                            group[phase] = {"exit_code": 0, "argv": list(DARWIN_PS), "logs": {}}
+                            for stream, data in (("stdout", f"100 100 S\n{pid} {pid} Zs\n".encode()),
+                                                 ("stderr", b"")):
+                                path = capture / f"group-{phase}.{stream}.log"
+                                path.write_bytes(data)
+                                group[phase]["logs"][stream] = identity(path)
+                        cleanup = {"scope": "owned POSIX process group", "group_sigkill_sent": False,
+                                   "group_signal_errno": None, "escaped_sessions_claimed": False,
+                                   "descendants_reaped_by_runner": False, "live_group_members_after": 0,
+                                   "darwin_group": group}
+                    else:
+                        cleanup = {"scope": "owned non-breakaway Job", "leader_pid": pid,
+                                   "created_suspended": True, "assigned_before_resume": True,
+                                   "terminate_owned_job": True, "live_job_members_before_cleanup": [],
+                                   "active_processes": 0}
+                    cleanup.update(complete=True, retained_processes_before_cleanup=0)
+                    command = {"cwd": str(cwd), "argv": [role, str(cwd / case.entry)], "pid": pid, "exit_code": 0,
+                               "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
+                               "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
+                               "stdio": {"stdin": "empty regular file", "stdout": "regular file",
+                                         "stderr": "regular file"}, "parent_fstat_regular": [True] * 3,
+                               "max_output_bytes": budget,
+                               "capture": {"retained_budget_bytes": budget, "truncated": False},
+                               "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup,
+                               "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00"}
+                    row[role] = {"command": command, "status": "executed"}
+                retain_mutation_trees({"cases": [row]})
+                maps = []
+                if corruption == "stream-redirected":
+                    foreign = root / "redirected.stdout.log"
+                    foreign.touch()
+                    maps.append(f"{stdout}={foreign}")
+                elif corruption == "stream-budget":
+                    for stream, path in (("stdout", stdout), ("stderr", stderr)):
+                        path.write_bytes(b"x" * 33)
+                        command["logs"][stream] = identity(path)
+                elif corruption in ("darwin-invalid", "darwin-size"):
+                    path = capture / "group-after.stdout.log"
+                    path.write_bytes(b"102 102 Zs\n")
+                    if corruption == "darwin-invalid":
+                        group["after"]["logs"]["stdout"] = identity(path)
+                elif corruption == "darwin-redirected":
+                    path = capture / "group-after.stdout.log"
+                    foreign = root / "redirected.ps.log"
+                    foreign.write_bytes(path.read_bytes())
+                    maps.append(f"{path}={foreign}")
+                elif corruption == "darwin-alias":
+                    path = capture / "group-after.stderr.log"
+                    path.unlink()
+                    os.link(root / case_id / "oracle-capture" / path.name, path)
+                    group["after"]["logs"]["stderr"] = identity(path)
+                driver = ROOT / "scripts/m3_package_cli.py"
+                receipt = {"supervisor_inputs": [{"path": str(driver)}],
+                           "package_cli": {"driver": identity(driver), "cases": [row]}}
+                sources = [case.source, m3_package_cli.LEGACY_RUNNER, m3_package_cli.REVIEW_RUNNER]
+                frozen = {name: identity(ROOT / name) for name in sources}
+                real_open = Path.open
+
+                def guard_open(path, *args, **kwargs):
+                    if corruption not in ("darwin-valid", "darwin-invalid"):
+                        self.assertFalse(path.is_relative_to(root), f"Read unverified original {path}")
+                    return real_open(path, *args, **kwargs)
+
+                with patch.object(Path, "open", guard_open), patch.dict(m3_package_cli.CASES, {case_id: case}, clear=True):
+                    try:
+                        results = m3_package_cli.replay(Originals(maps), receipt, frozen, root,
+                                                       "darwin-x64" if darwin else "win-x64",
+                                                       ["oracle"], ["product"], [])
+                    except ValueError as error:
+                        self.assertEqual(corruption, "darwin-alias")
+                        self.assertIn(reason, str(error))
+                    else:
+                        if reason is None:
+                            self.assertEqual(results[case_id], {"status": "pass"})
+                        else:
+                            self.assertEqual(results[case_id]["status"], "invalid")
+                            self.assertIn(reason, results[case_id]["reason"])
+
     def test_fixed_package_tree_requires_exact_companion_spelling(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -45,9 +257,8 @@ class PackageResolutionRouteContract(unittest.TestCase):
             catalog = json.loads(report.read_bytes())
         suite = "tests/fixtures/node-package/oracle-suite.json"
         cases = catalog["cases"]
-        formal = {"13-conditions.cjs", "13-conditions.mjs", "13-targets.cjs", "13-targets.mjs", "13-create-require.mjs"}
-        self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, formal)
+        formal = {"13-conditions.cjs", "13-conditions.mjs", "13-targets.cjs", "13-targets.mjs",
+                  "13-create-require.mjs", "13-search.cjs", "13-search.mjs"}
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         for case_id in formal:
             with self.subTest(case_id=case_id):
@@ -56,7 +267,15 @@ class PackageResolutionRouteContract(unittest.TestCase):
                 self.assertEqual((ROOT / cases[case_id]["source"]), (ROOT / suite).parent / entries[run_id]["fixture"])
                 self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in catalog["native"]})
         self.assertEqual(set(entries) - {case_id.replace(".", "-") for case_id in formal},
-                         {"13-entry-cjs", "13-search-cjs", "13-search-mjs"})
+                         {"13-entry-cjs"})
+        additional = {"13-bare-fallback", "13-colon-imports", "13-encoded-subpath", "13-legacy.cjs", "13-legacy.mjs"}
+        self.assertEqual({case_id for case_id, case in cases.items()
+                          if case["route"] and case["route"]["suite"] == suite}, formal | additional)
+        for case_id in additional:
+            with self.subTest(case_id=case_id):
+                self.assertEqual(cases[case_id]["route"], {"suite": suite, "cases": [case_id]})
+                self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in catalog["native"]})
+        self.assertIsNone(cases["13-os-packages"]["route"])
         for entry in entries.values():
             self.assertEqual(entry["stdio"], "regular-files")
             self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
@@ -674,7 +893,7 @@ class OracleInvocationContract(unittest.TestCase):
                 def observe(args, report):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
-                    report["cases"] = []
+                    report.update(cases=[], oracle={"executable": {"path": "test-node"}}, flags=[])
                     if args.suite == checkpoints:
                         self.assertEqual(os.environ["QAPLET_CHECKPOINT_FORBIDDEN"], "checkpoint-forbidden")
                         self.assertEqual(os.environ["NODE_OPTIONS"], "qaplet-checkpoint-sentinel-NODE_OPTIONS")
@@ -695,11 +914,13 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
+                        patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
+                collect_packages.assert_called_once()
 
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
                 self.assertEqual(recorded_process, (active_process_ids, "--"))

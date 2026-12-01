@@ -81,6 +81,8 @@ def run(output, supply, loader, report, lineage, originals):
         fixture = fixtures[f'{FIXTURES}/node-process-{mode}.mjs']
         command = supervised(arguments(loader, str(artifact), mode, str(fixture)), here, TIMEOUT, os.environ,
                              OUTPUT_LIMIT, stdio='regular-files')
+        # File-only uploads omit empty directories, including the cwd needed for replay.
+        (here / 'case-cwd.txt').write_bytes(b'Process-view C working directory.\n')
         report['cases'][case_id] = dict(artifact=identity(artifact), fixture=identity(fixture), command=command,
                                        companions={companion: identity(fixtures[companion])} if mode == 'isolation' else {})
     outcomes = replay(originals, report, report['lineage'], lineage, report['target'])

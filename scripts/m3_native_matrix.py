@@ -21,6 +21,7 @@ from build_ape import BuildError
 from core_gate import interval
 import node_oracle
 import m3_abort_c
+import m3_buffer_c
 import m3_application_evidence
 import m3_checkpoint_c
 import m3_checkpoint_cli
@@ -30,9 +31,12 @@ import m3_files_c
 import m3_format_c
 import m3_json_c
 import m3_package_c
+import m3_package_cli
 import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
+import m3_readline_c
+import m3_stream_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -90,6 +94,8 @@ ORACLE_CASE_ALIASES = {
     "13-targets-cjs": (PACKAGE_RESOLUTION, "13-targets.cjs"),
     "13-targets-mjs": (PACKAGE_RESOLUTION, "13-targets.mjs"),
     "13-create-require-mjs": (PACKAGE_RESOLUTION, "13-create-require.mjs"),
+    "13-search-cjs": (PACKAGE_RESOLUTION, "13-search.cjs"),
+    "13-search-mjs": (PACKAGE_RESOLUTION, "13-search.mjs"),
     "18-performance-cjs": (PERFORMANCE, "18-performance.cjs"),
     "18-performance-mjs": (PERFORMANCE, "18-performance.mjs"),
     "18-performance-shape-cjs": (PERFORMANCE, "18-performance-shape.cjs"),
@@ -138,6 +144,14 @@ HISTORICAL_CURRENT_CI_RECIPES = {
     ROUND_14_CI_SOURCE: "8cf2dd05a41cbb61d0edb4138ad71154141afb308b16f5a77cd05ca13800d279",
     "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
+}
+PRE_READLINE_PIPE_DRIVER = {
+    "sha256": "7233090b5050bc70fdee96b6901831827d75dc811e873b95e29c4472dd98641d",
+    "size_bytes": 53226,
+}
+PRE_READLINE_PIPE_RECIPES = {
+    **HISTORICAL_CURRENT_CI_RECIPES,
+    "3b80bd409dec5ed9e975b61bf38a52da229d0dda": "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
 }
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
 HISTORICAL_ORACLE_SUITES = {
@@ -200,6 +214,10 @@ def catalog():
         for case in read(ROOT / suite)["cases"]:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for case_id, case in m3_package_cli.CASES.items():
+        require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
+                f"Wrong or duplicate supplemental package CLI route: {case_id}")
+        oracle_cases[case_id] = {"suite": PACKAGE_RESOLUTION, "cases": [case_id]}
     for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
         require(route["suite"] == suite and case_id not in oracle_cases,
@@ -498,6 +516,10 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
+            if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
+                                       [executable, *result["flags"]], command[:-1], timeout, args.max_output_bytes)
             if name in m3_exit_finish.NATIVE_SUITES:
                 originals = Originals([])
                 for case, row in zip(cases, result["cases"], strict=True):
@@ -698,9 +720,24 @@ def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
         "pipes": ("pipe", "pipe"), "fed-pipe": ("pipe", "pipe"), "slow-pipes": ("slow pipe", "pipe"),
         "regular-files": ("regular file", "regular file"),
         "broken-output-pipe": ("pipe with reader closed before start", "regular file"),
+        **dict.fromkeys(node_oracle.SDK_PIPE_INPUT, ("pipe", "pipe")),
     }
     stdout, stderr = pipes[profile]
     input_kind = "prefilled pipe" if profile == "fed-pipe" else "regular file" if expected else "empty regular file"
+    if profile in node_oracle.SDK_PIPE_INPUT:
+        system = TARGETS[target][0]
+        input_kind = node_oracle.sdk_pipe_description(profile, system)
+        observed = command["parent_input_pipe"]
+        held = profile == "sdk-held-pipe"
+        mode = "overlapped_read_handle" if system == "Windows" else "nonblocking_read_fd"
+        require(set(observed) == {mode, "writer_open_at_leader_exit"}
+                and (not held or not expected) and observed[mode] is True
+                and observed["writer_open_at_leader_exit"] is held,
+                "Expected a supported SDK stdin pipe and a measured writer state through leader exit")
+        limit = command["timeout_seconds"]
+        # The exit poll can be late. A live observation past the watchdog deadline is a failure.
+        require(type(limit) in (int, float) and 0 < limit < math.inf and observed_leader_running_time(command) <= limit,
+                "SDK stdin pipe leader did not complete within bounded supervision")
     require(command["stdio"] == {"stdin": input_kind, "stdout": stdout, "stderr": stderr},
             "Actual stdio profile differs from the fixture")
     if profile == "regular-files":
@@ -981,6 +1018,23 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
     return cases
 
 
+def verify_pre_readline_pipe_driver(originals, handoff, supplier, source, frozen_files):
+    expected_recipe = PRE_READLINE_PIPE_RECIPES.get(handoff["source"])
+    if (handoff.get("schema") != CI_SUPPLY or expected_recipe is None or expected_recipe != handoff["recipe"]
+            or not same(source, PRE_READLINE_PIPE_DRIVER)):
+        return False
+    recipe = supplier["sdk_recipe"]
+    contents = {key: value for key, value in recipe.items()
+                if key not in ("git_commit", "working_tree_dirty", "sha256")}
+    require(recipe["git_commit"] == handoff["source"] and recipe["working_tree_dirty"] is False
+            and recipe["sha256"] == digest(contents) == expected_recipe
+            and same(frozen_files["scripts/node_oracle.py"], source), "Pre-Readline Oracle driver recipe differs")
+    path = recorded_path(source["path"])
+    expected = path.parent.parent / "scripts/node_oracle.py"
+    m3_checkpoint_c.selected_file(originals, source, expected)
+    return True
+
+
 def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition,
                  *, historical_current_ci=False):
     receipt = originals.read(report_record)
@@ -1009,12 +1063,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     historical = (target in ("linux-x64", "win-x64") and
                   HISTORICAL_ORACLE_HANDOFFS.get(handoff_ref["sha256"]) == handoff["source"] and
                   receipt["supervisor_inputs"][0]["sha256"] == HISTORICAL_ORACLE_DRIVER_SHA)
-    for source, filename in zip(receipt["supervisor_inputs"], supervisors):
-        if not (historical and filename == "node_oracle.py"):
-            require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
-        originals.file(source)
     supplier = originals.read(handoff["supplier"])
     frozen_files = {item["path"]: item for item in supplier["sdk_recipe"]["files"]}
+    for source, filename in zip(receipt["supervisor_inputs"], supervisors):
+        if filename == "node_oracle.py" and (historical or
+                verify_pre_readline_pipe_driver(originals, handoff, supplier, source, frozen_files)):
+            originals.file(source)
+            continue
+        require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
+        originals.file(source)
     if not historical:
         require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
                 "Oracle supervisor differs from the supplied SDK recipe")
@@ -1092,10 +1149,20 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     expected_cases = {case["id"]: case for case in declared_cases}
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
-    return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
-                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target,
-                                           raw / row["id"], frozen_files, profile=lock["profile"] if is_child else None)
-            for row in rows}
+    oracle_route = [oracle["executable"]["path"], *lock["flags"]]
+    outcomes = {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
+                                             oracle_route, route, suffix, target, raw / row["id"], frozen_files,
+                                             profile=lock["profile"] if is_child else None)
+                for row in rows}
+    if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
+        directory = report_path.with_name(report_path.stem + "-package-cli")
+        try:
+            supplement = m3_package_cli.replay(originals, receipt, frozen_files, directory, target,
+                                               oracle_route, route, [oracle["probe"], *commands])
+        except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError) as error:
+            supplement = {case_id: {"status": "invalid", "reason": str(error)} for case_id in m3_package_cli.CASES}
+        outcomes.update(supplement)
+    return outcomes
 
 
 def verify_package_tree(originals, cwd, fixture, companions):
@@ -1111,14 +1178,20 @@ def verify_package_tree(originals, cwd, fixture, companions):
 
 
 def verify_mutation_trees(originals, case, reports, directory, fixture):
-    directory = recorded_path(directory)
     expected_contents = {case["fixture"]: fixture.read_bytes(),
                          **{name: contents.encode("utf-8") for name, contents in case["retained_files"].items()}}
     expected_directories = {name + "/" for name in case["directories"]}
+    verify_retained_trees(originals, reports, directory, expected_contents, expected_directories)
+
+
+def verify_retained_trees(originals, reports, directory, expected_contents, expected_directories,
+                          subject="Filesystem mutation"):
+    directory = recorded_path(directory)
     expected = {**expected_contents, **dict.fromkeys(expected_directories, b"")}
     canonical = mutation_zip_bytes(expected)
     parent = originals.path(str(directory))
-    archives = []
+    archives = {}
+    loose_files = []
     for role in ("oracle", "product"):
         local = parent / role
         require(same_actual_leaf(originals.path(str(directory / role)), local),
@@ -1126,22 +1199,31 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
         record = reports[role]
         require(isinstance(record, dict), "Invalid filesystem mutation tree identity")
         require("path" in record, record.get("error", "Missing filesystem mutation tree archive"))
-        archive = originals.file(record)
         filename = role + "-tree.zip"
-        require(recorded_path(record["path"]) == directory / filename and same_actual_leaf(archive, parent / filename),
-                "Filesystem mutation tree archive is outside its case")
-        archives.append(archive)
+        expected_archive = directory / filename
+        require(recorded_path(record["path"]) == expected_archive,
+                subject + " tree archive is outside its case")
+        archive, info = m3_checkpoint_c.bound_leaf(originals, record["path"], expected_archive)
+        require(same_actual_leaf(archive, parent / filename), subject + " tree archive is outside its case")
+        require(m3_checkpoint_c.fingerprint(record)["size_bytes"] == info.st_size == len(canonical),
+                subject + " archive differs from the canonical tree")
+        archives[archive] = record
         # The loose artifact may elide empty directories. The independently retained
         # tree must list every directory and agree with every actual loose file.
         loose = mutation_tree_entries(local)
         require(expected_contents.keys() <= loose.keys() <= expected.keys(),
-                "Loose filesystem mutation tree differs from the fixed graph")
-        require(record["size_bytes"] == len(canonical) and archive.read_bytes() == canonical,
-                "Filesystem mutation archive differs from the canonical tree")
+                "Loose " + subject.lower() + " tree differs from the fixed graph")
         for name, contents in expected_contents.items():
-            require(loose[name].stat().st_size == len(contents) and loose[name].read_bytes() == contents,
-                    "Filesystem mutation file differs from the fixed contents: " + name)
-    distinct_file_ids(archives)
+            expected_file = directory / role / name
+            path, info = m3_checkpoint_c.bound_leaf(originals, str(expected_file), expected_file)
+            require(same_actual_leaf(path, loose[name]) and info.st_size == len(contents),
+                    subject + " file differs from the fixed contents: " + name)
+            loose_files.append((name, path, contents))
+    distinct_file_ids([*archives, *(path for _, path, _ in loose_files)])
+    for record in archives.values():
+        require(originals.file(record).read_bytes() == canonical, subject + " archive differs from the canonical tree")
+    for name, path, contents in loose_files:
+        require(path.read_bytes() == contents, subject + " file differs from the fixed contents: " + name)
 
 
 def verify_differential_execution(command):
@@ -1622,7 +1704,9 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("abort_c", m3_abort_c), ("package_c", m3_package_c),
-                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli)):
+                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("buffer_c", m3_buffer_c),
+                          ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
+                          ("readline_c", m3_readline_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
@@ -1636,7 +1720,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                outcomes = outcomes["contracts" if consumer is m3_exit_finish_c else "ordinary"]
+                outcomes = outcomes["contracts" if consumer in (m3_exit_finish_c, m3_readline_c) else "ordinary"]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
                 if case_id not in required["not_run"] or outcome["status"] == "not_run":
@@ -1712,6 +1796,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
+        if case_id in m3_package_cli.CASES and case_id not in cases:
+            # Historical or partial package receipts can lack this supplemental execution.
+            continue
         results = {name: cases[name] for name in route["cases"]}
         required["not_run"].remove(case_id)
         if all(item["status"] == "pass" for item in results.values()):
@@ -1721,6 +1808,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
     row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
                                     if name not in mapped}
+    package_warnings = {name: item["warning"] for name, item in suites.get(PACKAGE_RESOLUTION, {}).items()
+                        if "warning" in item}
+    if package_warnings:
+        row["oracle"]["package_warnings"] = package_warnings
     expected_differences = {name: item for cases in suites.values() for name, item in cases.items()
                             if item.get("comparison_status") == "expected_difference"}
     if expected_differences:
