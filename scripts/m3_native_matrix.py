@@ -17,6 +17,8 @@ import zipfile
 from build_ape import BuildError
 import node_oracle
 import m3_checkpoint_c
+import m3_format_c
+import m3_path_url_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -47,19 +49,25 @@ WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
+PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
+DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
     PATH_URL: "Path/URL",
+    PERFORMANCE: "Performance",
+    DIRECTORY_METADATA: "Directory/metadata",
 }
-# Credit direct evidence for the declared APIs. Entry and relative search
-# remain supplementary observations.
-PACKAGE_CASE_IDS = {
-    "13-conditions-cjs": "13-conditions.cjs",
-    "13-conditions-mjs": "13-conditions.mjs",
-    "13-targets-cjs": "13-targets.cjs",
-    "13-targets-mjs": "13-targets.mjs",
-    "13-create-require-mjs": "13-create-require.mjs",
+# Match differential IDs to independently named formal cases.
+ORACLE_CASE_ALIASES = {
+    "13-conditions-cjs": (PACKAGE_RESOLUTION, "13-conditions.cjs"),
+    "13-conditions-mjs": (PACKAGE_RESOLUTION, "13-conditions.mjs"),
+    "13-targets-cjs": (PACKAGE_RESOLUTION, "13-targets.cjs"),
+    "13-targets-mjs": (PACKAGE_RESOLUTION, "13-targets.mjs"),
+    "13-create-require-mjs": (PACKAGE_RESOLUTION, "13-create-require.mjs"),
+    "18-performance-cjs": (PERFORMANCE, "18-performance.cjs"),
+    "18-performance-mjs": (PERFORMANCE, "18-performance.mjs"),
+    "18-performance-shape-cjs": (PERFORMANCE, "18-performance-shape.cjs"),
 }
 CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
 SUITES = [
@@ -74,8 +82,10 @@ SUITES = [
     "tests/fixtures/node-oracle/buffer-suite.json",
     MODULE_FORMAT,
     PATH_URL,
+    DIRECTORY_METADATA,
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
+    PERFORMANCE,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -144,10 +154,10 @@ def catalog():
         for case in read(ROOT / suite)["cases"]:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
-    for run_id, case_id in PACKAGE_CASE_IDS.items():
+    for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
-        require(route["suite"] == PACKAGE_RESOLUTION and case_id not in oracle_cases,
-                f"Wrong or duplicate package route: {case_id}")
+        require(route["suite"] == suite and case_id not in oracle_cases,
+                f"Wrong or duplicate differential route: {case_id}")
         oracle_cases[case_id] = route
     oracle_cases["14-interop-manifest"] = {
         "suite": INTEROP, "cases": [case["id"] for case in read(ROOT / INTEROP)["cases"]],
@@ -806,7 +816,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -905,6 +915,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
+        if suite == ROOT / DIRECTORY_METADATA:
+            require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
+                    "Missing required directory/metadata side effect")
         if suite == ROOT / PACKAGE_RESOLUTION:
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
@@ -1183,27 +1196,7 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
-        if provided.get("checkpoint_c"):
-            lane_ref = provided["checkpoint_c"]
-            row["checkpoint_c"] = {"receipt": lane_ref}
-            try:
-                require(partial_ci, "Checkpoint C requires its matching Ubuntu CI supply")
-                lane = originals.read(lane_ref)
-                m3_checkpoint_c.bound_file(originals, lane_ref, recorded_path(lane["evidence_directory"]) / "lane.json")
-                outcomes = m3_checkpoint_c.replay(originals, lane, supply_ref, handoff, target)
-                row["checkpoint_c"].update(outcomes)
-                for case_id, outcome in outcomes["ordinary"].items():
-                    required = row["cases"]
-                    if case_id not in required["not_run"] or outcome["status"] == "not_run":
-                        continue
-                    required["not_run"].remove(case_id)
-                    if outcome["status"] == "pass":
-                        required["pass"].append(case_id)
-                    else:
-                        required["nonpassing"][case_id] = outcome
-            except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
-                    TypeError, ValueError, zipfile.BadZipFile) as error:
-                row["checkpoint_c"]["error"] = str(error)
+        replay_public_c(originals, provided, target, supply_ref, handoff, row)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
@@ -1218,6 +1211,37 @@ def evaluate(args):
         evidence["status"] = "pass"
     write_json(args.report, evidence)
     return evidence["status"] != "pass"
+
+
+def replay_public_c(originals, provided, target, supply_ref, handoff, row):
+    for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+                          ("format_c", m3_format_c)):
+        receipt = provided.get(key)
+        if not receipt:
+            continue
+        result = row[key] = {"receipt": receipt}
+        try:
+            require(handoff.get("schema") == CI_SUPPLY, "Public C lane requires its matching Ubuntu CI supply")
+            lane = originals.read(receipt)
+            m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
+            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
+            if consumer is m3_format_c:
+                result["cases"] = outcomes
+            else:
+                result.update(outcomes)
+                outcomes = outcomes["ordinary"]
+            required = row["cases"]
+            for case_id, outcome in outcomes.items():
+                if case_id not in required["not_run"] or outcome["status"] == "not_run":
+                    continue
+                required["not_run"].remove(case_id)
+                if outcome["status"] == "pass":
+                    required["pass"].append(case_id)
+                else:
+                    required["nonpassing"][case_id] = outcome
+        except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
+                TypeError, ValueError, zipfile.BadZipFile) as error:
+            result["error"] = str(error)
 
 
 def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition):

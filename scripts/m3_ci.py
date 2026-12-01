@@ -19,6 +19,8 @@ from core_gate import Evidence, interval, same
 from foundation import command, host_facts
 from input_lock import component, consume_identity
 import m3_checkpoint_c
+import m3_format_c
+import m3_path_url_c
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
@@ -44,6 +46,8 @@ CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
+PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
+            'format-c': m3_format_c}
 
 
 def require(condition, text):
@@ -146,15 +150,15 @@ def native_supply(args, report, output):
     return supply, lineage, loader
 
 
-def build_checkpoint_c(args):
+def build_public_c(args):
     supply = args.supply.resolve()
     producer = supplier(supply, args.commit)
     handoff = read_json(supply / LINEAGE)
     require((handoff['schema'], handoff['status'], handoff['source'], handoff['recipe'], handoff['sdk']) ==
             ('qaplet-m3-ci-supply.v1', 'pass', args.commit, producer['sdk_recipe']['sha256'], producer['sdk']['sha256']),
-            'A matching sealed Ubuntu supply is required for public C checkpoints')
+            'A matching sealed Ubuntu supply is required for package-external public C')
     require_identity(ROOT / 'toolchains/qaplet.lock.json', handoff['input_lock'])
-    return m3_checkpoint_c.build(args, producer, identity(supply / LINEAGE), handoff)
+    return PUBLIC_C[args.operation.removeprefix('build-')].build(args, producer, identity(supply / LINEAGE), handoff)
 
 
 def verify_cycle_supply(supply, lineage, evidence):
@@ -412,11 +416,11 @@ def run(args):
         require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
                 'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
-        if args.lane == 'checkpoint-c':
+        if args.lane in PUBLIC_C:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
-            m3_checkpoint_c.run(output, supply, loader, report, lineage, originals)
+            PUBLIC_C[args.lane].run(output, supply, loader, report, lineage, originals)
             return int(report['status'] != 'pass')
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
@@ -695,20 +699,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
     sealer = commands.add_parser('seal')
-    checkpoint = commands.add_parser('build-checkpoint-c')
+    public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
     acquisition = commands.add_parser('oracle-inputs')
     acquisition.add_argument('--cache', type=Path, required=True)
     acquisition.add_argument('--output', type=Path, required=True)
     acquisition.add_argument('--fetch', action='store_true')
-    for operation in (sealer, checkpoint, runner):
+    for operation in (sealer, *public_builds.values(), runner):
         operation.add_argument('--supply', type=Path, required=True)
         operation.add_argument('--commit', required=True)
     runner.add_argument('--target', choices=TARGETS, required=True)
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', 'checkpoint-c'))
+                                 'm2-c9', *PUBLIC_C))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
@@ -721,7 +725,9 @@ def main():
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:
-        return {'seal': seal, 'build-checkpoint-c': build_checkpoint_c, 'run': run, 'oracle-inputs': oracle_inputs}[args.operation](args)
+        if args.operation in public_builds:
+            return build_public_c(args)
+        return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, f'{error}\n')
 

@@ -56,3 +56,5 @@
 2026-12-01，第七轮原版 Commander 在五个 GitHub 原生目标各通过 12 项，独立读取原件确认 60 项。三平台历史 C9 的 1,000／100 通过。两份同提交 Windows 原件均在 Node 混合的稳定 OPEN 资源断言失败。实际辅助执行者回收修复和 CJS U+0000 修复进入第八轮。第七轮五行严格矩阵仍各有 295–304 个必需项未运行，执行状态为 `in_progress`。[第七轮 GitHub 验收](../validation-github-ci.md#第七轮-github-验收) · [第八轮候选](../validation-github-ci.md#第八轮候选)
 
 2026-12-01，第九轮五端耐久和当前已计分项通过，旧 Oracle 作业失败保留原件。第十轮接入 18 项模块格式和 7 项检查点差分，五端耐久仍通过。Intel Mac 的 12-long-query 触发实际产品活跃期限，四端通过。最新矩阵各有 270–279 项必需合同仍未运行，本票继续为 in_progress。[第九、十轮 GitHub 原件与独立回读](../validation-github-ci.md#第九轮-github-验收)
+
+2026-12-01，第十一轮 `25f5b28` 的五个 GitHub 原生目标通过当前已接入的原生合同和 1,000／100 耐久。Intel Mac 用原 50,000 字符夹具复验通过。五端每行仍有 233–242 个必需合同未运行，本票继续为 `in_progress`。[第十一轮原件和回读](../validation-github-ci.md#第十一轮-github-验收)
