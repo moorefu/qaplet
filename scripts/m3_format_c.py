@@ -3,37 +3,29 @@
 """Build and verify ordinary public C module-format cases from the sealed SDK."""
 import os
 from pathlib import Path
-import platform
 import stat
-import tempfile
-from types import SimpleNamespace
-from zipfile import ZipFile
 
 import ape_helpers
-from build_ape import FORBIDDEN, audit, headers, publish_ape, run as build_command
-from foundation import host_facts
-from input_lock import check_portable_helper, consume_identity
-from m2_fixture_binding import verify_link_inputs
-from m3_checkpoint_c import (COMPILE_TIMEOUT, PUBLIC_ARCHIVES, PUBLIC_HEADER, TIMEOUT, blob, bound_file,
-                             checked_sdk, fingerprint, record_path, require, selected_file, verify_build_command,
-                             verify_host, verify_interval, verify_receipt_lineage)
-from native_toolchain import recheck
+from build_ape import audit, publish_ape, run as build_command
+from input_lock import consumption_purpose
+import m3_checkpoint_c as public_c
+from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, fingerprint, host_logs, native_launcher,
+                             record_path, require, selected_file, verify_interval, verify_receipt_lineage)
 from node_oracle import supervised
-from sdk import check_package
+from sdk import digest
 from sdk_link import link_portable
-from sdk_node_mixed import require_identity
 from startup import check_ci_commit
-from workflow_support import identity, workspace, write_json
+from workflow_support import identity
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = 'format-c/build.json'
+SCOPE = 'format-c'
 HOST = 'qaplet-node-format-host'
-SOURCES = {'sdk/host-node-format.c': 'tests/native/sdk_node_format.c', PUBLIC_HEADER: 'include/qaplet.h'}
-INPUTS = (*SOURCES, *PUBLIC_ARCHIVES)
-MODES = ('metadata', 'package-count', 'package-json', 'package-bytes', 'native-byte', 'source-byte',
-         'source-cache', 'module-count', 'resolver-count', 'resolver-byte', 'pending', 'stop')
-CASES = {'12-c-' + mode: mode for mode in MODES}
+SOURCE = 'host-node-format.c'
+SOURCE_REPO = 'sdk_node_format.c'
+# The C Host embeds and writes its own fixtures, so no fixture files are extracted.
+SPEC = public_c.PackageBuild(SCOPE, 'sdk/node-format', (), {HOST: (SOURCE, SOURCE_REPO, ())},
+                            'node_format_consumers')
 OUTPUT = b'format public C: pass\n'
 OUTPUT_LIMIT = 65536
 STREAMS = {'stdin': 'stdin.bin', 'stdout': 'stdout.log', 'stderr': 'stderr.log'}
@@ -44,194 +36,73 @@ METADATA_FIXTURES = {'entry.cjs', 'package.json', 'present/one.js', 'present/two
                      'absent/one.js', 'absent/two.js', 'absent/package.json', 'invalid/one.js',
                      'invalid/package.json', 'cache/one.js', 'cache/package.json'}
 LIFETIME_FIXTURES = {'entry.mjs', 'package.json', 'child.js'}
+REVIEWED_HOST_SHA256 = '7514d1a64d96eabef0a3fce20df52c82ca4887627b96910065e9eda82ce8dd2d'
+# Sorted relative paths, sizes and SHA-256 values for the final files the C Host
+# writes, including the callback replacements and the exact space-padded inputs.
+FIXTURE_DIGESTS = {
+    'metadata': 'cbc0066cf7a220a35c0f4c9da0033c3bf84d074264a05c102215e1081b6f307a',
+    'package-count': 'b52637309afd8204eb5343cb930128bcb14aed8f39a87f6dadd40b93240b9220',
+    'package-json': 'f40574daaf8bb5496efef214f699a35a22bf20cb598e5cbc9e6ca04208cda99d',
+    'package-bytes': '4260450956e77d1b4cb76dfd39b1d7d5e6398e54f0daf90cb9fe348c0e26f781',
+    'module-count': '907f309743a03d451bc0c26cbe64f13b5ebb1cd03c13ebfc980683c4e27a3657',
+    'source-byte': 'ffae5624c5d5f45080963ee0e44df8ccb3eef59b06c4c9941c9399af3e60eaf2',
+    'source-cache': 'df3775e75db8ce6e6212ea25b2f1d67b36cf5a43fc5ebd8f31ea2f0b93c9edb5',
+    'resolver-count': '5516dcc0996ba2dd0f9e7b4d407636f0769dc0efa40e112bfe4e12abb2e4d1b6',
+    'resolver-byte': '8b2ca38164bd1215366b0d26fb5444d94a65fcbc29e901843f997392373ac38e',
+    'native-byte': 'e3ad5d9f68eb692dd11d0287e6f825f674c62cb9a435cf26022436b1e5831740',
+    'pending': '9204c6e5c3b3e2888f2c05d02a15a72fb2ed9d5032eb40203565326bcd23eacd',
+    'stop': 'cad6e2427a072e0ac963915bd034154fdb0e8e15ca7a8e72628221f8f518edf4',
+}
 
 
-def toolchain(producer):
-    inputs = consume_identity(producer, {})
-    helpers = producer['portable_helpers']
-    check_portable_helper(helpers, inputs)
-    return inputs, helpers
+CASES = {'12-c-' + mode: mode for mode in FIXTURE_DIGESTS}
+
+
+def reviewed_source():
+    require(identity(ROOT / 'tests/native' / SOURCE_REPO)['sha256'] == REVIEWED_HOST_SHA256,
+            'Format Host source changed since the fixture graphs were reviewed')
+
+
+def compile_consumer(args, report, directory, tree, helpers, sdk, work, output):
+    here = work / HOST
+    (here / 'tmp').mkdir(parents=True)
+    environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
+                       BUILDLOG=str(output / f'{HOST}.build-commands.log'))
+    source, include, archive = sdk / SOURCE, sdk / 'include', sdk / 'lib/libqaplet.a'
+    obj, image = here / 'host.o', here / f'{HOST}.com'
+    report[SPEC.consumers] = [dict(source=identity(source), archive=identity(archive),
+                                   include_directories=[str(include)], private_headers=False, wrapped_symbols=[])]
+    build_command(report, directory, HOST + '-compile',
+                  [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-I' + str(include), '-c', source, '-o', obj],
+                  args.compile_timeout, here, environment)
+    link_portable(args, report, directory, tree, helpers, HOST, [obj, archive], image, here, environment)
+    helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
+                                            consumption_purpose('build', args.controlled_probe))
+    publish_ape(here, output, HOST, helpers, helper_source)
+    report['artifacts'].append(audit(args, report, directory, tree, HOST, output))
 
 
 def build(args, producer, handoff_ref, handoff):
-    host = host_facts()
-    require((host['os'], host['cpu'], host['execution_arch'], host['execution_mode']) ==
-            ('Linux', 'x86_64', 'x86_64', 'native') and platform.freedesktop_os_release().get('ID') == 'ubuntu',
-            'The format Host must be compiled on native Ubuntu x64')
-    supply = args.supply.resolve()
-    report_path = supply / BUILD
-    output = report_path.parent
-    output.mkdir()
-    logs = output / 'evidence'
-    artifacts = output / 'artifacts'
-    for directory in (logs, artifacts):
-        directory.mkdir()
-    archive = supply / 'sdk/artifacts/qaplet-sdk.zip'
-    require_identity(archive, handoff['archive'])
-    require_identity(supply / 'sdk/build.json', handoff['supplier'])
-    check_package(producer, archive.parent)
-    locked, helpers = toolchain(producer)
-    native = producer['native_toolchain']
-    tree, original_tree = (Path(native[key]) for key in ('tree', 'original_tree'))
-    checkouts = [ROOT, Path(workspace(ROOT)['main_checkout'])]
-    options = SimpleNamespace(timeout=TIMEOUT, compile_timeout=COMPILE_TIMEOUT)
-    report = dict(schema='qaplet-m3-format-c-build.v1', status='fail', host=host, distribution='ubuntu',
-                  ci=producer['ci'], lineage=handoff_ref, source=handoff['source'], recipe=handoff['recipe'],
-                  sdk=handoff['sdk'], supplier=handoff['supplier'], archive=handoff['archive'],
-                  checkout=str(ROOT), commands=[], inputs={}, build_logs={})
-    try:
-        recheck(native, original_tree, locked.component('cosmocc'))
-        with tempfile.TemporaryDirectory(prefix='qaplet-m3-format-c-') as temporary, ZipFile(archive) as sealed:
-            external = Path(temporary).resolve()
-            require(all(not external.is_relative_to(checkout) for checkout in checkouts),
-                    'Compile the format Host outside both source checkouts')
-            report['external'] = str(external)
-            for name in INPUTS:
-                data = sealed.read(name)
-                actual, retained = external / name, output / 'inputs' / name
-                for path in (actual, retained):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
-                report['inputs'][name] = {'actual': identity(actual), 'retained': identity(retained)}
-            work = external / 'build'
-            (work / 'tmp').mkdir(parents=True)
-            env = dict(os.environ, TMPDIR=str(work / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
-                       BUILDLOG=str(logs / 'cosmocc.log'))
-            build_command(report, logs, HOST + '-compile', compile_argv(tree / 'bin', external),
-                          COMPILE_TIMEOUT, work, env)
-            link_portable(options, report, logs, tree, helpers, HOST, [work / 'host.o', external / PUBLIC_ARCHIVES[0]],
-                          work / (HOST + '.com'), work, env)
-            cache = Path(workspace(ROOT)['cache_root']) / 'sources/ape-loader'
-            publish_ape(work, artifacts, HOST, helpers, ape_helpers.source_cache(cache, 'build'))
-            report['artifact'] = audit(options, report, logs, tree, HOST, artifacts)
-            for name, record in report['inputs'].items():
-                require_identity(external / name, record['actual'])
-        report['external_removed'] = not external.exists()
-        require_identity(archive, handoff['archive'])
-        recheck(native, original_tree, locked.component('cosmocc'))
-        for command in report['commands']:
-            for stream in ('stdout_log', 'stderr_log'):
-                path = Path(command[stream])
-                report['build_logs'][path.name] = identity(path)
-        report['status'] = 'pass'
-    finally:
-        write_json(report_path, report)
-    return 0
-
-
-def compile_argv(bin_dir, external):
-    return [bin_dir / 'cosmocc', '-Os', '-D_GNU_SOURCE', '-I' + str(external / 'sdk/include'),
-            '-c', external / 'sdk/host-node-format.c', '-o', external / 'build/host.o']
+    reviewed_source()
+    return public_c.build(args, producer, handoff_ref, handoff, SPEC, compile_consumer)
 
 
 def verify_build(originals, build_ref, handoff_ref, handoff):
+    reviewed_source()
     supply = record_path(handoff['supplier']['path']).parent.parent
     selected_file(originals, handoff['supplier'], supply / 'sdk/build.json')
     selected_file(originals, handoff['archive'], supply / 'sdk/artifacts/qaplet-sdk.zip')
-    producer, archive = checked_sdk(originals, handoff)
-    directory = supply / 'format-c'
-    bound_file(originals, build_ref, directory / 'build.json')
-    report = originals.read(build_ref)
-    verify_receipt_lineage(report, handoff_ref, handoff)
-    host = report['host']
-    require((report['schema'], report['status'], report['distribution'], host['os'], host['cpu'],
-             host['execution_arch'], host['execution_mode']) ==
-            ('qaplet-m3-format-c-build.v1', 'pass', 'ubuntu', 'Linux', 'x86_64', 'x86_64', 'native')
-            and report['external_removed'] is True and report['supplier'] == handoff['supplier']
-            and report['archive'] == handoff['archive'], 'A successful matching Ubuntu format Host build is required')
-    check_ci_commit(producer, report)
-    require(report['ci'] == producer['ci'], 'The format Host build came from a different workflow supply')
-    external = record_path(report['external'])
-    checkout = record_path(report['checkout'])
-    require(external.is_absolute() and '..' not in external.parts and checkout.is_absolute()
-            and external.name.startswith('qaplet-m3-format-c-')
-            and all(not external.is_relative_to(path) for path in (checkout, record_path(handoff['workspace']))),
-            'The format Host compiler inputs must be outside both checkouts')
-    require(set(report['inputs']) == set(INPUTS), 'The format Host sealed compiler input inventory differs')
-    recipe = {item['path']: item for item in producer['sdk_recipe']['files']}
-    members = {item['file']: item for item in producer['package']['members']}
-    with ZipFile(archive) as sealed:
-        for name, record in report['inputs'].items():
-            content = sealed.read(name)
-            retained = selected_file(originals, record['retained'], directory / 'inputs' / name)
-            observed = blob(content)
-            require(record_path(record['actual']['path']) == external / name
-                    and fingerprint(record['actual']) == fingerprint(members[name]) == observed
-                    and retained.read_bytes() == content, f'Format Host sealed input differs: {name}')
-            if name in SOURCES:
-                source = SOURCES[name]
-                require(fingerprint(identity(ROOT / source)) == fingerprint(recipe[source]) == observed,
-                        f'Format Host input differs from the reviewed SDK recipe: {source}')
-    return producer, verify_ape(originals, producer, report, directory, external, checkout)
-
-
-def verify_ape(originals, producer, report, directory, external, checkout):
-    artifact = report['artifact']
-    (packing,) = report['packing']
-    compile_call, link, repack, pecheck, x64, arm64, imports = report['commands']
-    audit_row = artifact['audit']
-    require(artifact['name'] == packing['name'] == HOST and len(report['build_logs']) == 14
-            and audit_row['status'] == 'pass' and audit_row['forbidden_service_symbols'] == []
-            and packing['commands'] == [link, repack, pecheck]
-            and audit_row['commands'] == [x64, arm64, imports], 'The format Host build or audit inventory differs')
-    _, helpers = toolchain(producer)
-    bin_dir = record_path(producer['native_toolchain']['tree']) / 'bin'
-    binary = directory / 'artifacts' / (HOST + '.com')
-    image = selected_file(originals, artifact, binary)
-    work = external / 'build'
-    ape = work / binary.name
-    require(packing['repacked_output']['path'] == str(ape) and fingerprint(packing['repacked_output']) == fingerprint(artifact)
-            and packing['packer'] == helpers['packer'] and packing['embedded_arm64_loader'] == helpers['loader'],
-            'The format Host differs from the portable repack')
-    logs = directory / 'evidence'
-    selected_file(originals, packing['original_packer_output'], logs / 'packing' / (HOST + '.original-packer.com'))
-    sidecars = [binary.with_suffix(suffix) for suffix in ('.com.dbg', '.aarch64.elf')]
-    expected_sidecars = artifact['headers']['sidecars']
-    actual = headers(image, [selected_file(originals, record, path)
-                             for record, path in zip(expected_sidecars, sidecars, strict=True)])
-    for observed, expected in zip(actual['sidecars'], expected_sidecars, strict=True):
-        observed['path'] = expected['path']
-    require(actual == artifact['headers'], 'Format Host portable image headers differ')
-    verify_link_inputs(link['argv'], str(bin_dir / 'cosmocc'), [str(work / 'host.o')],
-                       str(external / PUBLIC_ARCHIVES[0]), ())
-    require(link['argv'][-1] == str(ape), 'Unexpected format Host link output')
-    loader = bin_dir / 'ape-x86_64.elf'
-    calls = [
-        (compile_call, compile_argv(bin_dir, external), work, 'compile', COMPILE_TIMEOUT),
-        (link, link['argv'], work, 'link', COMPILE_TIMEOUT),
-        (repack, [helpers['packer']['path'], '-V', '-1', '-l', loader, '-l', helpers['loader']['path'],
-                  '-M', bin_dir / 'ape-m1.c', '-o', ape, ape.with_suffix('.com.dbg'), ape.with_suffix('.aarch64.elf')],
-         work, 'repack', COMPILE_TIMEOUT),
-        (pecheck, [bin_dir / 'pecheck', ape], work, 'repacked-pecheck', TIMEOUT),
-        (x64, [loader, bin_dir / 'x86_64-linux-cosmo-nm', '-g', '--defined-only', sidecars[0]],
-         checkout, 'x86_64-symbols', TIMEOUT),
-        (arm64, [loader, bin_dir / 'aarch64-linux-cosmo-nm', '-g', '--defined-only', sidecars[1]],
-         checkout, 'aarch64-symbols', TIMEOUT),
-        (imports, [loader, bin_dir / 'x86_64-linux-cosmo-objdump', '-p', binary], checkout, 'pe-imports', TIMEOUT),
-    ]
-    observed = [verify_build_command(originals, command, argv, cwd, report['build_logs'], logs, HOST + '-' + label,
-                                     timeout) for command, argv, cwd, label, timeout in calls][4:]
-    require(observed[0].strip() and observed[1].strip() and b'DLL Name:' in observed[2],
-            'Format Host linked symbols or PE imports are missing')
-    for arch, ref in zip(('x86_64', 'aarch64'), audit_row['maps'], strict=True):
-        data = selected_file(originals, ref, binary.parent / (HOST + '.' + arch + '.map')).read_bytes()
-        require(b'Linker script and memory map' in data and b'LOAD ' in data, f'Missing format Host link map: {arch}')
-        observed.append(data)
-    require(not any(FORBIDDEN.search(data.decode('utf-8', 'replace')) for data in observed),
-            'Unexpected format Host service symbol')
-    return image
+    producer, artifacts, _ = public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver=None)
+    return producer, artifacts[HOST]
 
 
 def run(output, supply, loader, report, lineage, originals):
-    build_ref = identity(supply / BUILD)
-    report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs={})
+    report['host']['measurement'] = HOST_MEASUREMENT
+    build_ref = identity(supply / SPEC.receipt)
+    report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
     _, image = verify_build(originals, build_ref, report['lineage'], lineage)
     if loader:
         image.chmod(image.stat().st_mode | 0o111)
-    for command in report['commands']:
-        for stream in ('stdout_log', 'stderr_log'):
-            path = Path(command[stream])
-            report['host_logs'][path.name] = identity(path)
     environment = {name: value for name, value in os.environ.items() if name not in ENVIRONMENT_KEYS}
     report['environment_removed'] = list(ENVIRONMENT_KEYS)
     for name, mode in CASES.items():
@@ -248,9 +119,7 @@ def run(output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import validate_loader
-
-    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', 'format-c', target)
+    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native public C format lane')
     verify_receipt_lineage(lane, handoff_ref, handoff)
     require(lane['environment_removed'] == list(ENVIRONMENT_KEYS), 'The format Host environment differs')
@@ -259,25 +128,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     if lane['ci'] is not None:
         require(lane['ci']['commit'] == handoff['source'] and lane['ci']['run_id'] == producer['ci']['run_id'],
                 'The native format case used a different workflow supply')
-    directory = record_path(lane['evidence_directory'])
-    native_supply = record_path(lane['build']['path']).parent.parent
-    verify_host(originals, lane, directory, record_path(lane['workspace']), target)
-    launcher = []
-    loader = lane['loader']
-    if target == 'win-x64':
-        require(loader == {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}
-                and lane.get('loader_manifest') is None, 'The format Host must use Windows direct PE execution')
-    else:
-        validate_loader(originals, target, lane['host'], handoff, loader, lane.get('loader_manifest'))
-        host = lane['host']
-        require((loader['os'], loader['arch']) == (host['os'], host['execution_arch']), 'The format Host loader differs')
-        official_arm = loader['os'] == 'Linux' and loader['arch'] == 'aarch64' and host['page_size'] != 65536
-        suffix = '.macho' if loader['os'] == 'Darwin' else '.elf'
-        selected_file(originals, loader, native_supply / ('official-arm64' if official_arm else 'loaders')
-                      / ('ape-' + loader['arch'] + suffix))
-        if lane.get('loader_manifest'):
-            selected_file(originals, lane['loader_manifest'], native_supply / 'loaders/helpers.json')
-        launcher = [loader['path']]
+    directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected format C case inventory')
     outcomes, used = {}, set()
@@ -286,7 +137,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
         if name in cases:
             try:
                 row = cases[name]
-                expected_image = native_supply / 'format-c/artifacts' / (HOST + '.com')
+                expected_image = native_build / ARTIFACTS / (HOST + '.com')
                 require(selected_file(originals, row['artifact'], expected_image) == image,
                         'The case did not use the audited Ubuntu format Host')
                 verify_case(originals, row, name, mode, directory, launcher, target, used)
@@ -321,18 +172,22 @@ def verify_case(originals, row, name, mode, directory, launcher, target, used):
     fixtures = row['fixtures']
     expected = {'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES}
     expected_files = expected.get(mode, RESOURCE_FIXTURES)
-    require(set(fixtures) == expected_files, 'The format Host fixture inventory differs')
-    files = set()
+    require(isinstance(fixtures, dict) and set(fixtures) == expected_files, 'The format Host fixture inventory differs')
+    expected_dirs = {name.rsplit('/', 1)[0] for name in expected_files if '/' in name}
+    files, directories = set(), set()
     for path in local.rglob('*'):
         info = path.lstat()
         require(not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)),
                 'The format Host fixture tree contains a redirected original')
-        if stat.S_ISREG(info.st_mode):
-            files.add(path.relative_to(local).as_posix())
-    require(files == expected_files, 'The format Host fixture originals differ')
+        group = directories if stat.S_ISDIR(info.st_mode) else files
+        group.add(path.relative_to(local).as_posix())
+    require(files == expected_files and directories == expected_dirs, 'The format Host fixture originals differ')
+    observed = {}
     for name, ref in fixtures.items():
-        checked_case_file(originals, ref, here / name, used)
+        path = checked_case_file(originals, ref, here / name, used)
+        observed[name] = fingerprint(identity(path))
+    require(digest(observed) == FIXTURE_DIGESTS[mode], 'The fixture bytes differ from the reviewed sealed C source')
 
 
 def checked_case_file(originals, ref, expected, used):
