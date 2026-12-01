@@ -34,6 +34,18 @@ static int finish(qaplet_runtime *r) {
   CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && !core.engine_current_bytes && !core.module_count);
   CHECK(qaplet_quiesce(r,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT && qaplet_destroy(r,NULL)==QAPLET_OK);return 0;
 }
+static int drive_to_natural_finish(qaplet_runtime *r, qaplet_diagnostic *diagnostic) {
+  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
+  qaplet_code code=qaplet_run(r,&drive,diagnostic);
+  if(code)fprintf(stderr,"Node Abort drive code=%u %s\n",code,diagnostic->message);
+  CHECK(code==QAPLET_OK);
+  qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK && app.application==QAPLET_APP_FINISHED &&
+        app.application_reason==QAPLET_APP_REASON_NATURAL && app.root_settled && app.exit_code==0);
+  qaplet_timer_snapshot timers=QAPLET_TIMER_SNAPSHOT_INIT;
+  CHECK(qaplet_get_timer_snapshot(r,&timers,NULL)==QAPLET_OK && !timers.current);
+  return 0;
+}
 int main(int argc,char **argv) {
   CHECK(argc==2 || argc==3);const char *mode=argc==3 ? argv[2] : "budget";
   int timeout=!strcmp(mode,"timeout"),signal=!strcmp(mode,"signal"),mixed=!strcmp(mode,"mixed"),closing=!strcmp(mode,"close"),stopping=!strcmp(mode,"stop"),failed=!strcmp(mode,"failed"),retention=!strcmp(mode,"retention"),defaults=!strcmp(mode,"defaults"),exception=!strcmp(mode,"exception");
@@ -72,19 +84,21 @@ int main(int argc,char **argv) {
     CHECK(qaplet_request_stop(r,NULL)==QAPLET_OK && qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.termination_reason==expected);
   }else if(exception){qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(progress.phase==QAPLET_PHASE_PENDING && qaplet_run(r,&d,&diagnostic)==QAPLET_JS_EXCEPTION);qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_OPEN && !core.termination_reason && qaplet_get_m3_snapshot(r,&app,NULL)==QAPLET_OK && app.application==QAPLET_APP_FINISHED && app.application_reason==QAPLET_APP_REASON_EXCEPTION);}
   else if(closing){CHECK(progress.phase==QAPLET_PHASE_PENDING);}
-  else{qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;code=qaplet_run(r,&drive,&diagnostic);if(code)fprintf(stderr,"Node Abort drive code=%u %s\n",code,message);CHECK(code==QAPLET_OK);}
+  else{CHECK(!drive_to_natural_finish(r,&diagnostic));}
   unsigned calls=exception ? 2 : timeout || defaults ? 4 : signal ? 11 : mixed ? 5 : closing || stopping || failed || retention ? 1 : 7;
   CHECK(observed.calls==calls && observed.holds==((timeout || retention) ? 1u : 0u) && observed.stops==(stopping ? 1u : 0u) && !observed.unexpected);
   qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;CHECK(qaplet_get_node_resource_snapshot(r,&resources,NULL)==QAPLET_OK);
-  /* IDLE is a drive result, not application finalization. Live registrations
-   * stay charged until the explicit close barrier in finish(). */
-  if(!closing)CHECK(resources.listeners_current==((stopping || failed || exception) ? 0 : baseline.listeners_current+(signal || retention ? 1u : mixed ? 3u : 0u)));
+  /* In-flight registrations are observed by the fixtures. A completed Node
+   * application retires them before the Host closes and destroys the Runtime. */
+  if(!closing)CHECK(!resources.listeners_current);
   if(signal || defaults || exception)CHECK(resources.listeners_peak>=baseline.listeners_current+2 && resources.listeners_peak<=baseline.listeners_current+3);
   else if(!closing && !stopping && !failed && !retention && !defaults && !exception)CHECK(resources.listeners_peak==baseline.listeners_current+3);
   if(defaults){
-    qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;
+    qaplet_progress p=QAPLET_PROGRESS_INIT;
     code=qaplet_run_entry(second,argv[1],strlen(argv[1]),&p,&diagnostic);if(code)fprintf(stderr,"Node Abort second entry code=%u %s\n",code,message);CHECK(code==QAPLET_OK);
-    code=qaplet_run(second,&d,&diagnostic);if(code)fprintf(stderr,"Node Abort second drive code=%u %s\n",code,message);CHECK(code==QAPLET_OK && second_observed.calls==1 && !second_observed.unexpected);CHECK(!finish(second));
+    CHECK(!drive_to_natural_finish(second,&diagnostic) && second_observed.calls==1 && !second_observed.unexpected);
+    CHECK(qaplet_get_node_resource_snapshot(second,&resources,NULL)==QAPLET_OK && !resources.listeners_current);
+    CHECK(!finish(second));
   }
   CHECK(!finish(r));puts("Node Abort public resources: per-object/shared limits, intrinsic errors, owner delivery and retired cleanup: pass");return 0;
 }

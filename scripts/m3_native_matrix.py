@@ -17,6 +17,7 @@ import zipfile
 from build_ape import BuildError
 from core_gate import interval
 import node_oracle
+import m3_abort_c
 import m3_checkpoint_c
 import m3_format_c
 import m3_path_url_c
@@ -54,6 +55,8 @@ PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
 DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
 TIMERS = "tests/fixtures/node-timers/oracle-suite.json"
 TIMER_TIMEOUT = 10
+ROOT_WAIT = "tests/fixtures/node-execution/oracle-root-wait-suite.json"
+ROOT_WAIT_TIMEOUT = 60
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
@@ -61,6 +64,7 @@ RECIPE_BOUND_FIXTURE_SUITES = {
     PERFORMANCE: "Performance",
     DIRECTORY_METADATA: "Directory/metadata",
     TIMERS: "Timers",
+    ROOT_WAIT: "Root wait",
 }
 # Match differential IDs to independently named formal cases.
 ORACLE_CASE_ALIASES = {
@@ -91,6 +95,7 @@ SUITES = [
     PACKAGE_RESOLUTION,
     PERFORMANCE,
     TIMERS,
+    ROOT_WAIT,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -351,12 +356,16 @@ def collect_oracle(args):
                 suite = report.with_name(report.stem + "-suite.json")
                 write_json(suite, child_suite(args.target, (ROOT / CHILD_PROCESS).parent, child["path"],
                                               loader["path"] if loader else None, context, missing))
+            timeout = args.timeout
+            if name == TIMERS:
+                timeout = min(timeout, TIMER_TIMEOUT)
+            elif name == ROOT_WAIT:
+                timeout = max(timeout, ROOT_WAIT_TIMEOUT)
             node_oracle.differential(SimpleNamespace(
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
-                timeout=min(args.timeout, TIMER_TIMEOUT) if name == TIMERS else args.timeout,
-                max_output_bytes=args.max_output_bytes,
+                timeout=timeout, max_output_bytes=args.max_output_bytes,
             ), result)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
@@ -822,7 +831,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS, ROOT_WAIT):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -883,6 +892,14 @@ def verify_differential_execution(command):
     return (finish - start).total_seconds()
 
 
+def verify_root_wait(command):
+    limit = command.get("timeout_seconds")
+    require(type(limit) in (int, float) and ROOT_WAIT_TIMEOUT <= limit < math.inf,
+            "Root wait requires at least 60 seconds of outer supervision")
+    require(30 < verify_differential_execution(command) <= limit,
+            "Raw command did not sustain the required root wait")
+
+
 def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *, profile=None):
     try:
         require(row["platform"] == target, "Case platform differs")
@@ -940,6 +957,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
+        if suite == ROOT / ROOT_WAIT:
+            for side in (left, right):
+                verify_root_wait(side["command"])
         if suite == ROOT / PACKAGE_RESOLUTION:
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
@@ -1237,7 +1257,7 @@ def evaluate(args):
 
 def replay_public_c(originals, provided, target, supply_ref, handoff, row):
     for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("format_c", m3_format_c)):
+                          ("format_c", m3_format_c), ("abort_c", m3_abort_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
