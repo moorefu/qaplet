@@ -956,8 +956,8 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
-# Local file header through the stored and uncompressed sizes.
-ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIII")
+# Fixed local file header fields written by the collector.
+ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIII4x")
 
 
 def verify_mutation_trees(originals, case, reports, directory, fixture):
@@ -990,8 +990,10 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
                 members = tree.infolist()
                 require(len(members) == len(expected) and {member.filename for member in members} == expected,
                         "Archived filesystem mutation tree differs from the fixed graph")
+                require(0 <= tree.start_dir <= record["size_bytes"], "Invalid filesystem mutation archive directory offset")
                 for member in members:
                     name = member.filename
+                    require(member.orig_filename == name, "Invalid filesystem mutation archive member name: " + name)
                     is_directory = name in expected_directories
                     contents = b"" if is_directory else expected_contents[name]
                     kind = stat.S_IFDIR if is_directory else stat.S_IFREG
@@ -1004,6 +1006,8 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
                     require(member.compress_type == zipfile.ZIP_STORED and member.flag_bits == flags and
                             member.compress_size == member.file_size == size,
                             "Invalid filesystem mutation archive member storage: " + name)
+                    require(0 <= member.header_offset <= tree.start_dir - ZIP_LOCAL_STORAGE.size,
+                            "Invalid filesystem mutation archive member header offset: " + name)
                     stream.seek(member.header_offset)
                     header = stream.read(ZIP_LOCAL_STORAGE.size)
                     require(len(header) == ZIP_LOCAL_STORAGE.size and ZIP_LOCAL_STORAGE.unpack(header) ==
@@ -1015,7 +1019,7 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
                     if not is_directory:
                         require(loose[name].stat().st_size == size and loose[name].read_bytes() == contents,
                                 "Filesystem mutation file differs from the fixed contents: " + name)
-        except (EOFError, NotImplementedError, UnicodeDecodeError, zipfile.BadZipFile) as error:
+        except (EOFError, NotImplementedError, OverflowError, UnicodeDecodeError, zipfile.BadZipFile) as error:
             raise ValueError("Invalid filesystem mutation tree archive") from error
     distinct_file_ids(archives)
 

@@ -3,7 +3,7 @@
 """Explicit M2 native inventory and read-only join of current supplied evidence."""
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import sys
 from types import SimpleNamespace
@@ -106,12 +106,18 @@ def verify_backend_commands(incoming, evidence):
     intel_darwin = (host["os"], host["cpu"], host["execution_arch"], host["execution_mode"]) == (
         "Darwin", "x86_64", "x86_64", "native")
     commands = incoming["commands"]
+    if intel_darwin:
+        require(isinstance(commands, list), "Invalid Intel Darwin backend suite command list")
+    suite = None
     for command in commands:
         code = command["exit_code"]
         require(command["timed_out"] is False and type(code) is int, "Backend command incomplete")
         stdout = evidence.read(command["stdout_log"])
         stderr = evidence.read(command["stderr_log"])
         if code == 0:
+            if intel_darwin and command["argv"][:1] != ["/usr/sbin/sysctl"]:
+                require(suite is None, "Expected one Intel Darwin backend suite")
+                suite = command, stdout, stderr
             continue
 
         argv = command["argv"]
@@ -120,18 +126,6 @@ def verify_backend_commands(incoming, evidence):
                 argv[2] in ("sysctl.proc_translated", "hw.optional.arm64"), "Backend command incomplete")
         key = argv[2]
         require(sum(other["argv"] == argv for other in commands) == 1, "Duplicate Intel Darwin host probe")
-        for case in incoming["cases"]:
-            selected = case.get("command")
-            if not selected:
-                candidates = case.get("commands")
-                require(isinstance(candidates, list) and candidates, "Invalid backend case command")
-                selected = candidates[0]
-            require(isinstance(selected, dict), "Invalid backend case command")
-            require(type(selected.get("exit_code")) is int and selected["exit_code"] == 0 and
-                    selected.get("timed_out") is False and selected in commands,
-                    "Backend case requires a verified successful command")
-            require(all(selected[log] != command[log] for log in ("stdout_log", "stderr_log")),
-                    "Unavailable Intel Darwin host probe cannot replace a backend command")
         require(all(isinstance(command.get(field), str) for field in ("started_at", "finished_at")),
                 "Backend host probe requires recorded timestamps")
         timeout = command["timeout_seconds"]
@@ -145,6 +139,74 @@ def verify_backend_commands(incoming, evidence):
                 not stdout and stderr == expected.encode("utf-8") and
                 recorded == {"exit_code": 1, "stdout": "", "stderr": expected},
                 "Intel Darwin host probe differs from retained output")
+    if intel_darwin:
+        require(suite is not None, "Missing successful Intel Darwin backend suite")
+        return verify_intel_backend_suite(incoming, evidence, *suite)
+    return incoming["cases"]
+
+
+def intel_backend_program(incoming):
+    if incoming["report_kind"] == "m2-stdio":
+        return str(PurePosixPath(incoming["evidence_directory"]) / "m2-stdio.com")
+    return incoming["artifacts"][0]["path"]
+
+
+def verify_intel_backend_suite(incoming, evidence, command, stdout, stderr):
+    from core_gate import interval, require, same
+
+    artifact, = incoming["artifacts"]
+    name = incoming["report_kind"]
+    loader = incoming["loader"]
+    cwd = PurePosixPath(command["cwd"])
+    argv = command["argv"]
+    require(isinstance(argv, list) and len(argv) >= 3 and all(isinstance(arg, str) and arg for arg in argv),
+            "Invalid Intel Darwin backend suite invocation")
+    program = intel_backend_program(incoming)
+    options = []
+    if name == "m2-process":
+        options = ["--launcher", argv[0], "--fixture-root", incoming["temporary_fixture"]["root"]]
+    elif name == "m2-tty":
+        options = ["--fixture-root", incoming["evidence_directory"]]
+    require(cwd.is_absolute() and
+            cwd / argv[0] == PurePosixPath(loader["path"]) and cwd / argv[1] == PurePosixPath(program) and
+            argv[2:] == ["--suite", *options],
+            "Invalid Intel Darwin backend suite invocation")
+    capture = PurePosixPath(incoming["evidence_directory"])
+    timeout = command["timeout_seconds"]
+    require(type(timeout) is int and timeout > 0 and not stderr and
+            PurePosixPath(command["stdout_log"]) == capture / "suite.stdout.log" and
+            PurePosixPath(command["stderr_log"]) == capture / "suite.stderr.log",
+            "Invalid Intel Darwin backend suite capture")
+    interval(command)
+
+    reported = incoming["cases"]
+    for case in reported:
+        selected = case.get("command")
+        if not selected:
+            candidates = case.get("commands")
+            require(isinstance(candidates, list) and candidates, "Invalid backend case command")
+            selected = candidates[0]
+        require(isinstance(selected, dict), "Invalid backend case command")
+        require(type(selected.get("exit_code")) is int and selected.get("timed_out") is False and selected == command,
+                "Backend case requires the verified Intel Darwin backend suite")
+    raw = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    require(all(isinstance(case, dict) for case in raw), "Invalid Intel Darwin backend suite observations")
+    actual = {case["case_id"]: (case["status"], case["actual"]) for case in raw}
+    expected = {case["case_id"]: (case["status"], case["actual"]) for case in reported}
+    require(len(actual) == len(raw) and json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True),
+            "Intel Darwin backend suite observations differ from the report")
+
+    require(all({"path", "sha256", "size_bytes"} <= item.keys() for item in
+                (incoming["producer_report"], artifact, loader)), "Missing Intel Darwin backend suite input identity")
+    producer = evidence.report(incoming["producer_report"], name, {"build"})
+    produced, = producer["artifacts"]
+    require(artifact["name"] == produced["name"] == name and same(artifact, produced),
+            "Intel Darwin backend suite artifact differs from its producer")
+    evidence.read(artifact)
+    evidence.read(loader)
+    if name == "m2-stdio":
+        evidence.read({**artifact, "path": program})
+    return raw
 
 
 def validate_cycle(incoming, producer, evidence, mode, minimum):
@@ -635,7 +697,7 @@ def evaluate(args, report):
     from workflow_support import guard_evidence_outputs
     protected = [args.selection.resolve()]
     for entry in selection.get("native", []):
-        for reference in entry["reports"].values():
+        for scope, reference in entry["reports"].items():
             ref = reference["report"]
             selected_path = evidence.resolve(ref["path"] if isinstance(ref, dict) else ref)
             protected.append(selected_path)
@@ -652,6 +714,17 @@ def evaluate(args, report):
                             protected.append(evidence.resolve(value["path"]))
                         protect_raw(value)
             protect_raw(document)
+            if entry["target"] == "macos-x86_64" and scope.startswith("backend-"):
+                members = document.get("artifacts")
+                identities = [document.get("loader"), document.get("producer_report")]
+                if isinstance(members, list):
+                    identities.extend(members)
+                for item in identities:
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        protected.append(evidence.resolve(item["path"]))
+                if scope == "backend-stdio" and isinstance(document.get("evidence_directory"), str):
+                    copy = PurePosixPath(document["evidence_directory"]) / "m2-stdio.com"
+                    protected.append(evidence.resolve(str(copy)))
     directory = args.report.resolve().parent / "evidence" / report["report_id"]
     guard_evidence_outputs([args.report, directory], [], files=protected,
                            roots=[evidence.resolve(selection["distribution_root"])])
@@ -836,16 +909,16 @@ def evaluate(args, report):
                     require({row["case_id"] for row in cases} == set(required) and
                             len({row["case_id"] for row in cases}) == len(cases), "Backend mandatory inventory missing/duplicate/unexpected")
                     require(all(row["status"] == "pass" for row in cases), "Backend case incomplete")
-                    verify_backend_commands(incoming, evidence)
+                    actual = verify_backend_commands(incoming, evidence)
                     if scope == "backend-stdio":
                         for group in (module.COMMON, module.TTY):
-                            actual_cases = [row for row in cases if row["case_id"] in group]
+                            actual_cases = [row for row in actual if row["case_id"] in group]
                             checked = {"cases": []}
-                            command = command_for(actual_cases[0])
+                            command = command_for(next(row for row in cases if row["case_id"] in group))
                             module.collect(checked, actual_cases, command, group, observed)
                             require(all(row["status"] == "pass" for row in checked["cases"]), "Actual stdio backend differs")
                     else:
-                        for row in cases:
+                        for row in actual:
                             require(module.matches_contract(row, observed), "Actual backend semantics differ")
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
