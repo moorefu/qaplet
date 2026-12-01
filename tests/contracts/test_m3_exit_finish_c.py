@@ -44,6 +44,7 @@ class ExitFinishCContract(unittest.TestCase):
                        raw.replace(b'"core_reason":0', b'"core_reason":0.0'),
                        raw.replace(b'"mode":"sync"', b'"mode":"close"'),
                        raw.replace(b'":42', b'":1048576'),
+                       raw.replace(b'":42', b'":-9223372036854775809'),
                        raw.replace(b'"exit_hooks":1', b'"exit_hooks":0,"exit_hooks":1')):
             with self.subTest(raw=forged):
                 with self.assertRaises(ValueError):

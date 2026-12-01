@@ -181,7 +181,8 @@ def exit_stdout(mode, stdout):
         require(type(observed[key]) is type(value) and observed[key] == value,
                 f"The raw exit Host field differs: {key}")
     delta = observed[STORAGE_FIELD]
-    require(type(delta) is int and delta < 1024 * 1024, "Unexpected retained pure-JS storage after termination")
+    require(type(delta) is int and -(2 ** 63) <= delta < 1024 * 1024,
+            "Unexpected retained pure-JS storage after termination")
     return observed
 
 
