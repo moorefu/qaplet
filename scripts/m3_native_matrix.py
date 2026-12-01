@@ -42,6 +42,7 @@ HISTORICAL_ORACLE_HANDOFFS = {
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 WINDOWS_CHILD = "sdk/process-child.exe"
+MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -52,6 +53,7 @@ SUITES = [
     "tests/fixtures/node-readline/oracle-suite.json",
     CHILD_PROCESS,
     "tests/fixtures/node-oracle/buffer-suite.json",
+    MODULE_FORMAT,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -726,6 +728,16 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         if not historical and suite_name == UTIL_CONSOLE:
             require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
         declared_cases = originals.read(receipt["suite"])["cases"]
+        if suite_name == MODULE_FORMAT:
+            sources = {suite}
+            for case in declared_cases:
+                fixture = (suite.parent / case["fixture"]).resolve()
+                sources.add(fixture)
+                sources.update(fixture.parent / name for name in case.get("inputs", []))
+            for source in sorted(sources):
+                relative = source.relative_to(ROOT).as_posix()
+                require(relative in frozen_files and same(identity(source), frozen_files[relative]),
+                        "Module format input differs from the supplied SDK recipe: " + relative)
         if any(case.get("expected_difference") for case in declared_cases):
             require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
                     "Expected-difference suite differs from the supplied SDK recipe")
@@ -796,6 +808,10 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
+        if suite == ROOT / MODULE_FORMAT:
+            require(all("sha256" in item["after"] and same(item["source"], item["after"])
+                        for side in (left, right) for item in side["inputs"].values()),
+                    "Module format companion changed during execution")
         try:
             result = node_oracle.comparison(case, left, right, target)
         except (ValueError, KeyError, TypeError) as error:

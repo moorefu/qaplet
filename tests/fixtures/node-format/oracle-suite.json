@@ -1,0 +1,233 @@
+{
+  "cases": [
+    {
+      "id": "12-plain",
+      "api": "CommonJS entry",
+      "option": "Unmarked JavaScript entry keeps the CommonJS function body and exact require",
+      "fixture": "plain.js",
+      "inputs": ["support-child.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-lexical",
+      "api": "ESM entry",
+      "option": "Lexical require and top-level await select ESM and preserve main metadata",
+      "fixture": "lexical.js",
+      "inputs": ["support-identity.mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-runtime-once",
+      "api": "CommonJS evaluation",
+      "option": "A thrown execution error does not trigger a second format attempt",
+      "fixture": "runtime-once.cjs",
+      "inputs": ["support-throw.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-type-module",
+      "api": "Package type",
+      "option": "A module package sets the main format and nested package resolution",
+      "fixture": "type-module/entry.js",
+      "inputs": ["package.json", "nested/package.json", "nested/child.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-type-commonjs",
+      "api": "Package type",
+      "option": "A CommonJS package sets the main format",
+      "fixture": "type-commonjs/entry.js",
+      "inputs": ["package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-identity",
+      "api": "ESM identity",
+      "option": "Equivalent URLs share identity and distinct query or fragment values execute separately",
+      "fixture": "identity.mjs",
+      "inputs": ["support-identity.mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-dynamic",
+      "api": "Dynamic import",
+      "option": "CommonJS dynamic import evaluates an ESM dependency with non-main metadata",
+      "fixture": "dynamic.cjs",
+      "inputs": ["support-identity.mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-resolution-errors",
+      "api": "ESM resolution",
+      "option": "Exact absolute and relative requests, malformed specifiers and resolver error fields",
+      "fixture": "resolution-errors.mjs",
+      "inputs": ["support-identity.mjs", "type-module/package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-handled-evaluation",
+      "api": "ESM evaluation",
+      "option": "Repeated handled imports preserve the first evaluation error identity",
+      "fixture": "handled-evaluation.mjs",
+      "inputs": ["support-evaluation.mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-source-utf8",
+      "api": "ESM source decoding",
+      "option": "Malformed UTF-8 source bytes decode using replacement characters",
+      "fixture": "source-utf8.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-bom-shebang",
+      "api": "ESM source decoding",
+      "option": "BOM and shebang preserve executable main metadata",
+      "fixture": "bom-shebang.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-body-boundary-observer",
+      "api": "CommonJS syntax",
+      "option": "A malformed CommonJS function body throws SyntaxError without running escaped statements",
+      "fixture": "body-boundary-observer.cjs",
+      "inputs": ["body-boundary.cjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-long-query",
+      "api": "ESM identity",
+      "option": "A long query does not consume the native path budget or merge distinct fragments",
+      "fixture": "long-query.mjs",
+      "inputs": ["support-identity.mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-metadata-own-fields",
+      "api": "Package metadata",
+      "option": "Inherited type getter must not be read when package metadata has no own type field",
+      "fixture": "metadata-own-fields.cjs",
+      "inputs": ["no-type/package.json", "no-type/child.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-source-nul-esm",
+      "api": "ESM source decoding",
+      "option": "A NUL byte in string source is distinct from an invalid path component",
+      "fixture": "source-nul.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-source-nul-cjs",
+      "api": "CommonJS source decoding",
+      "option": "A NUL byte in string source is retained",
+      "fixture": "source-nul.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-format-warnings",
+      "api": "Format warnings",
+      "option": "Check warning brands, fields, scope, provisional cache and listener behavior",
+      "fixture": "format-warnings.cjs",
+      "inputs": ["warning-outside.js", "warning-common/package.json", "warning-common/bad.js", "warning-common/bad.cjs", "warning-common/throw.js", "warning-plain/package.json", "warning-plain/cached.cjs", "warning-plain/a.js", "warning-plain/b.js", "warning-quiet/node_modules/quiet/package.json", "warning-quiet/node_modules/quiet/a.js", "warning-second/package.json", "warning-second/a.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "12-format-warning-order",
+      "api": "Format warnings",
+      "option": "An ESM format warning is delivered after import returns and before module evaluation",
+      "fixture": "format-warning-order.cjs",
+      "inputs": ["warning-order/package.json", "warning-order/a.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-source-utf8-cjs",
+      "api": "CommonJS source decoding",
+      "option": "Malformed UTF-8 source bytes decode using replacement characters",
+      "fixture": "source-utf8.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-package-bom",
+      "api": "Package metadata",
+      "option": "A single leading BOM is accepted and malformed package metadata fails with the expected fields",
+      "fixture": "package-bom.mjs",
+      "inputs": ["package-bom-single/package.json", "package-bom-single/child.js", "package-bom-invalid/package.json", "package-bom-invalid/child.js", "package-bom-internal/package.json", "package-bom-internal/child.js", "package-bom-double/package.json", "package-bom-double/child.js"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-extension-module",
+      "api": "ESM extensions",
+      "option": "Extensionless and dot aliases resolve while an unknown extension reports a typed error",
+      "fixture": "extension-module/entry.mjs",
+      "inputs": ["package.json", "target.xyz", "extensionless", ".hidden", ".cjs", ".json", ".mjs"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-extensionless-main-commonjs",
+      "api": "ESM entry",
+      "option": "Extensionless main containing ESM syntax has main metadata in a CommonJS package",
+      "fixture": "extension-commonjs/esm-main",
+      "inputs": ["package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-extensionless-main-typeless",
+      "api": "ESM entry",
+      "option": "Extensionless main containing ESM syntax has main metadata in a typeless package",
+      "fixture": "extension-typeless/esm-main",
+      "inputs": ["package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-unknown-main-commonjs",
+      "api": "CommonJS entry",
+      "option": "Unrecognized extension with CommonJS syntax keeps CommonJS main metadata",
+      "fixture": "extension-commonjs/main.xyz",
+      "inputs": ["package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-unknown-main-typeless",
+      "api": "CommonJS entry",
+      "option": "Unrecognized extension with CommonJS syntax keeps CommonJS main metadata in a typeless package",
+      "fixture": "extension-typeless/main.xyz",
+      "inputs": ["package.json"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "node-format-unknown-extension-attributes",
+      "api": "ESM extensions",
+      "option": "Unknown extensions fail with TypeError and a precise code even when import attributes are supplied",
+      "fixture": "unknown-extension-attributes.mjs",
+      "inputs": ["unknown-extensions/empty.xyz", "unknown-extensions/throw.xyz"],
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

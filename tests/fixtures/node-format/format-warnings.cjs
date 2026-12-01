@@ -1,4 +1,5 @@
 const process=require('node:process');
+process.exitCode=1;
 const printer=process.listeners('warning')[0];
 if(typeof printer!=='function')throw Error('warning printer');
 process.removeListener('warning',printer);
@@ -41,4 +42,5 @@ if(!escaped||escaped.loaded!==false||Object.values(require.cache).includes(escap
   if((await import('./warning-second/a.js')).value!==5)throw Error('second package');
   await warnings;
   if(common!==4||coded!==2)throw Error('format warning counts');
+  process.exitCode=0;
 })();
