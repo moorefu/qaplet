@@ -51,12 +51,15 @@ PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
 DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
+TIMERS = "tests/fixtures/node-timers/oracle-suite.json"
+TIMER_TIMEOUT = 10
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
     PATH_URL: "Path/URL",
     PERFORMANCE: "Performance",
     DIRECTORY_METADATA: "Directory/metadata",
+    TIMERS: "Timers",
 }
 # Match differential IDs to independently named formal cases.
 ORACLE_CASE_ALIASES = {
@@ -86,6 +89,7 @@ SUITES = [
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
     PERFORMANCE,
+    TIMERS,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -350,7 +354,8 @@ def collect_oracle(args):
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
-                timeout=args.timeout, max_output_bytes=args.max_output_bytes,
+                timeout=min(args.timeout, TIMER_TIMEOUT) if name == TIMERS else args.timeout,
+                max_output_bytes=args.max_output_bytes,
             ), result)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
@@ -816,7 +821,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
