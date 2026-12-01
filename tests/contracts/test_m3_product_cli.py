@@ -42,31 +42,34 @@ class ProductCliContract(unittest.TestCase):
                                   'finished_at': '2026-12-01T00:00:31Z', 'timeout_seconds': 30,
                                   'stdout_log': str(stdout), 'stderr_log': str(stderr)},
                       'files': {'budget.trace': identity(marker), 'must-not-open.txt': {'exists': False}}}
-            originals = Originals([f'/recorded/case={root}'])
-            verify_result(originals, result, expected)
+
+            def verify_observation():
+                verify_result(Originals([f'/recorded/case={root}']), result, expected)
+
+            verify_observation()
             for code in (False, 0.0, 1):
                 with self.subTest(code=code):
                     result['command']['exit_code'] = code
                     with self.assertRaises(ValueError):
-                        verify_result(originals, result, expected)
+                        verify_observation()
             result['command']['exit_code'] = 0
             stdout.write_bytes(b'not a silent success')
             with self.assertRaises(ValueError):
-                verify_result(originals, result, expected)
+                verify_observation()
             stdout.write_bytes(b'')
             marker.write_bytes(b'rehashed wrong marker\n')
             result['files']['budget.trace'] = identity(marker)
-            with self.assertRaises(ValueError):
-                verify_result(originals, result, expected)
+            with self.assertRaisesRegex(ValueError, 'Product side-effect file differs'):
+                verify_observation()
             marker.write_bytes(expected['budget.trace'])
             result['files']['budget.trace'] = identity(marker)
             forbidden = root / 'must-not-open.txt'
             forbidden.touch()
             result['files']['must-not-open.txt'] = identity(forbidden)
             with self.assertRaises(ValueError):
-                verify_result(originals, result, expected)
+                verify_observation()
             forbidden.unlink()
             forbidden.mkdir()
             result['files']['must-not-open.txt'] = {'exists': False}
             with self.assertRaisesRegex(ValueError, 'Unexpected product side-effect file'):
-                verify_result(originals, result, expected)
+                verify_observation()

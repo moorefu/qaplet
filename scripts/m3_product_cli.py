@@ -68,9 +68,15 @@ def verify_result(originals, observed, expected_files):
     for name, expected in expected_files.items():
         actual = observed['files'][name]
         if expected is None:
+            reason = 'Unexpected product side-effect file: ' + name
+            require(actual == {'exists': False}, reason)
             path = originals.path(command['cwd']) / name
-            require(actual == {'exists': False} and not path.exists() and not path.is_symlink(),
-                    'Unexpected product side-effect file: ' + name)
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError(reason)
         else:
             require(actual.get('exists') is not False and originals.file(actual).read_bytes() == expected,
                     'Product side-effect file differs: ' + name)
