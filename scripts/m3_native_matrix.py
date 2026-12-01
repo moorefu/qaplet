@@ -43,6 +43,20 @@ HISTORICAL_ORACLE_HANDOFFS = {
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
+PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
+RECIPE_BOUND_FIXTURE_SUITES = {
+    MODULE_FORMAT: "Module format",
+    PACKAGE_RESOLUTION: "Package resolution",
+}
+# Credit direct evidence for the declared APIs. Entry and relative search
+# remain supplementary observations.
+PACKAGE_CASE_IDS = {
+    "13-conditions-cjs": "13-conditions.cjs",
+    "13-conditions-mjs": "13-conditions.mjs",
+    "13-targets-cjs": "13-targets.cjs",
+    "13-targets-mjs": "13-targets.mjs",
+    "13-create-require-mjs": "13-create-require.mjs",
+}
 CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
@@ -56,6 +70,7 @@ SUITES = [
     "tests/fixtures/node-oracle/buffer-suite.json",
     MODULE_FORMAT,
     CHECKPOINTS_ORACLE,
+    PACKAGE_RESOLUTION,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -124,6 +139,11 @@ def catalog():
         for case in read(ROOT / suite)["cases"]:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for run_id, case_id in PACKAGE_CASE_IDS.items():
+        route = oracle_cases[run_id]
+        require(route["suite"] == PACKAGE_RESOLUTION and case_id not in oracle_cases,
+                f"Wrong or duplicate package route: {case_id}")
+        oracle_cases[case_id] = route
     oracle_cases["14-interop-manifest"] = {
         "suite": INTEROP, "cases": [case["id"] for case in read(ROOT / INTEROP)["cases"]],
     }
@@ -778,8 +798,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             require(suite_name in frozen_files and same(frozen_files[suite_name], expected_suite),
                     "Checkpoint suite differs from the supplied SDK recipe")
         declared_cases = originals.read(receipt["suite"])["cases"]
-        if suite_name == MODULE_FORMAT:
+        binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
+        if binding:
             sources = {suite}
+            if suite_name == PACKAGE_RESOLUTION:
+                sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
                 sources.add(fixture)
@@ -787,7 +810,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             for source in sorted(sources):
                 relative = source.relative_to(ROOT).as_posix()
                 require(relative in frozen_files and same(identity(source), frozen_files[relative]),
-                        "Module format input differs from the supplied SDK recipe: " + relative)
+                        f"{binding} input differs from the supplied SDK recipe: {relative}")
         if any(case.get("expected_difference") for case in declared_cases):
             require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
                     "Expected-difference suite differs from the supplied SDK recipe")
@@ -817,6 +840,16 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                                            [oracle["executable"]["path"], *lock["flags"]], route, suffix, target,
                                            raw / row["id"], frozen_files, profile=lock["profile"] if is_child else None)
             for row in rows}
+
+
+def verify_package_tree(originals, cwd, fixture, companions):
+    root = originals.path(cwd)
+    files = {Path(name) for name in (fixture, *companions)}
+    directories = {parent for path in files for parent in path.parents if parent != Path(".")}
+    actual = {path.relative_to(root) for path in root.rglob("*")}
+    require(actual == files | directories
+            and all((root / parent).resolve() == root / parent for parent in directories),
+            "Package resolution case tree differs from the fixed graph")
 
 
 def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *, profile=None):
@@ -860,10 +893,14 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
-        if suite == ROOT / MODULE_FORMAT:
+        binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite.relative_to(ROOT).as_posix())
+        if binding:
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
-                    "Module format companion changed during execution")
+                    binding + " companion changed during execution")
+        if suite == ROOT / PACKAGE_RESOLUTION:
+            for side in (left, right):
+                verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
         try:
             result = node_oracle.comparison(case, left, right, target)
         except (ValueError, KeyError, TypeError) as error:
