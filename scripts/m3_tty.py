@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 import shutil
 
 import m3_checkpoint_c as public_c
+import m3_tty_classic_console as classic_console
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, PackageBuild, fingerprint,
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
@@ -181,22 +182,33 @@ def bridge_arguments(bridge, case_id, argv):
     return [bridge['executable']['path'], '-B', bridge['driver']['path'], *gate, *argv]
 
 
-def raw_names(case_id, target):
+def raw_limits(case_id, target, classic):
+    if classic and case_id == RESIZE and target == 'win-x64':
+        return classic_console.RAW_LIMITS
     base = CONSOLE_LOGS if target == 'win-x64' else (PTY_LOG,)
     if case_id == HOST_CASE:
-        return (*base, MODE_LOG, HANDLE_LOG)
-    return (*base, CONSOLE_MODES) if target == 'win-x64' else base
+        names = (*base, MODE_LOG, HANDLE_LOG)
+    else:
+        names = (*base, CONSOLE_MODES) if target == 'win-x64' else base
+    return {name: RAW_LIMITS[name] for name in names}
 
 
-def execute(case_id, side, target, here, command):
+def execute(case_id, side, target, here, command, bridge, classic):
     mode = 'host' if case_id == HOST_CASE else case_id.removeprefix('32-tty-')
     if target == 'win-x64':
-        from node_tty_console import conpty
-        capture, _ = conpty(command, here, 15, node_input=payload(case_id, side) or None)
+        if case_id == RESIZE:
+            capture = classic_console.run(here, bridge['executable']['path'],
+                                          classic[classic_console.DRIVER]['path'], command)
+        else:
+            from node_tty_console import conpty
+            if case_id != HOST_CASE:
+                command = bridge_arguments(bridge, case_id, command)
+            capture, _ = conpty(command, here, 15, node_input=payload(case_id, side) or None)
     else:
         from sdk_node_tty import run_pty
         capture = run_pty(command, here / PTY_LOG, mode, cwd=here)
-    return capture, {name: identity(here / name) for name in raw_names(case_id, target) if (here / name).is_file()}
+    return capture, {name: identity(here / name) for name in raw_limits(case_id, target, classic is not None)
+                     if (here / name).is_file()}
 
 
 def run(args, output, supply, loader, report, lineage, originals):
@@ -221,6 +233,7 @@ def run(args, output, supply, loader, report, lineage, originals):
         retained.parent.mkdir()
         shutil.copyfile(executable['path'], retained)
         report['bridge'] = {'driver': identity(ROOT / BRIDGE), 'executable': executable, 'retained': identity(retained)}
+        report['classic_console'] = {name: identity(ROOT / name) for name in classic_console.DRIVERS}
     stage_oracle(args, output, report)
     oracle = verify_oracle(originals, report['oracle'], record_path(output), target)
     for case_id in CASES:
@@ -233,16 +246,15 @@ def run(args, output, supply, loader, report, lineage, originals):
             fixture = here / source.name
             shutil.copyfile(source, fixture)
             command = invocation(case_id, side, loader, str(cli), str(host), oracle, str(fixture))
-            if target == 'win-x64' and case_id != HOST_CASE:
-                command = bridge_arguments(report['bridge'], case_id, command)
-            capture, raw = execute(case_id, side, target, here, command)
+            capture, raw = execute(case_id, side, target, here, command,
+                                   report.get('bridge'), report.get('classic_console'))
             rows[side] = {'fixture': identity(fixture), 'command': capture, 'raw': raw}
     result = replay(originals, report, report['lineage'], lineage, target)
     report.update(status='pass' if all(item['status'] == 'pass' for item in result['ordinary'].values()) else 'fail',
                   replay=result)
 
 
-def preflight(originals, directory, cases, target):
+def preflight(originals, directory, cases, target, classic):
     from m3_native_matrix import case_file, case_preflights, owned_directory
 
     local = originals.path(str(directory))
@@ -252,7 +264,7 @@ def preflight(originals, directory, cases, target):
         paths = [expected]
         for side in case_sides(case_id, target):
             here = expected / side
-            paths.extend([here, *(here / name for name in raw_names(case_id, target)),
+            paths.extend([here, *(here / name for name in raw_limits(case_id, target, classic)),
                           here / source_fixture(case_id).name])
         # Also inspect the fixed locations for omitted rows. Following a redirect
         # here exposes cross-case aliases. The submitted row must use owned paths.
@@ -274,14 +286,16 @@ def preflight(originals, directory, cases, target):
             row = rows[side]
             here = directory / 'cases' / case_id / side
             cwd = owned_directory(originals, directory, local, here)
-            require(set(row['raw']) == set(raw_names(case_id, target)), 'TTY raw capture inventory differs')
+            limits = raw_limits(case_id, target, classic)
+            require(set(row['raw']) == set(limits), 'TTY raw capture inventory differs')
             files = {name: case_file(originals, ref, here / name, cwd / name,
-                                     limit=RAW_LIMITS[name], single_link=True)
+                                     limit=limits[name], single_link=True)
                      for name, ref in row['raw'].items()}
             command = row['command']
             if target == 'win-x64':
+                logs = classic_console.LOGS if classic and case_id == RESIZE else CONSOLE_LOGS
                 require(all(command[f'{stream}_log'] == row['raw'][name]['path']
-                            for stream, name in zip(('stdout', 'stderr'), CONSOLE_LOGS, strict=True)),
+                            for stream, name in zip(('stdout', 'stderr'), logs, strict=True)),
                         'Private Console command capture differs')
             else:
                 transcript = command['transcript']
@@ -461,7 +475,9 @@ def replay(originals, lane, handoff_ref, handoff, target):
     cases = lane['cases']
     require(isinstance(cases, dict) and set(cases) <= set(CASES),
             'Unexpected native terminal cases')
-    prepared, errors = preflight(originals, directory, cases, target)
+    classic = lane.get('classic_console')
+    require(classic is None or target == 'win-x64', 'Hidden Console requires Windows x64')
+    prepared, errors = preflight(originals, directory, cases, target, classic is not None)
     oracle = verify_oracle(originals, lane['oracle'], directory, target)
     result = {}
     for case_id in CASES:
@@ -475,6 +491,12 @@ def replay(originals, lane, handoff_ref, handoff, target):
             fixture_name = source_fixture(case_id)
             expected = (identity(fixtures[HOLDER]) if case_id == HOST_CASE else identity(ROOT / fixture_name))
             require(fingerprint(expected) == recipe[fixture_name.as_posix()], 'TTY fixture differs from the sealed recipe')
+            if case_id == RESIZE and classic is not None:
+                require(set(classic) == set(classic_console.DRIVERS), 'Hidden Console driver inventory differs')
+                for name, ref in classic.items():
+                    require(record_path(ref['path']) == record_path(lane['workspace']) / name
+                            and fingerprint(ref) == fingerprint(identity(ROOT / name)),
+                            'Hidden Console driver differs: ' + name)
             failures = {}
             for side, row in cases[case_id].items():
                 try:
@@ -484,8 +506,14 @@ def replay(originals, lane, handoff_ref, handoff, target):
                     here = directory / 'cases' / case_id / side
                     argv = invocation(case_id, side, loader, lane['product']['path'], lane['consumer']['path'],
                                       oracle, fixture['path'])
-                    verify_terminal(originals, row['command'], case_id, side, target, lane['host'], here, argv,
-                                    row['raw'], prepared[case_id][side], bridge)
+                    if case_id == RESIZE and classic is not None:
+                        for ref in row['raw'].values():
+                            originals.file(ref)
+                        classic_console.verify_capture(row['command'], argv, here, bridge,
+                                                       classic[classic_console.DRIVER], prepared[case_id][side])
+                    else:
+                        verify_terminal(originals, row['command'], case_id, side, target, lane['host'], here, argv,
+                                        row['raw'], prepared[case_id][side], bridge)
                 except CASE_REPLAY_ERRORS as error:
                     failures[side] = str(error)
             outcome.update(status='fail' if failures else 'pass',

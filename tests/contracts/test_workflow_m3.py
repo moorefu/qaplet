@@ -19,6 +19,36 @@ from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+
+    def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_x64(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        build, = [step for step in supply['steps'] if 'build-tty-c ' in step.get('run', '')]
+        seal = next(step for step in supply['steps'] if step.get('id') == 'seal')
+        upload = next(step for step in supply['steps'] if step.get('id') == 'upload-supply')
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply['steps'].index(seal), supply['steps'].index(build))
+        self.assertLess(supply['steps'].index(build), supply['steps'].index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply '
+                                      '--commit ${{ github.sha }}')
+        native = jobs['native']
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
+        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
+        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' "
+                                    "&& (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply '
+                                    '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c '
+                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
+                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
+        self.assertNotIn('continue-on-error', run)
+        self.assertEqual(set(m3_ci.catalog()['cases']['32-tty-raw']['applicable']), set(m3_ci.TARGETS))
+
     def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']['steps']
