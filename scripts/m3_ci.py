@@ -19,8 +19,8 @@ from foundation import command, host_facts
 from input_lock import component, consume_identity
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
-from m3_native_matrix import (Originals, SUITES, TARGETS, catalog, recorded_path,
-                             same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
+from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
+                             recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
 import node_oracle
 from node_oracle import LOCK as ORACLE_LOCK, obtain
 import npm_inputs
@@ -31,7 +31,6 @@ from workflow_support import identity, read_json, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORACLE_SUITES = tuple(SUITES)
 ARM_LOADER = 'ape-aarch64.elf'
 PRODUCER = 'sdk/build.json'
 ARCHIVE = 'sdk/artifacts/qaplet-sdk.zip'
@@ -424,8 +423,7 @@ def run(args):
                  'oracle': ['m3_native_matrix.py', 'oracle', '--target', args.target,
                             '--handoff', supply / LINEAGE, '--cli', supply / CLI, *oracle_launch,
                             '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
-                            '--output-dir', output / 'oracle',
-                            *(arg for suite in ORACLE_SUITES for arg in ('--suite', suite))]}
+                            '--output-dir', output / 'oracle', '--current-ci']}
         if args.lane in child:
             if args.lane == 'oracle':
                 acquired = read_json(args.oracle_receipt)
@@ -438,10 +436,13 @@ def run(args):
                 receipt = read_json(result)
                 report['result'] = identity(result)
                 if args.lane == 'oracle':
-                    require(set(receipt['suite_statuses']) == set(ORACLE_SUITES) == set(receipt['suites']),
-                            'Oracle suite results incomplete')
+                    inventory = catalog()
+                    suites = set(current_ci_suites(args.target, inventory))
+                    require(receipt.get('scope') == CURRENT_CI_SCOPE and
+                            set(receipt['suite_statuses']) == suites == set(receipt['suites']),
+                            'Current CI Oracle suite results incomplete')
                     verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
-                    require(receipt['suite_statuses'] == dict.fromkeys(ORACLE_SUITES, 'pass'),
+                    require(receipt['suite_statuses'] == dict.fromkeys(suites, 'pass'),
                             'At least one complete Oracle suite retained a nonpassing case')
                 else:
                     require(receipt['status'] == 'pass', 'Missing successful underlying lane receipt')
@@ -627,13 +628,16 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     require(status == 1 and result['status'] == 'incomplete' and result['scope'] == 'ci-partial' and 'error' not in result,
             'Missing valid partial native matrix replay')
     row, = [row for row in result['native'] if row['target'] == args.target]
-    expected = {case_id for case_id, case in catalog()['cases'].items()
-                if args.target in case['applicable'] and case['route'] and case['route']['suite'] in ORACLE_SUITES}
-    require(not row.get('oracle_error') and not row['oracle']['errors'] and not row['cases']['nonpassing'] and
+    inventory = catalog()
+    selected = set(current_ci_suites(args.target, inventory))
+    expected = {case_id for case_id, case in inventory['cases'].items()
+                if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected}
+    require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
+            not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,
             'Native Oracle original replay did not reproduce all selected public contracts')
     suites = row['oracle']['replayed_suites']
-    require(set(suites) == set(ORACLE_SUITES) and all(cases and set(cases.values()) == {'pass'} for cases in suites.values()),
+    require(set(suites) == selected and all(cases and set(cases.values()) == {'pass'} for cases in suites.values()),
             'Native Oracle original replay did not reproduce every suite case')
 
 

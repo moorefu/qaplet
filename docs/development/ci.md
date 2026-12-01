@@ -104,6 +104,8 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 | 原版 Commander CLI | 五个目标以同次密封 CLI 运行 12 项固定场景。Ubuntu 核验原版 npm 归档与 registry 元数据，原生目标离线物化、执行并重读原始证据 |
 | 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
 
+当前 CI 执行 process 套件中的 21 项现行合同，并以独立的当前 process identity 夹具核对已声明的 exit 和 stdio。
+Promise constructor 套件按能力目录的适用平台执行，目前为 Linux x64。
 差分按用例保留旧 process、CJS NUL、Promise constructor 和 Windows 慢管道 Console 的
 差异及原始状态。慢管道夹具要求两端各以 0 退出，stdout 均为 131,073 个固定字节。
 Windows 原版 Node 的回调轨迹为 `ready,return,callback`。Qaplet 和 POSIX 原版 Node 的轨迹为

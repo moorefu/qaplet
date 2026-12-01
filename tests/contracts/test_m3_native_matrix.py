@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_oracle_case, replay_relocated,
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_current_process_suite,
+                              replay_oracle_case, replay_relocated,
                               verify_case_files,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
@@ -513,6 +514,88 @@ class OracleInvocationContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "loader differs"):
                     collect_oracle(args)
             self.assertFalse(args.output_dir.exists())
+
+    def test_current_ci_runs_the_current_process_cases_and_applicable_promise_hook(self):
+        from types import SimpleNamespace
+
+        fixtures = ROOT / "tests/fixtures/node-oracle"
+        legacy_suite = fixtures / "process-suite.json"
+        legacy_bytes = legacy_suite.read_bytes()
+        active_process_ids = [case["id"] for case in json.loads(legacy_bytes)["cases"]
+                              if case["id"] != "07-identity"]
+        self.assertEqual(len(active_process_ids), 21)
+        hook = "29-guest-promise-constructor-and-file-close"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            handoff, cli = root / "handoff.json", root / "qaplet.com"
+            cli.write_bytes(b"selected CLI")
+            write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "supplier": {}})
+            windows_child = root / "sdk/process-child.exe"
+            windows_child.parent.mkdir()
+            windows_child.touch()
+            linux_loader = root / "ape-x86_64.elf"
+            linux_loader.touch()
+            for target, system, loader in (("win-x64", "Windows", None),
+                                            ("linux-x64", "Linux", linux_loader)):
+                seen = {}
+                def observe(args, report):
+                    case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
+                    seen[args.suite.stem] = (case_ids, args.product_command[-1])
+                    report["status"] = "mismatch" if ("07-identity" in case_ids or
+                                                      (target == "win-x64" and hook in case_ids)) else "pass"
+
+                host = {"os": system, "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                        "kernel": "test", "page_size": 4096}
+                args = SimpleNamespace(target=target, handoff=handoff, cli=cli, loader=loader, loader_manifest=None,
+                                       output_dir=root / target, suite=None, current_ci=True,
+                                       acquisition=None, cache=None, timeout=1, max_output_bytes=1)
+                with self.subTest(target=target), \
+                        patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                        patch("m3_native_matrix.validate_loader"), \
+                        patch("m3_native_matrix.verify_child", return_value=windows_child), \
+                        patch("m3_native_matrix.Originals.read", return_value={}):
+                    with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
+                            patch("m3_native_matrix.child_path", return_value=windows_child):
+                        self.assertEqual(collect_oracle(args), 0)
+
+                recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
+                self.assertEqual(recorded_process, (active_process_ids, "--"))
+                self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
+                hooks = [value for value in seen.values() if hook in value[0]]
+                self.assertEqual(len(hooks), int(target == "linux-x64"))
+                index = json.loads((args.output_dir / "index.json").read_bytes())
+                self.assertEqual(index["scope"], "current-ci")
+
+        self.assertEqual(legacy_suite.read_bytes(), legacy_bytes)
+
+    def test_current_ci_process_replay_rejects_changed_selected_cases(self):
+        legacy = json.loads((ROOT / "tests/fixtures/node-oracle/process-suite.json").read_bytes())["cases"]
+        checkout = PurePosixPath("/producer/qaplet")
+        fixtures = checkout / "tests/fixtures/node-oracle"
+        current = [{**case, "fixture": str(fixtures / case["fixture"])} for case in legacy if case["id"] != "07-identity"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "node-oracle-process-suite.json"
+            report.touch()
+            suite = root / "node-oracle-process-suite-current-ci.json"
+            recorded_dir = checkout / "out"
+            report_ref = {**identity(report), "path": str(recorded_dir / report.name)}
+            receipt = {"supervisor_inputs": [{"path": str(checkout / "scripts/node_oracle.py")}]}
+            for name, cases, pass_expected in (
+                ("original", current, True), ("missing", current[1:], False), ("empty", [], False),
+                ("wrong-fixture", [{**current[0], "fixture": "/changed"}] + current[1:], False),
+                ("historical", [{**legacy[0], "fixture": str(fixtures / legacy[0]["fixture"])}] + current, False),
+            ):
+                write_json(suite, {"cases": cases})
+                receipt["suite"] = {**identity(suite), "path": str(recorded_dir / suite.name)}
+                originals = Originals([f"{recorded_dir}={root}"])
+                with self.subTest(name=name):
+                    if pass_expected:
+                        actual = replay_current_process_suite(originals, report_ref, receipt, "linux-x64")
+                        self.assertEqual(len(actual), 21)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "differs from the checked-in cases"):
+                            replay_current_process_suite(originals, report_ref, receipt, "linux-x64")
 
     def test_collection_returns_failure_for_a_nonpassing_selected_suite(self):
         from types import SimpleNamespace

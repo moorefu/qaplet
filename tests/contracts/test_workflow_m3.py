@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
 from ci_tiers import NATIVE
-from m3_native_matrix import evaluate
+from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
@@ -258,7 +258,10 @@ class M3WorkflowContract(unittest.TestCase):
         native = jobs['native']
         self.assertIn('/executables/${{ matrix.target }}/', native['steps'][-1]['with']['path'])
         self.assertIs(native['steps'][-1]['with']['include-hidden-files'], True)
-        self.assertEqual(m3_ci.ORACLE_SUITES, tuple(m3_ci.SUITES))
+        inventory = m3_ci.catalog()
+        self.assertIn(PROMISE_HOOKS, m3_ci.current_ci_suites('linux-x64', inventory))
+        for target in ('win-x64', 'darwin-x64', 'darwin-arm64', 'linux-arm64'):
+            self.assertNotIn(PROMISE_HOOKS, m3_ci.current_ci_suites(target, inventory))
         matrix = native['strategy']['matrix']['include']
         targets = {row['target']: row['runner'] for row in matrix}
         self.assertEqual(len(matrix), len(targets))
@@ -382,9 +385,11 @@ class M3WorkflowContract(unittest.TestCase):
             args = SimpleNamespace(target='linux-x64', oracle_receipt=root / 'acquisition.json')
             acquired = {'lock': {'path': '/producer/toolchains/node-oracle.lock.json'}}
             lineage = {'workspace': '/producer'}
-            suite = m3_ci.ORACLE_SUITES[0]
-            catalog = {'cases': {'required': {'applicable': ['linux-x64'], 'route': {'suite': suite}}}}
-            row = {'target': args.target, 'oracle': {'errors': {}, 'replayed_suites': {}},
+            inventory = m3_ci.catalog()
+            selected = set(m3_ci.current_ci_suites(args.target, inventory))
+            required = sorted(case_id for case_id, case in inventory['cases'].items()
+                              if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected)
+            row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
                    'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
 
@@ -397,16 +402,23 @@ class M3WorkflowContract(unittest.TestCase):
                 Path(argv[argv.index('--report') + 1]).write_text(json.dumps(replay), encoding='utf-8')
                 return 1
 
-            with patch.object(m3_ci, 'invoke', side_effect=write_replay), patch.object(m3_ci, 'catalog', return_value=catalog):
+            with patch.object(m3_ci, 'invoke', side_effect=write_replay):
                 with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                     m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
-                row['cases']['pass'] = ['required']
-                row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in m3_ci.ORACLE_SUITES}
-                row['oracle']['replayed_suites'][suite]['unmapped-raw-case'] = 'invalid'
-                second = root / 'invalid-unmapped-case'
+                row['cases']['pass'] = required
+                row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
+                row['oracle'].pop('scope')
+                second = root / 'old-scope'
                 second.mkdir()
-                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                     m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
+                row['oracle']['scope'] = 'current-ci'
+                row['oracle']['replayed_suites'][PROMISE_HOOKS]['unmapped-raw-case'] = 'invalid'
+                third = root / 'invalid-unmapped-case'
+                third.mkdir()
+                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                    m3_ci.verify_oracle_lane(args, third, root, lineage, acquired, root / 'index.json', {})
+
 
 
 if __name__ == '__main__':

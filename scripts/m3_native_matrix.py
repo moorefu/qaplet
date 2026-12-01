@@ -57,6 +57,8 @@ BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
+PROMISE_HOOKS = "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
+CURRENT_CI_SCOPE = "current-ci"
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
 HISTORICAL_ORACLE_SUITES = {
     UTIL_CONSOLE: {
@@ -239,7 +241,28 @@ def child_suite(target, fixture_directory, child, loader, context, missing):
     return resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing)
 
 
+def current_ci_suites(target, inventory):
+    hooks = read(ROOT / PROMISE_HOOKS)["cases"]
+    require(hooks, "Promise hook suite must have declared cases")
+    applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
+    return [name for name in SUITES if name != PROMISE_HOOKS or applicable]
+
+
+def current_process_cases():
+    cases = read(ROOT / PROCESS)["cases"]
+    current = [case for case in cases if case["id"] != "07-identity"]
+    require(current and len(current) == len(cases) - 1, "Missing original process identity case")
+    return current
+
+
+def current_process_suite(cases, fixture_directory):
+    return {"cases": [{**case, "fixture": str(fixture_directory / case["fixture"])} for case in cases]}
+
+
 def collect_oracle(args):
+    current_ci = getattr(args, "current_ci", False)
+    require(not current_ci or not args.suite, "Current CI selects the complete applicable suite inventory")
+    selected = current_ci_suites(args.target, catalog()) if current_ci else args.suite or SUITES
     handoff = load_supply(args.handoff, args.cli)
     host = node_oracle.measured_host()
     native_host(host, args.target)
@@ -255,13 +278,16 @@ def collect_oracle(args):
     loader_prefix = [str(args.loader.resolve())] if args.loader else []
     product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
     executions, statuses = {}, {}
-    index_inputs = {}
-    for name in args.suite or SUITES:
+    index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
+    for name in selected:
         suite = ROOT / name
         report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
         command = [*product_command, "--"] if name in (PROCESS, CHILD_PROCESS) else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
+            if current_ci and name == PROCESS:
+                suite = report.with_name(report.stem + "-current-ci.json")
+                write_json(suite, current_process_suite(current_process_cases(), (ROOT / PROCESS).parent))
             if name == CHILD_PROCESS:
                 cli = identity(args.cli)
                 child = identity(child_path(args.cli.resolve(), args.target))
@@ -678,6 +704,22 @@ def replay_child_suite(originals, report_record, receipt, target, handoff, index
     return expected["cases"]
 
 
+def replay_current_process_suite(originals, report_record, receipt, target):
+    path_kind = PureWindowsPath if target == "win-x64" else PurePosixPath
+    report = path_kind(report_record["path"])
+    suite = report.with_name(report.stem + "-current-ci.json")
+    local_suite = originals.file(report_record).with_name(suite.name)
+    require(receipt["suite"]["path"] == str(suite) and
+            same_actual_leaf(originals.file(receipt["suite"]), local_suite), "Wrong current CI process suite")
+
+    cases = current_process_cases()
+    checkout = path_kind(receipt["supervisor_inputs"][0]["path"]).parent.parent
+    fixture_directory = checkout / Path(PROCESS).parent.as_posix()
+    require(originals.read(receipt["suite"]) == current_process_suite(cases, fixture_directory),
+            "Current CI process suite differs from the checked-in cases")
+    return cases
+
+
 def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition):
     receipt = originals.read(report_record)
     require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
@@ -719,6 +761,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 receipt["product_pagesize_claim"] == "none; Oracle host facts do not establish product 64K coverage",
                 "Child-process differential used a different product scope or supply")
         declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
+    elif suite_name == PROCESS and index.get("scope") == CURRENT_CI_SCOPE:
+        require(not historical, "Current CI process suite requires the current supervisor")
+        declared_cases = replay_current_process_suite(originals, report_record, receipt, target)
     else:
         historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
         expected_suite = historical_suite or identity(suite)
@@ -1095,8 +1140,16 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     validate_loader(originals, target, index["host"], handoff, index["loader"], index.get("loader_manifest"))
     if handoff.get("schema") == CI_SUPPLY:
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
-    require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
+    scope = index.get("scope")
+    require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
+    if scope == CURRENT_CI_SCOPE:
+        require(set(index["suites"]) == set(current_ci_suites(target, inventory)),
+                "Incomplete or unexpected current CI Oracle suites")
+    else:
+        require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
     row["oracle"] = {"receipt": index_ref, "host": index["host"], "errors": {}, "extra_cases": {}}
+    if scope:
+        row["oracle"]["scope"] = scope
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
@@ -1138,6 +1191,7 @@ def main():
     oracle.add_argument("--loader", type=Path)
     oracle.add_argument("--loader-manifest", type=Path)
     oracle.add_argument("--suite", action="append", choices=SUITES)
+    oracle.add_argument("--current-ci", action="store_true", help="Run the complete current native CI selection")
     oracle.add_argument("--timeout", type=float, default=30)
     oracle.add_argument("--max-output-bytes", type=int, default=1024 * 1024)
     replay = sub.add_parser("evaluate")
