@@ -17,6 +17,7 @@ import zipfile
 from build_ape import BuildError
 import node_oracle
 import m3_checkpoint_c
+import m3_format_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1204,6 +1205,27 @@ def evaluate(args):
             except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
                     TypeError, ValueError, zipfile.BadZipFile) as error:
                 row["checkpoint_c"]["error"] = str(error)
+        if provided.get("format_c"):
+            lane_ref = provided["format_c"]
+            row["format_c"] = {"receipt": lane_ref}
+            try:
+                require(partial_ci, "Format C requires its matching sealed Ubuntu supply")
+                lane = originals.read(lane_ref)
+                m3_format_c.bound_file(originals, lane_ref, recorded_path(lane["evidence_directory"]) / "lane.json")
+                outcomes = m3_format_c.replay(originals, lane, supply_ref, handoff, target)
+                row["format_c"]["cases"] = outcomes
+                for case_id, outcome in outcomes.items():
+                    required = row["cases"]
+                    if case_id not in required["not_run"] or outcome["status"] == "not_run":
+                        continue
+                    required["not_run"].remove(case_id)
+                    if outcome["status"] == "pass":
+                        required["pass"].append(case_id)
+                    else:
+                        required["nonpassing"][case_id] = outcome
+            except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
+                    TypeError, ValueError, zipfile.BadZipFile) as error:
+                row["format_c"]["error"] = str(error)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
