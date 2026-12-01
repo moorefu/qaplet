@@ -203,12 +203,19 @@ def verify_case(originals, row, name, case, directory, launcher, target, used):
             and type(command["max_output_bytes"]) is int and command["max_output_bytes"] == OUTPUT_LIMIT,
             "The exit/finish Host arguments, timeout, limit or exit differ")
     verify_interval(command)
-    require(sum(originals.path(command[stream + "_log"]).stat().st_size for stream in ("stdout", "stderr"))
-            <= OUTPUT_LIMIT, "The exit/finish Host capture exceeds the combined output budget")
-    check_command(originals, command, passed=True)
-    check_invocation(originals, command, {"stdio": "regular-files"}, target, command["cwd"])
     require(set(command["logs"]) == {"stdout", "stderr"}, "The exit/finish Host raw stream inventory differs")
     refs = {"stdin": command["stdin"], **command["logs"]}
+    local_capture = local.with_name(capture.name)
+    sizes = {}
+    for key, filename in STREAMS.items():
+        path, info = public_c.bound_leaf(originals, refs[key]["path"], capture / filename)
+        require(same_actual_leaf(path, local_capture / filename), "The exit/finish Host capture was redirected")
+        sizes[key] = info.st_size
+    require(sizes["stdout"] + sizes["stderr"] <= OUTPUT_LIMIT,
+            "The exit/finish Host capture exceeds the combined output budget")
+    require(sizes["stdin"] == sizes["stderr"] == 0, "The exit/finish Host stdin or stderr differs")
+    check_command(originals, command, passed=True)
+    check_invocation(originals, command, {"stdio": "regular-files"}, target, command["cwd"])
     streams = {key: checked_file(originals, refs[key], capture / filename, used).read_bytes()
                for key, filename in STREAMS.items()}
     require(not streams["stdin"] and not streams["stderr"], "The exit/finish Host stdin or stderr differs")

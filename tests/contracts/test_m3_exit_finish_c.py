@@ -205,6 +205,24 @@ class ExitFinishCContract(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "capture exceeds"):
                         replay(Originals([]))
 
+    def test_native_capture_sizes_are_checked_before_any_digest_read(self):
+        class UnreadOriginals(Originals):
+            def file(self, record):
+                self_test.fail(f"Attempted to digest {record['path']} before checking capture sizes")
+
+        self_test = self
+        for lane, stdout, fields, reason in (
+            (m3_files_c, b'file public C directory-limits: pass\n', ('stdin', 'stdout', 'stderr'), 'raw streams'),
+            (m3_exit_finish_c, SYNC_OUTPUT, ('stdin', 'stderr'), 'stdin or stderr'),
+        ):
+            for stream in fields:
+                with self.subTest(lane=lane.SCOPE, stream=stream), TemporaryDirectory() as temp:
+                    replay, command, _, _ = recorded_case(Path(temp).resolve(), lane, stdout)
+                    record = command['stdin'] if stream == 'stdin' else command['logs'][stream]
+                    Path(record['path']).write_bytes(b' ' * 4096)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        replay(UnreadOriginals([]))
+
     def test_native_replay_binds_case_roots_and_loose_files_by_identity(self):
         for lane, stdout, loose_error in (
             (m3_files_c, b'file public C directory-limits: pass\n', 'filesystem fixture graph'),

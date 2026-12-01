@@ -145,15 +145,20 @@ def verify_case(originals, row, mode, directory, launcher, target, used):
             'The filesystem C actual arguments, working directory, timeout or exit differ')
     require(type(command['pid']) is int and command['pid'] > 0, 'The filesystem C command requires a positive integer PID')
     verify_interval(command)
-    check_command(originals, command, passed=True)
-    check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     require(set(command['logs']) == {'stdout', 'stderr'}, 'The filesystem C raw stream inventory differs')
     refs = {'stdin': command['stdin'], **command['logs']}
+    expected = {'stdin': b'', 'stdout': f'file public C {mode}: pass\n'.encode(), 'stderr': b''}
+    local_capture = local.with_name(capture.name)
+    for key, filename in STREAMS.items():
+        path, info = public_c.bound_leaf(originals, refs[key]['path'], capture / filename)
+        require(same_actual_leaf(path, local_capture / filename), 'The filesystem C capture was redirected')
+        require(info.st_size == len(expected[key]), 'The filesystem C raw streams differ')
+    check_command(originals, command, passed=True)
+    check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     streams = {key: checked_file(originals, refs[key], capture / filename, used)
                for key, filename in STREAMS.items()}
-    expected = {'stdin': b'', 'stdout': f'file public C {mode}: pass\n'.encode(), 'stderr': b''}
-    require(all(path.stat().st_size == len(expected[key]) and path.read_bytes() == expected[key]
-                for key, path in streams.items()), 'The filesystem C raw streams differ')
+    require(all(path.read_bytes() == expected[key] for key, path in streams.items()),
+            'The filesystem C raw streams differ')
     if target.startswith('darwin-'):
         for phase in ('before', 'after'):
             for stream, ref in command['supervisor_cleanup']['darwin_group'][phase]['logs'].items():
