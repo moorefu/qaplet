@@ -38,29 +38,35 @@ class ProductCliContract(unittest.TestCase):
             stderr.touch()
             marker.write_bytes(b'budget pass\n')
             expected = {'budget.trace': b'budget pass\n', 'must-not-open.txt': None}
-            result = {'command': {'exit_code': 0, 'started_at': '2026-12-01T00:00:00Z',
+            result = {'command': {'cwd': '/recorded/case', 'exit_code': 0, 'started_at': '2026-12-01T00:00:00Z',
                                   'finished_at': '2026-12-01T00:00:31Z', 'timeout_seconds': 30,
                                   'stdout_log': str(stdout), 'stderr_log': str(stderr)},
                       'files': {'budget.trace': identity(marker), 'must-not-open.txt': {'exists': False}}}
-            verify_result(Originals([]), result, expected)
+            originals = Originals([f'/recorded/case={root}'])
+            verify_result(originals, result, expected)
             for code in (False, 0.0, 1):
                 with self.subTest(code=code):
                     result['command']['exit_code'] = code
                     with self.assertRaises(ValueError):
-                        verify_result(Originals([]), result, expected)
+                        verify_result(originals, result, expected)
             result['command']['exit_code'] = 0
             stdout.write_bytes(b'not a silent success')
             with self.assertRaises(ValueError):
-                verify_result(Originals([]), result, expected)
+                verify_result(originals, result, expected)
             stdout.write_bytes(b'')
             marker.write_bytes(b'rehashed wrong marker\n')
             result['files']['budget.trace'] = identity(marker)
             with self.assertRaises(ValueError):
-                verify_result(Originals([]), result, expected)
+                verify_result(originals, result, expected)
             marker.write_bytes(expected['budget.trace'])
             result['files']['budget.trace'] = identity(marker)
             forbidden = root / 'must-not-open.txt'
             forbidden.touch()
             result['files']['must-not-open.txt'] = identity(forbidden)
             with self.assertRaises(ValueError):
-                verify_result(Originals([]), result, expected)
+                verify_result(originals, result, expected)
+            forbidden.unlink()
+            forbidden.mkdir()
+            result['files']['must-not-open.txt'] = {'exists': False}
+            with self.assertRaisesRegex(ValueError, 'Unexpected product side-effect file'):
+                verify_result(originals, result, expected)

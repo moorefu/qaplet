@@ -181,7 +181,10 @@ def replay(originals, lane, handoff_ref, handoff, target):
             expected = native_build / ARTIFACTS / (HOST + '.com')
             require(selected_file(originals, row['artifact'], expected) == artifacts[HOST],
                     'The case did not use the audited Ubuntu package Host')
-            raw = verify_case(originals, row, mode, directory, launcher, target, native_build, used)
+            physical = set()
+            raw = verify_case(originals, row, mode, directory, launcher, target, native_build, physical)
+            require(used.isdisjoint(physical), 'Package case evidence aliases another original')
+            used.update(physical)
             outcome.update(status='pass', raw=raw, graph=row['graph'])
         except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             outcome.update(status='fail', reason=str(error))
