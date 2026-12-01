@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
+import stat
 import subprocess
 import tarfile
 from types import SimpleNamespace
@@ -55,6 +56,7 @@ PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
 DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
+DIRECTORY_MUTATIONS = "tests/fixtures/node-fs/oracle-mutation-suite.json"
 TIMERS = "tests/fixtures/node-timers/oracle-suite.json"
 TIMER_TIMEOUT = 10
 ROOT_WAIT = "tests/fixtures/node-execution/oracle-root-wait-suite.json"
@@ -66,6 +68,7 @@ RECIPE_BOUND_FIXTURE_SUITES = {
     PATH_URL: "Path/URL",
     PERFORMANCE: "Performance",
     DIRECTORY_METADATA: "Directory/metadata",
+    DIRECTORY_MUTATIONS: "Filesystem mutation",
     TIMERS: "Timers",
     ROOT_WAIT: "Root wait",
     EXCEPTION_EVENTS: "Exception events",
@@ -95,6 +98,7 @@ SUITES = [
     MODULE_FORMAT,
     PATH_URL,
     DIRECTORY_METADATA,
+    DIRECTORY_MUTATIONS,
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
     PERFORMANCE,
@@ -314,6 +318,52 @@ def current_process_suite(cases, fixture_directory):
     return {"cases": [{**case, "fixture": str(fixture_directory / case["fixture"])} for case in cases]}
 
 
+def guard_mutation_targets(report, suite):
+    raw = report.with_name(report.stem + "-raw")
+    require(raw.resolve() == raw and not raw.exists(), "Filesystem mutations require a fresh owned artifact root")
+    for case in read(suite)["cases"]:
+        for role in ("oracle", "product"):
+            cwd = raw / case["id"] / role
+            require(cwd.resolve() == cwd and cwd.is_relative_to(raw), "Filesystem mutation case root escaped")
+            for relative in (*case["files"], *case["directories"]):
+                affected = cwd / relative
+                require(affected.resolve() == affected and affected.is_relative_to(cwd),
+                        "Filesystem mutation target escaped its owned case root")
+
+
+def mutation_tree_entries(root):
+    entries = {}
+    for path in root.rglob("*"):
+        info = path.lstat()
+        kind = stat.S_IFMT(info.st_mode)
+        reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        name = path.relative_to(root).as_posix()
+        require(not reparse and kind in (stat.S_IFDIR, stat.S_IFREG), "Nonordinary filesystem mutation entry: " + name)
+        entries[name + "/" if kind == stat.S_IFDIR else name] = path
+    return entries
+
+
+def retain_mutation_trees(report):
+    for row in report["cases"]:
+        trees = row["mutation_trees"] = {}
+        for role in ("oracle", "product"):
+            side = row[role]
+            if side["status"] != "executed":
+                continue
+            cwd = Path(side["command"]["cwd"])
+            archive = cwd.with_name(role + "-tree.zip")
+            try:
+                entries = mutation_tree_entries(cwd)
+                # Keep empty directory observations through regular-file artifact uploads.
+                with zipfile.ZipFile(archive, "x") as tree:
+                    for name, path in sorted(entries.items()):
+                        tree.write(path, name)
+                trees[role] = identity(archive)
+            except (OSError, ValueError) as error:
+                trees[role] = {"error": str(error)}
+                report["status"] = "run_failed"
+
+
 def collect_oracle(args):
     current_ci = getattr(args, "current_ci", False)
     require(not current_ci or not args.suite, "Current CI selects the complete applicable suite inventory")
@@ -362,6 +412,8 @@ def collect_oracle(args):
                 suite = report.with_name(report.stem + "-suite.json")
                 write_json(suite, child_suite(args.target, (ROOT / CHILD_PROCESS).parent, child["path"],
                                               loader["path"] if loader else None, context, missing))
+            if name == DIRECTORY_MUTATIONS:
+                guard_mutation_targets(report, suite)
             timeout = args.timeout
             if name == TIMERS:
                 timeout = min(timeout, TIMER_TIMEOUT)
@@ -373,6 +425,8 @@ def collect_oracle(args):
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
                 timeout=timeout, max_output_bytes=args.max_output_bytes,
             ), result)
+            if name == DIRECTORY_MUTATIONS:
+                retain_mutation_trees(result)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
         result["finished_at"] = node_oracle.now()
@@ -837,8 +891,8 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, TIMERS, ROOT_WAIT,
-                              EXCEPTION_EVENTS):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, DIRECTORY_MUTATIONS,
+                              TIMERS, ROOT_WAIT, EXCEPTION_EVENTS):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -889,6 +943,52 @@ def verify_package_tree(originals, cwd, fixture, companions):
     parents = (root / name for name in directories)
     require(actual == expected and all(path.resolve().as_posix() == path.as_posix() for path in parents),
             "Package resolution case tree differs from the fixed graph")
+
+
+def verify_mutation_trees(originals, case, reports, directory, fixture):
+    directory = recorded_path(directory)
+    expected_contents = {case["fixture"]: fixture.read_bytes(),
+                         **{name: contents.encode("utf-8") for name, contents in case["retained_files"].items()}}
+    expected_directories = {name + "/" for name in case["directories"]}
+    expected = expected_contents.keys() | expected_directories
+    parent = originals.path(str(directory))
+    archives = []
+    for role in ("oracle", "product"):
+        local = parent / role
+        require(same_actual_leaf(originals.path(str(directory / role)), local),
+                "Filesystem mutation case root differs from its retained directory")
+        record = reports[role]
+        require("path" in record, record.get("error", "Missing filesystem mutation tree archive"))
+        archive = originals.file(record)
+        filename = role + "-tree.zip"
+        require(recorded_path(record["path"]) == directory / filename and same_actual_leaf(archive, parent / filename),
+                "Filesystem mutation tree archive is outside its case")
+        archives.append(archive)
+        # The loose artifact may elide empty directories. The independently retained
+        # tree must list every directory and agree with every actual loose file.
+        loose = mutation_tree_entries(local)
+        require(expected_contents.keys() <= loose.keys() <= expected,
+                "Loose filesystem mutation tree differs from the fixed graph")
+        try:
+            with zipfile.ZipFile(archive) as tree:
+                members = tree.infolist()
+                require(len(members) == len(expected) and {member.filename for member in members} == expected,
+                        "Archived filesystem mutation tree differs from the fixed graph")
+                for member in members:
+                    kind = stat.S_IFMT(member.external_attr >> 16)
+                    name = member.filename
+                    if name in expected_directories:
+                        require(kind == stat.S_IFDIR and member.file_size == 0,
+                                "Invalid filesystem mutation directory: " + name)
+                    else:
+                        contents = expected_contents[name]
+                        require(kind == stat.S_IFREG and member.file_size == len(contents) and
+                                tree.read(member) == contents and loose[name].stat().st_size == len(contents) and
+                                loose[name].read_bytes() == contents,
+                                "Filesystem mutation file differs from the fixed contents: " + name)
+        except zipfile.BadZipFile as error:
+            raise ValueError("Invalid filesystem mutation tree archive") from error
+    distinct_file_ids(archives)
 
 
 def verify_differential_execution(command):
@@ -1002,7 +1102,7 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
+        if suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS, ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 verify_differential_execution(side["command"])
         if suite == ROOT / TIMERS:
@@ -1011,6 +1111,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
+        if suite == ROOT / DIRECTORY_MUTATIONS:
+            verify_mutation_trees(originals, case, row["mutation_trees"], directory, path)
         if suite == ROOT / EXCEPTION_EVENTS:
             verify_exception_events(originals, case, (left, right))
         if suite == ROOT / ROOT_WAIT:
