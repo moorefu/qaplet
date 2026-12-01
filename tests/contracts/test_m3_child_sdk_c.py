@@ -9,10 +9,12 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+import m3_child_sdk_c
 from m3_native_matrix import evaluate
 from workflow_support import identity, write_json
 
@@ -26,6 +28,37 @@ WINDOWS_CASES = {
         b'M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass\n'),
 }
 HELD = '37-execfile-sdk-held'
+
+
+@unittest.skipUnless(os.name == 'posix', 'POSIX loader and executable modes required')
+class ChildSDKLaunchContract(unittest.TestCase):
+    def test_posix_loader_can_launch_verified_file_only_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            supply = root / 'supply'
+            archive = root / 'supply.zip'
+            host_member = 'child-sdk-c/artifacts/qaplet-process-host.com'
+            host_bytes = b'#!/bin/sh\nexit 0\n'
+            with ZipFile(archive, 'w') as transport:
+                transport.writestr(host_member, host_bytes)
+                transport.writestr('child-sdk-c/build.json', '{}')
+            with ZipFile(archive) as transport:
+                transport.extractall(supply)
+            host = supply / host_member
+            loader = root / 'ape-fixture'
+            loader.write_text('#!/bin/sh\ntest -x "$1" || exit 126\nexec "$@"\n', encoding='utf-8')
+            loader.chmod(0o755)
+            report = {'target': 'linux-x64', 'host': {}, 'commands': [], 'lineage': {}}
+
+            def verified(*_):
+                self.assertFalse(os.access(host, os.X_OK))
+                return {}, host, None
+
+            with (patch.object(m3_child_sdk_c, 'verify_build', side_effect=verified),
+                  patch.object(m3_child_sdk_c, 'replay', return_value={'ordinary': {}})):
+                m3_child_sdk_c.run(root / 'run', supply, [str(loader)], report, {}, None)
+            self.assertEqual({row['command']['exit_code'] for row in report['cases'].values()}, {0})
+            self.assertEqual(host.read_bytes(), host_bytes)
 
 
 class ChildSDKReplayContract(unittest.TestCase):

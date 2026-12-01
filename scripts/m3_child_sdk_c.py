@@ -84,6 +84,8 @@ def run(output, supply, loader, report, handoff, originals):
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
     _, host, pe_child = verify_build(originals, build_ref, report['lineage'], handoff)
+    if loader:
+        host.chmod(host.stat().st_mode | 0o111)
     report['fixture_tmpdir'] = '.'
     environment = dict(node_environment(), TMPDIR=report['fixture_tmpdir'])
     image = identity(host)
