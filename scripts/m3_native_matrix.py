@@ -16,6 +16,7 @@ import zipfile
 
 from build_ape import BuildError
 import node_oracle
+import m3_abort_c
 import m3_checkpoint_c
 import m3_format_c
 import m3_path_url_c
@@ -1215,7 +1216,7 @@ def evaluate(args):
 
 def replay_public_c(originals, provided, target, supply_ref, handoff, row):
     for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("format_c", m3_format_c)):
+                          ("format_c", m3_format_c), ("abort_c", m3_abort_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
