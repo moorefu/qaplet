@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Read process-view C results through the native matrix."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from m3_native_matrix import catalog, evaluate
+from m3_native_matrix import catalog, evaluate, recorded_path
+from node_oracle import DARWIN_PS
 from workflow_support import identity, write_json
 
 
@@ -98,9 +100,10 @@ class ProcessViewCReplayContract(unittest.TestCase):
     def replay(self):
         lane = self.output / "lane.json"
         selection = self.root / "selection.json"
+        target = self.lane["target"]
         write_json(lane, self.lane)
         write_json(selection, {"schema": "qaplet-m3-native-selection.v1", "handoff": identity(self.handoff),
-                               "native": {"win-x64": {"process_view_c": identity(lane)}}})
+                               "native": {target: {"process_view_c": identity(lane)}}})
         report = self.root / f"matrix-{len(list(self.root.glob('matrix-*.json')))}.json"
         args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
         build = ({"ci": None}, {"qaplet-node-process": self.host}, self.inputs)
@@ -108,7 +111,7 @@ class ProcessViewCReplayContract(unittest.TestCase):
             self.assertEqual(evaluate(args), 1)
         matrix = json.loads(report.read_bytes())
         self.assertEqual(matrix["status"], "incomplete")
-        return next(row for row in matrix["native"] if row["target"] == "win-x64")
+        return next(row for row in matrix["native"] if row["target"] == target)
 
     def test_public_c_selection_scores_only_observed_cases(self):
         row = self.replay()
@@ -138,6 +141,64 @@ class ProcessViewCReplayContract(unittest.TestCase):
         result = self.replay()["cases"]
         self.assertEqual(set(result["pass"]), {BUDGET, ISOLATION})
         self.assertIn("cleanup", result["nonpassing"][SNAPSHOT]["reason"])
+
+    def test_process_view_requires_a_measured_positive_integer_pid(self):
+        command = self.lane["cases"][ISOLATION]["command"]
+        for pid in (None, True, 0, -1, 10.0):
+            with self.subTest(pid=pid):
+                command["pid"] = pid
+                command["supervisor_cleanup"]["leader_pid"] = pid
+                result = self.replay()["cases"]
+                self.assertEqual(result["pass"], [BUDGET])
+                self.assertIn("positive integer PID", result["nonpassing"][ISOLATION]["reason"])
+
+    def test_non_darwin_cleanup_rejects_extraneous_samples_before_digesting(self):
+        command = self.lane["cases"][ISOLATION]["command"]
+        foreign = self.root / "foreign.log"
+        foreign.write_bytes(b"not a Windows Job observation")
+        command["supervisor_cleanup"]["darwin_group"] = {
+            phase: {"logs": {"stdout": identity(foreign)}} for phase in ("before", "after")
+        }
+        with patch("m3_native_matrix.identity", wraps=identity) as digest:
+            result = self.replay()["cases"]
+        self.assertEqual(result["pass"], [BUDGET])
+        hashed = {Path(call.args[0]) for call in digest.call_args_list}
+        self.assertNotIn(foreign, hashed)
+        self.assertNotIn(Path(command["stdout_log"]), hashed)
+
+    def test_darwin_cleanup_does_not_read_samples_aliased_to_another_case(self):
+        self.lane["target"] = "darwin-x64"
+        captures = {}
+        for name, row in self.lane["cases"].items():
+            command = row["command"]
+            capture = captures[name] = Path(command["stdout_log"]).parent
+            group = {"runner_pid": 11}
+            for phase in ("before", "after"):
+                stdout = capture / f"group-{phase}.stdout.log"
+                stderr = capture / f"group-{phase}.stderr.log"
+                stdout.write_bytes(b"11 11 S\n10 10 Zs\n")
+                stderr.touch()
+                group[phase] = {"exit_code": 0, "argv": list(DARWIN_PS),
+                                "logs": {"stdout": identity(stdout), "stderr": identity(stderr)}}
+            command["supervisor_cleanup"] = {
+                "scope": "owned POSIX process group", "complete": True,
+                "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                "group_sigkill_sent": False, "group_signal_errno": None, "escaped_sessions_claimed": False,
+                "descendants_reaped_by_runner": False, "darwin_group": group,
+            }
+        launcher = (recorded_path(self.output), recorded_path(self.host.parents[1]), [])
+        with patch("m3_process_view_c.native_launcher", return_value=launcher):
+            self.assertEqual(self.replay()["cases"]["pass"], [BUDGET, ISOLATION])
+            earlier = captures[BUDGET] / "group-before.stderr.log"
+            later = captures[ISOLATION] / "stderr.log"
+            earlier.unlink()
+            os.link(later, earlier)
+            with patch("m3_native_matrix.identity", wraps=identity) as digest:
+                result = self.replay()["cases"]
+            self.assertEqual(result["pass"], [])
+            self.assertIn("aliases another case", result["nonpassing"][BUDGET]["reason"])
+            hashed = {Path(call.args[0]) for call in digest.call_args_list}
+            self.assertTrue(hashed.isdisjoint({earlier, later}))
 
     def test_changed_capture_is_rejected_even_with_updated_digest(self):
         command = self.lane["cases"][ISOLATION]["command"]

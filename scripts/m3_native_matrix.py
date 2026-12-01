@@ -606,6 +606,47 @@ def same_actual_leaf(actual, expected):
     return actual == expected and actual.samefile(expected)
 
 
+def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):
+    """Bind Darwin cleanup logs and their physical identities before any capture read."""
+    cleanup = command["supervisor_cleanup"]
+    if TARGETS[target][0] != "Darwin":
+        require("darwin_group" not in cleanup, "Unexpected Darwin cleanup observations on " + target)
+        return set()
+    group = cleanup.get("darwin_group")
+    require(isinstance(group, dict), "Darwin process-group cleanup requires before and after observations")
+    samples = {}
+    for phase in ("before", "after"):
+        logs = group[phase]["logs"]
+        require(isinstance(logs, dict) and logs.keys() == {"stdout", "stderr"},
+                "Darwin process-group observation requires exactly stdout and stderr")
+        for stream in ("stdout", "stderr"):
+            name = f"group-{phase}.{stream}.log"
+            ref = logs[stream]
+            expected = capture / name
+            require(recorded_path(ref["path"]) == expected, "Darwin process-group raw capture path differs")
+            path, info = m3_checkpoint_c.bound_leaf(originals, ref["path"], expected)
+            require(same_actual_leaf(path, local_capture / name), "Darwin process-group raw capture was redirected")
+            require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size,
+                    "Darwin process-group raw capture byte length differs")
+            samples[name] = (info.st_dev, info.st_ino)
+    sample_ids = set(samples.values())
+    physical = distinct_file_ids(streams)
+    require(len(sample_ids) == len(samples) and physical.isdisjoint(sample_ids),
+            "Distinct observations reference the same physical case file")
+    physical.update(sample_ids)
+    for case_name in case_names:
+        other = local_capture.with_name(case_name + "-capture")
+        if other == local_capture:
+            continue
+        for name in (*m3_format_c.STREAMS.values(), *samples):
+            try:
+                info = (other / name).lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            require((info.st_dev, info.st_ino) not in physical, "Darwin raw capture aliases another case")
+    return sample_ids
+
+
 def verify_suite_capture_uniqueness(originals, commands):
     captures = []
     for command in commands:
@@ -940,7 +981,8 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
     return cases
 
 
-def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition):
+def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition,
+                 *, historical_current_ci=False):
     receipt = originals.read(report_record)
     require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
             == ("qaplet.node-oracle.v1", "run", "public-cli-differential", target),
@@ -994,10 +1036,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
         if suite_name == CHECKPOINTS_ORACLE:
             frozen_suite = frozen_files[suite_name]
-            require(same(frozen_suite, expected_suite) or same(frozen_suite, m3_checkpoint_cli.ORIGINAL_SUITE),
+            original_suite = historical_current_ci and same(frozen_suite, m3_checkpoint_cli.ORIGINAL_SUITE)
+            require(original_suite or same(frozen_suite, expected_suite),
                     "Checkpoint suite differs from the supplied SDK recipe")
             expected_suite = frozen_suite
-            if not same(frozen_suite, m3_checkpoint_cli.ORIGINAL_SUITE):
+            if not original_suite:
                 driver = receipt["checkpoint_driver"]
                 checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
                 require(recorded_path(driver["path"]) == checkout / m3_checkpoint_cli.DRIVER
@@ -1656,7 +1699,8 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     for suite_name, report in index["suites"].items():
         try:
             suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index,
-                                              selected_acquisition)
+                                              selected_acquisition,
+                                              historical_current_ci=scope == HISTORICAL_CURRENT_CI_SCOPE)
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
     required = row["cases"]

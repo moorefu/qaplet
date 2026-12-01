@@ -788,6 +788,71 @@ class OracleInvocationContract(unittest.TestCase):
                     replay(historic)
                 self.assertEqual(replay(selected, include_new_case=False)["oracle"]["scope"], "current-ci")
 
+    def test_original_checkpoint_suite_requires_a_validated_historical_inventory(self):
+        from m3_native_matrix import (CI_SUPPLY, CHECKPOINTS_ORACLE, PRE_STRONG_EXIT_CI_SUITES, ROUND_20_CI_SOURCE,
+                                      catalog, current_ci_suites, replay_target_oracle)
+        import node_oracle
+        from sdk import digest
+
+        target = "win-x64"
+        host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        inventory = catalog()
+        archive = {"sha256": "archive", "size_bytes": 10}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original_suite, supplier, handoff_path, index, report, cli = (
+                root / name for name in ("original-suite.json", "build.json", "lineage.json", "index.json",
+                                          "checkpoint-receipt.json", "qaplet.com"))
+            write_json(original_suite, {"cases": []})
+            cli.write_bytes(b"supplied CLI")
+            original = identity(original_suite)
+            supervisor = identity(ROOT / "scripts/node_oracle.py")
+            recipe = {"version": 1, "files": [{**original, "path": CHECKPOINTS_ORACLE},
+                                               {**supervisor, "path": "scripts/node_oracle.py"}]}
+            recipe_id = digest(recipe)
+            lock = node_oracle.load(node_oracle.LOCK)
+            acquisition = {"sha256": "acquisition", "size_bytes": 1}
+
+            def replay(source, scope, suites):
+                write_json(supplier, {"status": "pass", "scope": "build", "report_kind": "qaplet-sdk",
+                                      "host": {"os": "Linux"}, "package": archive,
+                                      "sdk_recipe": {**recipe, "git_commit": source, "sha256": recipe_id,
+                                                     "working_tree_dirty": False},
+                                      "sdk": {"sha256": "sdk", "recipe_id": recipe_id}})
+                handoff = {"schema": CI_SUPPLY, "status": "pass", "source": source, "recipe": recipe_id,
+                           "sdk": "sdk", "archive": archive, "supplier": identity(supplier),
+                           "primary_artifacts": [identity(cli)]}
+                write_json(handoff_path, handoff)
+                handoff_ref = identity(handoff_path)
+                write_json(report, {"schema": "qaplet.node-oracle.v1", "action": "run",
+                                    "scope": "public-cli-differential", "target": target, "host": host,
+                                    "product_inputs": handoff_ref, "lock": identity(node_oracle.LOCK),
+                                    "flags": lock["flags"], "profile": lock["profile"],
+                                    "acquisition": {"report": acquisition}, "suite": original,
+                                    "supervisor_inputs": [supervisor, identity(ROOT / "scripts/oracle_windows_process.py"),
+                                                          identity(ROOT / "scripts/svc_job_windows.py")]})
+                write_json(index, {"target": target, "scope": scope, "host": host, "handoff": handoff_ref,
+                                   "cli": identity(cli), "loader": None, "acquisition": acquisition,
+                                   "suites": {**dict.fromkeys(suites, {}), CHECKPOINTS_ORACLE: identity(report)}})
+                row = {"cases": {"pass": [], "nonpassing": {}, "not_run": []}}
+                replay_target_oracle(Originals([]), identity(index), target, handoff_ref,
+                                     handoff, inventory, row, acquisition)
+                return row["oracle"]["errors"][CHECKPOINTS_ORACLE]
+
+            reached = "Historical checkpoint suite reached signed acquisition"
+            with (
+                patch("m3_native_matrix.m3_checkpoint_cli.ORIGINAL_SUITE", original),
+                patch("m3_native_matrix.HISTORICAL_CURRENT_CI_RECIPES", {ROUND_20_CI_SOURCE: recipe_id}),
+                patch("m3_native_matrix.verify_signed_acquisition", side_effect=ValueError(reached)),
+            ):
+                historic = current_ci_suites(target, inventory, PRE_STRONG_EXIT_CI_SUITES)
+                self.assertEqual(replay(ROUND_20_CI_SOURCE, "current-ci", historic), reached)
+                current = current_ci_suites(target, inventory)
+                rejected = "Checkpoint suite differs from the supplied SDK recipe"
+                self.assertEqual(replay("f" * 40, "current-ci", current), rejected)
+                self.assertEqual(replay(ROUND_20_CI_SOURCE, None, [CHECKPOINTS_ORACLE]), rejected)
+
     def test_current_ci_process_replay_rejects_changed_selected_cases(self):
         legacy = json.loads((ROOT / "tests/fixtures/node-oracle/process-suite.json").read_bytes())["cases"]
         checkout = PurePosixPath("/producer/qaplet")
@@ -1024,7 +1089,8 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             "oracle": [data["oracle"].replace(b"\nTypeError: uncaught checkpoint callback\n",
                                              b"\nError: unrelated first cause\n"),
                        b"TypeError: uncaught checkpoint callback\n",
-                       b"RangeError: earlier error\n" + data["oracle"]],
+                       b"RangeError: earlier error\n" + data["oracle"],
+                       data["oracle"].replace(b"Node.js v24.21.0", b"Node.js v24.21.1")],
             "product": [b"qaplet: code=6 uncaught checkpoint callback\n",
                         b"qaplet: code=7 uncaught checkpoint callback\nqaplet: later error\n"],
         }

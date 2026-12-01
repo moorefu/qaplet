@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 """Native exit and finish C scoring contracts."""
 import json
-from pathlib import Path, PureWindowsPath
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from shutil import copytree
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -15,6 +17,7 @@ import m3_files_c
 from m3_exit_finish_c import CASES, FINISH, RESOURCES, contract_outcomes, exit_stdout
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 from m3_package_c import fixture_graph
+from node_oracle import DARWIN_PS
 from workflow_support import identity
 
 
@@ -45,13 +48,13 @@ class CaseOriginals(Originals):
         return alias
 
 
-def recorded_case(root, lane, stdout):
+def recorded_case(root, lane, stdout, target="win-x64"):
     name = "exit-sync" if lane == m3_exit_finish_c else "directory-limits"
     here = root / "cases" / name
     here.mkdir(parents=True)
     if lane == m3_exit_finish_c:
         case = CASES[name]
-        args = case.arguments(PureWindowsPath(here))
+        args = case.arguments((PureWindowsPath if target == "win-x64" else PurePosixPath)(here.as_posix()))
         loose = here / "fixture/entry.cjs"
         loose.parent.mkdir()
         loose.write_bytes(
@@ -78,7 +81,8 @@ def recorded_case(root, lane, stdout):
     out.write_bytes(stdout)
     err.touch()
     command = {
-        "argv": ["audited Host", *args], "cwd": str(here), "pid": 101, "exit_code": 0,
+        "argv": ["audited Host", *args], "cwd": here.as_posix() if target == "darwin-x64" else str(here),
+        "pid": 101, "exit_code": 0,
         "timeout_seconds": 30, "max_output_bytes": 65536,
         "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:01Z",
         "stdin": identity(stdin), "stdout_log": str(out), "stderr_log": str(err),
@@ -96,12 +100,60 @@ def recorded_case(root, lane, stdout):
 
     def replay(originals):
         args = (row, name) if case is None else (row, name, case)
-        return lane.verify_case(originals, *args, recorded_path(root), [], "win-x64", set())
+        return lane.verify_case(originals, *args, recorded_path(root), [], target, set())
 
     return replay, command, here, loose
 
 
 class ExitFinishCContract(unittest.TestCase):
+    def test_cleanup_preflight_rejects_unbound_captures_before_digesting(self):
+        proofs = ((m3_exit_finish_c, SYNC_OUTPUT),
+                  (m3_files_c, b"file public C directory-limits: pass\n"))
+        for lane, stdout in proofs:
+            with self.subTest(lane=lane.SCOPE), TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                replay, command, here, _ = recorded_case(root, lane, stdout, "darwin-x64")
+                capture = here.with_name(here.name + "-capture")
+                table = b"11 10 S\n101 101 Zs\n" + b"".join(
+                    f"{pid} 22 S\n".encode("ascii") for pid in range(1000, 10000))
+                group = {"runner_pid": 11}
+                for phase in ("before", "after"):
+                    sample = capture / f"group-{phase}.stdout.log"
+                    stderr = capture / f"group-{phase}.stderr.log"
+                    sample.write_bytes(table)
+                    stderr.touch()
+                    group[phase] = {"exit_code": 0, "argv": list(DARWIN_PS),
+                                    "logs": {"stdout": identity(sample), "stderr": identity(stderr)}}
+                command["supervisor_cleanup"] = {
+                    "scope": "owned POSIX process group", "complete": True,
+                    "retained_processes_before_cleanup": 0, "live_group_members_after": 0,
+                    "group_sigkill_sent": False, "group_signal_errno": None, "escaped_sessions_claimed": False,
+                    "descendants_reaped_by_runner": False, "darwin_group": group,
+                }
+                replay(Originals([]))
+                logs = group["before"]["logs"]
+                saved = logs.copy()
+                foreign = root / "different-process-table.log"
+                foreign.write_bytes(table)
+                for name, candidate in (
+                    ("inventory", {**saved, "extra": identity(foreign)}),
+                    ("path", {**saved, "stdout": identity(foreign)}),
+                    ("length", {**saved, "stdout": {**saved["stdout"], "size_bytes": 1}}),
+                ):
+                    with self.subTest(damage=name), patch("m3_native_matrix.identity", wraps=identity) as hashed:
+                        group["before"]["logs"] = candidate
+                        with self.assertRaises(ValueError):
+                            replay(Originals([]))
+                        hashed.assert_not_called()
+                group["before"]["logs"] = saved
+                stderr = Path(saved["stderr"]["path"])
+                stderr.unlink()
+                os.link(capture / "stderr.log", stderr)
+                with patch("m3_native_matrix.identity", wraps=identity) as hashed:
+                    with self.assertRaisesRegex(ValueError, "same physical case file"):
+                        replay(Originals([]))
+                    hashed.assert_not_called()
+
     def test_finish_cases_are_independent_and_resources_need_all_probes(self):
         inventory = catalog()["cases"]
         self.assertEqual(set(FINISH), {"20-c-held", "20-c-unsettled-throw"})

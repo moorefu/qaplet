@@ -115,7 +115,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
             require(same_actual_leaf(artifact, artifacts[HOST]) and same_actual_leaf(fixture, fixtures[member]),
                     'Process-view case differs from the audited Host or sealed fixture')
             verify_companions(originals, row['companions'], mode, native_build, fixture, fixtures)
-            raw = verify_case(originals, row, mode, directory, case_id, launcher, target, used)
+            raw = verify_case(originals, row, mode, directory, case_id, launcher, target, used, cases)
             outcome.update(status='pass', raw=raw)
         except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             outcome.update(status='fail', reason=str(error))
@@ -134,8 +134,9 @@ def verify_companions(originals, companions, mode, native_build, fixture, fixtur
                 'Isolation import did not use the sibling sealed fixture')
 
 
-def verify_case(originals, row, mode, directory, case_id, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation, distinct_file_ids, same_actual_leaf
+def verify_case(originals, row, mode, directory, case_id, launcher, target, used, case_names=()):
+    from m3_native_matrix import (check_command, check_invocation, distinct_file_ids, preflight_native_c_cleanup,
+                                  same_actual_leaf)
 
     here = directory / 'cases' / case_id
     local = originals.path(str(directory)) / 'cases' / case_id
@@ -145,6 +146,8 @@ def verify_case(originals, row, mode, directory, case_id, launcher, target, used
             and same_actual_leaf(originals.path(str(capture)), local_capture),
             'Process-view case or capture directory was redirected')
     command = row['command']
+    pid = command.get('pid')
+    require(type(pid) is int and pid > 0, 'Process-view C command requires a positive integer PID')
     require(command['argv'] == arguments(launcher, row['artifact']['path'], mode, row['fixture']['path'])
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0
             and type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT
@@ -165,12 +168,13 @@ def verify_case(originals, row, mode, directory, case_id, launcher, target, used
     require(sizes['stdout'] + sizes['stderr'] <= OUTPUT_LIMIT,
             'Process-view C stdout and stderr exceed the combined capture budget')
     verify_interval(command)
+    cleanup = preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths.values(), case_names)
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     streams = {key: path.read_bytes() for key, path in paths.items()}
     require(streams == {'stdin': b'', 'stdout': SUCCESS, 'stderr': WARNING if mode == 'warning-copy-limit' else b''},
             'Process-view C raw stdin, stdout or stderr differs')
-    physical = distinct_file_ids(paths.values())
+    physical = distinct_file_ids(paths.values()) | cleanup
     require(used.isdisjoint(physical), 'Process-view C captures alias another case')
     used.update(physical)
     return raw

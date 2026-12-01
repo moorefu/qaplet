@@ -48,7 +48,7 @@ def differential(args, report):
         report["status"] = "mismatch"
 
 
-def oracle_diagnostic(stderr, fixture, heading):
+def oracle_diagnostic(stderr, fixture, heading, version):
     lines = stderr.splitlines()
     if len(lines) < 8:
         return False
@@ -59,7 +59,7 @@ def oracle_diagnostic(stderr, fixture, heading):
         and caret.strip() == b"^" and blank == b"" and first_error == heading
         and frame.startswith(b"    at ") and re.search(leaf + rb":\d+:\d+\)?$", frame) is not None
         and all(line.startswith(b"    at ") for line in tail[:-2])
-        and tail[-2] == b"" and re.fullmatch(rb"Node\.js v\d+\.\d+\.\d+", tail[-1]) is not None
+        and tail[-2] == b"" and tail[-1] == ("Node.js " + version).encode("ascii")
     )
 
 
@@ -88,7 +88,8 @@ def comparison(case, left, right, target, path_for=Path):
             message = diagnostic["message"].encode("utf-8")
             heading = diagnostic["name"].encode("ascii") + b": " + message
             if role == "oracle":
-                recognized = oracle_diagnostic(stderr, case["fixture"], heading)
+                version = node_oracle.load(node_oracle.LOCK)["version"]
+                recognized = oracle_diagnostic(stderr, case["fixture"], heading, version)
             else:
                 recognized = stderr.splitlines() == [b"qaplet: code=7 " + message]
             if not recognized:

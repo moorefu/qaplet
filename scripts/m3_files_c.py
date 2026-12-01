@@ -130,8 +130,8 @@ def verify_graph(originals, recorded, local, directory, mode, used):
                 'The filesystem fixture graph contains different file contents')
 
 
-def verify_case(originals, row, mode, directory, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation, same_actual_leaf
+def verify_case(originals, row, mode, directory, launcher, target, used, case_names=()):
+    from m3_native_matrix import check_command, check_invocation, preflight_native_c_cleanup, same_actual_leaf
 
     here = directory / 'cases' / mode
     local = originals.path(str(directory)) / 'cases' / mode
@@ -149,20 +149,19 @@ def verify_case(originals, row, mode, directory, launcher, target, used):
     refs = {'stdin': command['stdin'], **command['logs']}
     expected = {'stdin': b'', 'stdout': f'file public C {mode}: pass\n'.encode(), 'stderr': b''}
     local_capture = local.with_name(capture.name)
+    paths = []
     for key, filename in STREAMS.items():
         path, info = public_c.bound_leaf(originals, refs[key]['path'], capture / filename)
         require(same_actual_leaf(path, local_capture / filename), 'The filesystem C capture was redirected')
         require(info.st_size == len(expected[key]), 'The filesystem C raw streams differ')
+        paths.append(path)
+    used.update(preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, case_names))
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     streams = {key: checked_file(originals, refs[key], capture / filename, used)
                for key, filename in STREAMS.items()}
     require(all(path.read_bytes() == expected[key] for key, path in streams.items()),
             'The filesystem C raw streams differ')
-    if target.startswith('darwin-'):
-        for phase in ('before', 'after'):
-            for stream, ref in command['supervisor_cleanup']['darwin_group'][phase]['logs'].items():
-                checked_file(originals, ref, capture / f'group-{phase}.{stream}.log', used)
     verify_graph(originals, row['graph'], local, here, mode, used)
     return refs
 
@@ -179,6 +178,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected ordinary filesystem C case inventory')
+    case_names = tuple(CASES[name] for name in cases)
     outcomes, used = {}, set()
     for name, mode in CASES.items():
         outcome = outcomes[name] = dict(kind=ORDINARY, status='not_run')
@@ -192,7 +192,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
                     and selected_file(originals, row['fixture'], native_build / 'inputs' / fixture) == fixtures[fixture],
                     'The case did not use the audited Ubuntu filesystem Host and sealed fixture')
             physical = set()
-            raw = verify_case(originals, row, mode, directory, launcher, target, physical)
+            raw = verify_case(originals, row, mode, directory, launcher, target, physical, case_names)
             require(used.isdisjoint(physical), 'Filesystem C case evidence aliases another original')
             used.update(physical)
             outcome.update(status='pass', raw=raw, graph=row['graph'])

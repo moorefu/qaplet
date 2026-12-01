@@ -186,8 +186,8 @@ def exit_stdout(mode, stdout):
     return observed
 
 
-def verify_case(originals, row, name, case, directory, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation, same_actual_leaf
+def verify_case(originals, row, name, case, directory, launcher, target, used, case_names=()):
+    from m3_native_matrix import check_command, check_invocation, preflight_native_c_cleanup, same_actual_leaf
 
     here = directory / "cases" / name
     local = originals.path(str(directory)) / "cases" / name
@@ -207,13 +207,16 @@ def verify_case(originals, row, name, case, directory, launcher, target, used):
     refs = {"stdin": command["stdin"], **command["logs"]}
     local_capture = local.with_name(capture.name)
     sizes = {}
+    paths = []
     for key, filename in STREAMS.items():
         path, info = public_c.bound_leaf(originals, refs[key]["path"], capture / filename)
         require(same_actual_leaf(path, local_capture / filename), "The exit/finish Host capture was redirected")
         sizes[key] = info.st_size
+        paths.append(path)
     require(sizes["stdout"] + sizes["stderr"] <= OUTPUT_LIMIT,
             "The exit/finish Host capture exceeds the combined output budget")
     require(sizes["stdin"] == sizes["stderr"] == 0, "The exit/finish Host stdin or stderr differs")
+    used.update(preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, case_names))
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {"stdio": "regular-files"}, target, command["cwd"])
     streams = {key: checked_file(originals, refs[key], capture / filename, used).read_bytes()
@@ -224,11 +227,6 @@ def verify_case(originals, row, name, case, directory, launcher, target, used):
         observations = None
     else:
         observations = exit_stdout(case.mode, streams["stdout"])
-    if target.startswith("darwin-"):
-        for phase in ("before", "after"):
-            for stream, ref in command["supervisor_cleanup"]["darwin_group"][phase]["logs"].items():
-                checked_file(originals, ref, capture / f"group-{phase}.{stream}.log", used)
-
     graph, recorded = fixture_graph(local), row["graph"]
     require(graph["files"].keys() == recorded["files"].keys() and graph["directories"] == recorded["directories"],
             "The exit/finish Host fixture inventory differs")
@@ -296,7 +294,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
             require(selected_file(originals, row["artifact"], expected) == images[case.host],
                     "The case did not use the audited Ubuntu exit/finish Host")
             physical = set()
-            proof = verify_case(originals, row, name, case, directory, launcher, target, physical)
+            proof = verify_case(originals, row, name, case, directory, launcher, target, physical, cases)
             require(used.isdisjoint(physical), "Exit/finish case evidence aliases another original")
             used.update(physical)
             outcome.update(status="pass", **proof)
