@@ -26,6 +26,7 @@ import m3_exit_finish_c
 import m3_execution_c
 import m3_files_c
 import m3_sync_files_c
+import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
@@ -75,6 +76,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
+            m3_async_files_c.SCOPE: m3_async_files_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
             m3_stdio_c.SCOPE: m3_stdio_c,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
@@ -766,6 +768,8 @@ def main():
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
         if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
             parser.error('System signal acceptance requires Linux or Windows x64')
+        if args.lane == m3_async_files_c.SCOPE and args.target not in m3_async_files_c.TARGETS:
+            parser.error('Async file FIFO acceptance requires native Linux')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:

@@ -33,6 +33,7 @@ import m3_execution_c
 import m3_files_c
 import m3_sync_files
 import m3_sync_files_c
+import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
@@ -198,6 +199,8 @@ SUPPLEMENT = {
     "38-resource-termination": ("AC-M3-08", "Combined native resource stop, failure, and physical retirement"),
     "39-typed-capabilities": ("AC-M3-07", "Type declarations, CLI and SDK capability projection"),
     "41-clack-app": ("AC-M3-12", "Pinned Clack graph on actual terminal including long wait and restoration"),
+    m3_async_files_c.HELD: ("GX-03", "Actual Linux FIFO read during stop and write during Abort"),
+    m3_async_files_c.BUDGET: ("AC-M3-06", "Actual Linux whole FIFO read at and above its data cap"),
     RELOCATION: ("GX-11", "Relocated CLI and package-external C product byte replay"),
 }
 BACKENDS = {
@@ -289,8 +292,10 @@ def catalog():
             "applicability": reason, "route": oracle_cases.get(case_id),
         }
     for case_id, (acceptance, seam) in SUPPLEMENT.items():
+        linux_fifo = case_id in (m3_async_files_c.HELD, m3_async_files_c.BUDGET)
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
-                          "applicable": list(TARGETS), "applicability": "All native targets",
+                          "applicable": list(m3_async_files_c.TARGETS if linux_fifo else TARGETS),
+                          "applicability": "Actual Linux FIFO" if linux_fifo else "All native targets",
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
                             ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
@@ -310,6 +315,9 @@ def catalog():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
                 f"Wrong or overlapping system signal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "signals_cli", "target": target, "driver": driver}
+    for case_id in m3_async_files_c.CASES:
+        require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -2031,6 +2039,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
+                          ("async_files_c", m3_async_files_c),
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c), ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),

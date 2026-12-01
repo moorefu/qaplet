@@ -63,9 +63,9 @@ static qaplet_m3_config settings(void) {
   return config;
 }
 
-static int pipe_reader_blocked(void){
-  /* A running SDK slot can precede entry into read(2). Inspect the real
-   * Linux wait channel before stopping so the kernel wait is deterministic. */
+static int pipe_blocked(const char *operation){
+  /* A running SDK slot can precede entry into the syscall. Wait until the
+   * Linux kernel reports a blocked pipe read or write before cancellation. */
   DIR *tasks=opendir("/proc/self/task");
   if(!tasks)return 0;
   struct dirent *task;
@@ -81,7 +81,7 @@ static int pipe_reader_blocked(void){
     close(fd);
     if(count<=0)continue;
     name[count]=0;
-    if(strstr(name,"pipe_read")){blocked=1;break;}
+    if(strstr(name,operation)){blocked=1;break;}
   }
   closedir(tasks);
   return blocked;
@@ -105,7 +105,7 @@ static int held_read(const char *path, int *retired_token) {
   for(unsigned i=0;i<1000;++i){
     CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
     CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK);
-    if(state.calls && work.running==1 && (blocked=pipe_reader_blocked()))break;
+    if(state.calls && work.running==1 && (blocked=pipe_blocked("pipe_read")))break;
     usleep(1000);
   }
   CHECK(progress.phase==QAPLET_PHASE_PENDING && state.calls==1 && work.running==1 && blocked);
@@ -116,17 +116,23 @@ static int held_read(const char *path, int *retired_token) {
   CHECK(qaplet_request_stop(runtime,NULL)==QAPLET_OK);
   CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
   CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
+  qaplet_snapshot snapshot=QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(runtime,&snapshot,NULL)==QAPLET_OK && snapshot.lifecycle==QAPLET_CLOSED);
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_quiesce(runtime,0,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_WAIT_TIMEOUT);
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_BUSY);
   CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK);
-  CHECK(held.operations==1 && held.operation_data_bytes>=8);
+  CHECK(held.operations==1 && held.operation_data_bytes>=8 && pipe_blocked("pipe_read"));
+  printf("pipe_read closed wait_timeout busy: operations=%llu data=%llu\n",
+         (unsigned long long)held.operations,(unsigned long long)held.operation_data_bytes);
   CHECK(write(guard,"x",1)==1);
   CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK);
   CHECK(held.operations==0 && held.operation_data_bytes==0 && state.calls==1);
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
   CHECK(close(guard)==0 && unlink("held.fifo")==0);
+  printf("pipe_read released=1 quiescent destroyed: operations=%llu data=%llu callbacks=%u\n",
+         (unsigned long long)held.operations,(unsigned long long)held.operation_data_bytes,state.calls);
   puts("held read observed in Linux pipe_read and retired after write");
   return 0;
 }
@@ -161,6 +167,11 @@ static int aborted_write(const char *path){
   int guard=open("write.fifo",O_RDWR|O_NONBLOCK);
   struct stat fixture;
   CHECK(guard>=0 && fstat(guard,&fixture)==0 && S_ISFIFO(fixture.st_mode));
+  /* Linux UAPI F_GETPIPE_SZ/F_SETPIPE_SZ. A large-page kernel can otherwise
+   * fit the whole write into the pipe, leaving no blocked worker to cancel. */
+  int capacity=fcntl(guard,1032);
+  if(capacity>65536)capacity=fcntl(guard,1031,65536);
+  CHECK(capacity>0 && capacity<=65536);
   qaplet_m3_config config=settings();
   qaplet_runtime *runtime=NULL;
   CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
@@ -178,6 +189,12 @@ static int aborted_write(const char *path){
     usleep(1000);
   }
   CHECK(count==1 && first=='q');
+  int blocked=0;
+  for(unsigned i=0;i<1000;++i){
+    if((blocked=pipe_blocked("pipe_write")))break;
+    usleep(1000);
+  }
+  CHECK(blocked);
   CHECK(qaplet_post_event(runtime,1,0,NULL,0,NULL)==QAPLET_OK);
   for(unsigned i=0;i<1000 && !state.calls;++i){
     CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
@@ -187,10 +204,14 @@ static int aborted_write(const char *path){
   qaplet_work_snapshot work=QAPLET_WORK_SNAPSHOT_INIT;
   CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK && work.running==1 && work.operations==1);
   qaplet_resource_snapshot held=QAPLET_RESOURCE_SNAPSHOT_INIT;
-  CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK && held.operation_data_bytes>=512*1024);
+  CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK &&
+        held.operations==1 && held.operation_data_bytes>=512*1024 && pipe_blocked("pipe_write"));
+  printf("pipe_write aborted: operations=%llu data=%llu running=%llu callbacks=%u capacity=%d\n",
+         (unsigned long long)held.operations,(unsigned long long)held.operation_data_bytes,
+         (unsigned long long)work.running,state.calls,capacity);
   unsigned char chunk[4096];
   size_t transferred=1;
-  int physical_exit=0;
+  int physical_exit=0, drained=0;
   for(unsigned i=0;i<1000;++i){
     count=read(guard,chunk,sizeof(chunk));
     if(count>0){
@@ -201,14 +222,14 @@ static int aborted_write(const char *path){
     CHECK(count<0 && errno==EAGAIN);
     CHECK(qaplet_get_work_snapshot(runtime,&work,NULL)==QAPLET_OK);
     if(!work.running){
-      if(physical_exit)break;
+      if(physical_exit){drained=1;break;}
       physical_exit=1;
       continue; /* Check the real pipe again after the worker's last write. */
     }
     usleep(1000);
   }
   printf("aborted write left %zu FIFO bytes, worker running %llu\n",transferred,(unsigned long long)work.running);
-  CHECK(work.running==0 && transferred>1 && transferred<512*1024);
+  CHECK(drained && work.running==0 && transferred>1 && transferred>=(size_t)capacity && transferred<512*1024);
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_run(runtime,&drive,NULL)==QAPLET_OK && state.calls==1);
   CHECK(qaplet_get_resource_snapshot(runtime,&held,NULL)==QAPLET_OK && held.operations==0 && held.operation_data_bytes==0);
@@ -216,6 +237,8 @@ static int aborted_write(const char *path){
   CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
   CHECK(close(guard)==0 && unlink("write.fifo")==0);
+  printf("pipe_write drained quiescent destroyed: operations=%llu data=%llu callbacks=%u\n",
+         (unsigned long long)held.operations,(unsigned long long)held.operation_data_bytes,state.calls);
   return 0;
 }
 
@@ -279,6 +302,7 @@ static int mixed_io(const char *path){
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
   CHECK(unlink("mixed.txt")==0 && unlink("mixed-close.fifo")==0);
   CHECK(result==QAPLET_OK && state.calls==1 && physically_closed);
+  puts("closeSync FIFO writer rejected with ENXIO before Runtime close");
   puts("mixed synchronous admission and physical close: pass");
   return 0;
 }

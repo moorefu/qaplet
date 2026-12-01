@@ -63,6 +63,7 @@ class PackageBuild:
     hosts: dict
     consumers: str
     compile_defines: dict = field(default_factory=dict)
+    external_sources: dict = field(default_factory=dict)
 
     @property
     def receipt(self):
@@ -75,6 +76,12 @@ class PackageBuild:
             member = PurePosixPath(self.fixtures) / name
             sources[str(member)] = 'tests/fixtures/' + str(member.relative_to('sdk'))
         return sources
+
+    def read_external_source(self, name):
+        path, expected = self.external_sources[name]
+        data = (ROOT / path).read_bytes()
+        require(blob(data)['sha256'] == expected, f'External public C input differs from the reviewed bytes: {path}')
+        return data
 
 
 CHECKPOINT_BUILD = PackageBuild('checkpoint-c', FIXTURES, tuple(row[1] for row in MODES.values()),
@@ -182,8 +189,11 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
             require(not external.is_relative_to(main) and not external.is_relative_to(ROOT),
                     'Compile public C consumers outside the source checkout')
             report['external'] = str(external)
+            require(spec.external_sources.keys() <= spec.input_sources().keys()
+                    and not spec.external_sources.keys() & set(sealed.namelist()),
+                    'Reviewed external sources cannot replace sealed SDK inputs')
             for name in sorted({*PUBLIC_ARCHIVES, *spec.input_sources()}):
-                data = sealed.read(name)
+                data = spec.read_external_source(name) if name in spec.external_sources else sealed.read(name)
                 actual, retained = external / name, output / 'inputs' / name
                 for path in (actual, retained):
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -244,26 +254,34 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
             and external.name.startswith(f'qaplet-m3-{spec.scope}-'), 'Checkpoint build directory was not external')
     members = {row['file']: row for row in producer['package']['members']}
     sources = spec.input_sources()
+    require(spec.external_sources.keys() <= sources.keys()
+            and not spec.external_sources.keys() & members.keys(),
+            'Reviewed external sources cannot replace sealed SDK inputs')
     require(set(report['inputs']) == {*PUBLIC_ARCHIVES, *sources},
             'Public C sealed compiler and fixture input inventory differs')
     retained = {}
     with ZipFile(archive) as sealed:
         for name, record in report['inputs'].items():
-            data = sealed.read(name)
+            external_input = name in spec.external_sources
+            data = spec.read_external_source(name) if external_input else sealed.read(name)
             path = selected_file(originals, record['retained'], root / 'inputs' / name)
             require(record_path(record['actual']['path']) == external / name and
-                    fingerprint(record['actual']) == fingerprint(members[name]) == blob(data) and
-                    path.read_bytes() == data, f'Checkpoint input differs from the sealed SDK: {name}')
+                    fingerprint(record['actual']) == blob(data) and path.read_bytes() == data and
+                    (external_input or fingerprint(members[name]) == blob(data)),
+                    f'Checkpoint input differs from the sealed or reviewed bytes: {name}')
             retained[name] = path
     recipe = {entry['path']: entry for entry in producer['sdk_recipe']['files']}
     for name, source in sources.items():
+        if name in spec.external_sources:
+            continue
         require(fingerprint(identity(ROOT / source)) == fingerprint(recipe[source]) == fingerprint(members[name]),
                 f'Checkpoint input differs from the reviewed source recipe: {source}')
     if driver:
         require(fingerprint(identity(ROOT / driver)) == fingerprint(recipe[driver]),
                 'Public C build driver differs from the reviewed source recipe')
     artifacts = verify_artifacts(originals, report, producer, root, external, checkout, spec)
-    return producer, artifacts, {name: retained[name] for name in sources if name.startswith(spec.fixtures + '/')}
+    return producer, artifacts, {f'{spec.fixtures}/{name}': retained[f'{spec.fixtures}/{name}']
+                                 for name in spec.fixture_files}
 
 
 def verify_artifacts(originals, report, producer, root, external, checkout, spec):
