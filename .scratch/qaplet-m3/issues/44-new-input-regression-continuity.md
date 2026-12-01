@@ -5,7 +5,7 @@
 **Blocked by:** [42 可搬迁 CLI/SDK 与包外 C 应用](42-relocatable-sdk-c-host.md)
 
 **Status:** ready-for-agent
-**Execution state:** in_progress
+**Execution state:** completed
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q1、Q51、Q52
 **User stories:** US-140
@@ -15,8 +15,8 @@
 ## Acceptance criteria
 
 - [x] 锁定42交接的当前产品/引擎/recipe/SDK及原上游/补丁身份，明确M3变更触及的M0/M1/M2回归范围。
-- [ ] 必要QuickJS补丁和输入版本显式存在，不静默升级上游或删既有反例；取得适用新字节的加载/ABI/模块/stop/预算/异步清理回归。
-- [ ] 旧模式重复求值、冻结ESM、含等待期限、旧结构/数值/owner/重入及M2可靠完成/物理保留按原合同保持。
+- [x] 必要QuickJS补丁和输入版本显式存在，不静默升级上游或删既有反例；取得适用新字节的加载/ABI/模块/stop/预算/异步清理回归。
+- [x] 旧模式重复求值、冻结ESM、含等待期限、旧结构/数值/owner/重入及M2可靠完成/物理保留按原合同保持。
 - [x] 旧阶段已有成绩只保留原source/recipe/平台范围，不能改写为当前成绩；适用平台未实跑保留not_run并阻断相应正式签发。
 - [x] M2既有正式欠项独立列明，本票是新输入回归连续性，不借M3记录宣称整个M2已完成。
 - [x] 受控故障、引擎probe、SDK/CLI消费者及真实系统证据分别绑定；修复后更新当前材料并复验，不覆盖失败原件。
@@ -56,3 +56,5 @@
 2026-12-01，第八轮 `26c6c63` 的 Full Core、五个原生公开 SDK、实际 ARM64 64 KiB 和独立旧系统后端均取得原件。独立回读核对了公开 ABI、模块与实际清理，另发现 Windows 回读 Linux 来宾时的文件路径拼写问题。第九轮 `1f92e84` 使用新配方，本票保留 `in_progress`。[第八轮原件逐项复核](../validation-44-round8-verified.md)
 
 2026-12-01，第九轮 `1f92e84` 的 M0 Full 235/235、五原生 SDK、实际 ARM64 64 KiB SDK 241/241、独立 M2 后端与聚合门禁均取得原件并复核。第九轮 M3 供应另有五原生旧模式通过及三个适用原生 C9 通过，SDK 与 APE 按各自供应绑定。第十轮 `0536911` 继续刷新适用原件，本票保留 `in_progress`。[第九轮原件复核](../validation-44-round9-verified.md)
+
+2026-12-01，第十轮固定源码 `0536911` 的五原生、实际 ARM64 64 KiB、Full Core、受控故障和包外旧 SDK 行为均取得并回读原件。本票在该固定供应范围内为 `completed`。下一轮 URL 解析、引擎或发布字节变更需重取受影响的旧回归，第 43 票继续跟踪 Intel Node 路线。[第十轮验收及原件](../validation-44-round10-verified.md)
