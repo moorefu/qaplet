@@ -107,6 +107,16 @@
           "run": "python scripts/m3_ci.py build-process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package EventEmitter listener consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-event-listeners-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the controlled EventEmitter warning retirement consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-event-warning-retirement --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package process diagnostic consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -461,6 +471,16 @@
           "name": "Run sealed-package public C process-view contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-view-c"
+        },
+        {
+          "name": "Run the sealed-package EventEmitter listener contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane event-listeners-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/event-listeners-c"
+        },
+        {
+          "name": "Run the controlled EventEmitter warning retirement contract",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane event-warning-retirement --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/event-warning-retirement"
         },
         {
           "name": "Run the sealed-package process diagnostics and fixed Node warning comparison",
