@@ -23,8 +23,9 @@ import node_oracle
 import m3_abort_c
 import m3_application_evidence
 import m3_checkpoint_c
-import m3_files_c
 import m3_exit_finish
+import m3_exit_finish_c
+import m3_files_c
 import m3_format_c
 import m3_json_c
 import m3_package_c
@@ -114,7 +115,8 @@ PRE_EXIT_FINISH_CI_SUITES = (
     ROOT_WAIT,
     EXCEPTION_EVENTS,
 )
-SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
+PRE_STRONG_EXIT_CI_SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
+SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
@@ -126,7 +128,9 @@ HISTORICAL_CURRENT_CI_SCOPE = "historical-current-ci"
 ROUND_14_CI_SOURCE = "0d8794b9b3910229064a96e6effdc0557d52c69a"
 # Round 15's ZIP layout and published encoding commits share a supplier recipe and CI inventory.
 ROUND_15_CI_RECIPE = "b939deb86f0e7bf1345295cc95f3f471790485ef7801df4eda35f2ff1de3d3f6"
+ROUND_16_CI_SOURCE = "0cbd0bf218e120bc4e5d1357cf223921e921a511"
 HISTORICAL_CURRENT_CI_RECIPES = {
+    ROUND_16_CI_SOURCE: ROUND_15_CI_RECIPE,
     ROUND_14_CI_SOURCE: "8cf2dd05a41cbb61d0edb4138ad71154141afb308b16f5a77cd05ca13800d279",
     "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
@@ -206,6 +210,10 @@ def catalog():
     oracle_cases["04-discovery"] = oracle_cases["04-builtin-common"]
     oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
     oracle_cases["19-exit-listeners"]["cases"] = m3_exit_finish.LISTENER_CASES
+    oracle_cases["19-strong-exit"] = {
+        "suite": m3_exit_finish.STRONG_SUITE,
+        "cases": [case["id"] for case in read(ROOT / m3_exit_finish.STRONG_SUITE)["cases"]],
+    }
     cases = {}
     for case_id, declared in sorted(declarations.items()):
         selected, reason = BACKENDS.get(case_id, (TARGETS, "Capability matrix platform selectors"))
@@ -218,6 +226,10 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
+    for case_id, modes in m3_exit_finish_c.CONTRACTS.items():
+        require(cases[case_id]["route"] is None, f"Overlapping exit/finish C evidence route: {case_id}")
+        cases[case_id]["c_route"] = {"lane": "exit_finish_c", "modes": list(modes)}
+    cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -437,7 +449,7 @@ def collect_oracle(args):
         command = [*product_command, "--"] if name in ARGUMENT_SEPARATOR_SUITES else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
-            if name == m3_exit_finish.SUITE:
+            if name in m3_exit_finish.NATIVE_SUITES:
                 cases = m3_exit_finish.native_cases(read(suite), args.target)
                 suite = report.with_name(report.stem + "-resolved.json")
                 write_json(suite, m3_exit_finish.resolved_suite(cases, ROOT))
@@ -478,7 +490,7 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
-            if name == m3_exit_finish.SUITE:
+            if name in m3_exit_finish.NATIVE_SUITES:
                 originals = Originals([])
                 for case, row in zip(cases, result["cases"], strict=True):
                     if row["status"] in ("match", "mismatch"):
@@ -893,7 +905,7 @@ def replay_current_process_suite(originals, report_record, receipt, target):
     return cases
 
 
-def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files):
+def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files, suite_name):
     path_kind = PureWindowsPath if target == "win-x64" else PurePosixPath
     report = path_kind(report_record["path"])
     suite = report.with_name(report.stem + "-resolved.json")
@@ -901,10 +913,14 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
     require(receipt["suite"]["path"] == str(suite) and
             same_actual_leaf(originals.file(receipt["suite"]), local_suite), "Wrong resolved exit/finish suite")
     checkout = path_kind(receipt["supervisor_inputs"][0]["path"]).parent.parent
-    cases = m3_exit_finish.native_cases(read(ROOT / m3_exit_finish.SUITE), target)
+    cases = m3_exit_finish.native_cases(read(ROOT / suite_name), target)
     expected = m3_exit_finish.resolved_suite(cases, checkout)
     require(originals.read(receipt["suite"]) == expected, "Exit/finish suite differs from the fixed native cases")
-    sources = (*m3_exit_finish.DRIVERS, *(m3_exit_finish.FIXTURE_ROOT + "/" + case["fixture"] for case in cases))
+    sources = set(m3_exit_finish.DRIVERS)
+    for case in cases:
+        fixture = PurePosixPath(m3_exit_finish.FIXTURE_ROOT) / case["fixture"]
+        sources.add(fixture.as_posix())
+        sources.update((fixture.parent / name).as_posix() for name in case.get("inputs", []))
     for source in sources:
         frozen = frozen_files.get(source)
         require(frozen and same(identity(ROOT / source), frozen),
@@ -960,9 +976,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     elif suite_name == PROCESS and index.get("scope") == CURRENT_CI_SCOPE:
         require(not historical, "Current CI process suite requires the current supervisor")
         declared_cases = replay_current_process_suite(originals, report_record, receipt, target)
-    elif suite_name == m3_exit_finish.SUITE:
+    elif suite_name in m3_exit_finish.NATIVE_SUITES:
         require(not historical, "Exit/finish suite requires the current supervisor")
-        declared_cases = replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files)
+        declared_cases = replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files, suite_name)
     else:
         historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
         expected_suite = historical_suite or identity(suite)
@@ -1139,7 +1155,7 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all(row[key] == value for key, value in fields.items()), "Child-process case contract differs")
             require(row["fixture"]["path"] == case["fixture"], "Child-process case used a different fixture path")
         fixture = recorded_path(case["fixture"]).name if profile is not None else case["fixture"]
-        exit_finish = suite == ROOT / m3_exit_finish.SUITE
+        exit_finish = suite.relative_to(ROOT).as_posix() in m3_exit_finish.NATIVE_SUITES
         fixture_base = ROOT / m3_exit_finish.FIXTURE_ROOT if exit_finish else suite.parent
         path = (fixture_base / fixture).resolve()
         frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
@@ -1172,7 +1188,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
-        binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite.relative_to(ROOT).as_posix())
+        binding = ("Exit/finish" if exit_finish else
+                   RECIPE_BOUND_FIXTURE_SUITES.get(suite.relative_to(ROOT).as_posix()))
         if binding:
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
@@ -1484,6 +1501,7 @@ def evaluate(args):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row)
+        m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
         if provided.get("relocated"):
@@ -1529,7 +1547,8 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
 
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
     for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("format_c", m3_format_c), ("abort_c", m3_abort_c), ("package_c", m3_package_c),
+                          ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
+                          ("abort_c", m3_abort_c), ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli)):
         receipt = provided.get(key)
         if not receipt:
@@ -1544,7 +1563,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                outcomes = outcomes["ordinary"]
+                outcomes = outcomes["contracts" if consumer is m3_exit_finish_c else "ordinary"]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
                 if case_id not in required["not_run"] or outcome["status"] == "not_run":
@@ -1572,7 +1591,8 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
             == recipe_sha and producer["sdk"]["sha256"] == handoff["sdk"]
             and same(producer["package"], handoff["archive"]),
             "Invalid historical current CI Oracle supplier")
-    suites = set(current_ci_suites(target, inventory, PRE_EXIT_FINISH_CI_SUITES))
+    historical = PRE_STRONG_EXIT_CI_SUITES if handoff["source"] == ROUND_16_CI_SOURCE else PRE_EXIT_FINISH_CI_SUITES
+    suites = set(current_ci_suites(target, inventory, historical))
     if handoff["source"] == ROUND_14_CI_SOURCE:
         suites.remove(DIRECTORY_MUTATIONS)
     return suites
@@ -1611,7 +1631,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     required = row["cases"]
     for case_id in required["not_run"][:]:
         route = inventory["cases"][case_id]["route"]
-        if not route or route["suite"] not in suites:
+        if not route or route["suite"] not in suites or inventory["cases"][case_id].get("c_route"):
             continue
         results = {name: suites[route["suite"]][name] for name in route["cases"]}
         required["not_run"].remove(case_id)

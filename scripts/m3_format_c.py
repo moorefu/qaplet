@@ -72,24 +72,26 @@ def reviewed_source():
 
 
 def compile_consumer(args, report, directory, tree, helpers, sdk, work, output, *, spec=SPEC):
-    (host, (source_name, _, wraps)), = spec.hosts.items()
-    here = work / host
-    (here / 'tmp').mkdir(parents=True)
-    environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
-                       BUILDLOG=str(output / f'{host}.build-commands.log'))
-    source, include, archive = sdk / source_name, sdk / 'include', sdk / 'lib/libqaplet.a'
-    obj, image = here / 'host.o', here / f'{host}.com'
-    report[spec.consumers] = [dict(source=identity(source), archive=identity(archive),
-                                   include_directories=[str(include)], private_headers=False, wrapped_symbols=list(wraps))]
-    build_command(report, directory, host + '-compile',
-                  [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-I' + str(include), '-c', source, '-o', obj],
-                  args.compile_timeout, here, environment)
-    link_portable(args, report, directory, tree, helpers, host, [obj, archive], image, here, environment,
-                  libraries=(*('-Wl,--wrap=' + symbol for symbol in wraps), '-lm', '-lpthread'))
-    helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
-                                            consumption_purpose('build', args.controlled_probe))
-    publish_ape(here, output, host, helpers, helper_source)
-    report['artifacts'].append(audit(args, report, directory, tree, host, output))
+    report[spec.consumers] = []
+    for host, (source_name, _, wraps) in spec.hosts.items():
+        here = work / host
+        (here / 'tmp').mkdir(parents=True)
+        environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
+                           BUILDLOG=str(output / f'{host}.build-commands.log'))
+        source, include, archive = sdk / source_name, sdk / 'include', sdk / 'lib/libqaplet.a'
+        obj, image = here / 'host.o', here / f'{host}.com'
+        report[spec.consumers].append(dict(source=identity(source), archive=identity(archive),
+                                       include_directories=[str(include)], private_headers=False, wrapped_symbols=list(wraps)))
+        build_command(report, directory, host + '-compile',
+                      [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(host, ()),
+                       '-I' + str(include), '-c', source, '-o', obj],
+                      args.compile_timeout, here, environment)
+        link_portable(args, report, directory, tree, helpers, host, [obj, archive], image, here, environment,
+                      libraries=(*('-Wl,--wrap=' + symbol for symbol in wraps), '-lm', '-lpthread'))
+        helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
+                                                consumption_purpose('build', args.controlled_probe))
+        publish_ape(here, output, host, helpers, helper_source)
+        report['artifacts'].append(audit(args, report, directory, tree, host, output))
 
 
 def build(args, producer, handoff_ref, handoff):
