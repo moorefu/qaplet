@@ -9,7 +9,7 @@ import sys
 import uuid
 import zipfile
 
-from arm64_guest import SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, init_script
+from arm64_guest import SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, command_timeout, init_script
 from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
@@ -188,11 +188,17 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         require(same(guest["manifest"], selected["manifest"]) or selected["manifest"] in executed_payload.get("input_manifests", []),
                 "SDK guest did not execute the selected exported manifest")
         require(executed_payload["page_size"] == page, "SDK guest executed manifest page mismatch")
+        all_commands = unique(executed_payload["commands"])
+        require(set(all_commands) == set(cases), "SDK guest executed manifest differs from serial case coverage")
         if page == 65536:
             token = "QAPLET_" + guest["report_id"].replace("-", "")
             verify_64k_init(evidence.read(guest["qemu"]["init"]), executed_payload, token)
-        all_commands = unique(executed_payload["commands"])
-        require(set(all_commands) == set(cases), "SDK guest executed manifest differs from serial case coverage")
+            for name, command in all_commands.items():
+                case = cases[name]
+                require(case["argv"] == command["argv"], "SDK guest invocation differs from executed manifest: " + name)
+                timeout = case["timeout_seconds"]
+                require(type(timeout) is int and timeout == command_timeout(command, 60, sdk_64k=True),
+                        "SDK guest timeout differs from executed manifest watchdog: " + name)
         require(unique(executed_payload["files"], "guest_path") == files, "SDK guest executed manifest differs from reported payload")
         for name, entry in expected_files.items():
             require(name in files and same(files[name], entry), "SDK guest lacks selected SDK/loader/module bytes")
