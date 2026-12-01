@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Build and replay the sealed SDK's external public C checkpoint cases."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import platform
 from pathlib import Path, PurePosixPath
@@ -62,6 +62,7 @@ class PackageBuild:
     fixture_files: tuple
     hosts: dict
     consumers: str
+    compile_defines: dict = field(default_factory=dict)
 
     @property
     def receipt(self):
@@ -299,7 +300,8 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
         for actual, expected in zip(observed['sidecars'], artifact['headers']['sidecars'], strict=True):
             actual['path'] = expected['path']
         require(observed == artifact['headers'], f'Checkpoint portable headers differ: {name}')
-        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
+        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(name, ()),
+                        '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
         argv_repack = [helpers['packer']['path'], '-V', '-1', '-l', tree / 'ape-x86_64.elf', '-l',
                        helpers['loader']['path'], '-M', tree / 'ape-m1.c', '-o', ape,
                        ape.with_suffix('.com.dbg'), ape.with_suffix('.aarch64.elf')]

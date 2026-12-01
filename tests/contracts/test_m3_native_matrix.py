@@ -656,6 +656,7 @@ class OracleInvocationContract(unittest.TestCase):
         self.assertEqual(len(active_process_ids), 21)
         hook = "29-guest-promise-constructor-and-file-close"
         exit_finish = "node-oracle-exit-finish-suite-resolved"
+        strong_exit = "node-oracle-strong-exit-suite-resolved"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
@@ -673,7 +674,7 @@ class OracleInvocationContract(unittest.TestCase):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
                     report["cases"] = []
-                    if args.suite.stem == exit_finish:
+                    if args.suite.stem in (exit_finish, strong_exit):
                         report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
                                            for case_id in case_ids]
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
@@ -698,6 +699,7 @@ class OracleInvocationContract(unittest.TestCase):
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
                 self.assertIn("20-hooks", seen[exit_finish][0])
+                self.assertIn("19-strong-sync", seen[strong_exit][0])
                 hooks = [value for value in seen.values() if hook in value[0]]
                 self.assertEqual(len(hooks), int(target == "linux-x64"))
                 index = json.loads((args.output_dir / "index.json").read_bytes())
@@ -708,13 +710,13 @@ class OracleInvocationContract(unittest.TestCase):
     def test_current_ci_replays_only_a_known_frozen_historical_inventory(self):
         from m3_native_matrix import (CI_SUPPLY, DIRECTORY_MUTATIONS, catalog, current_ci_suites,
                                       replay_target_oracle)
-        from m3_exit_finish import SUITE
+        from m3_exit_finish import STRONG_SUITE, SUITE
         from sdk import digest
 
         target = "linux-x64"
         inventory = catalog()
         selected = set(current_ci_suites(target, inventory))
-        historic = selected - {SUITE}
+        historic = selected - {SUITE, STRONG_SUITE}
         source = "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616"
         recipe_content = {"version": 1, "files": []}
         recipe_hash = digest(recipe_content)
