@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Native evidence for the sealed SDK's builtin capability contracts."""
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild, host_logs,
@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPE = 'builtin-capabilities'
 SUITE = 'tests/fixtures/node-oracle/capabilities-suite.json'
 MISSING = '04-builtin-missing-export'
-MISSING_FIXTURE = 'tests/fixtures/modules/node-builtin-missing.mjs'
+MISSING_FILE = 'node-builtin-missing.mjs'
+MISSING_FIXTURE = 'tests/fixtures/modules/' + MISSING_FILE
+MISSING_OBSERVER = '04-missing-observer'
+MISSING_OBSERVER_FILE = 'node-builtin-missing-observer.mjs'
 HOST = 'qaplet-capabilities-host'
 PACKAGE = '04-package-c'
 REJECTION = '04-rejection'
@@ -28,12 +31,21 @@ REJECTION_FILE = 'node-builtin-rejection.mjs'
 CLI = 'sdk/artifacts/qaplet.com'
 ANCHOR = 'cwd.anchor'
 LIMIT = 1 << 20
-CASE_FIXTURES = {PACKAGE: DISCOVERY_FILE, REJECTION: REJECTION_FILE}
+CASE_FIXTURES = {PACKAGE: DISCOVERY_FILE, MISSING_OBSERVER: MISSING_OBSERVER_FILE, REJECTION: REJECTION_FILE}
+FALLBACK_ENTRY = 'entry.mjs'
+FALLBACK_OBSERVER = (
+    b"await import('./node-builtin-rejection.mjs');\n"
+    b"if (globalThis.__qaplet_npm_fallback) throw new Error('npm substituted for known unprovided builtin');\n"
+)
+FALLBACK_PACKAGE = {
+    'node_modules/crypto/package.json': b'{"type":"module","exports":"./index.mjs"}',
+    'node_modules/crypto/index.mjs': b'globalThis.__qaplet_npm_fallback = true;',
+}
 CONTRACTS = {'04-budget': (PACKAGE,), '04-sdk-copy': (PACKAGE,)}
 SCORED = {**CONTRACTS, REJECTION: (REJECTION,)}
 MARKER = b'M3 copied static/instance capabilities and truthful Node module discovery: pass\n'
 SPEC = PackageBuild(SCOPE, FIXTURES, (DISCOVERY_FILE, 'node-builtin-heap-limit.mjs',
-                                    'node-builtin-host-query.mjs', REJECTION_FILE),
+                                    'node-builtin-host-query.mjs', MISSING_FILE, MISSING_OBSERVER_FILE, REJECTION_FILE),
                     {HOST: ('host-m3-capabilities.c', 'sdk_m3_capabilities.c', ())},
                     'capability_consumers', {HOST: ('-DSDK_STANDALONE',)})
 OPTIONS = {'stdio': 'regular-files'}
@@ -71,12 +83,31 @@ def completed_capture(originals, command, target, cwd, local, *, exact):
     return refs, physical
 
 
-def observed_fixture(originals, observation, cwd, local, name, size, physical):
-    require(observation['fixture'] == observation['fixture_after'] and observation['inputs'] == {}
-            and observation['files'] == {}, 'Builtin CLI fixture or effects differ')
-    file_id = preflight_file(originals, observation['fixture'], cwd / name, local / name, size, exact=size)
-    require(file_id not in physical and {leaf.name for leaf in local.iterdir()} == {name},
-            'Builtin CLI case fixture aliases a capture or has unexpected effects')
+def preflight_inputs(originals, refs, sizes, cwd, local, physical):
+    require(refs.keys() == sizes.keys(), 'Builtin CLI input inventory differs')
+    names = {PurePosixPath(name) for name in refs}
+    directories = {parent for name in names for parent in name.parents}
+    for parent in sorted(directories, key=lambda item: (len(item.parts), item.as_posix())):
+        directory = owned_directory(originals, cwd / parent, local / parent) if parent.parts else local
+        expected = {item.name for item in names | directories if item != parent and item.parent == parent}
+        require({leaf.name for leaf in directory.iterdir()} == expected,
+                f'Builtin CLI input directory differs: {cwd / parent}')
+    for name, ref in refs.items():
+        size = sizes[name]
+        file_id = preflight_file(originals, ref, cwd / name, local / name, size, exact=size)
+        require(file_id not in physical, 'Builtin CLI input aliases a capture or another input')
+        physical.add(file_id)
+
+
+def observed_fixture(originals, observation, cwd, local, name, size, physical, companions=None):
+    companions = companions or {}
+    inputs = observation['inputs']
+    require(observation['fixture'] == observation['fixture_after'] and observation['files'] == {}
+            and inputs.keys() == companions.keys()
+            and all(item['before'] == item['after'] for item in inputs.values()),
+            'Builtin CLI fixture, companion or effects differ')
+    preflight_inputs(originals, {name: observation['fixture'], **{key: item['after'] for key, item in inputs.items()}},
+                     {name: size, **companions}, cwd, local, physical)
 
 
 def preflight_missing(originals, row, case, target, raw, checkout, frozen):
@@ -104,14 +135,52 @@ def preflight_missing(originals, row, case, target, raw, checkout, frozen):
 
 
 def verify_missing_diagnostics(left, right):
-    def matching_line(side, prefix):
+    expected = (
+        b"SyntaxError: The requested module 'node:module' does not provide an export named '__qaplet_missing_sentinel'",
+        b"qaplet: code=7 Could not find export '__qaplet_missing_sentinel' in module 'node:module'",
+    )
+    for side, diagnostic in zip((left, right), expected, strict=True):
         data = Path(side['command']['stderr_log']).read_bytes()
-        return b'missing export must fail before evaluation' not in data and any(
-            line.startswith(prefix) and b'export' in line and b'node:module' in line and
-            b'__qaplet_missing_sentinel' in line for line in data.splitlines())
+        require(diagnostic in data.splitlines() and b'missing export must fail before evaluation' not in data,
+                'Missing export did not produce the declared Node SyntaxError and Qaplet evaluation diagnostic')
 
-    require(matching_line(left, b'SyntaxError:') and matching_line(right, b'qaplet: code=7 '),
-            'Missing export did not produce the declared Node SyntaxError and Qaplet evaluation diagnostic')
+
+def fallback_inputs(target, sealed_rejection):
+    # Match sdk_capabilities.py's local crypto package, including its native line ending.
+    newline = b'\r\n' if target == 'win-x64' else b'\n'
+    return {FALLBACK_ENTRY: FALLBACK_OBSERVER, REJECTION_FILE: sealed_rejection.read_bytes(),
+            **{name: data + newline for name, data in FALLBACK_PACKAGE.items()}}
+
+
+def fallback_source(directory):
+    return directory.with_name(directory.name + '-inputs')
+
+
+def observe_rejection(argv, fixture, cwd, target):
+    source = fallback_source(cwd)
+    source.mkdir()
+    inputs = fallback_inputs(target, fixture)
+    for name, data in inputs.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    entry = source / FALLBACK_ENTRY
+    options = {**OPTIONS, 'inputs': [REJECTION_FILE, *FALLBACK_PACKAGE]}
+    return identity(entry), observe(argv, entry, options, cwd, TIMEOUT, node_environment(), LIMIT)
+
+
+def verify_rejection_inputs(originals, row, directory, local_directory, fixture, target, physical):
+    source = fallback_source(directory)
+    local = owned_directory(originals, source, local_directory / source.name)
+    entry = row['entry']
+    inputs = row['observation']['inputs']
+    data = fallback_inputs(target, fixture)
+    sources = {FALLBACK_ENTRY: entry, **{name: item['source'] for name, item in inputs.items()}}
+    sizes = {name: len(value) for name, value in data.items()}
+    preflight_inputs(originals, sources, sizes, source, local, physical)
+    require(all(originals.file(sources[name]).read_bytes() == value for name, value in data.items()),
+            'Builtin rejection entry or same-name crypto package bytes differ')
+    return entry, {name: size for name, size in sizes.items() if name != FALLBACK_ENTRY}
 
 
 def verify_cli(originals, ref, supply, handoff):
@@ -120,7 +189,7 @@ def verify_cli(originals, ref, supply, handoff):
     expected = supply / CLI
     require(record_path(ref['path']) == expected and same(ref, handoff['primary_artifacts'][0])
             and same_actual_leaf(originals.file(ref), originals.path(str(supply)) / CLI),
-            'Builtin rejection did not use the sealed product CLI')
+            'Builtin case did not use the sealed product CLI')
 
 
 def run(output, supply, loader, report, lineage, originals):
@@ -140,13 +209,17 @@ def run(output, supply, loader, report, lineage, originals):
                          LIMIT, stdio=OPTIONS['stdio'])
     report['cases'][PACKAGE] = dict(artifact=identity(host), fixture=identity(fixture),
                                     anchor=identity(anchor), command=command)
+    argv = [*loader, str(cli), 'run', '--compat=node', '{fixture}']
+    fixture = fixtures[f'{FIXTURES}/{MISSING_OBSERVER_FILE}']
+    options = {**OPTIONS, 'inputs': [MISSING_FILE]}
+    observation = observe(argv, fixture, options, output / 'cases' / MISSING_OBSERVER, TIMEOUT, node_environment(), LIMIT)
+    report['cases'][MISSING_OBSERVER] = dict(artifact=identity(cli), fixture=identity(fixture), observation=observation)
     fixture = fixtures[f'{FIXTURES}/{REJECTION_FILE}']
-    observation = observe([*loader, str(cli), 'run', '--compat=node', '{fixture}'], fixture, OPTIONS,
-                          output / 'cases' / REJECTION, TIMEOUT, node_environment(), LIMIT)
-    report['cases'][REJECTION] = dict(artifact=identity(cli), fixture=identity(fixture), observation=observation)
+    entry, observation = observe_rejection(argv, fixture, output / 'cases' / REJECTION, report['target'])
+    report['cases'][REJECTION] = dict(artifact=identity(cli), fixture=identity(fixture), entry=entry, observation=observation)
     results = replay(originals, report, report['lineage'], lineage, report['target'])
-    report.update(status='pass' if all(row['status'] == 'pass' for row in results['contracts'].values()) else 'fail',
-                  replay=results)
+    outcomes = [*results['contracts'].values(), *results['observers'].values()]
+    report.update(status='pass' if all(row['status'] == 'pass' for row in outcomes) else 'fail', replay=results)
 
 
 def preflight_oracle_report(originals, index_ref, receipt):
@@ -171,26 +244,17 @@ def verify_case(originals, case, row, directory, target, native_build, artifacts
     local_directory = owned_directory(originals, directory.parent,
                                       originals.path(str(directory.parent.parent)) / directory.parent.name)
     local = owned_directory(originals, directory, local_directory / case)
-    fixture_name = CASE_FIXTURES[case]
-    fixture_member = f'{FIXTURES}/{fixture_name}'
+    fixture_member = f'{FIXTURES}/{CASE_FIXTURES[case]}'
     fixture = row['fixture']
+    sealed = selected_file(originals, fixture, native_build / 'inputs' / fixture_member)
+    require(sealed == fixtures[fixture_member], 'Builtin case did not use its sealed fixture')
+    image = row['artifact']
     if case == PACKAGE:
         command = row['command']
         refs, physical = completed_capture(originals, command, target, directory, local, exact=True)
         file_id = preflight_file(originals, row['anchor'], directory / ANCHOR, local / ANCHOR, 0, exact=0)
         require(file_id not in physical and {leaf.name for leaf in local.iterdir()} == {ANCHOR},
                 'Public builtin C working directory aliases a capture or has unexpected effects')
-    else:
-        side = row['observation']
-        command = side['command']
-        refs, physical = completed_capture(originals, command, target, directory, local, exact=True)
-        observed_fixture(originals, side, directory, local, fixture_name, fixtures[fixture_member].stat().st_size, physical)
-
-    require(selected_file(originals, fixture, native_build / 'inputs' / fixture_member) == fixtures[fixture_member],
-            'Builtin case did not use its sealed fixture')
-    require(type(command['exit_code']) is int and command['exit_code'] == 0, 'Builtin case did not exit successfully')
-    image = row['artifact']
-    if case == PACKAGE:
         require(selected_file(originals, image, native_build / ARTIFACTS / f'{HOST}.com') == artifacts[HOST],
                 'Builtin C did not run the audited Ubuntu consumer')
         require(command['argv'] == [*launcher, image['path'], fixture['path']], 'Builtin C invocation differs')
@@ -198,9 +262,24 @@ def verify_case(originals, case, row, directory, target, native_build, artifacts
         check_command(originals, command, passed=True)
         check_invocation(originals, command, OPTIONS, target, str(directory))
     else:
+        side = row['observation']
+        command = side['command']
+        refs, physical = completed_capture(originals, command, target, directory, local, exact=True)
+        if case == REJECTION:
+            entry, companions = verify_rejection_inputs(originals, row, directory, local_directory, sealed,
+                                                        target, physical)
+        else:
+            entry = fixture
+            companions = {MISSING_FILE: fixtures[f'{FIXTURES}/{MISSING_FILE}'].stat().st_size}
+        name = record_path(entry['path']).name
+        observed_fixture(originals, side, directory, local, name, entry['size_bytes'], physical, companions)
         verify_cli(originals, image, native_build.parent, handoff)
-        raw_side(originals, side, OPTIONS, fixture, fixture, [*launcher, image['path'], 'run', '--compat=node'], [],
+        options = {**OPTIONS, 'inputs': list(companions)}
+        expected = {**entry, 'path': str(originals.file(entry))}
+        raw_side(originals, side, options, expected, entry, [*launcher, image['path'], 'run', '--compat=node'], [],
                  target, directory)
+        refs.update(entry_source=entry, fixture=side['fixture'], inputs=side['inputs'], sealed_fixture=fixture)
+    require(type(command['exit_code']) is int and command['exit_code'] == 0, 'Builtin case did not exit successfully')
     require(originals.file(refs['stderr']).read_bytes() == b'' and
             originals.file(refs['stdout']).read_bytes() == (MARKER if case == PACKAGE else b''),
             'Builtin case raw result differs')
@@ -234,4 +313,24 @@ def replay(originals, lane, handoff_ref, handoff, target):
             result.update(status='invalid', reason=str(error))
     return {'contracts': {name: {'status': outcomes[cases[0]]['status'],
                                  'cases': {case: outcomes[case] for case in cases}}
-                          for name, cases in SCORED.items()}}
+                          for name, cases in SCORED.items()},
+            'observers': {MISSING_OBSERVER: outcomes[MISSING_OBSERVER]}}
+
+
+def score_missing(row, contract):
+    case_id = '04-missing'
+    required = row['cases']
+    if case_id not in required['not_run']:
+        return
+    differential = row.get('oracle', {}).get('builtin_missing', {'status': 'not_run'})
+    route = contract['native_route']
+    observer, = route['modes']
+    product = row.get(route['lane'], {}).get('observers', {}).get(observer, {'status': 'not_run'})
+    statuses = {differential['status'], product['status']}
+    if 'not_run' in statuses and statuses <= {'pass', 'not_run'}:
+        return
+    required['not_run'].remove(case_id)
+    if statuses == {'pass'}:
+        required['pass'].append(case_id)
+    else:
+        required['nonpassing'][case_id] = {'fixed_node_differential': differential, 'product_observer': product}

@@ -680,7 +680,7 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     selected = set(current_ci_suites(args.target, inventory))
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                and not case.get('c_route')}
+                and not case.get('c_route') and not case.get('native_route')}
     require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
             not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,

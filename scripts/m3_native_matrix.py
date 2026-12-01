@@ -288,6 +288,9 @@ def catalog():
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
+    cases["04-missing"]["native_route"] = {
+        "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
+    }
     cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
@@ -1634,6 +1637,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         require(row.get("console_pipe_orders") == result.get("console_pipe_orders"),
                 "Reported Console pipe orders differ from verified observations")
         result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
+        if strict_builtin:
+            result["raw"] = {role: {"stdin": row[role]["command"]["stdin"], **row[role]["command"]["logs"]}
+                             for role in ("oracle", "product")}
         if status == "expected_difference":
             result["comparison_status"] = status
         return result
@@ -1906,6 +1912,7 @@ def evaluate(args):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row)
+        m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
@@ -2083,10 +2090,14 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                     suites[suite_name].setdefault(case, {"status": "not_run", "reason": "Missing Directory OS original"})
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
+    missing = suites.get(m3_builtin_capabilities.SUITE, {}).get(m3_builtin_capabilities.MISSING)
+    if missing and not missing.get("historical_builtin"):
+        row["oracle"]["builtin_missing"] = missing
     required = row["cases"]
     for case_id in required["not_run"][:]:
-        route = inventory["cases"][case_id]["route"]
-        if not route or route["suite"] not in suites or inventory["cases"][case_id].get("c_route"):
+        contract = inventory["cases"][case_id]
+        route = contract["route"]
+        if not route or route["suite"] not in suites or contract.get("c_route") or contract.get("native_route"):
             continue
         cases = suites[route["suite"]]
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
@@ -2097,10 +2108,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             continue
         results = {name: cases[name] for name in route["cases"]}
         statuses = {item["status"] for item in results.values()}
-        if case_id == "04-missing" and cases[m3_builtin_capabilities.MISSING].get("historical_builtin"):
-            continue
-        if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES
-                or case_id == "04-missing") and (
+        if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES) and (
                 "not_run" in statuses and statuses <= {"pass", "not_run"}):
             continue
         required["not_run"].remove(case_id)

@@ -493,7 +493,7 @@ class M3WorkflowContract(unittest.TestCase):
             selected = set(m3_ci.current_ci_suites(args.target, inventory))
             required = sorted(case_id for case_id, case in inventory['cases'].items()
                               if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                              and case_id != '19-strong-exit')
+                              and case_id not in ('04-missing', '19-strong-exit'))
             row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
                    'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
