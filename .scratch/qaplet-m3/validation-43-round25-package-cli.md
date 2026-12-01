@@ -11,3 +11,5 @@
 [本地两宿主采集和回读](E:/qaplet-m3-build-work-20261129/m3-r25-package-cli-evidence/final-captures/) · [五端旧原件和两项拒绝对照](E:/qaplet-m3-build-work-20261129/m3-r25-package-cli-evidence/final-captures/archive-and-negative-summary.json)
 
 第 43 票保持 `in_progress`。
+
+R25 与 R26 合并后回读了第 20 轮的五份原件。原有 Oracle 用例的逐项结果一致，包解析仍为八项，检查点仍为七项。每个宿主仅新增计分归档中已有的两项包搜索规则。五项补充包用例和 R26 的两个公开 C 项在这五份归档仍为 `not_run`。较早运行 46624919733 的四份原件保留既有 Path/URL 配方错误，同样只新增两项包搜索计分。两个 x64 宿主的 R25 补充用例与 R26 包外 C 分别使用已封存的第 20 轮供件重新回读。
