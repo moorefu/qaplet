@@ -50,11 +50,13 @@ MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
+DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
     PATH_URL: "Path/URL",
     PERFORMANCE: "Performance",
+    DIRECTORY_METADATA: "Directory/metadata",
 }
 # Match differential IDs to independently named formal cases.
 ORACLE_CASE_ALIASES = {
@@ -80,6 +82,7 @@ SUITES = [
     "tests/fixtures/node-oracle/buffer-suite.json",
     MODULE_FORMAT,
     PATH_URL,
+    DIRECTORY_METADATA,
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
     PERFORMANCE,
@@ -813,7 +816,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -912,6 +915,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
+        if suite == ROOT / DIRECTORY_METADATA:
+            require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
+                    "Missing required directory/metadata side effect")
         if suite == ROOT / PACKAGE_RESOLUTION:
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
