@@ -19,6 +19,7 @@ from core_gate import Evidence, interval, same
 from foundation import command, host_facts
 from input_lock import component, consume_identity
 import m3_checkpoint_c
+import m3_format_c
 import m3_path_url_c
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
@@ -45,7 +46,8 @@ CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
-PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c}
+PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
+            'format-c': m3_format_c}
 
 
 def require(condition, text):

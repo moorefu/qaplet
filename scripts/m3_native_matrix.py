@@ -17,6 +17,7 @@ import zipfile
 from build_ape import BuildError
 import node_oracle
 import m3_checkpoint_c
+import m3_format_c
 import m3_path_url_c
 import sdk_node_endurance
 import sdk_node_example
@@ -1202,7 +1203,8 @@ def evaluate(args):
 
 
 def replay_public_c(originals, provided, target, supply_ref, handoff, row):
-    for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c)):
+    for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+                          ("format_c", m3_format_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
@@ -1212,9 +1214,13 @@ def replay_public_c(originals, provided, target, supply_ref, handoff, row):
             lane = originals.read(receipt)
             m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
             outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
-            result.update(outcomes)
+            if consumer is m3_format_c:
+                result["cases"] = outcomes
+            else:
+                result.update(outcomes)
+                outcomes = outcomes["ordinary"]
             required = row["cases"]
-            for case_id, outcome in outcomes["ordinary"].items():
+            for case_id, outcome in outcomes.items():
                 if case_id not in required["not_run"] or outcome["status"] == "not_run":
                     continue
                 required["not_run"].remove(case_id)
