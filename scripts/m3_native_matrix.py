@@ -27,6 +27,7 @@ import m3_exit_finish
 import m3_format_c
 import m3_json_c
 import m3_package_c
+import m3_package_cli
 import m3_path_url_c
 import m3_product_cli
 import sdk_node_endurance
@@ -86,6 +87,8 @@ ORACLE_CASE_ALIASES = {
     "13-targets-cjs": (PACKAGE_RESOLUTION, "13-targets.cjs"),
     "13-targets-mjs": (PACKAGE_RESOLUTION, "13-targets.mjs"),
     "13-create-require-mjs": (PACKAGE_RESOLUTION, "13-create-require.mjs"),
+    "13-search-cjs": (PACKAGE_RESOLUTION, "13-search.cjs"),
+    "13-search-mjs": (PACKAGE_RESOLUTION, "13-search.mjs"),
     "18-performance-cjs": (PERFORMANCE, "18-performance.cjs"),
     "18-performance-mjs": (PERFORMANCE, "18-performance.mjs"),
     "18-performance-shape-cjs": (PERFORMANCE, "18-performance-shape.cjs"),
@@ -191,6 +194,10 @@ def catalog():
         for case in read(ROOT / suite)["cases"]:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for case_id, case in m3_package_cli.CASES.items():
+        require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
+                f"Wrong or duplicate supplemental package CLI route: {case_id}")
+        oracle_cases[case_id] = {"suite": PACKAGE_RESOLUTION, "cases": [case_id]}
     for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
         require(route["suite"] == suite and case_id not in oracle_cases,
@@ -477,6 +484,10 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
+            if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
+                                       [executable, *result["flags"]], command[:-1], timeout, args.max_output_bytes)
             if name == m3_exit_finish.SUITE:
                 originals = Originals([])
                 for case, row in zip(cases, result["cases"], strict=True):
@@ -1011,10 +1022,16 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     expected_cases = {case["id"]: case for case in declared_cases}
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
-    return {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
-                                           [oracle["executable"]["path"], *lock["flags"]], route, suffix, target,
-                                           raw / row["id"], frozen_files, profile=lock["profile"] if is_child else None)
-            for row in rows}
+    oracle_route = [oracle["executable"]["path"], *lock["flags"]]
+    outcomes = {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
+                                             oracle_route, route, suffix, target, raw / row["id"], frozen_files,
+                                             profile=lock["profile"] if is_child else None)
+                for row in rows}
+    if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
+        directory = report_path.with_name(report_path.stem + "-package-cli")
+        outcomes.update(m3_package_cli.replay(originals, receipt, frozen_files, directory, target,
+                                              oracle_route, route, [oracle["probe"], *commands]))
+    return outcomes
 
 
 def verify_package_tree(originals, cwd, fixture, companions):
@@ -1030,14 +1047,19 @@ def verify_package_tree(originals, cwd, fixture, companions):
 
 
 def verify_mutation_trees(originals, case, reports, directory, fixture):
-    directory = recorded_path(directory)
     expected_contents = {case["fixture"]: fixture.read_bytes(),
                          **{name: contents.encode("utf-8") for name, contents in case["retained_files"].items()}}
     expected_directories = {name + "/" for name in case["directories"]}
+    verify_retained_trees(originals, reports, directory, expected_contents, expected_directories)
+
+
+def verify_retained_trees(originals, reports, directory, expected_contents, expected_directories,
+                          subject="Filesystem mutation"):
+    directory = recorded_path(directory)
     expected = {**expected_contents, **dict.fromkeys(expected_directories, b"")}
     canonical = mutation_zip_bytes(expected)
     parent = originals.path(str(directory))
-    archives = []
+    originals_to_distinguish = []
     for role in ("oracle", "product"):
         local = parent / role
         require(same_actual_leaf(originals.path(str(directory / role)), local),
@@ -1048,19 +1070,20 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
         archive = originals.file(record)
         filename = role + "-tree.zip"
         require(recorded_path(record["path"]) == directory / filename and same_actual_leaf(archive, parent / filename),
-                "Filesystem mutation tree archive is outside its case")
-        archives.append(archive)
+                subject + " tree archive is outside its case")
+        originals_to_distinguish.append(archive)
         # The loose artifact may elide empty directories. The independently retained
         # tree must list every directory and agree with every actual loose file.
         loose = mutation_tree_entries(local)
         require(expected_contents.keys() <= loose.keys() <= expected.keys(),
-                "Loose filesystem mutation tree differs from the fixed graph")
+                "Loose " + subject.lower() + " tree differs from the fixed graph")
         require(record["size_bytes"] == len(canonical) and archive.read_bytes() == canonical,
-                "Filesystem mutation archive differs from the canonical tree")
+                subject + " archive differs from the canonical tree")
         for name, contents in expected_contents.items():
             require(loose[name].stat().st_size == len(contents) and loose[name].read_bytes() == contents,
-                    "Filesystem mutation file differs from the fixed contents: " + name)
-    distinct_file_ids(archives)
+                    subject + " file differs from the fixed contents: " + name)
+            originals_to_distinguish.append(loose[name])
+    distinct_file_ids(originals_to_distinguish)
 
 
 def verify_differential_execution(command):
@@ -1612,7 +1635,11 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         route = inventory["cases"][case_id]["route"]
         if not route or route["suite"] not in suites:
             continue
-        results = {name: suites[route["suite"]][name] for name in route["cases"]}
+        observations = suites[route["suite"]]
+        if case_id in m3_package_cli.CASES and case_id not in observations:
+            # Earlier package reports have the fixed eight-row suite without the supplemental executions.
+            continue
+        results = {name: observations[name] for name in route["cases"]}
         required["not_run"].remove(case_id)
         if all(item["status"] == "pass" for item in results.values()):
             required["pass"].append(case_id)
@@ -1621,6 +1648,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
     row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
                                     if name not in mapped}
+    package_warnings = {name: item["warning"] for name, item in suites.get(PACKAGE_RESOLUTION, {}).items()
+                        if "warning" in item}
+    if package_warnings:
+        row["oracle"]["package_warnings"] = package_warnings
     expected_differences = {name: item for cases in suites.values() for name, item in cases.items()
                             if item.get("comparison_status") == "expected_difference"}
     if expected_differences:
