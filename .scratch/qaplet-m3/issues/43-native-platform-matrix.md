@@ -72,3 +72,5 @@
 2026-12-01，Windows x64 和 Ubuntu WSL2 x64 在同一份 R20 本地封存 SDK 上通过并独立重放 `22-writable-budget`、`23-readable-budget` 及既有产品 CLI 的 `23-readable-default-limits`。Windows 与 Ubuntu 分别核对完整退役和标准流原件。另三个原生目标、Stream identity 和 Node Oracle 对照仍待接入。第 43 票继续为 `in_progress`。[本地原件与拒绝对照](../validation-43-stream-c.md)
 
 2026-12-02，第二十四轮的五个 GitHub 原生目标均通过 1,000 次生命周期和 100 次混合资源验收。独立回读逐一复核八份原始 ZIP，每台新增 13 项通过，并保留八项 process 视图 C 的归档缺项。两台本地宿主已验证归档修复，五个平台仍待回读新原件。本票继续为 `in_progress`。[第二十四轮原件和回读](../validation-43-round24-verified.md)
+
+2026-12-02，第二十轮封存供件的 util／console 在 Ubuntu WSL x64 和 Windows x64 各通过六项原生运行。文件归档独立回读每端确认五项必需目录结果，实际持有与分配拒绝按受控范围留证。其余原生平台待实跑，执行状态仍为 `in_progress`。[本地原件与回读](../validation-43-util-console-c.md)
