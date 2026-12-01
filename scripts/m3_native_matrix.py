@@ -22,6 +22,7 @@ from core_gate import interval
 import node_oracle
 import m3_abort_c
 import m3_checkpoint_c
+import m3_exit_finish
 import m3_format_c
 import m3_package_c
 import m3_path_url_c
@@ -107,6 +108,7 @@ SUITES = [
     TIMERS,
     ROOT_WAIT,
     EXCEPTION_EVENTS,
+    m3_exit_finish.SUITE,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -189,6 +191,7 @@ def catalog():
     }
     oracle_cases["04-discovery"] = oracle_cases["04-builtin-common"]
     oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
+    oracle_cases["19-exit-listeners"]["cases"] = m3_exit_finish.LISTENER_CASES
     cases = {}
     for case_id, declared in sorted(declarations.items()):
         selected, reason = BACKENDS.get(case_id, (TARGETS, "Capability matrix platform selectors"))
@@ -401,6 +404,10 @@ def collect_oracle(args):
         command = [*product_command, "--"] if name in ARGUMENT_SEPARATOR_SUITES else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
+            if name == m3_exit_finish.SUITE:
+                cases = m3_exit_finish.native_cases(read(suite), args.target)
+                suite = report.with_name(report.stem + "-resolved.json")
+                write_json(suite, m3_exit_finish.resolved_suite(cases, ROOT))
             if current_ci and name == PROCESS:
                 suite = report.with_name(report.stem + "-current-ci.json")
                 write_json(suite, current_process_suite(current_process_cases(), (ROOT / PROCESS).parent))
@@ -438,6 +445,14 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
+            if name == m3_exit_finish.SUITE:
+                originals = Originals([])
+                for case, row in zip(cases, result["cases"], strict=True):
+                    if row["status"] in ("match", "mismatch"):
+                        row.update(m3_exit_finish.comparison(case, row["oracle"], row["product"], args.target,
+                                                             originals.file))
+                if result["status"] == "pass" and any(row["status"] == "mismatch" for row in result["cases"]):
+                    result["status"] = "mismatch"
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
         result["finished_at"] = node_oracle.now()
@@ -845,6 +860,29 @@ def replay_current_process_suite(originals, report_record, receipt, target):
     return cases
 
 
+def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files):
+    path_kind = PureWindowsPath if target == "win-x64" else PurePosixPath
+    report = path_kind(report_record["path"])
+    suite = report.with_name(report.stem + "-resolved.json")
+    local_suite = originals.file(report_record).with_name(suite.name)
+    require(receipt["suite"]["path"] == str(suite) and
+            same_actual_leaf(originals.file(receipt["suite"]), local_suite), "Wrong resolved exit/finish suite")
+    checkout = path_kind(receipt["supervisor_inputs"][0]["path"]).parent.parent
+    cases = m3_exit_finish.native_cases(read(ROOT / m3_exit_finish.SUITE), target)
+    expected = m3_exit_finish.resolved_suite(cases, checkout)
+    require(originals.read(receipt["suite"]) == expected, "Exit/finish suite differs from the fixed native cases")
+    sources = (*m3_exit_finish.DRIVERS, *(m3_exit_finish.FIXTURE_ROOT + "/" + case["fixture"] for case in cases))
+    for source in sources:
+        frozen = frozen_files.get(source)
+        require(frozen and same(identity(ROOT / source), frozen),
+                "Exit/finish input differs from the supplied SDK recipe: " + source)
+        originals.file({**frozen, "path": str(checkout / source)})
+    fixtures = {case["id"]: case["fixture"] for case in expected["cases"]}
+    require(all(row["fixture"]["path"] == fixtures[row["id"]] for row in receipt["cases"]),
+            "Exit/finish differential used a different fixture path")
+    return cases
+
+
 def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition):
     receipt = originals.read(report_record)
     require((receipt["schema"], receipt["action"], receipt["scope"], receipt["target"])
@@ -889,6 +927,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     elif suite_name == PROCESS and index.get("scope") == CURRENT_CI_SCOPE:
         require(not historical, "Current CI process suite requires the current supervisor")
         declared_cases = replay_current_process_suite(originals, report_record, receipt, target)
+    elif suite_name == m3_exit_finish.SUITE:
+        require(not historical, "Exit/finish suite requires the current supervisor")
+        declared_cases = replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files)
     else:
         historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
         expected_suite = historical_suite or identity(suite)
@@ -1095,7 +1136,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all(row[key] == value for key, value in fields.items()), "Child-process case contract differs")
             require(row["fixture"]["path"] == case["fixture"], "Child-process case used a different fixture path")
         fixture = recorded_path(case["fixture"]).name if profile is not None else case["fixture"]
-        path = (suite.parent / fixture).resolve()
+        exit_finish = suite == ROOT / m3_exit_finish.SUITE
+        fixture_base = ROOT / m3_exit_finish.FIXTURE_ROOT if exit_finish else suite.parent
+        path = (fixture_base / fixture).resolve()
         frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
         require(profile is None or frozen, "Child-process fixture is absent from the SDK recipe")
         require(not case.get("expected_difference") or frozen,
@@ -1131,7 +1174,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS, ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
+        if exit_finish or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
+                                    ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 verify_differential_execution(side["command"])
         if suite == ROOT / TIMERS:
@@ -1151,7 +1195,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
         try:
-            result = node_oracle.comparison(case, left, right, target)
+            result = (m3_exit_finish.comparison(case, left, right, target, originals.file) if exit_finish else
+                      node_oracle.comparison(case, left, right, target))
         except (ValueError, KeyError, TypeError) as error:
             result = {"status": "mismatch", "differences": ["observation:" + str(error)],
                       "known_difference": case.get("known_difference")}
