@@ -37,6 +37,7 @@ import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
 import m3_stream_c
+import m3_stream_oracle
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -124,11 +125,13 @@ PRE_EXIT_FINISH_CI_SUITES = (
     EXCEPTION_EVENTS,
 )
 PRE_STRONG_EXIT_CI_SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
-SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
+# The explicit Stream selection can supplement an existing sealed CI supply.
+CURRENT_CI_SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
+SUITES = (*CURRENT_CI_SUITES, m3_stream_oracle.SUITE)
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
-ARGUMENT_SEPARATOR_SUITES = (PROCESS, CHILD_PROCESS, EXCEPTION_EVENTS)
+ARGUMENT_SEPARATOR_SUITES = (PROCESS, CHILD_PROCESS, EXCEPTION_EVENTS, m3_stream_oracle.SUITE)
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
 PROMISE_HOOKS = "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
 CURRENT_CI_SCOPE = "current-ci"
@@ -211,7 +214,9 @@ def catalog():
                     declarations[case_id].setdefault(target, []).append(entry["id"])
     oracle_cases = {}
     for suite in SUITES:
-        for case in read(ROOT / suite)["cases"]:
+        definitions_for_suite = (m3_stream_oracle.cases() if suite == m3_stream_oracle.SUITE
+                                 else read(ROOT / suite)["cases"])
+        for case in definitions_for_suite:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
     for case_id, case in m3_package_cli.CASES.items():
@@ -231,6 +236,10 @@ def catalog():
     }
     oracle_cases["04-discovery"] = oracle_cases["04-builtin-common"]
     oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
+    oracle_cases[m3_stream_oracle.WRITABLE] = {
+        "suite": m3_stream_oracle.SUITE,
+        "cases": [case["id"] for case in m3_stream_oracle.cases() if case["api"] == "Writable"],
+    }
     oracle_cases["19-exit-listeners"]["cases"] = m3_exit_finish.LISTENER_CASES
     oracle_cases["19-strong-exit"] = {
         "suite": m3_exit_finish.STRONG_SUITE,
@@ -356,7 +365,7 @@ def child_suite(target, fixture_directory, child, loader, context, missing):
     return resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing)
 
 
-def current_ci_suites(target, inventory, suites=SUITES):
+def current_ci_suites(target, inventory, suites=CURRENT_CI_SUITES):
     hooks = read(ROOT / PROMISE_HOOKS)["cases"]
     require(hooks, "Promise hook suite must have declared cases")
     applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
@@ -467,10 +476,13 @@ def collect_oracle(args):
     index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
     for name in selected:
         suite = ROOT / name
-        report = output_dir / (suite.parent.name + "-" + suite.stem + ".json")
+        filename = name if name == m3_stream_oracle.SUITE else suite.parent.name + "-" + suite.stem
+        report = output_dir / (filename + ".json")
         command = [*product_command, "--"] if name in ARGUMENT_SEPARATOR_SUITES else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
         try:
+            if name == m3_stream_oracle.SUITE:
+                suite = m3_stream_oracle.collect_suite(report)
             if name in m3_exit_finish.NATIVE_SUITES:
                 cases = m3_exit_finish.native_cases(read(suite), args.target)
                 suite = report.with_name(report.stem + "-resolved.json")
@@ -516,6 +528,8 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
+            if name == m3_stream_oracle.SUITE:
+                m3_stream_oracle.finish_collection(result, m3_stream_oracle.cases(), args.target)
             if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
@@ -1086,6 +1100,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     elif suite_name in m3_exit_finish.NATIVE_SUITES:
         require(not historical, "Exit/finish suite requires the current supervisor")
         declared_cases = replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files, suite_name)
+    elif suite_name == m3_stream_oracle.SUITE:
+        require(not historical, "Stream contracts require the current supervisor")
+        checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+        declared_cases = m3_stream_oracle.replay_suite(
+            originals, receipt, recorded_path(report_record["path"]), checkout, frozen_files, MATRIX, target)
     else:
         historical_suite = HISTORICAL_ORACLE_SUITES.get(suite_name) if historical else None
         expected_suite = historical_suite or identity(suite)
@@ -1302,13 +1321,21 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(row["fixture"]["path"] == case["fixture"], "Child-process case used a different fixture path")
         fixture = recorded_path(case["fixture"]).name if profile is not None else case["fixture"]
         exit_finish = suite.relative_to(ROOT).as_posix() in m3_exit_finish.NATIVE_SUITES
+        stream_contract = suite == ROOT / m3_stream_oracle.SUITE
         checkpoint_cli = suite == ROOT / CHECKPOINTS_ORACLE and m3_checkpoint_cli.extended_case(case)
         if checkpoint_cli:
             require(all(row[key] == case[key] for key in ("api", "option", "contract")),
                     "Checkpoint CLI receipt differs from the fixed case contract")
-        fixture_base = ROOT / m3_exit_finish.FIXTURE_ROOT if exit_finish else suite.parent
-        path = (fixture_base / fixture).resolve()
-        frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
+        if stream_contract:
+            require(all(row[key] == case[key] for key in ("api", "option", "contract"))
+                    and recorded_path(row["fixture"]["path"]) == recorded_path(fixture),
+                    "Stream receipt differs from the resolved fixture and contract")
+            path = originals.path(fixture)
+            frozen = None
+        else:
+            fixture_base = ROOT / m3_exit_finish.FIXTURE_ROOT if exit_finish else suite.parent
+            path = (fixture_base / fixture).resolve()
+            frozen = frozen_files.get(path.relative_to(ROOT).as_posix())
         require(profile is None or frozen, "Child-process fixture is absent from the SDK recipe")
         require(not case.get("expected_difference") or frozen,
                 "Expected-difference fixture is absent from the distinct supplied SDK recipe")
@@ -1325,7 +1352,7 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                 if "command" in observed:
                     stdin = verify_capture_paths(originals, observed["command"], directory / side_name)
                     check_command(originals, observed["command"], passed=False)
-                    if profile is not None:
+                    if profile is not None or stream_contract:
                         launcher, separator = (oracle, []) if side_name == "oracle" else (cli, suffix)
                         verify_arguments(observed, case, launcher, separator)
                         require(originals.file(stdin).read_bytes() == bytes(case.get("stdin_bytes", [])),
@@ -1335,16 +1362,18 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             return {"status": row["status"], "observations": {
                 side: row[side].get("error") or row[side].get("command", {}).get("supervisor_reason")
                 for side in ("oracle", "product")}}
+        if stream_contract:
+            m3_stream_oracle.verify_result_files(originals, case, row, directory)
         verify_distinct_case_files(originals, row["oracle"], row["product"])
         left = raw_side(originals, row["oracle"], case, expected, row["fixture"], oracle, [], target, directory / "oracle")
         right = raw_side(originals, row["product"], case, expected, row["fixture"], cli, suffix, target, directory / "product")
-        binding = ("Exit/finish" if exit_finish else
+        binding = ("Exit/finish" if exit_finish else "Stream" if stream_contract else
                    RECIPE_BOUND_FIXTURE_SUITES.get(suite.relative_to(ROOT).as_posix()))
         if binding:
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if exit_finish or checkpoint_cli or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
+        if exit_finish or stream_contract or checkpoint_cli or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
                                     ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 verify_differential_execution(side["command"])
@@ -1369,6 +1398,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                 result = m3_exit_finish.comparison(case, left, right, target, originals.file)
             elif checkpoint_cli:
                 result = m3_checkpoint_cli.comparison(case, left, right, target, originals.path)
+            elif stream_contract:
+                result = m3_stream_oracle.comparison(case, left, right, target, originals.file)
             else:
                 result = node_oracle.comparison(case, left, right, target)
         except (ValueError, KeyError, TypeError) as error:
