@@ -41,6 +41,7 @@ import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
+import m3_relocated
 import m3_stream_c
 import m3_stream_oracle
 import m3_util_console_c
@@ -182,7 +183,7 @@ HISTORICAL_ORACLE_SUITES = {
         "sha256": "b42460265395708e1beb17c19e5dc998417314ffc2ab6cbcedd000f75e08746e", "size_bytes": 402,
     },
 }
-RELOCATION = "43-same-supply-relocated"
+RELOCATION = m3_relocated.RELOCATION
 SUPPLEMENT = {
     "03-node-file-entry": ("AC-M3-01", "Explicit Node CLI file entry and application error"),
     "03-sdk-entry-boundary": ("AC-M3-01", "Public external C one-entry ownership and legacy compatibility"),
@@ -281,7 +282,7 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
-    for lane, contracts in (("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+    for lane, contracts in (("relocated", m3_relocated.CONTRACTS), ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
                             ("execution_c", m3_execution_c.CONTRACTS)):
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
@@ -866,7 +867,7 @@ def check_invocation(originals, command, case, target, cwd):
     check_stdio_cleanup(originals, command, case, target, cwd, stdin)
 
 
-def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
+def check_stdio_cleanup(originals, command, case, target, cwd, stdin, *, capture_dir=None):
     expected = bytes(case.get("stdin_bytes", []))
     require(originals.file(stdin).read_bytes() == expected, "Actual stdin bytes differ from the fixture")
     profile = case.get("stdio", "pipes")
@@ -918,7 +919,7 @@ def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
                 and type(cleanup["live_group_members_after"]) is int and cleanup["live_group_members_after"] == 0,
                 "Complete Darwin process-group cleanup with raw observations is required")
         cwd_path = recorded_path(cwd)
-        capture = cwd_path.with_name(cwd_path.name + "-capture")
+        capture = capture_dir if capture_dir is not None else cwd_path.with_name(cwd_path.name + "-capture")
         for phase in ("before", "after"):
             observation = group[phase]
             require(type(observation["exit_code"]) is int and observation["exit_code"] == 0
@@ -1696,6 +1697,13 @@ def replay_relocated(originals, record, target, handoff, supplier):
     else:
         require(report["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
                 "Relocation must execute the Windows PE natively")
+    return {"status": "pass", "receipt": record, "source": handoff["source"],
+            "cases": replay_relocation_cases(originals, record, report, target, handoff, supplier, host, loader,
+                                              audited["cases"])}
+
+
+def replay_relocation_cases(originals, record, report, target, handoff, supplier, host, loader, case_ids,
+                            *, current=False):
     windows = target == "win-x64"
 
     def launch_path(path):
@@ -1726,11 +1734,11 @@ def replay_relocated(originals, record, target, handoff, supplier):
     require(recorded_path(missing_record["path"]).name == missing_name
             and same_actual_leaf(missing, report_dir / missing_name), "Wrong missing import fixture path")
     require(missing.read_bytes() == b"import './absent dependency.mjs';\n", "Wrong missing import fixture")
-    modes = ("stdout", "stderr", "stop", "abi", "unset", "unsafe")
+    modes = m3_relocated.MODES
     failed_cli = ("cli-missing-entry", "cli-missing-import")
     cases = [*("host-" + mode for mode in modes), "cli-capabilities", *failed_cli]
     rows, commands = report["cases"], report["commands"]
-    require([row["case_id"] for row in rows] == audited["cases"] == cases and len(commands) == len(cases),
+    require([row["case_id"] for row in rows] == list(case_ids) == cases and len(commands) == len(cases),
             "Relocation requires each original host and CLI case exactly once")
     verify_suite_capture_uniqueness(originals, commands)
     launcher = [str(root / names["loader"])] if loader else []
@@ -1758,32 +1766,31 @@ def replay_relocated(originals, record, target, handoff, supplier):
                 isinstance(command["cwd"], str) and launch_path(command["cwd"]) == str(cwd) and
                 recorded_argv == launcher + argv and
                 command["exit_code"] == int(name in failed_cli), "Unexpected relocated command or result")
-        working_directory = command["cwd"]
-        expected_environment = dict(PATH="", LANG="C.UTF-8", TZ="UTC",
-                                    TMPDIR=working_directory, TEMP=working_directory, TMP=working_directory)
-        environment = command.get("runtime_environment")
-        require(isinstance(environment, dict) and
-                all(isinstance(key, str) and isinstance(value, str) and "\0" not in value
-                    for key, value in environment.items()) and
-                all(environment.get(key) == value for key, value in expected_environment.items()),
-                "Relocation requires the frozen host-only environment")
-        extras = environment.keys() - expected_environment.keys()
-        allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE"} if target == "win-x64" else set()
-        normalized = {key.upper() for key in extras}
-        require(normalized <= allowed and len(extras) == len(normalized),
-                "Relocation requires the frozen host-only environment")
-        require(command["product_cleanup_claimed"] is False, "Relocation requires independent cleanup observations")
-        for field, path in (("stdin.bin", command["stdin"]["path"]), ("stdout.log", command["stdout_log"]),
-                            ("stderr.log", command["stderr_log"])):
-            require(same_actual_leaf(originals.path(path), capture / field),
-                    "Relocation raw capture is outside its case directory")
-        check_command(originals, command, passed=True)
-        stdio = {"stdio": "pipes" if mode == "unsafe" else "regular-files",
-                 "stdin_bytes": sdk_node_example.DATA if mode else b""}
-        check_stdio_cleanup(originals, command, stdio, target, cwd, command["stdin"])
-        stdout, stderr = [originals.file(command["logs"][stream]).read_bytes() for stream in ("stdout", "stderr")]
+        stdin = sdk_node_example.DATA if mode else b""
+        if current:
+            expected_argv = launcher + argv
+            if windows:
+                expected_argv = [str(PureWindowsPath(part)) if index in path_args else part
+                                 for index, part in enumerate(expected_argv)]
+            recorded_dir = recorded_path(record["path"]).parent
+            expected_cwd = str(PureWindowsPath(str(cwd))) if windows else str(cwd)
+            stdout, stderr = m3_relocated.verify_capture(originals, command, recorded_dir, name, expected_cwd,
+                                                          target, expected_argv, int(name in failed_cli), stdin)
+        else:
+            m3_relocated.verify_environment(command, target, command["cwd"])
+            require(command["product_cleanup_claimed"] is False, "Relocation requires independent cleanup observations")
+            for field, path in (("stdin.bin", command["stdin"]["path"]), ("stdout.log", command["stdout_log"]),
+                                ("stderr.log", command["stderr_log"])):
+                require(same_actual_leaf(originals.path(path), capture / field),
+                        "Relocation raw capture is outside its case directory")
+            check_command(originals, command, passed=True)
+            stdio = {"stdio": "pipes" if mode == "unsafe" else "regular-files", "stdin_bytes": stdin}
+            check_stdio_cleanup(originals, command, stdio, target, cwd, command["stdin"])
+            stdout, stderr = [originals.file(command["logs"][stream]).read_bytes() for stream in ("stdout", "stderr")]
         if mode:
             sidecars = report_dir / (name + "-files")
+            if current:
+                m3_relocated.verify_sidecars(originals, row, name, recorded_dir)
             paths = [originals.file(item) for item in row["local_files"]]
             expected_files = {"host.jsonl", "instance-closed.json"}
             if mode in ("stdout", "stderr", "stop"):
@@ -1794,10 +1801,12 @@ def replay_relocated(originals, record, target, handoff, supplier):
             trace = sdk_node_example.host_observation(mode, sidecars, stdout, stderr, matrix)
             require(trace == row["trace"], "Relocated Host trace differs from the retained observations")
         elif name == "cli-capabilities":
+            require(not current or row["local_files"] == [], "Unexpected relocated CLI sidecar")
             require(json.loads(stdout) == matrix and not stderr, "Relocated CLI capability projection differs")
         else:
+            require(not current or row["local_files"] == [], "Unexpected relocated CLI sidecar")
             require(not stdout and stderr.startswith(b"qaplet: code=14 "), "Expected the module resolution refusal")
-    return {"status": "pass", "receipt": record, "source": handoff["source"], "cases": cases}
+    return cases
 
 
 def evaluate(args):
@@ -1894,7 +1903,24 @@ def evaluate(args):
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
-        if provided.get("relocated"):
+        if provided.get("relocated") and partial_ci:
+            reference = provided["relocated"]
+            result = row["relocated"] = {"receipt": reference}
+            try:
+                lane = originals.read(reference)
+                expected = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_file(originals, reference, expected)
+                result.update(m3_relocated.replay(originals, lane, supply_ref, handoff, target))
+            except CASE_REPLAY_ERRORS + (BuildError, zipfile.BadZipFile) as error:
+                result["contracts"] = {case_id: {"status": "invalid", "reason": str(error)}
+                                       for case_id in m3_relocated.CONTRACTS}
+            for case_id, outcome in result["contracts"].items():
+                row["cases"]["not_run"].remove(case_id)
+                if outcome["status"] == "pass":
+                    row["cases"]["pass"].append(case_id)
+                else:
+                    row["cases"]["nonpassing"][case_id] = outcome
+        elif provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
                 row["relocated"] = replay_relocated(originals, provided["relocated"], target, handoff, supplier)
