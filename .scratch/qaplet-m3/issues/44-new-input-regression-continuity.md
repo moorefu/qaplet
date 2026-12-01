@@ -52,3 +52,5 @@
 2026-11-30，合并两项修复的 `9d4e68b` 通过实际 ARM64 64 KiB SDK 全部 241 项并完成独立回读。完整 Runtime 用时 17 秒，CJS 用时 764 秒，其中 1,024 次生命周期及后续循环断言全部完成。新版读取器在 `d11607f` 实跑并核对来宾实际启动脚本摘要与外层时限，原 #45 和普通 M0 记录各按原身份复核。Intel macOS 新作业、Windows 挂起 relay 与其它历史专项继续跟踪，执行状态为 `in_progress`。[新增验收及原件](../validation-github-ci.md#新增原生用例与-64-kib-验收)
 
 2026-12-01，第七轮实际 ARM64 64 KiB 的 CJS 用时 18 分 13 秒并通过，完整 SDK 保留 240/241。旧进程部分写入用例触发 Runtime 截止期，同字节实际来宾单项复跑三次通过。Intel Mac 的失败原件仅 CJS 达到 180 秒命令时限。第八轮为这两个执行环境按范围调整 CJS 的外部监控，继续复验原生和实际页大小路线。本票保持 `in_progress`。[第七轮 GitHub 验收](../validation-github-ci.md#第七轮-github-验收) · [第八轮候选](../validation-github-ci.md#第八轮候选)
+
+2026-12-01，第八轮 `26c6c63` 的 Full Core、五个原生公开 SDK、实际 ARM64 64 KiB 和独立旧系统后端均取得原件。独立回读核对了公开 ABI、模块与实际清理，另发现 Windows 回读 Linux 来宾时的文件路径拼写问题。第九轮 `1f92e84` 使用新配方，本票保留 `in_progress`。[第八轮原件逐项复核](../validation-44-round8-verified.md)
