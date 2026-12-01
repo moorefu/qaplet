@@ -5,6 +5,7 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 import node_oracle
+from m3_tty import int_words, linux_mode
 from m3_checkpoint_c import (HOST_MEASUREMENT, ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
                              selected_file, verify_host, verify_interval, verify_receipt_lineage)
 from node_buffer_acceptance import node_environment
@@ -16,6 +17,8 @@ SCOPE = 'signals-cli'
 BACKENDS = {'linux-x64': ('35-posix-signals', 'scripts/node_tty_pty.py'),
             'win-x64': ('35-console-sigint', 'scripts/node_signals_console.py')}
 FIXTURE = 'tests/fixtures/node-oracle/process-signals.mjs'
+OBSERVER = 'scripts/m3_signal_processes.py'
+PROCESS = 'process.json'
 CLI = 'sdk/artifacts/qaplet.com'
 LIMIT = 65536
 TIMEOUT = 35
@@ -95,7 +98,8 @@ def run(args, output, supply, loader, report, lineage, originals):
     _, driver = BACKENDS[target]
     report['host']['measurement'] = HOST_MEASUREMENT
     report.update(evidence_directory=str(output), host_logs=host_logs(report['commands']), cases={},
-                  driver=identity(ROOT / driver), python=str(Path(sys.executable).resolve()),
+                  driver=identity(ROOT / driver), observer=identity(ROOT / OBSERVER),
+                  python=str(Path(sys.executable).resolve()),
                   product=identity(supply / CLI), oracle=stage_oracle(args, output / 'oracle', target, report['host']))
     if loader:
         product = supply / CLI
@@ -116,14 +120,16 @@ def run(args, output, supply, loader, report, lineage, originals):
             command = node_oracle.supervised(driver_argv(report, case, str(receipt), argv), here, TIMEOUT,
                                              node_environment(), LIMIT, stdio='regular-files')
             sides[side] = {'fixture': before, 'fixture_after': identity(fixture), 'driver_command': command,
-                           'receipt': identity(receipt) if receipt.is_file() else None}
+                           'receipt': identity(receipt) if receipt.is_file() else None,
+                           'process': identity(receipt.with_name(PROCESS)) if receipt.with_name(PROCESS).is_file()
+                           else None}
     outcomes = replay(originals, report, report['lineage'], lineage, target)
     report.update(status='pass' if all(result['status'] == 'pass' for result in outcomes['ordinary'].values())
                   else 'fail', replay=outcomes)
 
 
 def driver_argv(lane, case, receipt, argv):
-    return [lane['python'], '-B', lane['driver']['path'], '--case', case, '--report', receipt, '--', *argv]
+    return [lane['python'], '-B', lane['observer']['path'], '--case', case, '--report', receipt, '--', *argv]
 
 
 def target_argv(launcher, fixture, side):
@@ -171,6 +177,10 @@ def replay(originals, lane, handoff_ref, handoff, target):
     require(recipe[driver] == fingerprint(lane['driver']) == fingerprint(identity(ROOT / driver))
             and record_path(lane['driver']['path']) == workspace / driver
             and recipe[FIXTURE] == fingerprint(identity(ROOT / FIXTURE)), 'Signal driver or fixture differs from locked recipe')
+    observer = lane.get('observer')
+    if observer is not None:
+        require(fingerprint(observer) == fingerprint(identity(ROOT / OBSERVER)), 'Unreviewed signal process observer')
+        selected_file(originals, observer, workspace / OBSERVER)
     interpreter = PureWindowsPath(lane['python']) if windows else record_path(lane['python'])
     require(interpreter.is_absolute() and interpreter.name.lower().startswith('python'),
             'Missing native signal driver interpreter')
@@ -231,10 +241,13 @@ def verify_case(originals, lane, row, directory, case, route, signame, side, lau
     hook = native_path(receipt_ref['path'], hook_name, windows)
     argv = target_argv(launcher, fixture['path'], side)
     command = row['driver_command']
-    require(command['argv'] == driver_argv(lane, case, receipt_ref['path'], argv)
+    expected_argv = (driver_argv(lane, case, receipt_ref['path'], argv) if lane.get('observer') else
+                     [lane['python'], '-B', lane['driver']['path'], '--case', case, '--report', receipt_ref['path'],
+                      '--', *argv])
+    require(command['argv'] == expected_argv
             and type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT
             and type(command['max_output_bytes']) is int and command['max_output_bytes'] == LIMIT
-            and type(command['pid']) is int and command['pid'] > 0,
+            and native_pid(command['pid'], windows),
             'Native signal driver invocation differs')
     preflight_complete_capture(command)
     capture = here.with_name(side + '-capture')
@@ -289,9 +302,14 @@ def verify_case(originals, lane, row, directory, case, route, signame, side, lau
         else:
             require(receipt[field] is None and not (local_raw / name).exists() and not (local_raw / name).is_symlink(),
                     f'Unexpected signal fixture {field}')
-    require({leaf.name for leaf in local_raw.iterdir()} == raw_names, 'Unexpected system signal raw file inventory')
     actions = verify_actions(receipt['actions'], route, signame, windows, command['pid'])
     modes = verify_modes(receipt, route, windows)
+    require(lane.get('observer') and row.get('process'), 'Missing independent native signal process observation')
+    process = row['process']
+    leaf(process, raw / PROCESS, local_raw / PROCESS, limit=4096)
+    verify_process(originals.read(process), command['pid'], receipt['exit_code'], actions, route, windows)
+    raw_names.add(PROCESS)
+    require({leaf.name for leaf in local_raw.iterdir()} == raw_names, 'Unexpected system signal raw file inventory')
     default_exit = 0xc000013a if windows else -{'SIGINT': 2, 'SIGTERM': 15}.get(signame, 0)
     require(type(receipt['exit_code']) is int and receipt['exit_code'] == (default_exit if route in DEFAULT else 0),
             'Native signal exit status differs')
@@ -302,7 +320,7 @@ def verify_case(originals, lane, row, directory, case, route, signame, side, lau
             and receipt['status'] == ('fail' if difference else 'pass'), 'Native signal driver result differs')
     return {'status': 'observed_oracle_restoration_difference' if difference else 'pass',
             'exit_code': receipt['exit_code'], 'terminal_modes': modes, 'actions': actions,
-            'shared_flags': receipt.get('flags_before_after'), 'raw': receipt_ref}
+            'shared_flags': receipt.get('flags_before_after'), 'raw': receipt_ref, 'process': process}
 
 
 def native_path(reference, name, windows):
@@ -310,10 +328,14 @@ def native_path(reference, name, windows):
     return str(path.with_name(name))
 
 
+def native_pid(value, windows):
+    return type(value) is int and 2 <= value <= (0xffffffff if windows else 4194303)
+
+
 def verify_actions(actions, route, signame, windows, launcher_pid):
     byte = ({'api': 'WriteConsoleInputW', 'character': 3, 'records': 1} if windows else
             {'operation': 'write PTY master', 'byte': 3, 'written': 1})
-    require(len(actions) == (2 if route in ('raw', 'once') else int(signame is not None)),
+    require(isinstance(actions, list) and len(actions) == (2 if route in ('raw', 'once') else int(signame is not None)),
             'Native signal action count differs')
     actual = actions
     if route == 'raw':
@@ -325,15 +347,16 @@ def verify_actions(actions, route, signame, windows, launcher_pid):
     for action in actual:
         if windows:
             pids = action['pids']
-            require(len(pids) == 2 and pids == sorted(set(pids))
-                    and all(type(pid) is int and pid > 0 and pid != launcher_pid for pid in pids)
+            require(isinstance(pids, list) and len(pids) == 2
+                    and all(native_pid(pid, windows) and pid != launcher_pid for pid in pids)
+                    and pids[0] < pids[1]
                     and type(action['event']) is int and type(action['group']) is int
                     and action == {'api': 'GenerateConsoleCtrlEvent', 'event': 0, 'group': 0, 'pids': pids},
                     'Windows signal must be CTRL_C_EVENT in an isolated Console')
             subjects.append(pids)
         else:
             pid = action['pid']
-            require(type(pid) is int and pid > 0 and pid != launcher_pid
+            require(native_pid(pid, windows) and pid != launcher_pid
                     and type(action['result']) is int
                     and action == {'operation': 'kill', 'pid': pid, 'signal': signame, 'result': 0},
                     'POSIX signal identity or owned PTY process differs')
@@ -342,17 +365,48 @@ def verify_actions(actions, route, signame, windows, launcher_pid):
     return actions
 
 
+def verify_process(observed, runner, exit_code, actions, route, windows):
+    owner, child, reaped = (observed[key] for key in ('owner_pid', 'launched_pid', 'reaped_pid'))
+    require(all(native_pid(pid, windows) for pid in (owner, child, reaped))
+            and reaped == child and child not in (owner, runner)
+            and type(observed['exit_code']) is int and observed['exit_code'] == exit_code,
+            'Native signal process launch and reap identity differs')
+    deliveries = actions[1:] if route == 'raw' else actions
+    if windows:
+        parent = observed['parent_pid']
+        before, active, after = observed['console_pids_before_running_after']
+        members = sorted((owner, child))
+        require(native_pid(parent, windows) and parent == runner and owner != runner
+                and all(isinstance(pids, list) and all(native_pid(pid, windows) for pid in pids)
+                        for pids in (before, active, after))
+                and before == after == [owner]
+                and (active == members or route == 'unref' and active == [owner]),
+                'Private Console owner membership or retirement differs')
+        require(all(action['pids'] == members for action in deliveries),
+                'Windows delivery recipients differ from the observed private Console members')
+    else:
+        pid_max = observed['pid_max']
+        require(owner == runner and type(pid_max) is int and max(owner, child) < pid_max <= 4194304
+                and observed['no_waitable_child'] is True, 'Linux PTY child was not reaped by its observed owner')
+        require(all(action['pid'] == child for action in deliveries),
+                'POSIX signal recipient differs from the observed PTY child')
+
+
 def verify_modes(receipt, route, windows):
     modes = receipt['modes_before_raw_after' if windows else 'terminal_mode_before_raw_after']
     require(isinstance(modes, list) and len(modes) == 3, 'Missing terminal mode observations')
     before, raw, after = modes
     for mode in (before, after, *([raw] if route in ('raw', 'default-raw') else [])):
-        require(isinstance(mode, list) and len(mode) == (3 if windows else 7), 'Missing observed terminal mode')
-        require(all(type(word) is int and word >= 0 for word in (mode if windows else mode[:6] + mode[6])),
-                'Malformed observed terminal mode')
+        if windows:
+            require(int_words(mode, 3) and all(word <= 0xffffffff for word in mode) and all(mode[1:]),
+                    'Malformed observed Console mode or code page')
+        else:
+            require(linux_mode(mode) and all(word <= 0xffffffff for word in mode[:6])
+                    and all(character <= 255 for character in mode[6]),
+                    'Malformed observed Linux terminal mode or control characters')
     if not windows:
         flags = receipt['flags_before_after']
-        require(len(flags) == 2 and all(type(flag) is int and flag >= 0 for flag in flags) and flags[0] == flags[1]
+        require(int_words(flags, 2) and all(flag <= 0xffffffff for flag in flags) and flags[0] == flags[1]
                 and receipt['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'Linux shared stream flags or controlling PTY profile differs')
     if route in ('raw', 'default-raw'):

@@ -531,7 +531,9 @@ class M3WorkflowContract(unittest.TestCase):
             selected = set(m3_ci.current_ci_suites(args.target, inventory))
             required = sorted(case_id for case_id, case in inventory['cases'].items()
                               if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                              and case_id not in ('04-missing', '19-strong-exit'))
+                              and not case.get('c_route') and not case.get('native_route'))
+            self.assertNotIn('04-discovery', required)
+            capability_suite = inventory['cases']['04-discovery']['route']['suite']
             row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
                    'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
@@ -550,6 +552,9 @@ class M3WorkflowContract(unittest.TestCase):
                     m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
                 row['cases']['pass'] = required
                 row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
+                builtin_raw = row['oracle']['replayed_suites'][capability_suite] = {
+                    '04-builtin-common': 'pass', '04-builtin-missing-export': 'pass',
+                }
                 row['oracle'].pop('scope')
                 for name, scope in (('old-scope', None), ('historical-scope', 'historical-current-ci')):
                     with self.subTest(scope=scope):
@@ -563,6 +568,13 @@ class M3WorkflowContract(unittest.TestCase):
                 complete = root / 'complete-oracle-only'
                 complete.mkdir()
                 m3_ci.verify_oracle_lane(args, complete, root, lineage, acquired, root / 'index.json', {})
+
+                builtin_raw['04-builtin-common'] = 'invalid'
+                bad_builtin = root / 'invalid-builtin-discovery'
+                bad_builtin.mkdir()
+                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                    m3_ci.verify_oracle_lane(args, bad_builtin, root, lineage, acquired, root / 'index.json', {})
+                builtin_raw['04-builtin-common'] = 'pass'
 
                 from m3_exit_finish import STRONG_SUITE
                 row['oracle']['replayed_suites'][STRONG_SUITE]['19-strong-sync'] = 'invalid'

@@ -166,6 +166,7 @@ PRE_SYNC_FILES_CI_RECIPES = {
     "9127de467c2474fd472ef6fba95d60894b256a79": ROUND_28_CI_RECIPE,
 }
 PRE_DARWIN_SYNC_FILES_CI_SOURCE = "19052016d172e49313a62851719e93387181d129"
+PRE_BUILTIN_DISCOVERY_CI_SOURCE = "9b0b7a8596f52f964fa448b4afe211c79fc0ec04"
 PRE_STREAM_CI_RECIPES = {
     ROUND_24_CI_SOURCE: "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
     "2ee7df9e880c25b17b5f377b9d8352e33b713c17": ROUND_28_CI_RECIPE,
@@ -295,6 +296,9 @@ def catalog():
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
+    cases[m3_builtin_capabilities.DISCOVERY]["native_route"] = {
+        "lane": "builtin_capabilities", "modes": list(m3_builtin_capabilities.DISCOVERY_CASES),
+    }
     cases["04-missing"]["native_route"] = {
         "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
     }
@@ -1409,7 +1413,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                                                 strict_builtin=strict_builtin and name == m3_builtin_capabilities.MISSING,
                                                 derived_fixture=derived_fixture if name == m3_sync_files.NUMERIC_CASE
                                                 else None)
-            if historical_builtin and name == m3_builtin_capabilities.MISSING:
+            if historical_builtin and suite_name == m3_builtin_capabilities.SUITE:
                 outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
@@ -1940,6 +1944,7 @@ def evaluate(args):
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row,
                             oracle_acquisition=selected_acquisition)
+        m3_builtin_capabilities.score_discovery(row)
         m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
@@ -2030,7 +2035,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
-                if case_id not in required["not_run"] or outcome["status"] == "not_run":
+                if (case_id == m3_builtin_capabilities.DISCOVERY or case_id not in required["not_run"]
+                        or outcome["status"] == "not_run"):
                     continue
                 required["not_run"].remove(case_id)
                 if outcome["status"] == "pass":
@@ -2078,6 +2084,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
     requires_directory_os = False
+    archived_discovery = False
     if scope == CURRENT_CI_SCOPE:
         recipe_sha = HISTORICAL_CURRENT_CI_RECIPES.get(handoff.get("source"))
         if recipe_sha:
@@ -2087,16 +2094,20 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             archived_recipe = PRE_STREAM_CI_RECIPES.get(handoff.get("source"))
             if archived_recipe and handoff.get("recipe") == archived_recipe:
                 verify_archived_ci_supplier(originals, handoff, archived_recipe)
+                archived_discovery = True
                 expected_suites = set(current_ci_suites(target, inventory, PRE_STREAM_CI_SUITES))
             elif (archived_recipe := PRE_SYNC_FILES_CI_RECIPES.get(handoff.get("source"))) and handoff.get("recipe") == archived_recipe:
                 verify_archived_ci_supplier(originals, handoff, archived_recipe)
+                archived_discovery = True
                 expected_suites = set(current_ci_suites(target, inventory, PRE_SYNC_FILES_CI_SUITES))
             else:
                 expected_suites = set(current_ci_suites(target, inventory))
-                if (handoff.get("source") == PRE_DARWIN_SYNC_FILES_CI_SOURCE
+                source = handoff.get("source")
+                if (source in (PRE_DARWIN_SYNC_FILES_CI_SOURCE, PRE_BUILTIN_DISCOVERY_CI_SOURCE)
                         and handoff.get("recipe") == ROUND_28_CI_RECIPE):
                     verify_archived_ci_supplier(originals, handoff, ROUND_28_CI_RECIPE)
-                    if TARGETS[target][0] == "Darwin":
+                    archived_discovery = True
+                    if source == PRE_DARWIN_SYNC_FILES_CI_SOURCE and TARGETS[target][0] == "Darwin":
                         expected_suites.remove(m3_sync_files.SUITE)
                 requires_directory_os = True
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
@@ -2128,14 +2139,21 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                     suites[suite_name].setdefault(case, {"status": "not_run", "reason": "Missing Directory OS original"})
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
-    missing = suites.get(m3_builtin_capabilities.SUITE, {}).get(m3_builtin_capabilities.MISSING)
+    builtin = suites.get(m3_builtin_capabilities.SUITE, {})
+    discovery = builtin.get("04-builtin-common")
+    frozen_discovery = discovery and (archived_discovery or discovery.get("historical_builtin"))
+    if discovery and not frozen_discovery:
+        row["oracle"]["builtin_discovery"] = discovery
+    missing = builtin.get(m3_builtin_capabilities.MISSING)
     if missing and not missing.get("historical_builtin"):
         row["oracle"]["builtin_missing"] = missing
     required = row["cases"]
     for case_id in required["not_run"][:]:
         contract = inventory["cases"][case_id]
         route = contract["route"]
-        if not route or route["suite"] not in suites or contract.get("c_route") or contract.get("native_route"):
+        historical_discovery = case_id == m3_builtin_capabilities.DISCOVERY and frozen_discovery
+        if (not route or route["suite"] not in suites or contract.get("c_route")
+                or contract.get("native_route") and not historical_discovery):
             continue
         cases = suites[route["suite"]]
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
@@ -2157,7 +2175,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
     row["oracle"]["extra_cases"] = {name: {key: value for key, value in item.items() if key != "historical_builtin"}
                                     for cases in suites.values() for name, item in cases.items()
-                                    if name not in mapped or item.get("historical_builtin")}
+                                    if name not in mapped or (name == m3_builtin_capabilities.MISSING and item.get("historical_builtin"))}
     package_warnings = {name: item["warning"] for name, item in suites.get(PACKAGE_RESOLUTION, {}).items()
                         if "warning" in item}
     if package_warnings:

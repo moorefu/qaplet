@@ -153,7 +153,7 @@ def preflight_case(originals, row, name, directory, local, launcher, target):
     fixture = row['fixture']
     require(fixture == row['fixture_after'] and public_c.fingerprint(fixture) == public_c.fingerprint(row['sealed_fixture']),
             'SDK signal fixture differs from unchanged sealed bytes')
-    case_file(originals, fixture, cwd / signals.FIXTURE, local_cwd / signals.FIXTURE, limit=64 * 1024)
+    case_file(originals, fixture, cwd / signals.FIXTURE, local_cwd / signals.FIXTURE, limit=64 * 1024, single_link=True)
     require({leaf.name for leaf in local_cwd.iterdir()} == {signals.FIXTURE}, 'Unexpected SDK signal side effect')
     command = row['command']
     require(command['argv'] == argv(launcher, row['artifact']['path'], fixture['path'], probe)
@@ -172,8 +172,8 @@ def preflight_case(originals, row, name, directory, local, launcher, target):
         ref, path = raw[stream], capture / filename
         require(record_path(ref['path']) == path and (stream == 'stdin' or command[stream + '_log'] == ref['path']),
                 'SDK signal raw stream path differs')
-        paths[stream] = case_file(originals, ref, path, local_capture / filename, limit=bounds[stream])
-    preflight_case_cleanup(originals, command, target, capture, local_capture)
+        paths[stream] = case_file(originals, ref, path, local_capture / filename, limit=bounds[stream], single_link=True)
+    preflight_case_cleanup(originals, command, target, capture, local_capture, single_link=True)
     return cwd, raw, paths
 
 

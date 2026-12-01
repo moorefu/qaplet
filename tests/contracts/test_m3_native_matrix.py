@@ -1783,16 +1783,21 @@ class NativeM3MatrixContract(unittest.TestCase):
         self.assertEqual(catalog["cases"]["04-discovery"]["route"], {
             "suite": "tests/fixtures/node-oracle/capabilities-suite.json", "cases": ["04-builtin-common"],
         })
+        self.assertEqual(catalog["cases"]["04-discovery"]["native_route"], {
+            "lane": "builtin_capabilities",
+            "modes": ["04-cli-static", "04-cli-relocated", "04-cli-node-builtin-discovery.mjs"],
+        })
         self.assertEqual(catalog["cases"]["04-missing"]["route"], {
             "suite": "tests/fixtures/node-oracle/capabilities-suite.json", "cases": ["04-builtin-missing-export"],
         })
         self.assertEqual(catalog["cases"]["04-missing"]["native_route"], {
             "lane": "builtin_capabilities", "modes": ["04-missing-observer"],
         })
-        for case in ("04-budget", "04-sdk-copy"):
+        for case, modes in (("04-budget", ["04-package-c"]),
+                            ("04-sdk-copy", ["04-package-c", "04-real-file-attachment"])):
             self.assertIsNone(catalog["cases"][case]["route"])
             self.assertEqual(catalog["cases"][case]["c_route"], {
-                "lane": "builtin_capabilities", "modes": ["04-package-c"],
+                "lane": "builtin_capabilities", "modes": modes,
             })
         self.assertIsNone(catalog["cases"]["04-rejection"]["route"])
         self.assertIn("43-same-supply-relocated", catalog["cases"])
