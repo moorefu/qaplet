@@ -20,6 +20,7 @@ from foundation import command, host_facts
 from input_lock import component, consume_identity
 import m3_abort_c
 import m3_buffer_c
+import m3_builtin_capabilities
 import m3_checkpoint_c
 import m3_exit_finish_c
 import m3_execution_c
@@ -62,7 +63,8 @@ CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
-PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
+PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
+            m3_process_view_c.SCOPE: m3_process_view_c,
             m3_process_diagnostics.SCOPE: m3_process_diagnostics,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
@@ -686,7 +688,7 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     selected = set(current_ci_suites(args.target, inventory))
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                and not case.get('c_route')}
+                and not case.get('c_route') and not case.get('native_route')}
     require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
             not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,

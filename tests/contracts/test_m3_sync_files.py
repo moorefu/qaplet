@@ -114,6 +114,7 @@ class SyncFileCatalog(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
 
     def test_archived_and_current_ci_accept_their_exact_filesystem_suite_inventories(self):
+        from m3_builtin_capabilities import SUITE as builtin_suite
         from m3_native_matrix import CI_SUPPLY, CURRENT_CI_SUITES, PRE_STREAM_CI_SUITES, PRE_SYNC_FILES_CI_SUITES
 
         r24_recipe = '978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060'
@@ -134,6 +135,8 @@ class SyncFileCatalog(unittest.TestCase):
             cli.touch()
             empty_receipt = root / 'node-oracle-fs-sync-suite.json'
             empty_receipt.touch()
+            builtin_receipt = root / 'node-oracle-capabilities-suite.json'
+            builtin_receipt.touch()
             acquisition = {'sha256': 'acquisition', 'size_bytes': 1}
             for source, sha, darwin_suites, other_suites in snapshots:
                 for target in TARGETS:
@@ -150,8 +153,10 @@ class SyncFileCatalog(unittest.TestCase):
                         def replay(suites):
                             write_json(index_path, {'target': target, 'scope': 'current-ci', 'host': {},
                                                     'handoff': supply, 'cli': identity(cli), 'loader': None,
-                                                    'acquisition': acquisition, 'suites': dict.fromkeys(
-                                                        suites, identity(empty_receipt))})
+                                                    'acquisition': acquisition, 'suites': {
+                                                        name: identity(builtin_receipt if name == builtin_suite
+                                                                       else empty_receipt)
+                                                        for name in suites}})
                             row = {'cases': {'pass': [], 'nonpassing': {}, 'not_run': []}}
                             replay_target_oracle(Originals([]), identity(index_path), target, supply,
                                                  handoff, inventory, row, acquisition)

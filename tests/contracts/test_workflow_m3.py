@@ -109,7 +109,7 @@ class M3WorkflowContract(unittest.TestCase):
                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c')
 
-    def test_sync_files_and_execution_c_are_supplied_and_run_on_all_native_targets(self):
+    def test_sync_files_execution_and_capabilities_are_supplied_and_run_on_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
         native = jobs['native']
@@ -119,7 +119,7 @@ class M3WorkflowContract(unittest.TestCase):
         steps = supply['steps']
         seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
         upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
-        for lane in ('sync-files-c', 'execution-c'):
+        for lane in ('sync-files-c', 'execution-c', 'builtin-capabilities'):
             with self.subTest(lane=lane):
                 build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
                 self.assertLess(seal, steps.index(build))
@@ -522,7 +522,7 @@ class M3WorkflowContract(unittest.TestCase):
             selected = set(m3_ci.current_ci_suites(args.target, inventory))
             required = sorted(case_id for case_id, case in inventory['cases'].items()
                               if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                              and case_id != '19-strong-exit')
+                              and case_id not in ('04-missing', '19-strong-exit'))
             row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
                    'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}

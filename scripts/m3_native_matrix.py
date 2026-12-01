@@ -22,6 +22,7 @@ from core_gate import interval
 import node_oracle
 import m3_abort_c
 import m3_buffer_c
+import m3_builtin_capabilities
 import m3_application_evidence
 import m3_checkpoint_c
 import m3_checkpoint_cli
@@ -263,6 +264,7 @@ def catalog():
         "suite": BOOTSTRAP, "cases": [case["id"] for case in read(ROOT / BOOTSTRAP)["cases"]],
     }
     oracle_cases["04-discovery"] = oracle_cases["04-builtin-common"]
+    oracle_cases["04-missing"] = oracle_cases[m3_builtin_capabilities.MISSING]
     oracle_cases["07-identity"] = oracle_cases["07-identity-current"]
     oracle_cases[m3_stream_oracle.WRITABLE] = {
         "suite": m3_stream_oracle.SUITE,
@@ -285,11 +287,15 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
-    for lane, contracts in (("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+    for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
+                            ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
                             ("execution_c", m3_execution_c.CONTRACTS)):
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
+    cases["04-missing"]["native_route"] = {
+        "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
+    }
     cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
@@ -1326,7 +1332,26 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     rows = receipt["cases"]
     expected_cases = {case["id"]: case for case in declared_cases}
     errors, outcomes = {}, {}
-    if suite_name == m3_stream_oracle.SUITE:
+    historical_builtin = historical or historical_current_ci
+    strict_builtin = suite_name == m3_builtin_capabilities.SUITE and not historical_builtin
+    if strict_builtin:
+        observed = {row["id"]: row for row in rows}
+        missing = m3_builtin_capabilities.MISSING
+        require(len(observed) == len(rows) and observed.keys() <= expected_cases.keys()
+                and set(expected_cases) - observed.keys() <= {missing},
+                "Known unique builtin differential responses required")
+        if missing not in observed:
+            outcomes[missing] = {"status": "not_run"}
+        else:
+            try:
+                row = observed[missing]
+                frozen = frozen_files[m3_builtin_capabilities.MISSING_FIXTURE]
+                checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+                m3_builtin_capabilities.preflight_missing(originals, row, expected_cases[missing], target,
+                                                         raw, checkout, frozen)
+            except CASE_REPLAY_ERRORS as error:
+                errors[missing] = str(error)
+    elif suite_name == m3_stream_oracle.SUITE:
         observed = {row["id"]: row for row in rows}
         require(len(observed) == len(rows) and observed.keys() <= expected_cases.keys(),
                 "Known unique Stream suite responses required")
@@ -1339,7 +1364,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         local_raw = m3_sync_files.owned_directory(originals, raw, originals.path(str(report_path.parent)) / raw.name)
         m3_sync_files.preflight_profile(originals, oracle, target, raw, local_raw)
     elif suite_name != m3_stream_oracle.SUITE:
-        commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
+        commands = [row[side]["command"] for row in rows
+                    if not strict_builtin or row["id"] != m3_builtin_capabilities.MISSING
+                    for side in ("oracle", "product") if "command" in row[side]]
         verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
@@ -1373,8 +1400,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             outcomes[name] = replay_oracle_case(originals, row, expected_cases[name], suite, oracle_route, route,
                                                 suffix, target, raw / name, frozen_files,
                                                 profile=lock["profile"] if is_child else None,
+                                                strict_builtin=strict_builtin and name == m3_builtin_capabilities.MISSING,
                                                 derived_fixture=derived_fixture if name == m3_sync_files.NUMERIC_CASE
                                                 else None)
+            if historical_builtin and name == m3_builtin_capabilities.MISSING:
+                outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
@@ -1514,7 +1544,7 @@ def verify_root_wait(command):
 
 
 def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *,
-                       profile=None, derived_fixture=None):
+                       profile=None, strict_builtin=False, derived_fixture=None):
     try:
         require(row["platform"] == target, "Case platform differs")
         if profile is not None:
@@ -1589,6 +1619,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                                     ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
                 verify_differential_execution(side["command"])
+        if strict_builtin:
+            m3_builtin_capabilities.verify_missing_diagnostics(left, right)
         if suite == ROOT / TIMERS:
             for side in (left, right):
                 verify_timer_wait(side["command"])
@@ -1626,6 +1658,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         require(row.get("console_pipe_orders") == result.get("console_pipe_orders"),
                 "Reported Console pipe orders differ from verified observations")
         result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
+        if strict_builtin:
+            result["raw"] = {role: {"stdin": row[role]["command"]["stdin"], **row[role]["command"]["logs"]}
+                             for role in ("oracle", "product")}
         if status == "expected_difference":
             result["comparison_status"] = status
         return result
@@ -1899,6 +1934,7 @@ def evaluate(args):
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row,
                             oracle_acquisition=selected_acquisition)
+        m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
@@ -1944,7 +1980,8 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
 
 
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *, oracle_acquisition=None):
-    for key, consumer in (("process_view_c", m3_process_view_c),
+    for key, consumer in (("builtin_capabilities", m3_builtin_capabilities),
+                          ("process_view_c", m3_process_view_c),
                           ("process_diagnostics", m3_process_diagnostics),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
@@ -1968,7 +2005,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 m3_checkpoint_c.bound_leaf(originals, receipt["path"], expected_receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, result["capture_preflight"])
             else:
-                lane = originals.read(receipt)
+                lane = (consumer.read_lane(originals, receipt) if consumer is m3_builtin_capabilities
+                        else originals.read(receipt))
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
                 inputs = {"acquisition": oracle_acquisition} if consumer is m3_process_diagnostics else {}
@@ -1977,8 +2015,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c,
-                                                      m3_process_diagnostics, m3_execution_c)
+                group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
+                                                     m3_util_console_c, m3_process_diagnostics, m3_execution_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
@@ -2061,6 +2099,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
+            if (suite_name == m3_builtin_capabilities.SUITE and handoff.get("schema") == CI_SUPPLY
+                    and scope != HISTORICAL_CURRENT_CI_SCOPE):
+                m3_builtin_capabilities.preflight_oracle_report(originals, index_ref, report)
             if suite_name == m3_sync_files.SUITE:
                 index_path = recorded_path(index_ref["path"])
                 report_path = recorded_path(report["path"])
@@ -2078,10 +2119,14 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                     suites[suite_name].setdefault(case, {"status": "not_run", "reason": "Missing Directory OS original"})
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
+    missing = suites.get(m3_builtin_capabilities.SUITE, {}).get(m3_builtin_capabilities.MISSING)
+    if missing and not missing.get("historical_builtin"):
+        row["oracle"]["builtin_missing"] = missing
     required = row["cases"]
     for case_id in required["not_run"][:]:
-        route = inventory["cases"][case_id]["route"]
-        if not route or route["suite"] not in suites or inventory["cases"][case_id].get("c_route"):
+        contract = inventory["cases"][case_id]
+        route = contract["route"]
+        if not route or route["suite"] not in suites or contract.get("c_route") or contract.get("native_route"):
             continue
         cases = suites[route["suite"]]
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
@@ -2101,8 +2146,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         else:
             required["nonpassing"][case_id] = results
     mapped = {case_id for case in inventory["cases"].values() if case["route"] for case_id in case["route"]["cases"]}
-    row["oracle"]["extra_cases"] = {name: item for cases in suites.values() for name, item in cases.items()
-                                    if name not in mapped}
+    row["oracle"]["extra_cases"] = {name: {key: value for key, value in item.items() if key != "historical_builtin"}
+                                    for cases in suites.values() for name, item in cases.items()
+                                    if name not in mapped or item.get("historical_builtin")}
     package_warnings = {name: item["warning"] for name, item in suites.get(PACKAGE_RESOLUTION, {}).items()
                         if "warning" in item}
     if package_warnings:
