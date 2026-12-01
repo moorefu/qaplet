@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Check controlled process diagnostics through archived native lane replay."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -14,6 +15,56 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import m3_process_diagnostics as diagnostics
 from m3_native_matrix import Originals, catalog
 from workflow_support import identity
+
+
+class WarningOracleSetup(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.target = 'darwin-x64'
+        self.oracle_host = darwin_intel_oracle_host()
+        self.lane_host = dict(self.oracle_host, translation={
+            key: {'exit_code': 1, 'stdout': '', 'stderr': f"sysctl: unknown oid '{key}'\n"}
+            for key in self.oracle_host['translation']
+        })
+        self.lock = diagnostics.read_json(diagnostics.node_oracle.LOCK)
+        self.archive = self.root / self.lock['targets'][self.target]['archive']
+        self.archive.write_bytes(b'controlled archive')
+        self.receipt = self.root / 'acquisition.json'
+        self.receipt.write_text(json.dumps({
+            'checksums': {'path': str(self.root / 'SHASUMS256.txt')},
+            'signature': {'keyring': {'path': str(self.root / 'keyring.gpg')}},
+        }), encoding='utf-8')
+        self.runtime = self.root / 'profile.json'
+        self.runtime.write_text(json.dumps({
+            'version': self.lock['version'], 'moduleSync': True, 'condition': 'module-sync',
+            'platform': 'darwin', 'arch': 'x64',
+        }), encoding='utf-8')
+
+    def test_native_intel_warning_configures_oracle_with_in_process_host_evidence(self):
+        evidence = {}
+        archive = identity(self.archive)
+        with (patch('m3_native_matrix.verify_signed_acquisition', return_value=archive),
+              patch('node_oracle.measured_host', return_value=self.oracle_host),
+              patch('node_oracle.oracle_binary', return_value=(self.archive, archive, archive)),
+              patch('node_oracle.supervised', return_value={
+                  'exit_code': 0, 'supervisor_reason': None, 'logs': {'stderr': {'size_bytes': 0}},
+                  'stdout_log': str(self.runtime),
+              })):
+            executable = diagnostics.setup_oracle(
+                self.root, self.receipt, self.root / 'profile',
+                {'target': self.target, 'host': self.lane_host}, Originals([]), {}, evidence)
+        self.assertEqual(executable, self.archive)
+        self.assertEqual(evidence['host'], self.oracle_host)
+
+
+def darwin_intel_oracle_host():
+    return {'os': 'Darwin', 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native',
+            'kernel': '24.6.0', 'page_size': 4096, 'translation': {
+                'sysctl.proc_translated': {'errno': 2, 'size_bytes': None, 'value': None},
+                'hw.optional.arm64': {'errno': 2, 'size_bytes': None, 'value': None},
+            }}
 
 
 class ProcessDiagnosticsReplay(unittest.TestCase):
@@ -83,7 +134,40 @@ class ProcessDiagnosticsReplay(unittest.TestCase):
         with (patch.object(diagnostics, 'verify_build', return_value=({'ci': None}, self.artifacts, self.fixtures)),
               patch.object(diagnostics, 'native_launcher', return_value=(
                   diagnostics.record_path(self.output), diagnostics.record_path(self.build), []))):
-            return diagnostics.replay(Originals(mappings), self.lane, self.ref, self.handoff, 'win-x64')
+            return diagnostics.replay(Originals(mappings), self.lane, self.ref, self.handoff, self.lane['target'])
+
+    def test_darwin_warning_replay_binds_native_oracle_host_to_the_selected_lane(self):
+        host = darwin_intel_oracle_host()
+        warning = {
+            'kind': 'declared-node-difference', 'definition': diagnostics.definition(), 'oracle': {'host': host},
+        }
+        self.lane.update(target='darwin-x64', host=darwin_intel_oracle_host(), cases={diagnostics.WARNING: warning})
+        (self.output / 'cases' / diagnostics.WARNING).mkdir()
+        # Isolate the host gate from the independently checked signed inputs and raw warning captures.
+        with (patch.object(diagnostics, 'preflight_warning', return_value={}),
+              patch.object(diagnostics, 'verify_warning')):
+            self.assertEqual(self.replay()['contracts'][diagnostics.WARNING]['status'], 'pass')
+            translated = dict(host, translation={
+                **host['translation'], 'sysctl.proc_translated': {'errno': 0, 'size_bytes': 4, 'value': 1},
+            })
+            for candidate, reason in (
+                    (translated, 'native Apple CPU and translation readback required'),
+                    (dict(host, kernel='24.5.0'), 'host differs from the selected process diagnostic lane'),
+                    (dict(host, page_size=16384), 'host differs from the selected process diagnostic lane'),
+                    (None, 'Missing in-process Darwin warning Oracle host evidence')):
+                with self.subTest(host=candidate):
+                    warning['oracle']['host'] = candidate
+                    outcome = self.replay()['contracts'][diagnostics.WARNING]
+                    self.assertEqual(outcome['status'], 'fail')
+                    self.assertIn(reason, outcome['reason'])
+
+    def test_unexecuted_darwin_warning_replays_the_original_setup_failure(self):
+        failure = 'darwin-x64: native Apple CPU and translation readback required'
+        self.lane.update(target='darwin-x64', host=darwin_intel_oracle_host(),
+                         cases={diagnostics.WARNING: {'oracle': {}, 'execution_error': failure}})
+        outcome = self.replay()['contracts'][diagnostics.WARNING]
+        self.assertEqual((outcome['status'], outcome['reason']), ('fail', failure))
+
 
     def test_controlled_modes_replay_from_a_file_only_archive(self):
         archive = self.root / 'originals.zip'

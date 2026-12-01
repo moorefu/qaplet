@@ -105,6 +105,14 @@ def capture(argv, cwd, environment):
     return node_oracle.supervised(argv, cwd, TIMEOUT, environment, OUTPUT_LIMIT, stdio='regular-files')
 
 
+def verify_oracle_host(host, lane_host, target):
+    require(isinstance(host, dict), 'Missing in-process Darwin warning Oracle host evidence')
+    node_oracle.require_native_host(host, target)
+    facts = ('os', 'cpu', 'execution_arch', 'execution_mode', 'kernel', 'page_size')
+    require(all(host[fact] == lane_host[fact] for fact in facts),
+            'Darwin warning Oracle host differs from the selected process diagnostic lane')
+
+
 def setup_oracle(cache, acquisition, output, report, originals, environment, evidence):
     from m3_native_matrix import verify_signed_acquisition
     from sdk_node_mixed import require_identity
@@ -123,7 +131,12 @@ def setup_oracle(cache, acquisition, output, report, originals, environment, evi
     target = report['target']
     archive = verify_signed_acquisition(originals, evidence['acquisition']['report'], evidence, lock, target, False)
     require_identity(cache / lock['targets'][target]['archive'], archive)
-    return node_oracle.configured_oracle(cache, target, lock, output, environment, evidence, host=report['host'])
+    host = report['host']
+    if node_oracle.TARGETS[target][0] == 'Darwin':
+        # Startup's sysctl subprocess cannot report the calling Python process's translation state.
+        evidence['host'] = host = node_oracle.measured_host()
+        verify_oracle_host(host, report['host'], target)
+    return node_oracle.configured_oracle(cache, target, lock, output, environment, evidence, host=host)
 
 
 def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None, oracle_receipt=None):
@@ -254,7 +267,6 @@ def preflight_warning(originals, row, directory, local, here, target, launcher, 
 
     require(row['kind'] == 'declared-node-difference' and row['definition'] == definition(),
             'Process warning difference declaration differs')
-    require('execution_error' not in row, row.get('execution_error', 'Process warning pair did not execute'))
     oracle = row['oracle']
     product, node, profile = working_directories(here)
     raw = {}
@@ -350,9 +362,12 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         if name not in cases:
             return None
         row, here = cases[name], directory / 'cases' / name
-        own = owned_directory(originals, directory, local, here)
         if name == WARNING:
+            require('execution_error' not in row, row.get('execution_error'))
+            if node_oracle.TARGETS[target][0] == 'Darwin':
+                verify_oracle_host(row['oracle'].get('host'), lane['host'], target)
             return preflight_warning(originals, row, directory, local, here, target, launcher, sealed, cli_path, lock)
+        own = owned_directory(originals, directory, local, here)
         case = CONTROLLED[name]
         require(row['kind'] == case.kind, 'Controlled process provider scope differs')
         files = row['fixtures']
