@@ -261,8 +261,7 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
            "types/node-errors.d.ts")
-RECIPE += ("scripts/m3_product_cli.py", "tests/fixtures/node-exceptions/unsupported.cjs",
-           "tests/fixtures/node-oracle/fs-stream-unsupported.mjs")
+RECIPE += ("scripts/m3_product_cli.py", "tests/fixtures/node-oracle/fs-stream-unsupported.mjs")
 RECIPE += ("scripts/guest_observation.py",)
 RECIPE += ("scripts/sdk_signal.py", "scripts/m2_cli_signal.py", "scripts/m2_cli_signal_windows.py",
            "scripts/m2_cli_signal_budget.py", "scripts/m2_cli_signal_mixed.py", "scripts/m2_cli_signal_strong.py")
