@@ -28,6 +28,7 @@ import m3_package_c
 import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
+import m3_readline_c
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
@@ -57,7 +58,7 @@ PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
-            m3_files_c.SCOPE: m3_files_c}
+            m3_files_c.SCOPE: m3_files_c, m3_readline_c.SCOPE: m3_readline_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 

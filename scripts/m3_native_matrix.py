@@ -33,6 +33,7 @@ import m3_package_c
 import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
+import m3_readline_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -138,6 +139,14 @@ HISTORICAL_CURRENT_CI_RECIPES = {
     ROUND_14_CI_SOURCE: "8cf2dd05a41cbb61d0edb4138ad71154141afb308b16f5a77cd05ca13800d279",
     "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
+}
+PRE_READLINE_PIPE_DRIVER = {
+    "sha256": "7233090b5050bc70fdee96b6901831827d75dc811e873b95e29c4472dd98641d",
+    "size_bytes": 53226,
+}
+PRE_READLINE_PIPE_RECIPES = {
+    **HISTORICAL_CURRENT_CI_RECIPES,
+    "3b80bd409dec5ed9e975b61bf38a52da229d0dda": "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
 }
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
 HISTORICAL_ORACLE_SUITES = {
@@ -698,9 +707,20 @@ def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
         "pipes": ("pipe", "pipe"), "fed-pipe": ("pipe", "pipe"), "slow-pipes": ("slow pipe", "pipe"),
         "regular-files": ("regular file", "regular file"),
         "broken-output-pipe": ("pipe with reader closed before start", "regular file"),
+        **dict.fromkeys(node_oracle.SDK_PIPE_INPUT, ("pipe", "pipe")),
     }
     stdout, stderr = pipes[profile]
     input_kind = "prefilled pipe" if profile == "fed-pipe" else "regular file" if expected else "empty regular file"
+    if profile in node_oracle.SDK_PIPE_INPUT:
+        system = TARGETS[target][0]
+        input_kind = node_oracle.sdk_pipe_description(profile, system)
+        observed = command["parent_input_pipe"]
+        held = profile == "sdk-held-pipe"
+        mode = "overlapped_read_handle" if system == "Windows" else "nonblocking_read_fd"
+        require(set(observed) == {mode, "writer_open_at_leader_exit"}
+                and (not held or not expected) and observed[mode] is True
+                and observed["writer_open_at_leader_exit"] is held and command["leader_observation"] is not None,
+                "Expected a supported SDK stdin pipe and a measured writer state through leader exit")
     require(command["stdio"] == {"stdin": input_kind, "stdout": stdout, "stderr": stderr},
             "Actual stdio profile differs from the fixture")
     if profile == "regular-files":
@@ -981,6 +1001,23 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
     return cases
 
 
+def verify_pre_readline_pipe_driver(originals, handoff, supplier, source, frozen_files):
+    expected_recipe = PRE_READLINE_PIPE_RECIPES.get(handoff["source"])
+    if (handoff.get("schema") != CI_SUPPLY or expected_recipe is None or expected_recipe != handoff["recipe"]
+            or not same(source, PRE_READLINE_PIPE_DRIVER)):
+        return False
+    recipe = supplier["sdk_recipe"]
+    contents = {key: value for key, value in recipe.items()
+                if key not in ("git_commit", "working_tree_dirty", "sha256")}
+    require(recipe["git_commit"] == handoff["source"] and recipe["working_tree_dirty"] is False
+            and recipe["sha256"] == digest(contents) == expected_recipe
+            and same(frozen_files["scripts/node_oracle.py"], source), "Pre-Readline Oracle driver recipe differs")
+    path = recorded_path(source["path"])
+    expected = path.parent.parent / "scripts/node_oracle.py"
+    m3_checkpoint_c.selected_file(originals, source, expected)
+    return True
+
+
 def oracle_suite(originals, report_record, suite_name, target, handoff_ref, handoff, index, selected_acquisition,
                  *, historical_current_ci=False):
     receipt = originals.read(report_record)
@@ -1009,12 +1046,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     historical = (target in ("linux-x64", "win-x64") and
                   HISTORICAL_ORACLE_HANDOFFS.get(handoff_ref["sha256"]) == handoff["source"] and
                   receipt["supervisor_inputs"][0]["sha256"] == HISTORICAL_ORACLE_DRIVER_SHA)
-    for source, filename in zip(receipt["supervisor_inputs"], supervisors):
-        if not (historical and filename == "node_oracle.py"):
-            require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
-        originals.file(source)
     supplier = originals.read(handoff["supplier"])
     frozen_files = {item["path"]: item for item in supplier["sdk_recipe"]["files"]}
+    for source, filename in zip(receipt["supervisor_inputs"], supervisors):
+        if filename == "node_oracle.py" and (historical or
+                verify_pre_readline_pipe_driver(originals, handoff, supplier, source, frozen_files)):
+            originals.file(source)
+            continue
+        require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
+        originals.file(source)
     if not historical:
         require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
                 "Oracle supervisor differs from the supplied SDK recipe")
@@ -1622,7 +1662,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("abort_c", m3_abort_c), ("package_c", m3_package_c),
-                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli)):
+                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli),
+                          ("readline_c", m3_readline_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
@@ -1636,7 +1677,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                outcomes = outcomes["contracts" if consumer is m3_exit_finish_c else "ordinary"]
+                outcomes = outcomes["contracts" if consumer in (m3_exit_finish_c, m3_readline_c) else "ordinary"]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
                 if case_id not in required["not_run"] or outcome["status"] == "not_run":
