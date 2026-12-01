@@ -4,21 +4,35 @@ import { act } from 'host:package';
 
 const require = createRequire(import.meta.url);
 const first = require('one');
+const short = require('two');
+if (first?.value !== 42 || short !== 42 ||
+    Buffer.byteLength(require.resolve('one')) <= Buffer.byteLength(require.resolve('two'))) {
+  throw Error('expected warmed packages with different resolved path lengths');
+}
+
 let miss;
 try { require('./missing.cjs'); } catch (error) { miss = error; }
 if (miss?.code !== 'MODULE_NOT_FOUND') throw Error('ordinary miss');
 
-// Preserve room to look up a short request while the resolved filename is longer.
-const room = import.meta.dirname.length + 96;
+// Live one-byte buffers step through the native budget while retaining both cache entries.
 const buffers = [];
-while (act('native-room') > room && buffers.length < 4096) buffers.push(Buffer.alloc(1));
-if (!buffers.length || act('native-room') > room) throw Error('native pressure did not reach fixture range');
-
-let quota;
-try { require('one'); } catch (error) { quota = error; }
-if (!(quota instanceof RangeError) || quota.code !== 'ERR_QAPLET_LIMIT') {
-  throw Error('cached require must report native quota after an ordinary miss: ' + quota?.code);
+let roomAtRefusal;
+while (buffers.length < 4096) {
+  buffers.push(Buffer.alloc(1));
+  const room = act('native-room');
+  try {
+    if (require('one') !== first) throw Error('cached identity before native quota');
+  } catch (error) {
+    if (!(error instanceof RangeError) || error.code !== 'ERR_QAPLET_LIMIT') throw error;
+    roomAtRefusal = room;
+    break;
+  }
 }
+if (roomAtRefusal === undefined) throw Error('cached require did not report native quota');
+if (require('two') !== short || act('native-room') > roomAtRefusal) {
+  throw Error('short cached require must still fit at the long path refusal');
+}
+
 buffers.length = 0;
 if (require('one') !== first) throw Error('cached identity after pressure retires');
 act('observe');
