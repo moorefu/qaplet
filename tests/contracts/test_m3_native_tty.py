@@ -50,7 +50,7 @@ class NativeTtyTests(unittest.TestCase):
                     _, errors = preflight(*args)
                     self.assertIn('capture differs', errors[RAW])
 
-    def test_preflight_rejects_oversize_and_omitted_alias_without_reading(self):
+    def test_preflight_rejects_oversize_and_aliases_without_reading(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             cases = {}
@@ -67,9 +67,21 @@ class NativeTtyTests(unittest.TestCase):
             originals = Originals([])
             directory = record_path(root)
             original = root / 'cases' / RAW / 'product' / PTY_LOG
-            original.write_bytes(b'.' * (RAW_LIMITS[PTY_LOG] + 1))
-            rows['product']['raw'][PTY_LOG] = identity(original)
             with patch.object(originals, 'file', side_effect=AssertionError('raw file read before preflight')):
+                _, errors = preflight(originals, directory, cases, 'linux-x64')
+                self.assertEqual(errors, {})
+                for selected in (original, original.with_name(source_fixture(RAW).name)):
+                    with self.subTest(name=selected.name):
+                        unlisted = original.with_name('unlisted')
+                        os.link(selected, unlisted)
+                        try:
+                            _, errors = preflight(originals, directory, cases, 'linux-x64')
+                            self.assertIn('multiple physical links', errors.get(RAW, ''))
+                        finally:
+                            unlisted.unlink()
+
+                original.write_bytes(b'.' * (RAW_LIMITS[PTY_LOG] + 1))
+                rows['product']['raw'][PTY_LOG] = identity(original)
                 _, errors = preflight(originals, directory, cases, 'linux-x64')
                 self.assertIn('exceeds its byte limit', errors[RAW])
 

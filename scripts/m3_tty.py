@@ -126,10 +126,9 @@ def stage_oracle(args, output, report):
     source = args.oracle_receipt.resolve()
     acquired = json.loads(source.read_bytes())
     release = node_oracle.load(node_oracle.LOCK)
-    version_cache = source.parents[3] / '.cache' / 'node-oracle' / release['version']
     files = {'node-oracle.lock.json': node_oracle.LOCK,
-             'SHASUMS256.txt': version_cache / 'SHASUMS256.txt',
-             'SHASUMS256.txt.sig': version_cache / 'SHASUMS256.txt.sig',
+             'SHASUMS256.txt': args.oracle_cache / 'SHASUMS256.txt',
+             'SHASUMS256.txt.sig': args.oracle_cache / 'SHASUMS256.txt.sig',
              'release-key.gpg': source.parent / 'release-key.gpg',
              **{f'signature.{stream}.log': source.parent / 'acquisition-raw' / f'signature.{stream}.log'
                 for stream in ('stdout', 'stderr')}}
@@ -276,7 +275,8 @@ def preflight(originals, directory, cases, target):
             here = directory / 'cases' / case_id / side
             cwd = owned_directory(originals, directory, local, here)
             require(set(row['raw']) == set(raw_names(case_id, target)), 'TTY raw capture inventory differs')
-            files = {name: case_file(originals, ref, here / name, cwd / name, limit=RAW_LIMITS[name])
+            files = {name: case_file(originals, ref, here / name, cwd / name,
+                                     limit=RAW_LIMITS[name], single_link=True)
                      for name, ref in row['raw'].items()}
             command = row['command']
             if target == 'win-x64':
@@ -288,7 +288,7 @@ def preflight(originals, directory, cases, target):
                 require(fingerprint(transcript) == fingerprint(row['raw'][PTY_LOG])
                         and transcript == row['raw'][PTY_LOG], 'Controlling PTY command capture differs')
             name = source_fixture(case_id).name
-            case_file(originals, row['fixture'], here / name, cwd / name, limit=8192)
+            case_file(originals, row['fixture'], here / name, cwd / name, limit=8192, single_link=True)
             result[side] = files
         return result
 
@@ -338,7 +338,11 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
     expected = bridge_arguments(bridge, case_id, argv) if bridge and case_id != HOST_CASE else argv
     require(command['argv'] == expected and record_path(command['cwd']) == here, 'TTY invocation differs')
     windows = target == 'win-x64'
-    require(command['actions'] == expected_actions(case_id, side, windows), 'Native terminal actions differ')
+    actions = command['actions']
+    authored_actions = expected_actions(case_id, side, windows)
+    require(actions == authored_actions
+            and all(type(action[key]) is int for action, authored in zip(actions, authored_actions, strict=True)
+                    for key, value in authored.items() if type(value) is int), 'Native terminal actions differ')
     if not windows:
         require(command['checks']['process_reaped'] is True, 'Controlling PTY process was not reaped')
     for ref in raw.values():
@@ -346,7 +350,8 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
     if windows:
         require(command['api'] == 'CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)'
                 and command['error'] is None and command['timed_out'] is False
-                and command['timeout_seconds'] == 15 and command['resize_order_fixture'] is False
+                and type(command['timeout_seconds']) is int and command['timeout_seconds'] == 15
+                and command['resize_order_fixture'] is False
                 and set(command['cleanup']) == {'process_reaped', 'pseudoconsole_closed', 'handles_closed', 'reader_finished'}
                 and all(item is True for item in command['cleanup'].values()), 'Private Console cleanup differs')
         require(paths[CONSOLE_LOGS[1]].read_bytes() == b'', 'Private Console driver reported an error')
@@ -359,7 +364,9 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
                     'Running Console interpreter differs from the retained executable')
             require(console['argv'] == argv and type(console['pid']) is int and console['pid'] > 0
                     and type(console['exit_code']) is int and console['exit_code'] == command['exit_code']
-                    and console['timed_out'] is False and console['borrower_written'] == 16
+                    and console['timed_out'] is False
+                    and type(console['borrower_written']) is int and console['borrower_written'] == 16
+                    and int_words(before, 5) and int_words(after, 5)
                     and before == [503, 15, 15, 437, 1252] and before == after
                     and b'tty:borrower' in display, 'Console mode restoration or borrowed endpoint reuse differs')
             if case_id in (RAW, UNICODE):
@@ -378,7 +385,9 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
             require(linux_mode(active) and before != active and not active[3] & 0x0b, 'Controlling PTY raw mode differs')
         else:
             require(active is None, 'Unexpected raw-input event on the controlling PTY')
-        require(command['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+        profile = command['profile']
+        require(profile == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+                and type(profile['columns']) is int and type(profile['rows']) is int
                 and command['case'] == ('host' if case_id == HOST_CASE else case_id.removeprefix('32-tty-'))
                 and command['timed_out_and_killed'] is False
                 and command['exit_hook'] is None and command['busy_gate'] is None,

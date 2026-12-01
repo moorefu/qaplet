@@ -1,5 +1,7 @@
 # 第 43 票原生 TTY／Console 复验
 
+## 最初运行与归档
+
 Ubuntu 22.04 WSL2 x86_64 和 Windows x64 使用同一封存供应。Ubuntu 在包外重新链接公开 C Host，Windows 消费同一 APE。SDK 供应提交为 `240d7f025a3b0c5cfde5821866b7cac7923ddde9`。实际集成基线 `9127de467c2474fd472ef6fba95d60894b256a79` 的 1,230 项配方输入与供应的 Git blob 及工作树原始字节逐项一致。固定 Node 为签名的 v24.21.0 对应宿主发行物。该组用例无 npm 输入。
 
 | 原件 | SHA-256 |
@@ -13,7 +15,7 @@ Ubuntu 22.04 WSL2 x86_64 和 Windows x64 使用同一封存供应。Ubuntu 在�
 
 | 目录用例 | Ubuntu WSL2 x64 | Windows x64 |
 | --- | --- | --- |
-| `32-tty-raw` | 真控制 PTY，原版 Node 和产品接收单个 Ctrl+C 字节，读回完整模式／共享 flags，并重新写入借用端点 | 该原始用例限定 Linux 控制 PTY |
+| `32-tty-raw` | 真控制 PTY，原版 Node 和产品接收单个 Ctrl+C 字节，读回完整模式／共享 flags，并重新写入借用端点 | 此归档只证明 Linux 控制 PTY 的 raw 用例 |
 | `32-tty-resize` | 产品和固定 Node 观察到最终 100×33，两次 `TIOCSWINSZ` 实际成功 | 产品观察到 100×33，固定 Node 在两次成功的系统 resize 后触发原夹具期限，退出 1 |
 | `32-tty-sdk-restoration` | 八条 Host 路由、句柄额度拒绝／回滚／重试、公开快照和物理退役通过 | 私有系统 ConPTY 内十条 Host 路由通过，包括直写 Console UTF-16 键记录及 native resize，包括额度拒绝／回滚／重试 |
 | `32-tty-stream-close` | 关闭输入后仍写入输出，原始模式／flags 和借用端点恢复 | 产品输入关闭后仍写入输出，三路 mode 和两种 CP 恢复，父进程再次写入同一 Console |
@@ -29,3 +31,11 @@ Ubuntu 22.04 WSL2 x86_64 和 Windows x64 使用同一封存供应。Ubuntu 在�
 `489f6aa327e3419a3342a5f427de8ad31fe9a0d92dcfc3ffe63a126a1f2b879a`。
 Linux 和 Windows 分别提取归档并独立回读 Ubuntu 五项通过、Windows 三项通过与
 一项 resize 差异。归档重放保留另外三个平台的缺项，整体矩阵为 `incomplete`。
+
+## 私有 ConPTY 原生复验
+
+2026-12-02，源码 `1bbd9b16070800f8e1477565c6119ae00a9f820f` 使用同一封存 SDK 和签名 Node 重跑。Ubuntu WSL2 x64 五项通过。Windows x64 通过 `32-tty-raw`、`32-tty-unicode`、`32-tty-stream-close` 和 `32-tty-sdk-restoration`。
+
+Windows 的 `32-tty-raw` 在私有 ConPTY 先读取宿主模式，确认产品与固定 Node 都进入 raw，再各写入一个 `03` 字节。实际输入模式分别为 `504` 和 `520`，退出后两端恢复模式与代码页 `[503,15,15,437,1252]`，借用端点各写入 16 字节并确认子进程、ConPTY、句柄及读取任务已回收。`32-tty-resize` 的产品通过。固定 Node 在两次成功的 `ResizePseudoConsole` 系统调用后触发原夹具的 3 秒期限并退出 1，归档重放保留该项未通过。
+
+只含文件的 `originals.zip` 有 1,245 个文件，共 412,562,638 字节，SHA-256 为 `67a58ee1918cba866b89abe68d2ab0c4ba95aca8b9ca040aee74ab7ec61fc4d8`。Windows 与 Ubuntu 分别提取同一归档并独立回放，得到上述相同结果。`32-tty-raw` 对五个声明的目标均为必需项，Linux ARM64、macOS ARM64 和 macOS x64 仍为 `not_run`。第 43 票继续为 `in_progress`。[原件目录](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/) · [Windows 独立回读](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/win-x64-summary.json) · [Ubuntu 独立回读](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/linux-x64-summary.json)
