@@ -469,14 +469,13 @@ class M3WorkflowContract(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertIn(m3_stream_oracle.SUITE, m3_ci.current_ci_suites(target, inventory))
 
-    def test_current_ci_requires_sync_files_on_windows_and_linux_and_keeps_darwin_applicable(self):
+    def test_current_ci_requires_sync_files_on_all_native_targets(self):
         from m3_sync_files import SUITE
 
         inventory = m3_ci.catalog()
         for target in m3_ci.TARGETS:
             with self.subTest(target=target):
-                windows_or_linux = target in ('win-x64', 'linux-x64', 'linux-arm64')
-                self.assertEqual(SUITE in m3_ci.current_ci_suites(target, inventory), windows_or_linux)
+                self.assertIn(SUITE, m3_ci.current_ci_suites(target, inventory))
                 self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
