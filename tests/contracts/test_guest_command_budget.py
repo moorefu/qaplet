@@ -161,7 +161,7 @@ class GuestCommandBudget(unittest.TestCase):
                 .replace('/usr/bin/getconf', str(root / 'getconf'))
                 .replace('/proc/uptime', str(root / 'uptime'))
                 .replace('/dev/vport0p1', str(root / 'journal'))
-                .replace('sha256sum /init', 'sha256sum ' + str(script)))
+                .replace('sha256sum /init', 'sha256sum ' + str(script)), encoding='utf-8')
             busybox = root / 'busybox'
             busybox.write_text("""#!/bin/sh
 case "$1" in
@@ -186,23 +186,23 @@ case "$1" in
         exec base64 "$2";;
     *) exec "$@";;
 esac
-""")
+""", encoding="utf-8")
             busybox.chmod(0o755)
             getconf = root / 'getconf'
-            getconf.write_text('#!/bin/sh\necho 65536\n')
+            getconf.write_text('#!/bin/sh\necho 65536\n', encoding='utf-8')
             getconf.chmod(0o755)
-            (root / 'uptime').write_text('20.00 0.00\n')
-            (root / 'utc').write_text('2026-11-30T00:00:00Z\n')
+            (root / 'uptime').write_text('20.00 0.00\n', encoding='utf-8')
+            (root / 'utc').write_text('2026-11-30T00:00:00Z\n', encoding='utf-8')
             process = subprocess.run(['/bin/sh', script], capture_output=True, text=True,
                                      env={**os.environ, 'FIXTURE_ROOT': temporary}, check=True)
             self.assertIn('token CASE probe START 2026-11-30T00:00:00Z', process.stdout)
-            journal = (root / 'journal').read_text()
+            journal = (root / 'journal').read_text(encoding='utf-8')
             records = dict(line.split(' ', 4)[3:] for line in journal.splitlines()
                            if line.startswith('token CASE probe '))
             self.assertEqual(records['UPTIME'], '20.00 20.25')
             self.assertEqual(records['EXIT'], '0')
             self.assertEqual(records['STDOUT'], 'Zml4dHVyZQo=')
-            self.assertEqual((root / 'utc').read_text().strip(), '2026-11-30T00:00:02Z')
+            self.assertEqual((root / 'utc').read_text(encoding='utf-8').strip(), '2026-11-30T00:00:02Z')
             sdk_guest.verify_deadline({'case_id': 'probe', 'started_at': records['START'],
                                        'finished_at': records['END'], 'timeout_seconds': 1}, command)
 
