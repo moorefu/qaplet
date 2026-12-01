@@ -22,13 +22,16 @@ CASES = {
 }
 
 
-class StreamCReplayContract(unittest.TestCase):
+class StreamCFixture:
+    case_specs = CASES
+    scope = 'stream-c'
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         supply = self.root / "supply"
-        build = supply / "stream-c/build.json"
+        build = supply / self.scope / "build.json"
         write_json(build, {})
         producer = supply / "sdk/build.json"
         write_json(producer, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
@@ -42,7 +45,7 @@ class StreamCReplayContract(unittest.TestCase):
                                      supplier=identity(producer), archive=identity(archive),
                                      input_lock=identity(ROOT / "toolchains/qaplet.lock.json")))
         self.output = self.root / "native"
-        self.lane = dict(lineage, schema="qaplet-m3-ci-lane.v1", scope="stream-c", target="win-x64",
+        self.lane = dict(lineage, schema="qaplet-m3-ci-lane.v1", scope=self.scope, target="win-x64",
                          formal_m3=False, build=identity(build), lineage=identity(self.handoff), ci=None,
                          evidence_directory=str(self.output), workspace=str(self.root),
                          commands=[], host_logs={}, cases={},
@@ -50,15 +53,14 @@ class StreamCReplayContract(unittest.TestCase):
                                    kernel="10", page_size=4096),
                          loader={"status": "not_applicable", "route": "Windows PE CreateProcess"})
         self.artifacts, self.fixtures = {}, {}
-        for case_id, (kind, marker) in CASES.items():
+        for case_id, (kind, marker) in self.case_specs.items():
             host = f"qaplet-node-{kind}"
             artifact = build.parent / "artifacts" / (host + ".com")
             artifact.parent.mkdir(exist_ok=True)
             artifact.write_bytes(kind.encode())
             self.artifacts[host] = artifact
             fixtures = []
-            for name in ("budget.mjs", "stop.mjs"):
-                member = f"sdk/node-{kind}/{name}"
+            for member in self.members(kind):
                 fixture = build.parent / "inputs" / member
                 fixture.parent.mkdir(parents=True, exist_ok=True)
                 fixture.write_bytes(member.encode())
@@ -87,20 +89,24 @@ class StreamCReplayContract(unittest.TestCase):
                                                    live_job_members_before_cleanup=[], active_processes=0))
             self.lane["cases"][case_id] = dict(artifact=identity(artifact), fixtures=fixtures, command=command)
 
+    def members(self, kind):
+        return [f"sdk/node-{kind}/{name}" for name in ("budget.mjs", "stop.mjs")]
+
     def replay(self):
         lane = self.output / "lane.json"
         selection = self.root / "selection.json"
         write_json(lane, self.lane)
         write_json(selection, {"schema": "qaplet-m3-native-selection.v1", "handoff": identity(self.handoff),
-                               "native": {"win-x64": {"stream_c": identity(lane)}}})
+                               "native": {"win-x64": {self.scope.replace("-", "_"): identity(lane)}}})
         report = self.root / "matrix.json"
         args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
-        with patch("m3_stream_c.verify_build", return_value=({"ci": None}, self.artifacts, self.fixtures)):
+        with patch(f"m3_{self.scope.replace('-', '_')}.verify_build", return_value=({"ci": None}, self.artifacts, self.fixtures)):
             self.assertEqual(evaluate(args), 1)
         matrix = json.loads(report.read_bytes())
         self.assertEqual(matrix["status"], "incomplete")
         return next(row for row in matrix["native"] if row["target"] == "win-x64")["cases"]
 
+class StreamCReplayContract(StreamCFixture, unittest.TestCase):
     def test_only_exact_stream_budget_cases_score(self):
         result = self.replay()
         self.assertEqual(set(result["pass"]), CASES.keys())
@@ -168,6 +174,57 @@ class StreamCReplayContract(unittest.TestCase):
             result = self.replay()
         self.assertIn("23-readable-budget", result["nonpassing"])
         self.assertNotIn(original, {Path(call.args[0]) for call in digest.call_args_list})
+
+
+class StreamBudgetReplayContract(StreamCFixture, unittest.TestCase):
+    scope = "stream-budget-c"
+    case_specs = {
+        "24-duplex-budget": ("duplex", b"Duplex side budgets and Context retirement: pass\n"),
+        "25-stream-composition-budget": ("composition", b"Stream composition admission and retirement: pass\n"),
+    }
+
+    def members(self, kind):
+        if kind == "composition":
+            return [f"sdk/node-oracle/stream-composition-{name}.mjs" for name in ("budget", "held")]
+        return super().members(kind)
+
+    def setUp(self):
+        super().setUp()
+        for case_id, row in self.lane["cases"].items():
+            command = row["command"]
+            anchor = Path(command["cwd"]) / "case-cwd.txt"
+            anchor.touch()
+            row["cwd_anchor"] = identity(anchor)
+            command["capture"].update(retained_budget_bytes=65536, observed_overshoot_bytes=0,
+                                      observed_temporary_bytes={
+                                          name: ref["size_bytes"] for name, ref in command["logs"].items()
+                                      })
+
+    def test_only_duplex_and_composition_budget_slots_score(self):
+        result = self.replay()
+        self.assertEqual(set(result["pass"]), self.case_specs.keys())
+        self.assertIn("27-mixed-logical-fd", result["not_run"])
+        self.assertIn("25-stream-composition-success", result["not_run"])
+
+    def test_omitted_peer_cannot_hide_hardlinks(self):
+        first, second = self.case_specs
+        left, right = (Path(self.lane["cases"][case]["command"]["stderr_log"]) for case in (first, second))
+        right.unlink()
+        os.link(left, right)
+        del self.lane["cases"][second]
+        with patch("m3_native_matrix.identity", wraps=identity) as digest:
+            result = self.replay()
+        self.assertEqual(result["pass"], [])
+        self.assertIn(first, result["nonpassing"])
+        self.assertIn(second, result["not_run"])
+        self.assertTrue({left, right}.isdisjoint(Path(call.args[0]) for call in digest.call_args_list))
+
+    def test_typed_capture_counter_is_checked(self):
+        name = "25-stream-composition-budget"
+        self.lane["cases"][name]["command"]["capture"]["observed_overshoot_bytes"] = False
+        result = self.replay()
+        self.assertEqual(result["pass"], ["24-duplex-budget"])
+        self.assertIn(name, result["nonpassing"])
 
 
 if __name__ == "__main__":

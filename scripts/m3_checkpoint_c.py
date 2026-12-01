@@ -63,6 +63,7 @@ class PackageBuild:
     hosts: dict
     consumers: str
     compile_defines: dict = field(default_factory=dict)
+    reviewed_inputs: dict = field(default_factory=dict)
 
     @property
     def receipt(self):
@@ -79,6 +80,15 @@ class PackageBuild:
 
 CHECKPOINT_BUILD = PackageBuild('checkpoint-c', FIXTURES, tuple(row[1] for row in MODES.values()),
                                 HOSTS, 'node_checkpoint_consumers')
+
+
+def reviewed_input(spec, name, sealed):
+    require(name not in sealed.namelist(), f'Standalone consumer input shadows an SDK member: {name}')
+    source = spec.input_sources()[name]
+    data = (ROOT / source).read_bytes()
+    require(blob(data)['sha256'] == spec.reviewed_inputs[name],
+            f'Standalone consumer input changed since review: {source}')
+    return data
 
 
 def record_path(path):
@@ -183,7 +193,8 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
                     'Compile public C consumers outside the source checkout')
             report['external'] = str(external)
             for name in sorted({*PUBLIC_ARCHIVES, *spec.input_sources()}):
-                data = sealed.read(name)
+                data = (reviewed_input(spec, name, sealed) if name in spec.reviewed_inputs
+                        else sealed.read(name))
                 actual, retained = external / name, output / 'inputs' / name
                 for path in (actual, retained):
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -249,14 +260,19 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
     retained = {}
     with ZipFile(archive) as sealed:
         for name, record in report['inputs'].items():
-            data = sealed.read(name)
+            data = (reviewed_input(spec, name, sealed) if name in spec.reviewed_inputs else sealed.read(name))
+            expected = blob(data)
+            if name not in spec.reviewed_inputs:
+                require(expected == fingerprint(members[name]), f'Input differs from the sealed SDK inventory: {name}')
             path = selected_file(originals, record['retained'], root / 'inputs' / name)
             require(record_path(record['actual']['path']) == external / name and
-                    fingerprint(record['actual']) == fingerprint(members[name]) == blob(data) and
-                    path.read_bytes() == data, f'Checkpoint input differs from the sealed SDK: {name}')
+                    fingerprint(record['actual']) == expected and path.read_bytes() == data,
+                    f'Public C compiler or fixture input differs: {name}')
             retained[name] = path
     recipe = {entry['path']: entry for entry in producer['sdk_recipe']['files']}
     for name, source in sources.items():
+        if name in spec.reviewed_inputs:
+            continue
         require(fingerprint(identity(ROOT / source)) == fingerprint(recipe[source]) == fingerprint(members[name]),
                 f'Checkpoint input differs from the reviewed source recipe: {source}')
     if driver:

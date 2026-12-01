@@ -149,7 +149,7 @@ def capture_leaf(originals, recorded, local, limit):
     return info
 
 
-def case_inventory(originals, directory, target):
+def case_inventory(originals, directory, target, *, case_names=CASES, anchor=CWD_ANCHOR):
     local = originals.path(str(directory.parent)) / directory.name
     owned(originals, directory, local, stat.S_IFDIR)
     base, local_base = directory / 'cases', local / 'cases'
@@ -157,13 +157,13 @@ def case_inventory(originals, directory, target):
     limits = capture_limits(target)
     inventory = {}
     owners = defaultdict(list)
-    for name in CASES:
+    for name in case_names:
         # Continue checking every surviving expected leaf even when a sibling is absent.
         errors = []
         here, capture = base / name, base / (name + '-capture')
         local_here, local_capture = local_base / name, local_base / capture.name
         # Detect aliases even when a fixed peer directory fails its own validation.
-        for leaf in (local_here / CWD_ANCHOR, *(local_capture / filename for filename in limits)):
+        for leaf in (local_here / anchor, *(local_capture / filename for filename in limits)):
             try:
                 info = leaf.lstat()
             except OSError:
@@ -172,8 +172,8 @@ def case_inventory(originals, directory, target):
                 owners[info.st_dev, info.st_ino].append((name, leaf.name))
         try:
             owned(originals, here, local_here, stat.S_IFDIR)
-            capture_leaf(originals, here / CWD_ANCHOR, local_here / CWD_ANCHOR, 0)
-            require({leaf.name for leaf in local_here.iterdir()} == {CWD_ANCHOR},
+            capture_leaf(originals, here / anchor, local_here / anchor, 0)
+            require({leaf.name for leaf in local_here.iterdir()} == {anchor},
                     f'Unexpected execution case effects: {here}')
         except REPLAY_ERRORS as error:
             errors.append(str(error))

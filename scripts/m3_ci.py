@@ -39,6 +39,7 @@ import m3_product_cli
 import m3_readline_c
 import m3_relocated
 import m3_stdio_c
+import m3_stream_budget_c
 import m3_stream_c
 import m3_util_console_c
 import m3_tty
@@ -76,6 +77,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
+            m3_stream_budget_c.SCOPE: m3_stream_budget_c,
             m3_stdio_c.SCOPE: m3_stdio_c,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
             m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c,

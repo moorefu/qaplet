@@ -47,6 +47,7 @@ import m3_product_cli
 import m3_readline_c
 import m3_relocated
 import m3_stdio_c
+import m3_stream_budget_c
 import m3_stream_c
 import m3_stream_oracle
 import m3_util_console_c
@@ -295,7 +296,8 @@ def catalog():
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
                             ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
                             ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
-                            ("relocated", m3_relocated.CONTRACTS)):
+                            ("relocated", m3_relocated.CONTRACTS),
+                            ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
@@ -2032,7 +2034,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("buffer_c", m3_buffer_c),
-                          ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
+                          ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
+                          ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c), ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
                           ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli)):
@@ -2044,7 +2047,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
             if consumer is m3_signals_cli:
                 require(target in m3_signals_cli.BACKENDS, "No declared system signal route on this target")
-            if consumer is m3_execution_c:
+            if consumer in (m3_execution_c, m3_stream_budget_c):
                 result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
                 lane = consumer.read_lane(originals, receipt)
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
