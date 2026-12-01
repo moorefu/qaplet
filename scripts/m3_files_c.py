@@ -9,7 +9,7 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, fin
                              native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
 from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
-from m3_package_c import checked_file, fixture_graph
+from m3_package_c import checked_file
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit
@@ -75,17 +75,31 @@ def run(output, supply, loader, report, lineage, originals):
         command = supervised([*loader, artifact['path'], mode, fixture['path']], here, TIMEOUT, environment,
                              OUTPUT_LIMIT, stdio='regular-files')
         report['cases'][name] = dict(artifact=artifact, fixture=fixture, command=command)
-        report['cases'][name]['graph'] = fixture_graph(here)
+        report['cases'][name]['graph'] = capture_graph(here)
     outcomes = replay(originals, report, report['lineage'], lineage, report['target'])
     report.update(status='pass' if all(row['status'] == 'pass' for row in outcomes['ordinary'].values()) else 'fail',
                   replay=outcomes)
 
 
+def capture_graph(here):
+    from m3_native_matrix import mutation_tree_entries, mutation_zip_bytes
+
+    entries = mutation_tree_entries(here)
+    files = {name: path for name, path in entries.items() if not name.endswith('/')}
+    directories = sorted(name for name in entries if name.endswith('/'))
+    contents = {name: path.read_bytes() for name, path in files.items()}
+    tree = here.with_name(here.name + '-tree.zip')
+    with tree.open('xb') as archive:
+        archive.write(mutation_zip_bytes({**contents, **dict.fromkeys(directories, b'')}))
+    return {'directories': [name.rstrip('/') for name in directories],
+            'files': {name: identity(path) for name, path in files.items()}, 'tree': identity(tree)}
+
+
 def verify_graph(originals, recorded, local, directory, mode, used):
-    graph = fixture_graph(local)
-    require(set(graph['files']) == set(recorded['files']) and graph['directories'] == recorded['directories'],
-            'The filesystem fixture graph inventory differs from the recorded originals')
-    files = graph['files']
+    from m3_native_matrix import mutation_tree_entries, mutation_zip_bytes
+
+    loose = mutation_tree_entries(local)
+    files = {name for name in loose if not name.endswith('/')}
     if mode == 'directory-limits':
         directories = ['items', 'names']
         expected = {'items/a': b'', 'items/b': b'', 'names/abcd': b''}
@@ -96,14 +110,20 @@ def verify_graph(originals, recorded, local, directory, mode, used):
         directories = ['deep', 'deep/one', 'deep/one/two', 'wide']
         # The traversal budget includes the root. Two of six files are removed before refusal.
         # Native directory enumeration order may differ between filesystems.
-        require(len(files) == 4 and files.keys() <= {f'wide/item{i}' for i in range(6)},
+        require(len(files) == 4 and files <= {f'wide/item{i}' for i in range(6)},
                 'The traversal fixture graph did not retain four of the original six files')
         expected = dict.fromkeys(files, b'')
-    require(graph['directories'] == directories and files.keys() == expected.keys(),
-            'The filesystem fixture graph differs from the reviewed case')
+    entries = {**expected, **dict.fromkeys((name + '/' for name in directories), b'')}
+    require(recorded['directories'] == directories and files == expected.keys() == recorded['files'].keys()
+            and loose.keys() <= entries.keys(), 'The filesystem fixture graph differs from the reviewed case')
+    # File-only native artifact uploads can omit the entire empty depth-limit subtree.
+    canonical = mutation_zip_bytes(entries)
+    tree = checked_file(originals, recorded['tree'], directory.with_name(mode + '-tree.zip'), used)
+    require(tree.stat().st_size == len(canonical) and tree.read_bytes() == canonical,
+            'The filesystem fixture archive differs from the canonical tree')
     for name, contents in expected.items():
         path = checked_file(originals, recorded['files'][name], directory / name, used)
-        require(path == local / name and path.stat().st_size == len(contents) and path.read_bytes() == contents,
+        require(path == loose[name] and path.stat().st_size == len(contents) and path.read_bytes() == contents,
                 'The filesystem fixture graph contains different file contents')
 
 

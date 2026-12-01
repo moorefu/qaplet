@@ -7,12 +7,13 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from m3_native_matrix import CI_SUPPLY, Originals, TARGETS, catalog, replay_public_cases
+from m3_native_matrix import CI_SUPPLY, Originals, TARGETS, catalog, mutation_zip_bytes, replay_public_cases
 from workflow_support import identity, write_json
 
 
@@ -79,7 +80,10 @@ class FilesCReplay(unittest.TestCase):
                 graph = {'files': {name: identity(here / name) for name in files},
                          'directories': sorted(p.relative_to(here).as_posix()
                                                for p in here.rglob('*') if p.is_dir())}
-                return {'artifact': identity(artifact), 'fixture': identity(fixture), 'command': command, 'graph': graph}
+                tree = here.with_name(mode + '-tree.zip')
+                tree.write_bytes(mutation_zip_bytes({**files, **dict.fromkeys((name + '/' for name in graph['directories']), b'')}))
+                return {'artifact': identity(artifact), 'fixture': identity(fixture), 'command': command,
+                        'graph': {**graph, 'tree': identity(tree)}}
 
             directory = '28-directory-c-limits'
             metadata = '28-metadata-work-c'
@@ -97,15 +101,44 @@ class FilesCReplay(unittest.TestCase):
                     'commands': [], 'host_logs': {},
                     'loader': {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}}
 
-            def replay(receipt):
-                path = output / 'lane.json'
+            def replay(receipt, relocated=None):
+                path = (relocated or output) / 'lane.json'
                 write_json(path, receipt)
+                originals = Originals([f'{output}={relocated}'] if relocated else [])
+                ref = {**identity(path), 'path': str(output / 'lane.json')}
                 row = {'cases': {'not_run': sorted(names), 'pass': [], 'nonpassing': {}}}
                 with patch('m3_files_c.verify_build', return_value=({'ci': None}, artifact, fixtures)):
-                    replay_public_cases(Originals([]), {'files_c': identity(path)}, 'win-x64', handoff_ref, handoff, row)
+                    replay_public_cases(originals, {'files_c': ref}, 'win-x64', handoff_ref, handoff, row)
                 return row
 
             self.assertEqual(set(replay(lane)['cases']['pass']), names)
+            upload = root / 'transport.zip'
+            relocated = root / 'transport'
+            with ZipFile(upload, 'w') as transport:
+                for item in output.rglob('*'):
+                    if item.is_file():
+                        transport.write(item, item.relative_to(output).as_posix())
+            with ZipFile(upload) as transport:
+                self.assertTrue(all(not item.is_dir() for item in transport.infolist()))
+                transport.extractall(relocated)
+            self.assertFalse((relocated / 'cases/traversal-limits/deep').exists())
+            self.assertEqual(set(replay(lane, relocated)['cases']['pass']), names)
+
+            forged = deepcopy(lane)
+            del forged['cases'][traversal]['graph']['tree']
+            self.assertIn('tree', replay(forged, relocated)['cases']['nonpassing'][traversal]['reason'])
+            forged = deepcopy(lane)
+            tree = relocated / 'cases/traversal-limits-tree.zip'
+            original = tree.read_bytes()
+            with ZipFile(tree) as archived:
+                members = {name: archived.read(name) for name in archived.namelist()}
+            del members['deep/one/two/']
+            tree.write_bytes(mutation_zip_bytes(members))
+            forged['cases'][traversal]['graph']['tree'] = {**identity(tree),
+                                                         'path': cases[traversal]['graph']['tree']['path']}
+            self.assertIn('canonical', replay(forged, relocated)['cases']['nonpassing'][traversal]['reason'])
+            tree.write_bytes(original)
+
             omitted = deepcopy(lane)
             del omitted['cases'][metadata]
             self.assertEqual(replay(omitted)['cases']['not_run'], [metadata])
