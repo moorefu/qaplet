@@ -25,6 +25,7 @@ import m3_application_evidence
 import m3_checkpoint_c
 import m3_exit_finish
 import m3_format_c
+import m3_json_c
 import m3_package_c
 import m3_path_url_c
 import m3_product_cli
@@ -1535,7 +1536,7 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
     for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("format_c", m3_format_c), ("abort_c", m3_abort_c), ("package_c", m3_package_c),
-                          ("product_cli", m3_product_cli)):
+                          ("json_c", m3_json_c), ("product_cli", m3_product_cli)):
         receipt = provided.get(key)
         if not receipt:
             continue
