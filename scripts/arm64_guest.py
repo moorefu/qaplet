@@ -272,6 +272,16 @@ def cpio(files):
     return gzip.compress(bytes(archive), mtime=0)
 
 
+def elapsed_guest_centiseconds(endpoints):
+    """Decode the kernel's two monotonic uptime samples without rounding."""
+    if not re.fullmatch(r'[0-9]+\.[0-9]{2} [0-9]+\.[0-9]{2}', endpoints):
+        raise ValueError("Malformed guest command uptime")
+    start, finish = (int(sample.replace(".", "")) for sample in endpoints.split())
+    if finish < start:
+        raise ValueError("Guest command uptime is reversed")
+    return finish - start
+
+
 def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     lines = ["#!/bin/sh", "export PATH=/bin:/usr/bin:/sbin", "export TMPDIR=/tmp", "export HOME=/tmp", "export LC_ALL=C", "export TZ=UTC",
              "/bin/busybox mount -t proc proc /proc", "/bin/busybox mount -t sysfs sysfs /sys", "/bin/busybox mount -t devtmpfs devtmpfs /dev",
@@ -289,6 +299,9 @@ def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     def emit(kind, expression):
         lines.append("qaplet_record " + shlex.quote(token + " " + kind + " ") + expression)
     if sdk_64k:
+        lines += ["qaplet_read_uptime() {",
+                  '  read -r uptime idle </proc/uptime || { /bin/busybox poweroff -f; exit 1; }',
+                  "}"]
         emit("INIT_SHA256", '"$(/bin/busybox sha256sum /init | /bin/busybox cut -d \' \' -f 1)"')
     for key, command in (("os", "/bin/busybox uname -s"), ("architecture", "/bin/busybox uname -m"),
                          ("kernel", "/bin/busybox uname -r"), ("page_size", "/usr/bin/getconf PAGESIZE"),
@@ -309,12 +322,18 @@ def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
         emit(prefix + " CWD", '"$(/bin/busybox pwd)"')
         emit(prefix + " START", '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
         deadline = command_timeout(item, timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
+        if sdk_64k:
+            # Keep the live START marker outside the measured interval.
+            lines += ["qaplet_read_uptime", "started_uptime=$uptime"]
         lines.append("/bin/busybox timeout -s KILL " + str(deadline) + " " + shlex.join(item["argv"]) + " >/tmp/stdout 2>/tmp/stderr")
         lines.append("rc=$?")
+        if sdk_64k:
+            lines += ["qaplet_read_uptime", 'finished_at=$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)']
+            emit(prefix + " UPTIME", '"$started_uptime $uptime"')
         emit(prefix + " EXIT", '"$rc"')
         emit(prefix + " STDOUT", '"$(/bin/busybox base64 /tmp/stdout | /bin/busybox tr -d \'\\n\')"')
         emit(prefix + " STDERR", '"$(/bin/busybox base64 /tmp/stderr | /bin/busybox tr -d \'\\n\')"')
-        emit(prefix + " END", '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
+        emit(prefix + " END", '"$finished_at"' if sdk_64k else '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
     for item in data["files"]:
         emit("HASH_AFTER " + item["guest_path"], '"$(/bin/busybox sha256sum ' + shlex.quote(item["guest_path"]) + " | /bin/busybox cut -d ' ' -f 1)\"")
     emit("DONE", "")
@@ -462,9 +481,12 @@ def execute(args, report, directory):
         raise BuildError("Guest transferred payload SHA-256 differs from original files")
     if hashes_after != hashes:
         raise BuildError("Guest payload bytes changed during execution")
+    fields = {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}
+    if sdk_64k:
+        fields.add("UPTIME")
     for item in data["commands"]:
         raw = records.get(item["case_id"], {})
-        if set(raw) != {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}:
+        if set(raw) != fields:
             raise BuildError("Missing complete guest execution: " + item["case_id"])
         stdout = base64.b64decode(raw["STDOUT"], validate=True)
         stderr = base64.b64decode(raw["STDERR"], validate=True)
@@ -473,7 +495,12 @@ def execute(args, report, directory):
         out.write_bytes(stdout)
         err.write_bytes(stderr)
         code = int(raw["EXIT"])
-        passed = code == item["expected_exit_code"] and code != 137
+        deadline = command_timeout(item, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
+        timing = {}
+        if sdk_64k:
+            timing["elapsed_centiseconds"] = elapsed_guest_centiseconds(raw["UPTIME"])
+        within_deadline = timing.get("elapsed_centiseconds", 0) <= deadline * 100
+        passed = code == item["expected_exit_code"] and code != 137 and within_deadline
         text_out, text_err = stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
         passed = passed and ("expected_stdout" not in item or text_out == item["expected_stdout"])
         passed = passed and ("expected_stderr" not in item or text_err == item["expected_stderr"])
@@ -481,16 +508,20 @@ def execute(args, report, directory):
         report["cases"].append({"case_id": item["case_id"], "status": "pass" if passed else "fail", "argv": item["argv"],
             "cwd": raw["CWD"],
             "started_at": raw["START"], "finished_at": raw["END"],
-            "timeout_seconds": command_timeout(item, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k),
+            "timeout_seconds": deadline, **timing,
             "guest_temporary_directory": "/tmp/command-" + item["case_id"],
             "expected": {key: value for key, value in item.items() if key.startswith("expected_") or key == "stderr_contains"}, "exit_code": code,
             "actual": {"stdout": text_out, "stderr": text_err, "exit_code": code},
             "stdout_log": identity(out), "stderr_log": identity(err), "serial_log": report["qemu"]["serial_log"],
             "protocol_log": report["qemu"]["protocol"]["log"],
-            "reason": "Actual full-system guest command and returned raw bytes"})
+            "reason": ("Actual full-system guest command and returned raw bytes" if within_deadline
+                       else "SDK guest command exceeded deadline: " + item["case_id"])})
     # A successful shell fragment cannot turn a kernel timeout/panic into green.
     if executed["exit_code"] != 0 or executed["timed_out"] or done != 1 or set(records) != {item["case_id"] for item in data["commands"]}:
         raise BuildError("Full-system guest did not complete cleanly; see serial log")
+    for case in report["cases"]:
+        if case.get("elapsed_centiseconds", 0) > case["timeout_seconds"] * 100:
+            raise BuildError(case["reason"])
     if any(case["status"] != "pass" for case in report["cases"]):
         raise BuildError("Guest command failed expected exit contract")
     # Recheck every original byte after execution; the transport never patches APEs.

@@ -61,8 +61,14 @@ def verify_deadline(case, expected):
     if declared is not None:
         require(timeout == declared, 'SDK guest explicit timeout differs from authoritative catalog')
     start, end = interval(case)
-    require((end - start).total_seconds() <= timeout, 'SDK guest command exceeded deadline: ' + case['case_id'])
-    return start, end
+    elapsed = (end - start).total_seconds()
+    if 'elapsed_centiseconds' in case:
+        ticks = case['elapsed_centiseconds']
+        require(type(ticks) is int and ticks >= 0, 'SDK guest command elapsed time is malformed')
+        require(ticks <= timeout * 100, 'SDK guest command exceeded deadline: ' + case['case_id'])
+        return ticks / 100
+    require(elapsed <= timeout, 'SDK guest command exceeded deadline: ' + case['case_id'])
+    return elapsed
 
 
 def verify_64k_init(original, manifest, token):
@@ -213,12 +219,15 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
                 require(stdout == expected["expected_stdout"].encode("utf-8") and
                         (expected["stderr_contains"].encode("utf-8") in stderr if "stderr_contains" in expected else stderr == expected["expected_stderr"].encode("utf-8")),
                         "SDK guest raw output failed public contract: " + name)
-            start, end = verify_deadline(case, expected)
+            elapsed = verify_deadline(case, expected)
             if name in ("qaplet.eval-unsettled", "qaplet.run-unsettled"):
-                require((end - start).total_seconds() < 2, "SDK guest unsettled CLI failed immediate-exit contract")
-            selected_cases.append({"case_id": name, "status": "pass", "required": True,
+                require(elapsed < 2, "SDK guest unsettled CLI failed immediate-exit contract")
+            selected_case = {"case_id": name, "status": "pass", "required": True,
                 "artifact_sha256": expected_files[expected["argv"][1]]["sha256"], "sdk_sha256": item["sdk"]["sha256"],
-                "started_at": case["started_at"], "finished_at": case["finished_at"], "timeout_seconds": case["timeout_seconds"]})
+                "started_at": case["started_at"], "finished_at": case["finished_at"], "timeout_seconds": case["timeout_seconds"]}
+            if "elapsed_centiseconds" in case:
+                selected_case["elapsed_centiseconds"] = case["elapsed_centiseconds"]
+            selected_cases.append(selected_case)
         report.update(status="pass", reason="Actual supplied SDK public contracts verified against locked ARM64 kernel and raw serial evidence",
             selection=manifest["selection"], producer_report=selected["producer_report"], guest_report=manifest["guest_report"],
             sdk_sha256=item["sdk"]["sha256"], sdk_recipe_sha256=item["sdk_recipe"]["sha256"], qaplet_commit=item["sdk_recipe"]["git_commit"],

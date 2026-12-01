@@ -123,17 +123,27 @@ class GuestTransportContract(unittest.TestCase):
         payload = work / "probe"
         payload.write_bytes(b"controlled boundary fixture")
         manifest = work / "manifest.json"
+        files = [{"path": str(payload), "guest_path": "/payload/probe",
+                  "sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}]
+        commands = [{"case_id": "probe", "argv": ["/payload/probe"], "expected_exit_code": 7,
+                     "expected_stdout": "fixture\n", "expected_stderr": ""}]
+        options = []
+        if mode == "sdk-late-success":
+            commands[0]["timeout_seconds"] = 1
+            files.append({**files[0], "guest_path": "/payload/ape-aarch64.elf"})
+            commands.append({"case_id": "qaplet-host.m3-cjs",
+                             "argv": ["/payload/ape-aarch64.elf", "/payload/qaplet-host.com", "--m3-cjs",
+                                      "/payload/sdk/modules/cjs-entry.cjs"],
+                             "timeout_seconds": 1800, "expected_exit_code": 0})
+            options = ["--sdk-64k", "--timeout", "2400", "--command-timeout", "60"]
         manifest.write_text(json.dumps({"schema_version": 1, "page_size": 65536,
-            "files": [{"path": str(payload), "guest_path": "/payload/probe",
-                       "sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}],
-            "commands": [{"case_id": "probe", "argv": ["/payload/probe"],
-                "expected_exit_code": 7, "expected_stdout": "fixture\n", "expected_stderr": ""}]}), encoding="utf-8")
+                                       "files": files, "commands": commands}), encoding="utf-8")
         executable = work / "qemu-boundary-fixture"
         executable.write_bytes((ROOT / "tests/contracts/guest_transport_fixture.py").read_bytes())
         executable.chmod(0o755)
         process = subprocess.run([sys.executable, str(CLI), "run", "--manifest", str(manifest),
             "--qemu", str(executable), "--cache", os.environ["QAPLET_GUEST_CACHE"],
-            "--report", str(work / "report.json")], capture_output=True, text=True, timeout=60,
+            "--report", str(work / "report.json"), *options], capture_output=True, text=True, timeout=60,
             env={**os.environ, "QAPLET_TRANSPORT_FIXTURE": mode})
         return process, json.loads((work / "report.json").read_text(encoding="utf-8"))
 
@@ -148,6 +158,15 @@ class GuestTransportContract(unittest.TestCase):
         journal = Path(report["qemu"]["protocol"]["log"]["path"]).read_bytes()
         self.assertNotIn(b" CASE probe START ", console)
         self.assertIn(b" CASE probe START 2026-11-03T10:55:26Z\n", journal)
+
+    def test_late_sdk_command_cannot_pass_with_expected_exit_and_output(self):
+        process, report = self.run_fixture("sdk-late-success")
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertEqual(report["reason"], "SDK guest command exceeded deadline: probe")
+        probe, cjs = report["cases"]
+        self.assertEqual((probe["status"], probe["exit_code"], probe["elapsed_centiseconds"]), ("fail", 7, 101))
+        self.assertEqual(probe["actual"]["stdout"], "fixture\n")
+        self.assertEqual(cjs["status"], "pass")
 
     def test_invalid_guest_journal_or_qemu_exit_cannot_claim_success(self):
         for mode, reason in (("missing-start", "Missing complete guest execution"),

@@ -15,7 +15,8 @@ import zipfile
 
 from build_ape import BuildError, FORBIDDEN, headers
 from arm64_guest import (LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, SDK_64K_CJS_ARGV, SDK_64K_CJS_CASE,
-                         SDK_64K_CJS_TIMEOUT, SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG, protocol_stream)
+                         SDK_64K_CJS_TIMEOUT, SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG,
+                         elapsed_guest_centiseconds, protocol_stream)
 from ci_identity import validate_ci_identity
 from input_lock import component, attach, consume_identity, check_loader_bundle, check_portable_helper
 from evidence import read_json
@@ -211,6 +212,7 @@ class Evidence(EvidencePaths):
 
 # The previous SDK runner recorded the same sealed journal and clock formats.
 PREVIOUS_SDK_64K_RUNNER = ("29fd9b99dd210f0f9f2b452907875ffe98ac114cc53a6d7479b0692d138e7f7c", 34420)
+PRE_UPTIME_SDK_64K_RUNNER = ("98161792e82022f7afdb36b3cf3c98efb65f15e9aef7bff0f8a96083ce99b449", 34438)
 
 
 def verify_sdk_64k_qemu_clock(evidence, item, command, reference, *, suite_timeout=SDK_64K_RUN_TIMEOUT):
@@ -286,11 +288,13 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
             "Actual locked full-system QEMU executable required; qemu-user cannot provide kernel coverage")
     protocol_argv = []
     previous_sdk_64k = False
+    timed_sdk_64k = False
     if qemu.get("protocol") is not None:
         runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
         # Exact historical runners for the ordinary and standalone lifecycle profiles.
         historical_runners = {
             PREVIOUS_SDK_64K_RUNNER,
+            PRE_UPTIME_SDK_64K_RUNNER,
             ("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441),
             ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
             ("3981d7f43e34a4b294fc58467834d4242ed311f2dc6e90f49f8ce237ba957c20", 33916),
@@ -303,7 +307,10 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         observed_runner = item["source"]["runner"]
         runner_id = (observed_runner["sha256"], observed_runner["size_bytes"])
         previous_sdk_64k = sdk_64k and runner_id == PREVIOUS_SDK_64K_RUNNER
-        require(same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)}) or previous_sdk_64k or
+        current_runner = same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)})
+        timed_sdk_64k = sdk_64k and current_runner
+        require(current_runner or previous_sdk_64k or
+                (sdk_64k and runner_id == PRE_UPTIME_SDK_64K_RUNNER) or
                 (not sdk_64k and runner_id in historical_runners),
                 "Guest journal runner source differs from current protocol")
         log = qemu["protocol"]["log"]["path"]
@@ -369,11 +376,14 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
                 '64 KiB SDK guest requires the exact CJS Host deadline and invocation')
     failed_exits = observed_failed_exits or {}
     require(set(failed_exits) <= set(cases), "Selected failed guest case is missing")
+    fields = {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}
+    if timed_sdk_64k:
+        fields.add("UPTIME")
     for name, case in cases.items():
         if qemu.get("protocol") is not None:
             require(case.get("protocol_log") == qemu["protocol"]["log"], "Guest case refers to different protocol evidence")
         raw = records[name]
-        require(set(raw) == {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}, "Incomplete actual guest command")
+        require(set(raw) == fields, "Incomplete actual guest command")
         expected_status = "fail" if name in failed_exits else "pass"
         require(case["status"] == expected_status and case["exit_code"] == failed_exits.get(name, case["exit_code"]) and
                 int(raw["EXIT"]) == case["exit_code"] == case["actual"]["exit_code"] and
@@ -383,6 +393,14 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         if sdk_64k and name == SDK_64K_CJS_CASE:
             max_case_timeout = cjs_timeout
         require(0 < case["timeout_seconds"] <= max_case_timeout, "Guest case deadline missing")
+        if timed_sdk_64k:
+            actual = elapsed_guest_centiseconds(raw["UPTIME"])
+            require(type(case.get("elapsed_centiseconds")) is int and case["elapsed_centiseconds"] == actual,
+                    "SDK guest command elapsed time differs from sealed journal: " + name)
+            require(type(case["timeout_seconds"]) is int and actual <= case["timeout_seconds"] * 100,
+                    "SDK guest command exceeded deadline: " + name)
+        else:
+            require("elapsed_centiseconds" not in case, "Unexpected guest elapsed time without uptime evidence")
         for field in ("stdout", "stderr"):
             actual = base64.b64decode(raw[field.upper()], validate=True)
             require(actual == evidence.read(case[field + "_log"]) and actual.decode("utf-8", "replace") == case["actual"][field], "Guest raw payload differs from serial")

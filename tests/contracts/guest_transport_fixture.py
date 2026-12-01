@@ -33,6 +33,21 @@ body = "".join(token + " " + line + "\n" for line in (
     "CASE probe STDOUT Zml4dHVyZQo=", "CASE probe STDERR ", "CASE probe END 2026-11-03T10:55:26Z",
     "HASH_AFTER /payload/probe " + hashlib.sha256(files["payload/probe"]).hexdigest(), "DONE "))
 mode = os.environ.get("QAPLET_TRANSPORT_FIXTURE", "console-loss")
+if mode == "sdk-late-success":
+    loader = "/payload/ape-aarch64.elf"
+    loader_sha = hashlib.sha256(files[loader.lstrip("/")]).hexdigest()
+    cjs = "qaplet-host.m3-cjs"
+    body = "".join(token + " " + line + "\n" for line in (
+        "INIT_SHA256 " + hashlib.sha256(files["init"]).hexdigest(),
+        "HASH " + loader + " " + loader_sha,
+    )) + body
+    body = body.replace("CASE probe EXIT 7", "CASE probe UPTIME 10.00 11.01\n" + token + " CASE probe EXIT 7")
+    body = body.replace(token + " DONE ", "".join(token + " " + line + "\n" for line in (
+        "CASE " + cjs + " CWD /", "CASE " + cjs + " START 2026-11-03T10:55:28Z",
+        "CASE " + cjs + " UPTIME 12.00 12.10", "CASE " + cjs + " EXIT 0",
+        "CASE " + cjs + " STDOUT ", "CASE " + cjs + " STDERR ",
+        "CASE " + cjs + " END 2026-11-03T10:55:28Z", "HASH_AFTER " + loader + " " + loader_sha,
+    )) + token + " DONE ")
 console = "\n".join(line for line in body.splitlines() if " CASE probe START " not in line) + "\n"
 if mode == "missing-channel":
     console = body
