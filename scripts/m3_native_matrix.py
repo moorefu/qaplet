@@ -185,7 +185,6 @@ SUPPLEMENT = {
     RELOCATION: ("GX-11", "Relocated CLI and package-external C product byte replay"),
 }
 BACKENDS = {
-    "32-tty-raw": ({"linux-x64", "linux-arm64"}, "Actual Linux controlling PTY"),
     "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
     **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
        for mode in m3_format_c.POSIX_PIPE_MODES},
@@ -698,11 +697,13 @@ def case_file_ids(originals, root, local, paths):
             yield info.st_dev, info.st_ino
 
 
-def case_file(originals, ref, expected, local, *, limit):
+def case_file(originals, ref, expected, local, *, limit, single_link=False):
     """Check the claimed path and physical length before any content read."""
     require(recorded_path(ref["path"]) == expected, f"Unexpected original path: {ref['path']}")
     path, info = m3_checkpoint_c.bound_leaf(originals, ref["path"], expected)
     require(same_actual_leaf(path, local), f"Evidence file was redirected: {expected}")
+    if single_link:
+        require(info.st_nlink == 1, f"Original has multiple physical links: {expected}")
     require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size <= limit,
             f"Original exceeds its byte limit or differs in length: {expected}")
     return path
@@ -742,7 +743,7 @@ def preflight_complete_capture(command):
             "Completed capture counters differ from the retained stdout, stderr or budget")
 
 
-def preflight_case_cleanup(originals, command, target, capture, local, *, complete=True):
+def preflight_case_cleanup(originals, command, target, capture, local, *, complete=True, single_link=False):
     group = (command.get("supervisor_cleanup") or {}).get("darwin_group")
     if TARGETS[target][0] != "Darwin":
         require(group is None, "Unexpected Darwin cleanup observations on " + target)
@@ -755,7 +756,8 @@ def preflight_case_cleanup(originals, command, target, capture, local, *, comple
             require(logs.keys() == {"stdout", "stderr"}, "Darwin observation requires exactly stdout and stderr")
             for stream, ref in logs.items():
                 name = f"group-{phase}.{stream}.log"
-                case_file(originals, ref, capture / name, local / name, limit=DARWIN_CLEANUP_LOG_LIMIT)
+                case_file(originals, ref, capture / name, local / name,
+                          limit=DARWIN_CLEANUP_LOG_LIMIT, single_link=single_link)
 
 
 def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):

@@ -176,7 +176,8 @@ def preflight_fixtures(originals, files, names, here, local, sealed):
             'Unexpected process diagnostic fixture inventory')
     for name in names:
         original = sealed[f'{FIXTURES}/{name}']
-        staged = case_file(originals, files[name], here / name, local / name, limit=original.stat().st_size)
+        staged = case_file(originals, files[name], here / name, local / name,
+                           limit=original.stat().st_size, single_link=True)
         require(not staged.samefile(original), 'Case fixture aliases its sealed copy')
 
 
@@ -201,9 +202,10 @@ def preflight_command(originals, command, directory, local, here, target, argv, 
     preflight_complete_capture(command)
     raw = {'stdin': command['stdin'], **command['logs']}
     for stream, filename in STREAMS.items():
-        case_file(originals, raw[stream], capture_dir / filename, local_capture / filename, limit=limits[stream])
+        case_file(originals, raw[stream], capture_dir / filename, local_capture / filename,
+                  limit=limits[stream], single_link=True)
     verify_interval(command)
-    preflight_case_cleanup(originals, command, target, capture_dir, local_capture)
+    preflight_case_cleanup(originals, command, target, capture_dir, local_capture, single_link=True)
     return raw
 
 
@@ -221,7 +223,7 @@ def verify_oracle_warning(stderr, version):
     require(lines.count(marker) == 1 and lines[-1:] == [b'Node.js ' + version.encode('ascii')],
             'Fixed Node did not throw the expected Proxy diagnostic after one actual observer call')
     frames = lines[lines.index(marker) + 1:][:3]
-    patterns = (rb'    at Object\.get \(file:///[^()]+:\d+:\d+\)',
+    patterns = (rb'    at Object\.get \(file:///\S+:\d+:\d+\)',
                 rb'    at process\.onWarning \(node:internal/process/warning:\d+:\d+\)',
                 rb'    at process\.emit \(node:events:\d+:\d+\)')
     require(len(frames) == len(patterns)
@@ -259,7 +261,8 @@ def preflight_warning(originals, row, directory, local, here, target, launcher, 
             and set(inputs) == {package / filename for filename in PROFILE_INPUTS},
             'Unexpected fixed Node profile files')
     for filename in PROFILE_INPUTS:
-        case_file(originals, inputs[package / filename], package / filename, local_package / filename, limit=512)
+        case_file(originals, inputs[package / filename], package / filename, local_package / filename,
+                  limit=512, single_link=True)
     probe = oracle['probe']
     raw['profile'] = preflight_command(originals, probe, directory, local, profile, target,
                                        probe['argv'], 0, {'stdin': 0, 'stdout': 256, 'stderr': 0}, 8 * 1024 * 1024)

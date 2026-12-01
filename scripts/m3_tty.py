@@ -4,9 +4,8 @@
 from functools import partial
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
-import sys
 
 import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, PackageBuild, fingerprint,
@@ -79,6 +78,7 @@ HANDLE_LOG = 'tty-sdk-native-handle-limit.json'
 PTY_LOG = 'terminal.log'
 CONSOLE_LOGS = ('conpty.stdout.log', 'conpty.stderr.log')
 BRIDGE = 'scripts/m3_tty_console_bridge.py'
+BRIDGE_EXECUTABLE = 'bridge/interpreter.exe'
 CONSOLE_MODES = 'console-modes.json'
 RAW_LIMITS = {PTY_LOG: 65536, CONSOLE_LOGS[0]: 65536, CONSOLE_LOGS[1]: 4096,
               MODE_LOG: 8192, HANDLE_LOG: 4096, CONSOLE_MODES: 8192}
@@ -87,8 +87,6 @@ ORACLE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_console.py', 'scr
 
 
 def case_sides(case_id, target):
-    if case_id == RAW and target == 'win-x64':
-        return ()
     if case_id == UNICODE and target == 'win-x64':
         return ('product', 'oracle', 'product-scalars', 'oracle-scalars')
     if case_id in (RAW, RESIZE, UNICODE):
@@ -180,7 +178,7 @@ def invocation(case_id, side, launcher, cli, host, oracle, fixture):
 
 
 def bridge_arguments(bridge, case_id, argv):
-    gate = ['--input-gate'] if case_id == UNICODE else []
+    gate = ['--input-gate'] if case_id in (RAW, UNICODE) else []
     return [bridge['executable']['path'], '-B', bridge['driver']['path'], *gate, *argv]
 
 
@@ -217,13 +215,17 @@ def run(args, output, supply, loader, report, lineage, originals):
         for artifact in (host, cli):
             artifact.chmod(artifact.stat().st_mode | 0o111)
     if target == 'win-x64':
-        report['bridge'] = {'driver': identity(ROOT / BRIDGE), 'executable': identity(sys.executable)}
+        from m3_tty_console_bridge import interpreter_identity
+
+        executable = interpreter_identity()
+        retained = output / BRIDGE_EXECUTABLE
+        retained.parent.mkdir()
+        shutil.copyfile(executable['path'], retained)
+        report['bridge'] = {'driver': identity(ROOT / BRIDGE), 'executable': executable, 'retained': identity(retained)}
     stage_oracle(args, output, report)
     oracle = verify_oracle(originals, report['oracle'], record_path(output), target)
     for case_id in CASES:
         sides = case_sides(case_id, target)
-        if not sides:
-            continue
         report['cases'][case_id] = rows = {}
         source = fixtures[HOLDER] if case_id == HOST_CASE else ROOT / source_fixture(case_id)
         for side in sides:
@@ -249,7 +251,7 @@ def preflight(originals, directory, cases, target):
     def inventory(case_id):
         expected = directory / 'cases' / case_id
         paths = [expected]
-        for side in case_sides(case_id, target) or ('product', 'oracle'):
+        for side in case_sides(case_id, target):
             here = expected / side
             paths.extend([here, *(here / name for name in raw_names(case_id, target)),
                           here / source_fixture(case_id).name])
@@ -276,6 +278,15 @@ def preflight(originals, directory, cases, target):
             require(set(row['raw']) == set(raw_names(case_id, target)), 'TTY raw capture inventory differs')
             files = {name: case_file(originals, ref, here / name, cwd / name, limit=RAW_LIMITS[name])
                      for name, ref in row['raw'].items()}
+            command = row['command']
+            if target == 'win-x64':
+                require(all(command[f'{stream}_log'] == row['raw'][name]['path']
+                            for stream, name in zip(('stdout', 'stderr'), CONSOLE_LOGS, strict=True)),
+                        'Private Console command capture differs')
+            else:
+                transcript = command['transcript']
+                require(fingerprint(transcript) == fingerprint(row['raw'][PTY_LOG])
+                        and transcript == row['raw'][PTY_LOG], 'Controlling PTY command capture differs')
             name = source_fixture(case_id).name
             case_file(originals, row['fixture'], here / name, cwd / name, limit=8192)
             result[side] = files
@@ -328,6 +339,8 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
     require(command['argv'] == expected and record_path(command['cwd']) == here, 'TTY invocation differs')
     windows = target == 'win-x64'
     require(command['actions'] == expected_actions(case_id, side, windows), 'Native terminal actions differ')
+    if not windows:
+        require(command['checks']['process_reaped'] is True, 'Controlling PTY process was not reaped')
     for ref in raw.values():
         originals.file(ref)
     if windows:
@@ -336,20 +349,21 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
                 and command['timeout_seconds'] == 15 and command['resize_order_fixture'] is False
                 and set(command['cleanup']) == {'process_reaped', 'pseudoconsole_closed', 'handles_closed', 'reader_finished'}
                 and all(item is True for item in command['cleanup'].values()), 'Private Console cleanup differs')
-        for stream, name in zip(('stdout', 'stderr'), CONSOLE_LOGS, strict=True):
-            require(command[f'{stream}_log'] == raw[name]['path'], 'Private Console capture path differs')
         require(paths[CONSOLE_LOGS[1]].read_bytes() == b'', 'Private Console driver reported an error')
         display = console_display(paths[CONSOLE_LOGS[0]].read_bytes())
         if case_id != HOST_CASE:
             console = json.loads(paths[CONSOLE_MODES].read_bytes())
             before, active, after = console['before_raw_after']
+            require(console['executable'] == bridge['executable']
+                    and fingerprint(console['executable']) == fingerprint(bridge['retained']),
+                    'Running Console interpreter differs from the retained executable')
             require(console['argv'] == argv and type(console['pid']) is int and console['pid'] > 0
                     and type(console['exit_code']) is int and console['exit_code'] == command['exit_code']
                     and console['timed_out'] is False and console['borrower_written'] == 16
                     and before == [503, 15, 15, 437, 1252] and before == after
                     and b'tty:borrower' in display, 'Console mode restoration or borrowed endpoint reuse differs')
-            if case_id == UNICODE:
-                require(int_words(active, 5) and not active[0] & 7, 'Unicode Console input did not enter raw mode')
+            if case_id in (RAW, UNICODE):
+                require(int_words(active, 5) and not active[0] & 7, 'Console input did not enter raw mode')
     else:
         host = command['host']
         require_native_host(host, target)
@@ -367,8 +381,8 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
         require(command['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
                 and command['case'] == ('host' if case_id == HOST_CASE else case_id.removeprefix('32-tty-'))
                 and command['timed_out_and_killed'] is False
-                and command['exit_hook'] is None and command['busy_gate'] is None
-                and command['transcript'] == raw[PTY_LOG], 'Controlling PTY invocation or capture differs')
+                and command['exit_hook'] is None and command['busy_gate'] is None,
+                'Controlling PTY invocation differs')
         argv_inputs = [arg for arg in argv if arg.startswith('/')]
         require([ref['path'] for ref in command['inputs']] == argv_inputs, 'Controlling PTY executable or fixture inputs differ')
         for ref in command['inputs']:
@@ -376,7 +390,8 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
         display = paths[PTY_LOG].read_bytes()
         require(display.replace(b'\r\n', b'\n').endswith(b'tty:borrower\n'), 'Borrowed PTY endpoint was not reusable')
     if windows and case_id == RESIZE and side == 'oracle' and command['exit_code'] == 1:
-        require(b'Error: terminal resize deadline' not in display,                 'Pinned Node exited 1 at the fixture resize deadline after both successful native resize calls')
+        require(b'Error: terminal resize deadline' not in display,
+                'Pinned Node exited 1 at the fixture resize deadline after both successful native resize calls')
     require(type(command['exit_code']) is int and command['exit_code'] == 0,
             f"Native terminal process exit was {command['exit_code']}")
     require(MARKERS[case_id] in display, 'Native terminal output did not contain the checked fixture result')
@@ -429,15 +444,18 @@ def replay(originals, lane, handoff_ref, handoff, target):
         require(fingerprint(bridge['driver']) == fingerprint(identity(ROOT / BRIDGE))
                 and record_path(bridge['driver']['path']) == record_path(lane['workspace']) / BRIDGE,
                 'Private Console standard-handle bridge differs')
+        executable, retained = bridge['executable'], bridge['retained']
+        require(PureWindowsPath(executable['path']).is_absolute()
+                and fingerprint(executable) == fingerprint(retained),
+                'Measured Console interpreter differs from the retained executable')
+        selected_file(originals, retained, directory / BRIDGE_EXECUTABLE)
     cases = lane['cases']
-    require(isinstance(cases, dict) and set(cases) <= {case_id for case_id in CASES if case_sides(case_id, target)},
+    require(isinstance(cases, dict) and set(cases) <= set(CASES),
             'Unexpected native terminal cases')
     prepared, errors = preflight(originals, directory, cases, target)
     oracle = verify_oracle(originals, lane['oracle'], directory, target)
     result = {}
     for case_id in CASES:
-        if not case_sides(case_id, target):
-            continue
         outcome = result[case_id] = {'kind': ORDINARY, 'status': 'not_run'}
         if case_id not in cases:
             continue

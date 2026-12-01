@@ -113,6 +113,22 @@ class ProcessDiagnosticsReplay(unittest.TestCase):
         self.assertEqual((cases[owner]['status'], cases[borrower]['status'], cases[diagnostics.NOTIFY]['status']),
                          ('not_run', 'fail', 'pass'))
 
+    def test_hardlink_with_unexpected_peer_name_is_rejected_before_hashing(self):
+        name = diagnostics.NATIVE_MEMORY
+        capture = Path(self.lane['cases'][name]['command']['stdout_log'])
+        os.link(capture, capture.parent / 'unlisted.log')
+        original_file = Originals.file
+
+        def fail_if_hashed(originals, record):
+            if record['path'] == str(capture):
+                self.fail('Multiply linked raw evidence was hashed')
+            return original_file(originals, record)
+
+        with patch.object(Originals, 'file', fail_if_hashed):
+            cases = self.replay()['contracts']
+        self.assertEqual(cases[name]['status'], 'fail')
+        self.assertEqual(cases[diagnostics.NATIVE_STATUS]['status'], 'pass')
+
     def test_bad_capture_length_is_rejected_before_hashing(self):
         row = self.lane['cases'][diagnostics.NATIVE_MEMORY]
         original_file = Originals.file
@@ -158,7 +174,7 @@ class ProcessDiagnosticsReplay(unittest.TestCase):
 
     def test_fixed_warning_observation_requires_observer_before_default_printer(self):
         good = (b'Error: unsafe diagnostic getter after observer 1\n'
-                b'    at Object.get (file:///fixture:3:47)\n'
+                b'    at Object.get (file:///C:/works/parent%20(test)/fixture.mjs:3:47)\n'
                 b'    at process.onWarning (node:internal/process/warning:98:15)\n'
                 b'    at process.emit (node:events:526:24)\n\nNode.js v24.21.0\n')
         diagnostics.verify_oracle_warning(good, 'v24.21.0')

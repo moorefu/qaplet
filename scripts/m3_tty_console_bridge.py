@@ -13,13 +13,24 @@ import time
 
 from node_buffer_acceptance import node_environment
 from node_clack_console import check, console_api
-from workflow_support import write_json
+from workflow_support import identity, write_json
 
 
 MODE_LOG = 'console-modes.json'
 
 
+def interpreter_identity():
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetModuleFileNameW.argtypes = [W.HMODULE, W.LPWSTR, W.DWORD]
+    kernel.GetModuleFileNameW.restype = W.DWORD
+    path = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetModuleFileNameW(None, path, len(path))
+    check(0 < length < len(path))
+    return identity(path.value)
+
+
 def run(command, gate):
+    executable = interpreter_identity()
     kernel = console_api()
     kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
     kernel.CreateFileW.restype = W.HANDLE
@@ -71,7 +82,8 @@ def run(command, gate):
         written = W.DWORD()
         marker = '\r\ntty:borrower\r\n'
         check(kernel.WriteConsoleW(handles[1], marker, len(marker), ctypes.byref(written), None))
-        write_json(Path(MODE_LOG), {'argv': command, 'pid': child.pid, 'exit_code': child.returncode,
+        write_json(Path(MODE_LOG), {'executable': executable, 'argv': command, 'pid': child.pid,
+                                  'exit_code': child.returncode,
                                   'timed_out': killed, 'borrower_written': written.value,
                                   'before_raw_after': [before, active, after]})
     return 124 if killed else child.returncode
