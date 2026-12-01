@@ -20,6 +20,7 @@ from foundation import command, host_facts
 from input_lock import component, consume_identity
 import m3_abort_c
 import m3_buffer_c
+import m3_builtin_capabilities
 import m3_checkpoint_c
 import m3_exit_finish_c
 import m3_execution_c
@@ -30,11 +31,15 @@ import m3_format_faults_c
 import m3_json_c
 import m3_package_c
 import m3_path_url_c
+import m3_process_diagnostics
 import m3_process_view_c
+import m3_signals_c
+import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
 import m3_stream_c
 import m3_util_console_c
+import m3_tty
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
@@ -60,15 +65,17 @@ CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
-PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
+PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
+            m3_process_view_c.SCOPE: m3_process_view_c,
+            m3_process_diagnostics.SCOPE: m3_process_diagnostics,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
-            m3_util_console_c.SCOPE: m3_util_console_c,
-            m3_execution_c.SCOPE: m3_execution_c}
+            m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
+            m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 
@@ -438,11 +445,18 @@ def run(args):
         require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
                 'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
-        if args.lane in NATIVE_PUBLIC_CASES:
+        if args.lane in NATIVE_PUBLIC_CASES or args.lane == m3_signals_cli.SCOPE:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
-            NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals)
+            if args.lane == m3_tty.SCOPE:
+                m3_tty.run(args, output, supply, loader, report, lineage, originals)
+            elif args.lane == m3_signals_cli.SCOPE:
+                m3_signals_cli.run(args, output, supply, loader, report, lineage, originals)
+            else:
+                case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
+                               if args.lane == m3_process_diagnostics.SCOPE else {})
+                NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
             return int(report['status'] != 'pass')
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
@@ -678,7 +692,7 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     selected = set(current_ci_suites(args.target, inventory))
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
-                and not case.get('c_route')}
+                and not case.get('c_route') and not case.get('native_route')}
     require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
             not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             expected and set(row['cases']['pass']) == expected,
@@ -735,7 +749,7 @@ def main():
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', *NATIVE_PUBLIC_CASES))
+                                 'm2-c9', m3_signals_cli.SCOPE, *NATIVE_PUBLIC_CASES))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
@@ -743,8 +757,11 @@ def main():
     runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
-        if args.lane in ('oracle', 'commander', 'clack') and not (args.oracle_cache and args.oracle_receipt):
+        if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE) and not (
+                args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
+        if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
+            parser.error('System signal acceptance requires Linux or Windows x64')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:

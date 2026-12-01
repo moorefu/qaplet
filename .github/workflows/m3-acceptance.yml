@@ -107,6 +107,16 @@
           "run": "python scripts/m3_ci.py build-process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package process diagnostic consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public TTY C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package non-TTY Readline C consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-readline-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -180,6 +190,16 @@
           "name": "Build the package-external execution control C consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public builtin capability consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external explicit signal consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-signals-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "id": "upload-supply",
@@ -388,6 +408,11 @@
           "run": "python scripts/m3_ci.py run --lane clack --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/clack --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
         },
         {
+          "name": "Run native PTY and Console signals against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane signals-cli --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/signals-cli --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
           "name": "Run historical public C9 lifecycle and mixed cycles",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}",
           "run": "python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9"
@@ -406,6 +431,16 @@
           "name": "Run sealed-package public C process-view contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-view-c"
+        },
+        {
+          "name": "Run the sealed-package process diagnostics and fixed Node warning comparison",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-diagnostics --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run native x64 TTY contracts with signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
           "name": "Run sealed-package non-TTY Readline contracts",
@@ -471,6 +506,16 @@
           "name": "Run the package-external execution control C contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane execution-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/execution-c"
+        },
+        {
+          "name": "Run sealed-package builtin capability and CLI rejection contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/builtin-capabilities"
+        },
+        {
+          "name": "Run package-external explicit signals and controlled wake probes",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane signals-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/signals-c"
         },
         {
           "name": "Run Qaplet-only public CLI contracts",
