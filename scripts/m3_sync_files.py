@@ -37,13 +37,15 @@ def preflight_file(originals, ref, recorded, local, limit, *, exact=None):
 
 
 def preflight_capture(originals, command, target, cwd, local, limit):
-    from m3_native_matrix import TARGETS, verify_differential_execution
+    from m3_native_matrix import DARWIN_CLEANUP_LOG_LIMIT, TARGETS, verify_differential_execution
 
     require(record_path(command['cwd']) == cwd, 'Filesystem command working directory differs')
     require(type(command['pid']) is int and command['pid'] > 0, 'Filesystem command requires a positive PID')
     verify_differential_execution(command)
-    require(type(command['max_output_bytes']) is int and 0 < command['max_output_bytes'] <= limit,
-            'Filesystem command output bound differs')
+    budget = command['max_output_bytes']
+    retained = command['capture']['retained_budget_bytes']
+    require(type(budget) is int and 0 < budget <= limit and type(retained) is int and retained == budget,
+            'Filesystem command output budget differs')
     require(set(command['logs']) == {'stdout', 'stderr'}, 'Filesystem capture stream inventory differs')
     capture = cwd.with_name(cwd.name + '-capture')
     local_capture = owned_directory(originals, capture, local.with_name(capture.name))
@@ -61,8 +63,11 @@ def preflight_capture(originals, command, target, cwd, local, limit):
         require(group is None, 'Unexpected Darwin filesystem capture')
     require({leaf.name for leaf in local_capture.iterdir()} == files.keys(),
             'Unexpected files in the filesystem capture directory')
-    physical = [preflight_file(originals, ref, capture / name, local_capture / name, command['max_output_bytes'],
+    physical = [preflight_file(originals, ref, capture / name, local_capture / name,
+                               DARWIN_CLEANUP_LOG_LIMIT if name.startswith('group-') else budget,
                                exact=0 if name == 'stdin.bin' else None) for name, ref in files.items()]
+    require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= budget,
+            'Filesystem combined capture exceeds its budget')
     require(len(set(physical)) == len(physical), 'Filesystem captures share a physical file')
     return refs, set(physical)
 

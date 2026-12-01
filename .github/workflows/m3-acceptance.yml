@@ -172,6 +172,16 @@
           "run": "python scripts/m3_ci.py build-util-console-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the package-external synchronous filesystem C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external execution control C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "id": "upload-supply",
           "if": "${{ always() && steps.seal.outcome == 'success' }}",
           "uses": "actions/upload-artifact@v7",
@@ -451,6 +461,16 @@
           "name": "Run sealed-package public util and console contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane util-console-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/util-console-c"
+        },
+        {
+          "name": "Run the package-external synchronous filesystem C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/sync-files-c"
+        },
+        {
+          "name": "Run the package-external execution control C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane execution-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/execution-c"
         },
         {
           "name": "Run Qaplet-only public CLI contracts",

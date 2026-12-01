@@ -110,6 +110,12 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 五个原生目标的 `--current-ci` 默认运行 `stream-contracts`，覆盖 Stream 标识、两种模块格式的 Writable 和 Readable 生命周期。
 独立回读核对每个用例的有界标准流、过程清理和逻辑结果文件。已封存的 `3b80bd4` 和 `2ee7df9e`
 供件按各自固定配方保留原套件清单。使用新供件的当前 CI 收据须包括 Stream 套件。
+Windows 和两个 Linux 目标同时运行同步文件固定 Node 差分。macOS 的同步文件差分仍待以真实宿主验证，
+目录仍将其列为适用。当前 CI 的目录元数据套件保留真实链接及取消原件，Linux 另外保留非特权 DAC 观测。
+封存的 `9127de4` 供件保留原有套件清单。
+
+Ubuntu 从同次密封 SDK 构建同步文件和执行控制的包外 C 消费镜像。五个原生目标运行这些镜像，
+分别以选择中的 `sync_files_c` 和 `execution_c` 回读原始 `lane.json`。
 
 当前 CI 执行 process 套件中的 21 项现行合同，并以独立的当前 process identity 夹具核对已声明的 exit 和 stdio。
 Promise constructor 套件按能力目录的适用平台执行，目前为 Linux x64。

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Build and replay the sealed SDK's Node execution consumers."""
+from collections import defaultdict
 from dataclasses import dataclass
 import stat
 
@@ -155,11 +156,20 @@ def case_inventory(originals, directory, target):
     owned(originals, base, local_base, stat.S_IFDIR)
     limits = capture_limits(target)
     inventory = {}
+    owners = defaultdict(list)
     for name in CASES:
         # Continue checking every surviving expected leaf even when a sibling is absent.
         errors = []
         here, capture = base / name, base / (name + '-capture')
         local_here, local_capture = local_base / name, local_base / capture.name
+        # Detect aliases even when a fixed peer directory fails its own validation.
+        for leaf in (local_here / CWD_ANCHOR, *(local_capture / filename for filename in limits)):
+            try:
+                info = leaf.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                owners[info.st_dev, info.st_ino].append((name, leaf.name))
         try:
             owned(originals, here, local_here, stat.S_IFDIR)
             capture_leaf(originals, here / CWD_ANCHOR, local_here / CWD_ANCHOR, 0)
@@ -171,7 +181,7 @@ def case_inventory(originals, directory, target):
             owned(originals, capture, local_capture, stat.S_IFDIR)
         except REPLAY_ERRORS as error:
             errors.append(str(error))
-            inventory[name] = '; '.join(errors)
+            inventory[name] = errors
             continue
         try:
             extras = {leaf.name for leaf in local_capture.iterdir()} - limits.keys()
@@ -184,8 +194,12 @@ def case_inventory(originals, directory, target):
             except REPLAY_ERRORS as error:
                 errors.append(str(error))
         if errors:
-            inventory[name] = '; '.join(errors)
-    return inventory
+            inventory[name] = errors
+    for matches in owners.values():
+        if len(matches) > 1:
+            for name, filename in matches:
+                inventory.setdefault(name, []).append(f'Execution original aliases another case file: {filename}')
+    return {name: '; '.join(errors) for name, errors in inventory.items()}
 
 
 def preflight_lane(originals, receipt, target):

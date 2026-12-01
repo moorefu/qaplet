@@ -132,9 +132,9 @@ PRE_EXIT_FINISH_CI_SUITES = (
 )
 PRE_STRONG_EXIT_CI_SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
 PRE_STREAM_CI_SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
-CURRENT_CI_SUITES = (*PRE_STREAM_CI_SUITES, m3_stream_oracle.SUITE)
-# The synchronous file suite can be collected independently of the existing CI inventory.
-SUITES = (*CURRENT_CI_SUITES, m3_sync_files.SUITE)
+PRE_SYNC_FILES_CI_SUITES = (*PRE_STREAM_CI_SUITES, m3_stream_oracle.SUITE)
+CURRENT_CI_SUITES = (*PRE_SYNC_FILES_CI_SUITES, m3_sync_files.SUITE)
+SUITES = CURRENT_CI_SUITES
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
@@ -156,9 +156,13 @@ HISTORICAL_CURRENT_CI_RECIPES = {
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
 }
 ROUND_24_CI_SOURCE = "3b80bd409dec5ed9e975b61bf38a52da229d0dda"
+ROUND_28_CI_RECIPE = "e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758"
+PRE_SYNC_FILES_CI_RECIPES = {
+    "9127de467c2474fd472ef6fba95d60894b256a79": ROUND_28_CI_RECIPE,
+}
 PRE_STREAM_CI_RECIPES = {
     ROUND_24_CI_SOURCE: "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
-    "2ee7df9e880c25b17b5f377b9d8352e33b713c17": "e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758",
+    "2ee7df9e880c25b17b5f377b9d8352e33b713c17": ROUND_28_CI_RECIPE,
 }
 PRE_READLINE_PIPE_DRIVER = {
     "sha256": "7233090b5050bc70fdee96b6901831827d75dc811e873b95e29c4472dd98641d",
@@ -390,7 +394,11 @@ def current_ci_suites(target, inventory, suites=CURRENT_CI_SUITES):
     hooks = read(ROOT / PROMISE_HOOKS)["cases"]
     require(hooks, "Promise hook suite must have declared cases")
     applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
-    return [name for name in suites if name != PROMISE_HOOKS or applicable]
+    deferred = {PROMISE_HOOKS} if not applicable else set()
+    if TARGETS[target][0] == "Darwin":
+        # The explicit numeric fixture still needs native Darwin validation.
+        deferred.add(m3_sync_files.SUITE)
+    return [name for name in suites if name not in deferred]
 
 
 def current_process_cases():
@@ -1326,8 +1334,11 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                       for case in declared_cases for role in ("oracle", "product"))]
         directory = report_path.with_name(report_path.stem + "-directory-os")
         try:
+            local_archive = (index.get("scope") is None
+                             and handoff["source"] == "240d7f025a3b0c5cfde5821866b7cac7923ddde9"
+                             and handoff["recipe"] == ROUND_28_CI_RECIPE)
             directory_outcomes = m3_directory_os.replay(originals, receipt, frozen_files, directory, target,
-                                                       oracle_route, route, ordinary)
+                                                       oracle_route, route, ordinary, local_archive=local_archive)
         except m3_directory_os.REPLAY_ERRORS as error:
             directory_outcomes = {case: {"status": "invalid", "reason": str(error)}
                                   for case in m3_directory_os.applicable(target)}
@@ -1987,6 +1998,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
+    requires_directory_os = False
     if scope == CURRENT_CI_SCOPE:
         recipe_sha = HISTORICAL_CURRENT_CI_RECIPES.get(handoff.get("source"))
         if recipe_sha:
@@ -1997,8 +2009,12 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             if archived_recipe and handoff.get("recipe") == archived_recipe:
                 verify_archived_ci_supplier(originals, handoff, archived_recipe)
                 expected_suites = set(current_ci_suites(target, inventory, PRE_STREAM_CI_SUITES))
+            elif (archived_recipe := PRE_SYNC_FILES_CI_RECIPES.get(handoff.get("source"))) and handoff.get("recipe") == archived_recipe:
+                verify_archived_ci_supplier(originals, handoff, archived_recipe)
+                expected_suites = set(current_ci_suites(target, inventory, PRE_SYNC_FILES_CI_SUITES))
             else:
                 expected_suites = set(current_ci_suites(target, inventory))
+                requires_directory_os = True
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
@@ -2020,6 +2036,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index,
                                               selected_acquisition,
                                               historical_current_ci=scope == HISTORICAL_CURRENT_CI_SCOPE)
+            if requires_directory_os and suite_name == DIRECTORY_METADATA:
+                for case in m3_directory_os.applicable(target):
+                    suites[suite_name].setdefault(case, {"status": "not_run", "reason": "Missing Directory OS original"})
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
     required = row["cases"]
@@ -2036,7 +2055,8 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             continue
         results = {name: cases[name] for name in route["cases"]}
         statuses = {item["status"] for item in results.values()}
-        if route["suite"] == m3_stream_oracle.SUITE and "not_run" in statuses and statuses <= {"pass", "not_run"}:
+        if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES) and (
+                "not_run" in statuses and statuses <= {"pass", "not_run"}):
             continue
         required["not_run"].remove(case_id)
         if statuses == {"pass"}:

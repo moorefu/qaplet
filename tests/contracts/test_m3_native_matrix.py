@@ -946,16 +946,17 @@ class OracleInvocationContract(unittest.TestCase):
                 self.check_frozen_historical_inventory(source, has_exit_finish)
 
     def check_frozen_historical_inventory(self, source, has_exit_finish):
-        from m3_native_matrix import (CI_SUPPLY, DIRECTORY_MUTATIONS, catalog, current_ci_suites,
-                                      replay_target_oracle)
+        from m3_native_matrix import (CI_SUPPLY, DIRECTORY_METADATA, DIRECTORY_MUTATIONS, catalog,
+                                      current_ci_suites, replay_target_oracle)
         from m3_exit_finish import STRONG_SUITE, SUITE
         from m3_stream_oracle import SUITE as STREAM_SUITE
+        from m3_sync_files import SUITE as SYNC_FILES_SUITE
         from sdk import digest
 
         target = "linux-x64"
         inventory = catalog()
         selected = set(current_ci_suites(target, inventory))
-        historic = selected - {STREAM_SUITE, STRONG_SUITE}
+        historic = selected - {STREAM_SUITE, STRONG_SUITE, SYNC_FILES_SUITE}
         if not has_exit_finish:
             historic.remove(SUITE)
         pending = "19-strong-exit" if has_exit_finish else "20-hooks"
@@ -992,7 +993,7 @@ class OracleInvocationContract(unittest.TestCase):
 
             with (
                 patch("m3_native_matrix.validate_loader"),
-                patch("m3_native_matrix.oracle_suite", return_value={}) as verify_suite,
+                patch("m3_native_matrix.oracle_suite", side_effect=lambda *args, **kwargs: {}) as verify_suite,
                 patch("m3_native_matrix.HISTORICAL_CURRENT_CI_RECIPES", {source: recipe_hash}, create=True),
             ):
                 result = replay(historic)
@@ -1015,7 +1016,9 @@ class OracleInvocationContract(unittest.TestCase):
                     replay(historic)
                 with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
                     replay(selected - {STREAM_SUITE}, include_new_case=False)
-                self.assertEqual(replay(selected, include_new_case=False)["oracle"]["scope"], "current-ci")
+                current = replay(selected, include_new_case=False)["oracle"]
+                self.assertEqual(current["scope"], "current-ci")
+                self.assertEqual(current["replayed_suites"][DIRECTORY_METADATA]["28-link-metadata-sync"], "not_run")
 
     def test_original_checkpoint_suite_requires_a_validated_historical_inventory(self):
         from m3_native_matrix import (CI_SUPPLY, CHECKPOINTS_ORACLE, PRE_STRONG_EXIT_CI_SUITES, ROUND_20_CI_SOURCE,

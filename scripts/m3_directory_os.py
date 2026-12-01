@@ -30,6 +30,10 @@ GROUP_LOGS = tuple(f"group-{phase}.{stream}.log" for phase in ("before", "after"
 CAPTURE_LIMIT = 16 * 1024
 GROUP_LIMIT = 1024 * 1024
 TIMEOUT = 30
+# The recorded Windows mount point tag must also be checkable on POSIX readers.
+MOUNT_POINT_TAG = 0xA0000003
+LOCAL_DRIVER = {"sha256": "078cde51cc938b26073cd5c1c0876e74dde9c6d1ca01f0b19c0c11247f362487",
+                "size_bytes": 21137}
 STDIO = {"stdio": "regular-files"}
 REPLAY_ERRORS = (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError)
 DAC_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "overlay", "zfs")
@@ -78,7 +82,7 @@ def remove_owned_link(root, case):
         return
     if os.path.lexists(link):
         info = link.lstat()
-        if os.name == "nt" and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT:
+        if os.name == "nt" and info.st_reparse_tag == MOUNT_POINT_TAG:
             link.rmdir()
         elif stat.S_ISLNK(info.st_mode):
             link.unlink()
@@ -220,7 +224,7 @@ def validate_observation(case, role, target, command, observation):
                 "Live link reachability or retirement differs")
         if target == "win-x64":
             target_name = PureWindowsPath(link["readlink"].removeprefix("\\\\?\\"))
-            require(link["tag"] == stat.IO_REPARSE_TAG_MOUNT_POINT and link["type"] == stat.S_IFDIR and
+            require(link["tag"] == MOUNT_POINT_TAG and link["type"] == stat.S_IFDIR and
                     target_name == PureWindowsPath(command["cwd"]) / "target", "Actual Windows junction type or target differs")
         else:
             require(link["tag"] is None and link["type"] == stat.S_IFLNK and
@@ -317,6 +321,7 @@ def preflight_side(originals, side, local_root, case_root, case, role, target):
         require(recorded_path(ref["path"]) == expected, "Directory OS raw path differs: " + relative)
         path, info = bound_leaf(originals, ref["path"], expected)
         require(same_actual_leaf(path, local_root / relative), "Directory OS raw path was redirected: " + relative)
+        require(info.st_nlink == 1, "Directory OS raw capture aliases another physical file: " + relative)
         size = fingerprint(ref)["size_bytes"]
         require(size == info.st_size and size <= limit and (exact is None or size == exact),
                 "Directory OS raw capture length differs: " + relative)
@@ -363,7 +368,7 @@ def preflight_side(originals, side, local_root, case_root, case, role, target):
             {"actual.json", source.name, *side["effects"]}, "Directory OS retained files differ from the recorded effects")
 
 
-def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary):
+def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary, *, local_archive=False):
     from m3_native_matrix import (check_command, check_stdio_cleanup, recorded_path, require, same,
                                   same_actual_leaf, verify_differential_execution)
 
@@ -371,7 +376,8 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
     checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
     driver = ROOT / "scripts/m3_directory_os.py"
     require(recorded_path(extra["driver"]["path"]) == checkout / driver.relative_to(ROOT).as_posix() and
-            same(extra["driver"], identity(driver)), "Directory OS driver differs from the reviewed source")
+            (same(extra["driver"], identity(driver)) or local_archive and same(extra["driver"], LOCAL_DRIVER)),
+            "Directory OS driver differs from the reviewed source")
     originals.file(extra["driver"])
     rows = extra["cases"]
     applicable_cases = applicable(target)

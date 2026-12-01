@@ -68,6 +68,31 @@ class ExecutionReplayTest(unittest.TestCase):
             self.assertIn('error', result['execution_c'])
             self.assertEqual(result['execution_c']['capture_preflight'], errors)
 
+    @unittest.skipIf(os.name == 'nt', 'Requires a POSIX directory symlink')
+    def test_omitted_case_directory_alias_invalidates_selected_capture(self):
+        from m3_execution_c import preflight_lane
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cases = root / 'cases'
+            for case in ('18-c-execution-config', '18-c-total-wait'):
+                cwd = cases / case
+                cwd.mkdir(parents=True)
+                (cwd / 'cwd.anchor').touch()
+                capture = cwd.with_name(case + '-capture')
+                capture.mkdir()
+                for name in ('stdin.bin', 'stdout.log', 'stderr.log'):
+                    (capture / name).touch()
+            selected = cases / '18-c-execution-config-capture'
+            omitted = cases / '18-c-held-deadline-capture'
+            omitted.symlink_to(selected.name, target_is_directory=True)
+            self.assertEqual((selected / 'stdout.log').stat().st_nlink, 1)
+            lane = root / 'lane.json'
+            lane.write_bytes(b'{}')
+            errors = preflight_lane(Originals([]), identity(lane), 'linux-x64')
+            self.assertIn('aliases', errors['18-c-execution-config'])
+            self.assertNotIn('18-c-total-wait', errors)
+
 
 if __name__ == '__main__':
     unittest.main()
