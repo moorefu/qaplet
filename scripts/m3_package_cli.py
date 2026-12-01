@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 import node_oracle
+from m3_checkpoint_c import bound_leaf, fingerprint
 from node_buffer_acceptance import node_environment
 from node_package_review_regression import CASE_DRIVERS, inputs_for
 from workflow_support import identity
@@ -16,6 +17,9 @@ FIXTURES = "tests/fixtures/node-package"
 LEGACY_RUNNER = "scripts/node_package_acceptance.py"
 REVIEW_RUNNER = "scripts/node_package_review_regression.py"
 STDIO = {"stdio": "regular-files"}
+# The first R25 receipts recorded the collector and verifier in this same file.
+ORIGINAL_DRIVER = {"sha256": "47b76859d667cb19d821f30323765735bba34065598bcbabf3dc456d4f5beee5",
+                   "size_bytes": 9624}
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ CASES = {
         "DEP0151", ("legacy-esm-extension/", "legacy-esm-index/")),
 }
 WARNING_HEADING = re.compile(rb"(?:\(node:(\d+)\) )?\[([A-Z]+\d+)\] DeprecationWarning: (.+)")
+PRODUCT_WARNING_DETAIL = b"Legacy package main resolution is deprecated"
 NODE_WARNING_NOTES = (
     b"(Use `node --trace-deprecation ...",
     b"Automatic extension resolution of ",
@@ -74,6 +79,8 @@ def matches_warning(case, role, stderr, pid):
         if match:
             owner, code, detail = match.groups()
             if owner != (str(pid).encode() if role == "oracle" else None) or code != case.warning.encode():
+                return False
+            if role == "product" and detail != PRODUCT_WARNING_DETAIL:
                 return False
             headings.append(detail.replace(b"\\", b"/"))
         elif role != "oracle" or not headings or not line.lstrip().startswith(NODE_WARNING_NOTES):
@@ -126,6 +133,41 @@ def collect(report, raw, oracle, product, timeout, max_output):
         report["status"] = result["status"]
 
 
+def preflight_capture(originals, command, root, local_root, role, target):
+    from m3_native_matrix import preflight_native_c_cleanup, recorded_path, require, same_actual_leaf
+
+    cwd = root / role
+    capture = root / (role + "-capture")
+    local_capture = local_root / capture.name
+    require(recorded_path(command["cwd"]) == cwd
+            and same_actual_leaf(originals.path(str(cwd)), local_root / role)
+            and same_actual_leaf(originals.path(str(capture)), local_capture),
+            "Package CLI case or capture directory was redirected")
+    budget = command["max_output_bytes"]
+    retained_budget = command["capture"]["retained_budget_bytes"]
+    require(type(budget) is int and budget > 0 and type(retained_budget) is int and budget == retained_budget,
+            "Package CLI capture budget differs from the configured budget")
+    require(isinstance(command["logs"], dict) and command["logs"].keys() == {"stdout", "stderr"},
+            "Package CLI raw stream inventory differs")
+    paths = []
+    output_bytes = 0
+    for stream, name in (("stdin", "stdin.bin"), ("stdout", "stdout.log"), ("stderr", "stderr.log")):
+        ref = command["stdin"] if stream == "stdin" else command["logs"][stream]
+        expected = capture / name
+        require(recorded_path(ref["path"]) == expected
+                and (stream == "stdin" or command[stream + "_log"] == ref["path"]),
+                "Package CLI raw stream path differs")
+        path, info = bound_leaf(originals, ref["path"], expected)
+        require(same_actual_leaf(path, local_capture / name), "Package CLI raw stream was redirected")
+        require(fingerprint(ref)["size_bytes"] == info.st_size and (stream != "stdin" or info.st_size == 0),
+                "Package CLI raw stream byte length differs")
+        paths.append(path)
+        output_bytes += info.st_size
+    require(output_bytes <= budget, "Package CLI raw output exceeds the configured capture budget")
+    preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, ("oracle", "product"),
+                               output_budget=budget)
+
+
 def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary_commands):
     from m3_native_matrix import (check_command, check_invocation, recorded_path, require, same,
                                   verify_differential_execution, verify_retained_trees,
@@ -135,7 +177,8 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
     checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
     driver = Path(__file__).resolve()
     require(recorded_path(extra["driver"]["path"]) == checkout / driver.relative_to(ROOT).as_posix() and
-            same(extra["driver"], identity(driver)), "Package CLI driver differs from the reviewed source")
+            (same(extra["driver"], identity(driver)) or same(extra["driver"], ORIGINAL_DRIVER)),
+            "Package CLI driver differs from the reviewed source")
     originals.file(extra["driver"])
     required = {LEGACY_RUNNER, REVIEW_RUNNER, *(case.source for case in CASES.values()),
                 *(f"{FIXTURES}/{name}" for case in CASES.values() for name in case.companions)}
@@ -145,17 +188,25 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
                 "Package CLI input differs from the supplied SDK recipe: " + relative)
         originals.file({**reference, "path": str(checkout / relative)})
     rows = extra["cases"]
-    require(sorted(row["id"] for row in rows) == sorted(CASES),
-            "Complete unique supplemental package CLI cases required")
+    require(isinstance(rows, list), "Supplemental package CLI cases must be a list")
+    case_ids = {row["id"] for row in rows}
+    require(len(case_ids) == len(rows) and case_ids <= CASES.keys(),
+            "Unexpected or duplicate supplemental package CLI cases")
+    if not rows:
+        return {}
     commands = [row[role]["command"] for row in rows for role in ("oracle", "product")]
     verify_suite_capture_uniqueness(originals, [*ordinary_commands, *commands])
+    directory = recorded_path(directory)
+    parent = originals.path(str(directory))
     outcomes = {}
     for row in rows:
         case_id = row["id"]
         case = CASES[case_id]
-        root = recorded_path(directory) / case_id
+        root = directory / case_id
         try:
             mismatches = []
+            for role in ("oracle", "product"):
+                preflight_capture(originals, row[role]["command"], root, parent / case_id, role, target)
             for role, argv in (("oracle", oracle), ("product", product)):
                 side = row[role]
                 command = side["command"]
@@ -186,6 +237,6 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
                     "code": case.warning, "count": len(case.warning_packages),
                     "difference": "Node includes process and package context, while Qaplet prints its generic diagnostic",
                 }
-        except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
+        except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError) as error:
             outcomes[case_id] = {"status": "invalid", "reason": str(error)}
     return outcomes

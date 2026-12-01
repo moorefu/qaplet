@@ -628,7 +628,8 @@ def same_actual_leaf(actual, expected):
     return actual == expected and actual.samefile(expected)
 
 
-def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):
+def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names,
+                               *, output_budget=None):
     """Bind Darwin cleanup logs and their physical identities before any capture read."""
     cleanup = command["supervisor_cleanup"]
     if TARGETS[target][0] != "Darwin":
@@ -641,6 +642,7 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
         logs = group[phase]["logs"]
         require(isinstance(logs, dict) and logs.keys() == {"stdout", "stderr"},
                 "Darwin process-group observation requires exactly stdout and stderr")
+        sample_bytes = 0
         for stream in ("stdout", "stderr"):
             name = f"group-{phase}.{stream}.log"
             ref = logs[stream]
@@ -650,7 +652,10 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
             require(same_actual_leaf(path, local_capture / name), "Darwin process-group raw capture was redirected")
             require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size,
                     "Darwin process-group raw capture byte length differs")
+            sample_bytes += info.st_size
             samples[name] = (info.st_dev, info.st_ino)
+        require(output_budget is None or sample_bytes <= output_budget,
+                "Darwin process-group raw capture exceeds the configured budget")
     sample_ids = set(samples.values())
     physical = distinct_file_ids(streams)
     require(len(sample_ids) == len(samples) and physical.isdisjoint(sample_ids),
@@ -1152,8 +1157,12 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 for row in rows}
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
-        outcomes.update(m3_package_cli.replay(originals, receipt, frozen_files, directory, target,
-                                              oracle_route, route, [oracle["probe"], *commands]))
+        try:
+            supplement = m3_package_cli.replay(originals, receipt, frozen_files, directory, target,
+                                               oracle_route, route, [oracle["probe"], *commands])
+        except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError) as error:
+            supplement = {case_id: {"status": "invalid", "reason": str(error)} for case_id in m3_package_cli.CASES}
+        outcomes.update(supplement)
     return outcomes
 
 
@@ -1182,7 +1191,8 @@ def verify_retained_trees(originals, reports, directory, expected_contents, expe
     expected = {**expected_contents, **dict.fromkeys(expected_directories, b"")}
     canonical = mutation_zip_bytes(expected)
     parent = originals.path(str(directory))
-    originals_to_distinguish = []
+    archives = {}
+    loose_files = []
     for role in ("oracle", "product"):
         local = parent / role
         require(same_actual_leaf(originals.path(str(directory / role)), local),
@@ -1190,23 +1200,31 @@ def verify_retained_trees(originals, reports, directory, expected_contents, expe
         record = reports[role]
         require(isinstance(record, dict), "Invalid filesystem mutation tree identity")
         require("path" in record, record.get("error", "Missing filesystem mutation tree archive"))
-        archive = originals.file(record)
         filename = role + "-tree.zip"
-        require(recorded_path(record["path"]) == directory / filename and same_actual_leaf(archive, parent / filename),
+        expected_archive = directory / filename
+        require(recorded_path(record["path"]) == expected_archive,
                 subject + " tree archive is outside its case")
-        originals_to_distinguish.append(archive)
+        archive, info = m3_checkpoint_c.bound_leaf(originals, record["path"], expected_archive)
+        require(same_actual_leaf(archive, parent / filename), subject + " tree archive is outside its case")
+        require(m3_checkpoint_c.fingerprint(record)["size_bytes"] == info.st_size == len(canonical),
+                subject + " archive differs from the canonical tree")
+        archives[archive] = record
         # The loose artifact may elide empty directories. The independently retained
         # tree must list every directory and agree with every actual loose file.
         loose = mutation_tree_entries(local)
         require(expected_contents.keys() <= loose.keys() <= expected.keys(),
                 "Loose " + subject.lower() + " tree differs from the fixed graph")
-        require(record["size_bytes"] == len(canonical) and archive.read_bytes() == canonical,
-                subject + " archive differs from the canonical tree")
         for name, contents in expected_contents.items():
-            require(loose[name].stat().st_size == len(contents) and loose[name].read_bytes() == contents,
+            expected_file = directory / role / name
+            path, info = m3_checkpoint_c.bound_leaf(originals, str(expected_file), expected_file)
+            require(same_actual_leaf(path, loose[name]) and info.st_size == len(contents),
                     subject + " file differs from the fixed contents: " + name)
-            originals_to_distinguish.append(loose[name])
-    distinct_file_ids(originals_to_distinguish)
+            loose_files.append((name, path, contents))
+    distinct_file_ids([*archives, *(path for _, path, _ in loose_files)])
+    for record in archives.values():
+        require(originals.file(record).read_bytes() == canonical, subject + " archive differs from the canonical tree")
+    for name, path, contents in loose_files:
+        require(path.read_bytes() == contents, subject + " file differs from the fixed contents: " + name)
 
 
 def verify_differential_execution(command):
@@ -1780,7 +1798,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
         if case_id in m3_package_cli.CASES and case_id not in cases:
-            # The original eight-case package suite has no supplemental executions.
+            # Historical or partial package receipts can lack this supplemental execution.
             continue
         results = {name: cases[name] for name in route["cases"]}
         required["not_run"].remove(case_id)
