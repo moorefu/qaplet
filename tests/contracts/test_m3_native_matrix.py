@@ -655,6 +655,7 @@ class OracleInvocationContract(unittest.TestCase):
                               if case["id"] != "07-identity"]
         self.assertEqual(len(active_process_ids), 21)
         hook = "29-guest-promise-constructor-and-file-close"
+        exit_finish = "node-oracle-exit-finish-suite-resolved"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
@@ -671,11 +672,12 @@ class OracleInvocationContract(unittest.TestCase):
                 def observe(args, report):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
-                    report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
-                                       for case_id in case_ids]
+                    report["cases"] = []
+                    if args.suite.stem == exit_finish:
+                        report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
+                                           for case_id in case_ids]
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
                                                       (target == "win-x64" and hook in case_ids)) else "pass"
-                    report["cases"] = []
 
                 host = {"os": system, "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                         "kernel": "test", "page_size": 4096}
@@ -695,7 +697,7 @@ class OracleInvocationContract(unittest.TestCase):
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
-                self.assertIn("20-hooks", seen["node-oracle-exit-finish-suite-resolved"][0])
+                self.assertIn("20-hooks", seen[exit_finish][0])
                 hooks = [value for value in seen.values() if hook in value[0]]
                 self.assertEqual(len(hooks), int(target == "linux-x64"))
                 index = json.loads((args.output_dir / "index.json").read_bytes())
