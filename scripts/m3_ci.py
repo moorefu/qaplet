@@ -22,6 +22,7 @@ import m3_abort_c
 import m3_checkpoint_c
 import m3_format_c
 import m3_path_url_c
+import m3_product_cli
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
@@ -49,6 +50,7 @@ CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
 PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_abort_c.SCOPE: m3_abort_c}
+NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 
 def require(condition, text):
@@ -417,11 +419,11 @@ def run(args):
         require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
                 'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
-        if args.lane in PUBLIC_C:
+        if args.lane in NATIVE_PUBLIC_CASES:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
-            PUBLIC_C[args.lane].run(output, supply, loader, report, lineage, originals)
+            NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals)
             return int(report['status'] != 'pass')
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
@@ -713,7 +715,7 @@ def main():
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', *PUBLIC_C))
+                                 'm2-c9', *NATIVE_PUBLIC_CASES))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)

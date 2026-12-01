@@ -103,6 +103,7 @@ SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当
 | 包外公开 Path/URL C | Ubuntu 从本次密封 SDK 生成一个无故障注入的消费镜像。五个原生目标重放五项公开所有权、预算和退役合同 |
 | Node 原生循环 | 五个目标分别执行 1,000 次生命周期与 100 次混合资源，再只读复核实际屏障与资源退休 |
 | 固定 Node 差分 | 五个目标执行现有公共 CLI 差分套件并重读实际原件，原版档案由 Ubuntu 用固定 release key 验签 |
+| Qaplet 公开 CLI | 五个原生目标验证专属 API 形状、额度与选项拒绝，按当前供件绑定真实命令和原始文件 |
 | 原版 Commander CLI | 五个目标以同次密封 CLI 运行 12 项固定场景。Ubuntu 核验原版 npm 归档与 registry 元数据，原生目标离线物化、执行并重读原始证据 |
 | 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
 
@@ -113,6 +114,8 @@ Promise constructor 套件按能力目录的适用平台执行，目前为 Linux
 Windows 原版 Node 的回调轨迹为 `ready,return,callback`。Qaplet 和 POSIX 原版 Node 的轨迹为
 `backpressure,return,drain,callback`。读取器按实测平台和原始 stderr 字节逐侧核对，并在
 Windows 收据中保留两条轨迹。旧用例的结果由其原 fixture 和时序要求重放。
+Qaplet 专属用例用同一次 Ubuntu 供应的 CLI 单独执行，结果由 `product_cli` 原件读取。
+每项核对夹具、进程监督、实际退出和三个标准流，读取 Readable 额度确认文件并检查拒绝的文件流选项未创建目标。
 实际 Node 可执行文件和差分原件一起上传。真实终端、其他应用和专用 SDK 路线继续
 由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
 路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
