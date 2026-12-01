@@ -6,7 +6,7 @@
 
 | 输入或检查 | 原件事实 |
 | --- | --- |
-| Ubuntu 生产 SDK | ZIP SHA-256 `a4f498ae3e56927000cdc69bc99c722d02eea877e81d3a80d03f481559818f95`，recipe SHA-256 `bf714ef3d47964c12db733a9a71e5cc82b98b07b3600b8c908c67c6fd59b0eed`。[生产原件](https://github.com/moorefu/qaplet/actions/runs/46462506517/artifacts/15398978057) |
+| Ubuntu 生产 SDK | SDK 组件集合 `/sdk/sha256` 为 `a4f498ae3e56927000cdc69bc99c722d02eea877e81d3a80d03f481559818f95`，发布包 ZIP `/package/sha256` 为 `053489cd5dbcbc24eccc169e5198d3adee2b9bacb5547c621b1a469eae021edd`，recipe SHA-256 `bf714ef3d47964c12db733a9a71e5cc82b98b07b3600b8c908c67c6fd59b0eed`。[生产原件](https://github.com/moorefu/qaplet/actions/runs/46462506517/artifacts/15398978057) |
 | QuickJS 固定输入 | 上游 `2833510432045f72915919cef680ba59e5153b16`，补丁 `0014-module-export-atoms.patch` SHA-256 `2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d`。补丁保留包括 NUL 在内的完整导出键。[当轮输入锁](https://github.com/moorefu/qaplet/blob/26c6c6363bca0181d6ac2cf963f0d1a9647da0ac/third_party/quickjs/source.lock.json) |
 | M0 Core Full | `core.json` 记录 `m0_core_status=pass`、`scope=full`、235/235 用例及六目标覆盖。断网验证共 16 项，包括两次构建和 14 个拒绝例。[Full 原件](https://github.com/moorefu/qaplet/actions/runs/46462506517/artifacts/15402368382) · [启动矩阵原件](https://github.com/moorefu/qaplet/actions/runs/46462506517/artifacts/15402669122) |
 | Ubuntu 消费者 | 包消费 112/112，受控故障 25/25，CLI 71/71。[生产原件](https://github.com/moorefu/qaplet/actions/runs/46462506517/artifacts/15398978057) |
