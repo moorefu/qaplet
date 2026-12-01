@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """The public format Host consumes one sealed Ubuntu build on each native target."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
@@ -35,7 +36,8 @@ class NativeFormatCWorkflow(unittest.TestCase):
         self.assertIn("--target ${{ matrix.target }} --runner ${{ matrix.runner }}", run["run"])
 
 class NativeFormatCReplay(unittest.TestCase):
-    def test_rehashed_native_budget_fixture_cannot_use_the_original_success_marker(self):
+    @contextmanager
+    def case_replay(self, name, fixture_bytes, stderr=b""):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             build_dir = root / "supply/format-c"
@@ -54,23 +56,9 @@ class NativeFormatCReplay(unittest.TestCase):
                                      supplier=identity(producer), archive=identity(archive),
                                      input_lock=identity(ROOT / "toolchains/qaplet.lock.json")))
             output = root / "native"
-            name = "12-c-native-byte"
             here = output / "cases" / name
             capture = here.with_name(name + "-capture")
             capture.mkdir(parents=True)
-            fixture_bytes = {
-                "entry.mjs": (
-                    b"import{act}from'host:format';let e;try{await import('./one/a.js')}catch(x){e=x}"
-                    b"if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('native metadata parent quota');"
-                    b"if((await import('./small.mjs')).value!==42)throw Error('native precheck recovery');act('observe');"
-                ),
-                "one/package.json": b'{"type":"module"}'.ljust(200000, b" "),
-                "two/package.json": b'{"type":"module"}\n',
-                "one/a.js": b"export const value=42;\n",
-                "two/b.js": b"export const value=43;\n",
-                "small.mjs": b"export const value=42;\n",
-                "large.mjs": b"export const value=42".ljust(2048, b" "),
-            }
             fixtures = {}
             for relative, data in fixture_bytes.items():
                 path = here / relative
@@ -78,12 +66,12 @@ class NativeFormatCReplay(unittest.TestCase):
                 path.write_bytes(data)
                 fixtures[relative] = identity(path)
             logs = {}
-            for stream, filename, data in (("stdin", "stdin.bin", b""), ("stderr", "stderr.log", b""),
+            for stream, filename, data in (("stdin", "stdin.bin", b""), ("stderr", "stderr.log", stderr),
                                            ("stdout", "stdout.log", b"format public C: pass\n")):
                 path = capture / filename
                 path.write_bytes(data)
                 logs[stream] = identity(path)
-            command = dict(argv=[str(image), "native-byte", str(here)], cwd=str(here), exit_code=0,
+            command = dict(argv=[str(image), name.removeprefix("12-c-"), str(here)], cwd=str(here), exit_code=0,
                            timed_out=False, timeout_seconds=30, max_output_bytes=65536,
                            started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
                            supervisor_reason=None, capture={"truncated": False}, pid=42,
@@ -117,6 +105,24 @@ class NativeFormatCReplay(unittest.TestCase):
                 results = json.loads(report.read_bytes())
                 return next(row["cases"] for row in results["native"] if row["target"] == "win-x64")
 
+            yield replay, here, capture, fixtures, logs
+
+    def test_rehashed_native_budget_fixture_cannot_use_the_original_success_marker(self):
+        name = "12-c-native-byte"
+        fixture_bytes = {
+            "entry.mjs": (
+                b"import{act}from'host:format';let e;try{await import('./one/a.js')}catch(x){e=x}"
+                b"if(!(e instanceof RangeError)||e.code!=='ERR_QAPLET_LIMIT')throw Error('native metadata parent quota');"
+                b"if((await import('./small.mjs')).value!==42)throw Error('native precheck recovery');act('observe');"
+            ),
+            "one/package.json": b'{"type":"module"}'.ljust(200000, b" "),
+            "two/package.json": b'{"type":"module"}\n',
+            "one/a.js": b"export const value=42;\n",
+            "two/b.js": b"export const value=43;\n",
+            "small.mjs": b"export const value=42;\n",
+            "large.mjs": b"export const value=42".ljust(2048, b" "),
+        }
+        with self.case_replay(name, fixture_bytes) as (replay, here, _, fixtures, _):
             self.assertEqual(replay("canonical")["pass"], [name])
             path = here / "one/package.json"
             path.write_bytes(b"{}\n")
@@ -124,3 +130,39 @@ class NativeFormatCReplay(unittest.TestCase):
             substituted = replay("substituted")
             self.assertEqual(substituted["pass"], [])
             self.assertIn("reviewed sealed C source", substituted["nonpassing"][name]["reason"])
+
+    def test_warning_drain_requires_one_typed_warning_and_the_reviewed_fixture(self):
+        name = "12-c-warning-drain"
+        fixture_bytes = {
+            "entry.mjs": (
+                b"import{act}from'host:format';import process from'node:process';"
+                b"process.on('warning',()=>{Promise.resolve().then(()=>act('unsafe'));"
+                b"throw Error('warning listener failure')});await import('./body.js');act('unsafe');\n"
+            ),
+            "body.js": b"export const value=42;\n",
+            "package.json": b"{}\n",
+        }
+        warning = b"[MODULE_TYPELESS_PACKAGE_JSON] Warning: Reparsing ES module\n"
+        with self.case_replay(name, fixture_bytes, warning) as (replay, here, capture, fixtures, logs):
+            self.assertEqual(replay("typed-warning")["pass"], [name])
+            path = capture / "stderr.log"
+            for label, replacement in {
+                "silent": b"",
+                "wrong-code": warning.replace(b"MODULE_TYPELESS_PACKAGE_JSON", b"OTHER_CODE"),
+                "extra-output": warning + b"unexpected diagnostic\n",
+            }.items():
+                with self.subTest(label=label):
+                    path.write_bytes(replacement)
+                    logs["stderr"].update(identity(path))
+                    rejected = replay(label)
+                    self.assertEqual(rejected["pass"], [])
+                    self.assertIn("raw streams differ", rejected["nonpassing"][name]["reason"])
+
+            path.write_bytes(warning)
+            logs["stderr"].update(identity(path))
+            body = here / "body.js"
+            body.write_bytes(b"export const value=43;\n")
+            fixtures["body.js"] = identity(body)
+            rejected = replay("substituted-warning-body")
+            self.assertEqual(rejected["pass"], [])
+            self.assertIn("reviewed sealed C source", rejected["nonpassing"][name]["reason"])
