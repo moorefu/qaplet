@@ -116,6 +116,19 @@
   // core; application iterables are consumed separately by the public facade.
   const nativeArrayFrom=Array.from,NativeArray=Array;
   const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,NativeArray,[_qIterable(value),map,thisArg]));
+  const fromCodePoint=String.fromCodePoint;
+  function _qQueryRun(input,start,hasFragment) {
+    const hash=hasFragment ? apply(arrayMethods.indexOf.value,input,[35,start]) : -1;
+    const end=hash===-1 ? input.length : hash;
+    let text='';
+    // Cap the argument count while converting dense private code point runs.
+    const chunkSize=1024;
+    for(let at=start;at<end;at+=chunkSize) {
+      const chunk=apply(arrayMethods.slice.value,input,[at,at+chunkSize<end ? at+chunkSize : end]);
+      text+=apply(fromCodePoint,undefined,chunk);
+    }
+    return {__proto__:null,text,end};
+  }
   const globals=create(null);
   for(const name of ['Object','Array','String','Number','Boolean','Math','Reflect','RegExp','Set','Map','WeakMap','WeakSet','Symbol','Uint8Array','ArrayBuffer','SharedArrayBuffer','DataView','TypeError','RangeError','Error','TextEncoder','TextDecoder','Promise','parseInt','isNaN'])globals[name]=snapshot(globalThis[name]);
 
@@ -1415,9 +1428,14 @@ _qGet(URLStateMachine,"prototype",false)["parse query"] = function parseQuery(c,
       this.state = "fragment";
     }
   } else if (!isNaN(c)) {
-    _qMember(this,"validateURLUnit",false)(c);
-
-    this.buffer += cStr;
+    if (_qGet(this,"validationErrors",false) === null) {
+      const run = _qQueryRun(_qGet(this,"input",false), _qGet(this,"pointer",false), !_qGet(this,"stateOverride",false));
+      this.buffer += _qGet(run,"text",false);
+      this.pointer = _qGet(run,"end",false) - 1;
+    } else {
+      _qMember(this,"validateURLUnit",false)(c);
+      this.buffer += cStr;
+    }
   }
 
   return true;
@@ -1599,7 +1617,21 @@ if(exports.implementation)setProto(exports.implementation.prototype,null);
 factories["@exodus/bytes/whatwg.js"]=function(require,module,exports){
 const {Object,Array,String,Number,Boolean,Math,Reflect,RegExp,Set,Map,WeakMap,WeakSet,Symbol,Uint8Array,ArrayBuffer,SharedArrayBuffer,DataView,TypeError,RangeError,Error,TextEncoder,TextDecoder,Promise,parseInt,isNaN}=globals;
 const percent=require("whatwg-url/lib/percent-encoding.js");
-exports.percentEncodeAfterEncoding = (encoding,input,set)=>{if(encoding!=="utf-8")throw new (TypeError)("Private URL encoding is UTF-8 only");return _qMember(percent,"utf8PercentEncodeString",false)(input,c=>c<=31||c>126||_qMember(set,"includes",false)(_qMember(String,"fromCodePoint",false)(c)));};
+const needsUTF8Encoding = _qRegex(/[^\x21-\x7E]/);
+exports.percentEncodeAfterEncoding = (encoding, input, set) => {
+  if (encoding !== "utf-8") throw new (TypeError)("Private URL encoding is UTF-8 only");
+  if (_qMember(needsUTF8Encoding,"exec",false)(input) === null) {
+    let needsEscaping = false;
+    for (const char of _qIterable(set)) {
+      if (_qMember(input,"includes",false)(char)) {
+        needsEscaping = true;
+        break;
+      }
+    }
+    if (!needsEscaping) return input;
+  }
+  return _qMember(percent,"utf8PercentEncodeString",false)(input,c => c <= 31 || c > 126 || _qMember(set,"includes",false)(_qMember(String,"fromCodePoint",false)(c)));
+};
 if(exports.implementation)setProto(exports.implementation.prototype,null);
 
 };
@@ -2936,8 +2968,8 @@ function parseUrlencoded(input) {
     name = replaceByteInByteSequence(name, 0x2B, 0x20);
     value = replaceByteInByteSequence(value, 0x2B, 0x20);
 
-    const nameString = utf8DecodeWithoutBOM(percentDecodeBytes(name));
-    const valueString = utf8DecodeWithoutBOM(percentDecodeBytes(value));
+    const nameString = utf8DecodeWithoutBOM(_qMember(name,"includes",false)(0x25) ? percentDecodeBytes(name) : name);
+    const valueString = utf8DecodeWithoutBOM(_qMember(value,"includes",false)(0x25) ? percentDecodeBytes(value) : value);
 
     _qMember(output,"push",false)(_qArray([nameString, valueString]));
   }

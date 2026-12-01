@@ -14,8 +14,22 @@ def main():
       'whatwg-url/lib/URLSearchParams.js':'exports.createImpl=(global,args,options)=>new (require("./URLSearchParams-impl").implementation)(global,args,options);',
       'whatwg-url/lib/URL.js':'exports.createImpl=(global,args)=>new (require("./URL-impl").implementation)(global,args);',
       '@exodus/bytes/encoding.js':'// Legacy encodings are not part of the selected public UTF-8 URL surface.\n',
-      '@exodus/bytes/whatwg.js':'''const percent=require("whatwg-url/lib/percent-encoding.js");
-exports.percentEncodeAfterEncoding=(encoding,input,set)=>{if(encoding!=="utf-8")throw new TypeError("Private URL encoding is UTF-8 only");return percent.utf8PercentEncodeString(input,c=>c<=31||c>126||set.includes(String.fromCodePoint(c)));};'''}
+      '@exodus/bytes/whatwg.js':r'''const percent=require("whatwg-url/lib/percent-encoding.js");
+const needsUTF8Encoding = /[^\x21-\x7E]/;
+exports.percentEncodeAfterEncoding = (encoding, input, set) => {
+  if (encoding !== "utf-8") throw new TypeError("Private URL encoding is UTF-8 only");
+  if (needsUTF8Encoding.exec(input) === null) {
+    let needsEscaping = false;
+    for (const char of set) {
+      if (input.includes(char)) {
+        needsEscaping = true;
+        break;
+      }
+    }
+    if (!needsEscaping) return input;
+  }
+  return percent.utf8PercentEncodeString(input, c => c <= 31 || c > 126 || set.includes(String.fromCodePoint(c)));
+};'''}
     def resolve(parent,spec):
         if spec in ('@exodus/bytes/encoding.js','@exodus/bytes/whatwg.js'):return spec
         if spec=='punycode/':return 'punycode/punycode.js'
@@ -36,6 +50,43 @@ exports.percentEncodeAfterEncoding=(encoding,input,set)=>{if(encoding!=="utf-8")
             for old,new in replacements:
                 if source.count(old)!=1:raise ValueError('URL adaptation drift '+old)
                 source=source.replace(old,new)
+        if key=='whatwg-url/lib/url-state-machine.js':
+            # Without diagnostic collection, query handling only needs the
+            # remaining code points up to the same fragment delimiter.
+            marker='''    this.validateURLUnit(c);
+
+    this.buffer += cStr;
+  }
+
+  return true;
+};
+
+URLStateMachine.prototype["parse fragment"]'''
+            if source.count(marker)!=1:
+                raise ValueError('URL query run adaptation drift')
+            source=source.replace(marker,'''    if (this.validationErrors === null) {
+      const run = _qQueryRun(this.input, this.pointer, !this.stateOverride);
+      this.buffer += run.text;
+      this.pointer = run.end - 1;
+    } else {
+      this.validateURLUnit(c);
+      this.buffer += cStr;
+    }
+  }
+
+  return true;
+};
+
+URLStateMachine.prototype["parse fragment"]''')
+        if key=='whatwg-url/lib/urlencoded.js':
+            # The two fields are only read by the decoder. Fields without a
+            # percent byte already contain the decoded byte sequence.
+            for field in ('name','value'):
+                marker=f'utf8DecodeWithoutBOM(percentDecodeBytes({field}))'
+                if source.count(marker)!=1:
+                    raise ValueError('URL encoded-field adaptation drift '+field)
+                source=source.replace(marker,
+                    f'utf8DecodeWithoutBOM({field}.includes(0x25) ? percentDecodeBytes({field}) : {field})')
         if key=='whatwg-url/lib/encoding.js':
             # Module URL parsing owns temporary byte views within the engine
             # heap. They never escape to application code as managed backing.
