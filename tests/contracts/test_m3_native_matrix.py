@@ -16,11 +16,51 @@ sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_current_process_suite,
                               replay_oracle_case, replay_relocated,
-                              verify_case_files,
+                              verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 import sdk_node_example
 from workflow_support import identity, write_json
+
+
+class PackageResolutionRouteContract(unittest.TestCase):
+    def test_fixed_package_tree_requires_exact_companion_spelling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "entry.cjs").touch()
+            wrong_spelling = "node_modules/sample/Package.json"
+            package = root / wrong_spelling
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"{}")
+            verify_package_tree(Originals([]), str(root), "entry.cjs", [wrong_spelling])
+            with self.assertRaisesRegex(ValueError, "case tree differs from the fixed graph"):
+                verify_package_tree(Originals([]), str(root), "entry.cjs", ["node_modules/sample/package.json"])
+
+    def test_catalog_routes_only_source_asserted_package_contracts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            catalog = json.loads(report.read_bytes())
+        suite = "tests/fixtures/node-package/oracle-suite.json"
+        cases = catalog["cases"]
+        formal = {"13-conditions.cjs", "13-conditions.mjs", "13-targets.cjs", "13-targets.mjs", "13-create-require.mjs"}
+        self.assertEqual({case_id for case_id, case in cases.items()
+                          if case["route"] and case["route"]["suite"] == suite}, formal)
+        entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
+        for case_id in formal:
+            with self.subTest(case_id=case_id):
+                run_id = case_id.replace(".", "-")
+                self.assertEqual(cases[case_id]["route"], {"suite": suite, "cases": [run_id]})
+                self.assertEqual((ROOT / cases[case_id]["source"]), (ROOT / suite).parent / entries[run_id]["fixture"])
+                self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in catalog["native"]})
+        self.assertEqual(set(entries) - {case_id.replace(".", "-") for case_id in formal},
+                         {"13-entry-cjs", "13-search-cjs", "13-search-mjs"})
+        for entry in entries.values():
+            self.assertEqual(entry["stdio"], "regular-files")
+            self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
+            self.assertEqual(len(entry["inputs"]), len(set(entry["inputs"])))
+            self.assertIn("package.json", entry["inputs"])
+            self.assertTrue(all(((ROOT / suite).parent / name).is_file() for name in entry["inputs"]))
 
 
 class RelocationReplayContract(unittest.TestCase):
