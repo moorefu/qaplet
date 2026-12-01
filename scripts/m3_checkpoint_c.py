@@ -65,6 +65,7 @@ class PackageBuild:
     compile_defines: dict = field(default_factory=dict)
     reviewed_inputs: dict = field(default_factory=dict)
     sealed_files: tuple = ()
+    extra_sources: dict = field(default_factory=dict)
 
     @property
     def receipt(self):
@@ -72,6 +73,8 @@ class PackageBuild:
 
     def input_sources(self):
         sources = {f'sdk/{source}': f'tests/native/{repo}' for source, repo, _ in self.hosts.values()}
+        for units in self.extra_sources.values():
+            sources.update({f'sdk/{source}': f'tests/native/{repo}' for source, repo in units})
         sources[PUBLIC_HEADER] = 'include/qaplet.h'
         for name in self.fixture_files:
             member = PurePosixPath(self.fixtures) / name
@@ -300,22 +303,32 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
     sdk = external / 'sdk'
     artifacts = {}
     build_dir = root / 'evidence'
-    require(len(report['commands']) == 7 * len(spec.hosts) and len(report['build_logs']) == 14 * len(spec.hosts),
+    command_count = 7 * len(spec.hosts) + sum(len(units) for units in spec.extra_sources.values())
+    require(len(report['commands']) == command_count and len(report['build_logs']) == 2 * command_count,
             'Incomplete checkpoint compiler, repack or audit command inventory')
-    for index, ((name, (source, _, wraps)), artifact, packing, consumer) in enumerate(
-            zip(spec.hosts.items(), report['artifacts'], report['packing'], report[spec.consumers], strict=True)):
+    offset = 0
+    for (name, (source, _, wraps)), artifact, packing, consumer in zip(
+            spec.hosts.items(), report['artifacts'], report['packing'], report[spec.consumers], strict=True):
         require(artifact['name'] == packing['name'] == name and artifact['audit']['status'] == 'pass' and
                 artifact['audit']['forbidden_service_symbols'] == [], f'Missing audited checkpoint APE: {name}')
         binary = root / ARTIFACTS / (name + '.com')
         path = selected_file(originals, artifact, binary)
         artifacts[name] = path
         work = external / 'build' / name
-        obj, ape = work / 'host.o', work / (name + '.com')
-        source_input = report['inputs']['sdk/' + source]['actual']
-        require(consumer == {'source': source_input, 'archive': report['inputs'][PUBLIC_ARCHIVES[0]]['actual'],
+        ape = work / (name + '.com')
+        extra = [unit for unit, _ in spec.extra_sources.get(name, ())]
+        units = [source, *extra]
+        objects = [work / 'host.o', *(work / Path(unit).with_suffix('.o') for unit in extra)]
+        source_inputs = [report['inputs']['sdk/' + unit]['actual'] for unit in units]
+        expected_consumer = {'source': source_inputs[0], 'archive': report['inputs'][PUBLIC_ARCHIVES[0]]['actual'],
                              'include_directories': [str(sdk / 'include')], 'private_headers': False,
-                             'wrapped_symbols': list(wraps)}, f'Checkpoint C compile boundary differs: {name}')
-        compile_call, link, repack, pecheck, x64, arm64, imports = report['commands'][index * 7:(index + 1) * 7]
+                             'wrapped_symbols': list(wraps)}
+        if extra:
+            expected_consumer['extra_sources'] = source_inputs[1:]
+        require(consumer == expected_consumer, f'Checkpoint C compile boundary differs: {name}')
+        end = offset + len(units) + 6
+        *compile_calls, link, repack, pecheck, x64, arm64, imports = report['commands'][offset:end]
+        offset = end
         require(packing['commands'] == [link, repack, pecheck] and artifact['audit']['commands'] == [x64, arm64, imports],
                 f'Checkpoint build command subjects differ: {name}')
         require(packing['repacked_output']['path'] == str(ape) and
@@ -323,7 +336,7 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
                 packing['packer'] == helpers['packer'] and packing['embedded_arm64_loader'] == helpers['loader'],
                 f'Checkpoint repack differs from the audited APE: {name}')
         selected_file(originals, packing['original_packer_output'], build_dir / 'packing' / (name + '.original-packer.com'))
-        verify_link_inputs(link['argv'], str(compiler), [str(obj)], str(external / PUBLIC_ARCHIVES[0]), wraps)
+        verify_link_inputs(link['argv'], str(compiler), list(map(str, objects)), str(external / PUBLIC_ARCHIVES[0]), wraps)
         require(link['argv'][-1] == str(ape), f'Checkpoint link output differs: {name}')
         sidecars = [binary.with_suffix(suffix) for suffix in ('.com.dbg', '.aarch64.elf')]
         actual_sidecars = [selected_file(originals, record, file) for record, file in
@@ -332,14 +345,17 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
         for actual, expected in zip(observed['sidecars'], artifact['headers']['sidecars'], strict=True):
             actual['path'] = expected['path']
         require(observed == artifact['headers'], f'Checkpoint portable headers differ: {name}')
-        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(name, ()),
-                        '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
+        for command, unit, obj in zip(compile_calls, units, objects, strict=True):
+            argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(name, ()),
+                            '-I' + str(sdk / 'include'), '-c', sdk / unit, '-o', obj]
+            label = 'compile' if unit == source else 'compile-' + Path(unit).stem
+            verify_build_command(originals, command, argv_compile, work, report['build_logs'], build_dir,
+                                 name + '-' + label, COMPILE_TIMEOUT)
         argv_repack = [helpers['packer']['path'], '-V', '-1', '-l', tree / 'ape-x86_64.elf', '-l',
                        helpers['loader']['path'], '-M', tree / 'ape-m1.c', '-o', ape,
                        ape.with_suffix('.com.dbg'), ape.with_suffix('.aarch64.elf')]
         loader = tree / 'ape-x86_64.elf'
         calls = [
-            (compile_call, argv_compile, work, 'compile', COMPILE_TIMEOUT),
             (link, link['argv'], work, 'link', COMPILE_TIMEOUT),
             (repack, argv_repack, work, 'repack', COMPILE_TIMEOUT),
             (pecheck, [tree / 'pecheck', ape], work, 'repacked-pecheck', TIMEOUT),
@@ -350,9 +366,9 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
         streams = [verify_build_command(originals, command, argv, cwd, report['build_logs'], build_dir,
                                         name + '-' + label, budget)
                    for command, argv, cwd, label, budget in calls]
-        require(all(stream.strip() for stream in streams[4:6]) and b'DLL Name:' in streams[6],
+        require(all(stream.strip() for stream in streams[3:5]) and b'DLL Name:' in streams[5],
                 f'Incomplete checkpoint link and PE audit: {name}')
-        audit_text = streams[4:]
+        audit_text = streams[3:]
         for arch, item in zip(('x86_64', 'aarch64'), artifact['audit']['maps'], strict=True):
             layout = selected_file(originals, item, root / ARTIFACTS / (name + '.' + arch + '.map')).read_bytes()
             require(b'Linker script and memory map' in layout and b'LOAD ' in layout, f'Missing checkpoint link map: {arch}')

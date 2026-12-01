@@ -162,6 +162,11 @@
           "run": "python scripts/m3_ci.py build-abort-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build sealed Abort engine first-cause and wrapped GC Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-abort-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C resolver consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-package-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -506,6 +511,11 @@
           "name": "Run sealed-package public Abort/EventTarget C contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane abort-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/abort-c"
+        },
+        {
+          "name": "Run Abort engine first-cause and wrapped GC probes",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane abort-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/abort-engine-c"
         },
         {
           "name": "Run sealed-package public C resolver contracts",
