@@ -63,6 +63,7 @@ class PackageBuild:
     hosts: dict
     consumers: str
     compile_defines: dict = field(default_factory=dict)
+    sealed_files: tuple = ()
 
     @property
     def receipt(self):
@@ -182,7 +183,7 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
             require(not external.is_relative_to(main) and not external.is_relative_to(ROOT),
                     'Compile public C consumers outside the source checkout')
             report['external'] = str(external)
-            for name in sorted({*PUBLIC_ARCHIVES, *spec.input_sources()}):
+            for name in sorted({*PUBLIC_ARCHIVES, *spec.input_sources(), *spec.sealed_files}):
                 data = sealed.read(name)
                 actual, retained = external / name, output / 'inputs' / name
                 for path in (actual, retained):
@@ -244,7 +245,7 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
             and external.name.startswith(f'qaplet-m3-{spec.scope}-'), 'Checkpoint build directory was not external')
     members = {row['file']: row for row in producer['package']['members']}
     sources = spec.input_sources()
-    require(set(report['inputs']) == {*PUBLIC_ARCHIVES, *sources},
+    require(set(report['inputs']) == {*PUBLIC_ARCHIVES, *sources, *spec.sealed_files},
             'Public C sealed compiler and fixture input inventory differs')
     retained = {}
     with ZipFile(archive) as sealed:
@@ -263,7 +264,9 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
         require(fingerprint(identity(ROOT / driver)) == fingerprint(recipe[driver]),
                 'Public C build driver differs from the reviewed source recipe')
     artifacts = verify_artifacts(originals, report, producer, root, external, checkout, spec)
-    return producer, artifacts, {name: retained[name] for name in sources if name.startswith(spec.fixtures + '/')}
+    fixture_inputs = {name: retained[name] for name in sources if name.startswith(spec.fixtures + '/')}
+    fixture_inputs.update({name: retained[name] for name in spec.sealed_files})
+    return producer, artifacts, fixture_inputs
 
 
 def verify_artifacts(originals, report, producer, root, external, checkout, spec):

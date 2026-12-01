@@ -21,6 +21,7 @@ from input_lock import component, consume_identity
 import m3_abort_c
 import m3_buffer_c
 import m3_checkpoint_c
+import m3_child_sdk_c
 import m3_exit_finish_c
 import m3_execution_c
 import m3_files_c
@@ -68,7 +69,8 @@ PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
             m3_util_console_c.SCOPE: m3_util_console_c,
-            m3_execution_c.SCOPE: m3_execution_c}
+            m3_execution_c.SCOPE: m3_execution_c,
+            m3_child_sdk_c.SCOPE: m3_child_sdk_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 

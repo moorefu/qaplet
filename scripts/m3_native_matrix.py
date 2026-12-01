@@ -24,6 +24,7 @@ import m3_abort_c
 import m3_buffer_c
 import m3_application_evidence
 import m3_checkpoint_c
+import m3_child_sdk_c
 import m3_checkpoint_cli
 import m3_directory_os
 import m3_exit_finish
@@ -1945,7 +1946,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c),
-                          ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
+                          ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
+                          ("child_sdk_c", m3_child_sdk_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
@@ -1958,6 +1960,9 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_leaf(originals, receipt["path"], expected_receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, result["capture_preflight"])
+            elif consumer is m3_child_sdk_c:
+                lane = consumer.read_lane(originals, receipt)
+                outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
             else:
                 lane = originals.read(receipt)
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
