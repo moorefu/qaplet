@@ -56,7 +56,7 @@ class EventCase:
     fixture: str
     mode: str | None
     kind: str = ORDINARY
-    stdout_prefix: bytes = b''
+    stdout_prefixes: tuple = (b'',)
     stderr_prefix: bytes = b''
     warnings: int = 0  # -1 means one or more, with the count depending on the actual resource budget.
     target: str | None = None
@@ -73,13 +73,14 @@ class EventCase:
     @property
     def stdout(self):
         if self.kind == CONTROLLED:
-            return RETIREMENT_MARKER
-        return self.stdout_prefix + (
+            return (RETIREMENT_MARKER,)
+        marker = (
             f'EventEmitter public C --{self.mode}: listener quota, first cause, no cleanup callbacks, '
             'quiescent destruction: pass\n').encode('ascii')
+        return tuple(prefix + marker for prefix in self.stdout_prefixes)
 
     def verify_streams(self, streams):
-        require(streams['stdin'] == b'' and streams['stdout'] == self.stdout,
+        require(streams['stdin'] == b'' and streams['stdout'] in self.stdout,
                 'Raw EventEmitter completion and retirement marker differs')
         stderr = streams['stderr']
         require(stderr.startswith(self.stderr_prefix), 'Held standard-stream byte differs')
@@ -186,7 +187,7 @@ class EventLane:
             owned_directory(originals, directory, local, here)
             return preflight_command(originals, row['command'], directory, local, here, target,
                                      case.arguments(launcher, row), 0,
-                                     {'stdin': 0, 'stdout': len(case.stdout), 'stderr': OUTPUT_LIMIT if case.warnings else 0})
+                                     {'stdin': 0, 'stdout': max(map(len, case.stdout)), 'stderr': OUTPUT_LIMIT if case.warnings else 0})
 
         prepared, errors = case_preflights(cases, inventory, preflight)
         outcomes = {}
@@ -225,7 +226,8 @@ SDK_LISTENERS = EventLane(
                   companions=('remove-all-reentry', 'remove-all-three', 'once-notifications')),
         EventCase('warning-native', 'warning-native', warnings=-1),
         EventCase('warning-data', 'warning-data', warnings=-1),
-        EventCase('warning-room', 'warning-operation', stdout_prefix=b'X'),
+        # The occupied write can reach stdout before natural cleanup cancels it.
+        EventCase('warning-room', 'warning-operation', stdout_prefixes=(b'', b'X')),
         EventCase('warning-busy', 'warning-busy', stderr_prefix=b'W', warnings=1),
         EventCase('warning-room', 'warning-handles', target='win-x64'),
     )},
