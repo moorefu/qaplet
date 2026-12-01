@@ -875,6 +875,14 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
+def verify_differential_execution(command):
+    require(type(command.get("exit_code")) is int, "Differential command requires an integer exit code")
+    require(all(isinstance(command.get(key), str) for key in ("started_at", "finished_at")),
+            "Differential command requires start and finish timestamps")
+    start, finish = interval(command)
+    return (finish - start).total_seconds()
+
+
 def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *, profile=None):
     try:
         require(row["platform"] == target, "Case platform differs")
@@ -921,13 +929,14 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
-        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE):
+        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE, ROOT / TIMERS):
             for side in (left, right):
                 command = side["command"]
-                require(type(command.get("exit_code")) is int, "Differential command requires an integer exit code")
-                require(all(isinstance(command.get(key), str) for key in ("started_at", "finished_at")),
-                        "Differential command requires start and finish timestamps")
-                interval(command)
+                elapsed = verify_differential_execution(command)
+                if suite == ROOT / TIMERS:
+                    limit = command.get("timeout_seconds")
+                    require(type(limit) in (int, float) and 0 < limit <= TIMER_TIMEOUT and elapsed <= limit,
+                            "Timer command did not complete within bounded supervision")
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")

@@ -870,7 +870,8 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                        "stdio": {"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
                        "parent_fstat_regular": [True] * 3, "capture": {"truncated": False},
                        "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup,
-                       "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00"}
+                       "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00",
+                       "timeout_seconds": 10}
             row[role] = {"command": command, "pid": pid, "status": "executed", "fixture": identity(local),
                          "fixture_after": identity(local), "inputs": {}, "files": files}
 
@@ -894,6 +895,7 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
         cases = {
             "tests/fixtures/node-fs/oracle-suite.json": "28-metadata-sync",
             "tests/fixtures/node-execution/oracle-performance-suite.json": "18-performance-cjs",
+            "tests/fixtures/node-timers/oracle-suite.json": "17-timer-unref-exit",
         }
         missing = object()
         invalid_fields = (
@@ -910,6 +912,7 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
         for suite, case in cases.items():
             _, row, replay = self.prepare_raw_replay(ROOT / suite, case)
             self.assertEqual(replay()["status"], "pass", case)
+
             for role in ("oracle", "product"):
                 command = row[role]["command"]
                 for key, value in invalid_fields:
@@ -924,6 +927,19 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                         finally:
                             command[key] = original
             self.assertEqual(replay()["status"], "pass", case)
+
+    def test_timer_replay_requires_bounded_supervision_on_both_sides(self):
+        suite = ROOT / "tests/fixtures/node-timers/oracle-suite.json"
+        _, row, replay = self.prepare_raw_replay(suite, "17-timer-unref-exit")
+        self.assertEqual(replay()["status"], "pass")
+        for role in ("oracle", "product"):
+            command = row[role]["command"]
+            for timeout in (None, float("inf"), False, 0, 0.5, 11):
+                with self.subTest(role=role, timeout=timeout):
+                    command["timeout_seconds"] = timeout
+                    self.assertEqual(replay()["status"], "invalid")
+            command["timeout_seconds"] = 10
+        self.assertEqual(replay()["status"], "pass")
 
 
 class NativeM3MatrixContract(unittest.TestCase):
