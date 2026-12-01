@@ -107,6 +107,11 @@
           "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package public Path/URL C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "id": "upload-supply",
           "if": "${{ always() && steps.seal.outcome == 'success' }}",
           "uses": "actions/upload-artifact@v7",
@@ -321,6 +326,11 @@
           "name": "Run sealed-package public C checkpoints",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c"
+        },
+        {
+          "name": "Run sealed-package public Path/URL C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
         },
         {
           "if": "${{ always() }}",

@@ -38,6 +38,25 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c')
 
+    def test_path_url_c_build_precedes_upload_and_all_native_targets_run_it(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        steps = jobs['supply']['steps']
+        build, = [step for step in steps if step.get('run', '').startswith('python scripts/m3_ci.py build-path-url-c ')]
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(next(i for i, step in enumerate(steps) if step.get('id') == 'seal'), steps.index(build))
+        self.assertLess(steps.index(build), next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply'))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'],
+                         'python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
+        native = jobs['native']
+        targets = native['strategy']['matrix']['include']
+        self.assertEqual({row['runner'] for row in targets}, {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if '--lane path-url-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'],
+                         'python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c')
+
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
