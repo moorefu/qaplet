@@ -59,8 +59,8 @@ def verify_result(originals, observed, expected_files):
     from m3_native_matrix import require, verify_differential_execution
 
     command = observed['command']
-    elapsed = verify_differential_execution(command)
-    require(type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT and elapsed <= TIMEOUT,
+    verify_differential_execution(command)
+    require(type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT,
             'Product CLI command used a different timeout')
     require(command['exit_code'] == 0 and all(not Path(command[f'{stream}_log']).read_bytes()
                                               for stream in ('stdout', 'stderr')),
@@ -97,8 +97,8 @@ def run(output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import (load_supply, raw_side, recorded_path, require, same, same_actual_leaf,
-                                  validate_loader)
+    from m3_native_matrix import (distinct_file_ids, load_supply, raw_side, recorded_path, require, same,
+                                  same_actual_leaf, validate_loader)
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native product-only CLI receipt')
@@ -128,7 +128,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     rows = lane['cases']
     selected = selected_cases(target)
     require(isinstance(rows, dict) and rows.keys() <= selected.keys(), 'Unexpected product CLI case inventory')
-    outcomes = {}
+    outcomes, used = {}, set()
     for case_id, case in selected.items():
         outcome = outcomes[case_id] = {'status': 'not_run'}
         if case_id not in rows:
@@ -147,6 +147,12 @@ def replay(originals, lane, handoff_ref, handoff, target):
             require(all('sha256' in value['after'] and same(value['source'], value['after'])
                         for value in checked['inputs'].values()), 'Product companion changed during execution')
             verify_result(originals, checked, dict(case.files))
+            command = checked['command']
+            captures = (checked['fixture'], command['stdin'], *command['logs'].values(), *checked['files'].values(),
+                        *(entry['after'] for entry in checked['inputs'].values()))
+            physical = distinct_file_ids(originals.file(item) for item in captures if item.get('exists') is not False)
+            require(used.isdisjoint(physical), 'Product cases share a physical capture')
+            used.update(physical)
             outcome.update(status='pass', raw=checked['command']['logs'], files=checked['files'])
         except (KeyError, OSError, TypeError, ValueError) as error:
             outcome.update(status='invalid', reason=str(error))

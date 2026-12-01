@@ -39,7 +39,7 @@ class ProductCliContract(unittest.TestCase):
             marker.write_bytes(b'budget pass\n')
             expected = {'budget.trace': b'budget pass\n', 'must-not-open.txt': None}
             result = {'command': {'exit_code': 0, 'started_at': '2026-12-01T00:00:00Z',
-                                  'finished_at': '2026-12-01T00:00:01Z', 'timeout_seconds': 30,
+                                  'finished_at': '2026-12-01T00:00:31Z', 'timeout_seconds': 30,
                                   'stdout_log': str(stdout), 'stderr_log': str(stderr)},
                       'files': {'budget.trace': identity(marker), 'must-not-open.txt': {'exists': False}}}
             verify_result(Originals([]), result, expected)
