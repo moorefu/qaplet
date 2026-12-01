@@ -1,17 +1,23 @@
 # SPDX-License-Identifier: MIT
 """The native catalog routes the original synchronous filesystem contracts."""
+import json
+import shutil
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
+from m3_native_matrix import (Originals, TARGETS, catalog, collect_oracle, recorded_path,
+                              replay_target_oracle)
+import m3_sync_files
 from m3_sync_files import preflight_capture
-from workflow_support import identity
+from workflow_support import identity, write_json
 
 
 class SyncFileCatalog(unittest.TestCase):
@@ -24,6 +30,143 @@ class SyncFileCatalog(unittest.TestCase):
                 self.assertEqual(case['source'], f'tests/fixtures/node-fs/{stem}.mjs')
                 self.assertEqual(case['route']['cases'], [case_id])
                 self.assertEqual(set(case['applicable']), set(TARGETS))
+
+    def test_explicit_darwin_suite_collects_and_replays_only_the_xnu_flag_derivation(self):
+        source = ROOT / 'tests/fixtures/node-fs/numeric-flags.mjs'
+        original = source.read_bytes()
+        template = json.loads((ROOT / m3_sync_files.SUITE).read_bytes())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            handoff, cli = root / 'handoff.json', root / 'qaplet.com'
+            cli.touch()
+            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)]})
+            for target in ('darwin-x64', 'darwin-arm64'):
+                with self.subTest(target=target):
+                    output = root / target
+                    report = output / 'node-oracle-fs-sync-suite.json'
+                    generated = report.with_name(report.stem + '-fixtures')
+                    expected = generated / source.name
+                    architecture = TARGETS[target][1]
+                    host = {'os': 'Darwin', 'cpu': architecture, 'execution_arch': architecture,
+                            'execution_mode': 'native', 'kernel': 'test', 'page_size': 4096}
+                    args = SimpleNamespace(target=target, handoff=handoff, cli=cli, loader=None, loader_manifest=None,
+                                           output_dir=output, suite=[m3_sync_files.SUITE], acquisition=None,
+                                           cache=None, timeout=1, max_output_bytes=1024)
+
+                    def differential(command, result):
+                        self.assertEqual(command.suite, generated / 'suite.json')
+                        cases = json.loads(command.suite.read_bytes())['cases']
+                        self.assertEqual([case['id'] for case in cases], [case['id'] for case in template['cases']])
+                        for case, frozen in zip(cases, template['cases'], strict=True):
+                            self.assertEqual({key: value for key, value in case.items() if key != 'fixture'},
+                                             {key: value for key, value in frozen.items() if key != 'fixture'})
+                            path = Path(case['fixture'])
+                            if case['id'] == '26-numeric-flags':
+                                self.assertEqual(path, expected)
+                                xnu = b'create:512,exclusive:2048,truncate:1024,append:8'
+                                linux = b'create:64,exclusive:128,truncate:512,append:1024'
+                                self.assertEqual(path.read_bytes().count(xnu), 1)
+                                self.assertEqual(path.read_bytes().replace(xnu, linux, 1), original)
+                            else:
+                                self.assertEqual(path, (ROOT / m3_sync_files.SUITE).parent.joinpath(
+                                    frozen['fixture']).resolve())
+                        result.update(status='pass', suite=identity(command.suite), cases=[
+                            {'id': case['id'], 'fixture': identity(Path(case['fixture']))} for case in cases
+                        ])
+
+                    with patch('m3_native_matrix.node_oracle.measured_host', return_value=host), \
+                            patch('m3_native_matrix.native_host'), patch('m3_native_matrix.validate_loader'), \
+                            patch('m3_native_matrix.node_oracle.differential', side_effect=differential):
+                        self.assertEqual(collect_oracle(args), 0)
+                    receipt = json.loads(report.read_bytes())
+                    recorded = recorded_path(report)
+
+                    def replay(originals):
+                        return m3_sync_files.replay_darwin_suite(
+                            originals, receipt, ROOT, recorded_path(ROOT), recorded, template)
+
+                    self.assertEqual(replay(Originals([])), identity(expected))
+                    moved = root / (target + '-archive')
+                    shutil.copytree(output, moved)
+                    self.assertEqual(replay(Originals([f'{output}={moved}'])), identity(expected))
+
+                    manifest = generated / 'suite.json'
+                    proper = manifest.read_bytes()
+                    manifest.write_bytes(proper.replace(b'26-numeric-flags', b'26-numeric-false', 1))
+                    receipt['suite'] = identity(manifest)
+                    with self.assertRaisesRegex(ValueError, 'differs from its fixed derivation: suite.json'):
+                        replay(Originals([]))
+                    manifest.write_bytes(proper)
+                    receipt['suite'] = identity(manifest)
+
+                    outside = root / (target + '.mjs')
+                    outside.write_bytes(expected.read_bytes())
+                    with self.assertRaisesRegex(ValueError, 'redirected'):
+                        replay(Originals([f'{expected}={outside}']))
+                    expected.write_bytes(expected.read_bytes().replace(b'append:8}', b'append:9}', 1))
+                    receipt['cases'][-1]['fixture'] = identity(expected)
+                    with self.assertRaisesRegex(ValueError, 'differs from its fixed derivation'):
+                        replay(Originals([]))
+                    expected.write_bytes(outside.read_bytes() + b' ')
+                    receipt['cases'][-1]['fixture'] = identity(expected)
+                    with self.assertRaisesRegex(ValueError, 'byte length'):
+                        replay(Originals([]))
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_archived_and_current_ci_accept_their_exact_filesystem_suite_inventories(self):
+        from m3_native_matrix import CI_SUPPLY, CURRENT_CI_SUITES, PRE_STREAM_CI_SUITES, PRE_SYNC_FILES_CI_SUITES
+
+        r24_recipe = '978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060'
+        recipe = 'e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758'
+        archived = '19052016d172e49313a62851719e93387181d129'
+        snapshots = (
+            ('3b80bd409dec5ed9e975b61bf38a52da229d0dda', r24_recipe, PRE_STREAM_CI_SUITES, PRE_STREAM_CI_SUITES),
+            ('2ee7df9e880c25b17b5f377b9d8352e33b713c17', recipe, PRE_STREAM_CI_SUITES, PRE_STREAM_CI_SUITES),
+            ('9127de467c2474fd472ef6fba95d60894b256a79', recipe, PRE_SYNC_FILES_CI_SUITES, PRE_SYNC_FILES_CI_SUITES),
+            (archived, recipe, PRE_SYNC_FILES_CI_SUITES, CURRENT_CI_SUITES),
+            (archived, 'b' * 64, CURRENT_CI_SUITES, CURRENT_CI_SUITES),
+            ('a' * 40, recipe, CURRENT_CI_SUITES, CURRENT_CI_SUITES),
+        )
+        inventory = catalog()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            handoff_path, index_path, cli = (root / name for name in ('lineage.json', 'index.json', 'qaplet.com'))
+            cli.touch()
+            empty_receipt = root / 'node-oracle-fs-sync-suite.json'
+            empty_receipt.touch()
+            acquisition = {'sha256': 'acquisition', 'size_bytes': 1}
+            for source, sha, darwin_suites, other_suites in snapshots:
+                for target in TARGETS:
+                    with self.subTest(source=source, target=target, recipe=sha):
+                        system = TARGETS[target][0]
+                        expected = set(darwin_suites if system == 'Darwin' else other_suites)
+                        if target != 'linux-x64':
+                            expected.discard('tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json')
+                        handoff = {'schema': CI_SUPPLY, 'source': source, 'recipe': sha,
+                                   'status': 'pass', 'primary_artifacts': [identity(cli)]}
+                        write_json(handoff_path, handoff)
+                        supply = identity(handoff_path)
+
+                        def replay(suites):
+                            write_json(index_path, {'target': target, 'scope': 'current-ci', 'host': {},
+                                                    'handoff': supply, 'cli': identity(cli), 'loader': None,
+                                                    'acquisition': acquisition, 'suites': dict.fromkeys(
+                                                        suites, identity(empty_receipt))})
+                            row = {'cases': {'pass': [], 'nonpassing': {}, 'not_run': []}}
+                            replay_target_oracle(Originals([]), identity(index_path), target, supply,
+                                                 handoff, inventory, row, acquisition)
+                            return row['oracle']
+
+                        with patch('m3_native_matrix.native_host'), patch('m3_native_matrix.validate_loader'), \
+                                patch('m3_native_matrix.verify_archived_ci_supplier') as verify_supplier, \
+                                patch('m3_native_matrix.oracle_suite', return_value={}):
+                            self.assertEqual(set(replay(expected)['replayed_suites']), expected)
+                            if source == 'a' * 40 or sha == 'b' * 64:
+                                verify_supplier.assert_not_called()
+                            else:
+                                self.assertEqual(verify_supplier.call_args.args[1:], (handoff, sha))
+                            with self.assertRaisesRegex(ValueError, 'current CI Oracle suites'):
+                                replay(expected ^ {m3_sync_files.SUITE})
 
     def test_retained_capture_must_fit_the_combined_command_budget(self):
         with tempfile.TemporaryDirectory() as directory:

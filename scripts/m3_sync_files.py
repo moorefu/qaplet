@@ -1,13 +1,67 @@
 # SPDX-License-Identifier: MIT
-"""Native replay preflight for the original synchronous file fixtures."""
+"""Native fixture derivation and replay for synchronous file contracts."""
+from itertools import islice
+import json
 import stat
 
-from m3_checkpoint_c import fingerprint, record_path, require
+from m3_checkpoint_c import blob, fingerprint, record_path, require
 from m3_format_c import STREAMS
 
 
 SUITE = 'tests/fixtures/node-oracle/fs-sync-suite.json'
 OUTPUT_LIMIT = 1024 * 1024
+NUMERIC_CASE = '26-numeric-flags'
+NUMERIC_FIXTURE = 'tests/fixtures/node-fs/numeric-flags.mjs'
+
+
+def darwin_inputs(root, checkout, report_path, template):
+    source = (root / NUMERIC_FIXTURE).read_bytes()
+    linux = b'{read:0,write:1,both:2,create:64,exclusive:128,truncate:512,append:1024}'
+    # XNU bsd/sys/fcntl.h defines O_CREAT, O_EXCL, O_TRUNC and O_APPEND.
+    darwin = b'{read:0,write:1,both:2,create:512,exclusive:2048,truncate:1024,append:8}'
+    require(source.count(linux) == 1, 'Unexpected fixed numeric flags fixture')
+    directory = report_path.with_name(report_path.stem + '-fixtures')
+    fixture = directory / 'numeric-flags.mjs'
+    require(sum(case['id'] == NUMERIC_CASE for case in template['cases']) == 1,
+            'The fixed filesystem suite must contain one numeric flags case')
+    cases = []
+    for case in template['cases']:
+        original = ((root / SUITE).parent / case['fixture']).resolve().relative_to(root)
+        path = checkout / original.as_posix()
+        if case['id'] == NUMERIC_CASE:
+            require(original.as_posix() == NUMERIC_FIXTURE, 'Unexpected fixed source of numeric flags')
+            path = fixture
+        cases.append(dict(case, fixture=path.as_posix()))
+    manifest = (json.dumps({'cases': cases}, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    return {'suite.json': manifest, fixture.name: source.replace(linux, darwin, 1)}
+
+
+def collect_darwin_suite(root, report):
+    template = json.loads((root / SUITE).read_bytes())
+    inputs = darwin_inputs(root, root, report, template)
+    directory = report.with_name(report.stem + '-fixtures')
+    directory.mkdir()
+    for name, body in inputs.items():
+        with (directory / name).open('xb') as stream:
+            stream.write(body)
+    return directory / 'suite.json'
+
+
+def replay_darwin_suite(originals, receipt, root, checkout, report, template):
+    inputs = darwin_inputs(root, checkout, report, template)
+    directory = report.with_name(report.stem + '-fixtures')
+    local = owned_directory(originals, directory, originals.path(str(report.parent)) / directory.name)
+    require({leaf.name for leaf in islice(local.iterdir(), len(inputs) + 1)} == inputs.keys(),
+            'Unexpected Darwin filesystem suite entries')
+    rows = [row for row in receipt['cases'] if row['id'] == NUMERIC_CASE]
+    require(len(rows) == 1, 'The Darwin filesystem receipt must contain one numeric flags case')
+    refs = {'suite.json': receipt['suite'], 'numeric-flags.mjs': rows[0]['fixture']}
+    for name, body in inputs.items():
+        ref = refs[name]
+        preflight_file(originals, ref, directory / name, local / name, len(body), exact=len(body))
+        require(fingerprint(ref) == blob(body), f'Darwin filesystem input differs from its fixed derivation: {name}')
+        originals.file(ref)
+    return refs['numeric-flags.mjs']
 
 
 def ordinary(info, kind):
