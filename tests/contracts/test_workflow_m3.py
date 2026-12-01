@@ -19,6 +19,25 @@ from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        build, = [step for step in supply if step.get('run', '').startswith('python scripts/m3_ci.py build-checkpoint-c ')]
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply.index(seal), supply.index(build))
+        self.assertLess(supply.index(build), supply.index(upload))
+        self.assertEqual(build['if'], '${{ !cancelled() && steps.seal.outcome == \'success\' }}')
+        self.assertEqual(build['run'],
+                         'python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane checkpoint-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], '${{ !cancelled() && steps.download-supply.outcome == \'success\' }}')
+        self.assertEqual(run['run'],
+                         'python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c')
+
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
