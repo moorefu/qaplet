@@ -914,6 +914,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
+                        patch("m3_native_matrix.m3_directory_os.collect") as collect_directory_os, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
@@ -921,6 +922,8 @@ class OracleInvocationContract(unittest.TestCase):
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
                 collect_packages.assert_called_once()
+                collect_directory_os.assert_called_once()
+                self.assertEqual(collect_directory_os.call_args.args[4], target)
 
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
@@ -1186,7 +1189,7 @@ class PathURLRouteContract(unittest.TestCase):
 
 
 class NativeDifferentialRouteContract(unittest.TestCase):
-    def test_catalog_routes_only_ordinary_directory_and_metadata_assertions(self):
+    def test_catalog_routes_directory_and_metadata_assertions_to_their_public_fixtures(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
             subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
@@ -1195,8 +1198,11 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         cases = catalog["cases"]
         expected = {"28-readdir-tree", "28-metadata-async", "28-metadata-sync",
                     "28-directory-async", "28-directory-sync", "28-realpath-sync"}
+        os_cases = {"28-link-metadata-sync", "28-readdir-linked-tree", "28-remove-linked-tree",
+                    "28-metadata-permissions", "28-remove-abort"}
+        all_targets = {row["target"] for row in catalog["native"]}
         self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, expected)
+                          if case["route"] and case["route"]["suite"] == suite}, expected | os_cases)
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         self.assertEqual(set(entries), expected)
         for case_id in expected:
@@ -1204,9 +1210,16 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 case, entry = cases[case_id], entries[case_id]
                 self.assertEqual(case["route"]["cases"], [case_id])
                 self.assertEqual(case["source"], "tests/fixtures/node-fs/" + entry["fixture"])
-                self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
+                self.assertEqual(set(case["applicable"]), all_targets)
                 self.assertEqual(entry["stdio"], "regular-files")
                 self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
+        for case_id in os_cases:
+            with self.subTest(case_id=case_id):
+                case = cases[case_id]
+                targets = {"linux-x64", "linux-arm64"} if case_id == "28-metadata-permissions" else all_targets
+                self.assertEqual(set(case["applicable"]), targets)
+                self.assertEqual(case["route"]["cases"], [case_id])
+                self.assertEqual(case["source"], f"tests/fixtures/node-fs/{case_id.removeprefix('28-')}.mjs")
 
 
     def test_catalog_routes_ordinary_filesystem_mutations_on_all_targets(self):
