@@ -16,3 +16,5 @@ nextTick 的 callback/argument 根按实际保留期持有，每个 FIFO 记录�
 
 根入口归属沿用实际文件判型：私有 origin 保留 CJS_ROOT/ESM_ROOT，不从扩展名或导出值猜测。CJS 的任意 Promise exports（即使永不结算）不是根 TLA，不能保持根账本或被报告为未结算入口；真实 ESM evaluation Promise 才承担该责任。相同 CJS fixture 的固定 Node CLI 与公开C root_settled/IDLE负例覆盖这一点。
 CJS Promise exports 的 rejection 仍进入通常的候选/REPORT政策：无人处理会失败，同一检查点的 nextTick 中补加 catch 可正常完成；这些与任意 pending exports 不成为根等待分别验收。
+
+原生 CI 使用锁定的 Oracle、供应 SDK 与独立回读运行七项公开检查点。CJS/ESM 根和同步 Abort 夹具须交付末尾回调后才返回成功。错误退出、环境哨兵及包外 C 检查点仍各有独立入口。
