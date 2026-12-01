@@ -40,6 +40,7 @@ import m3_readline_c
 import m3_stream_c
 import m3_stream_oracle
 import m3_util_console_c
+import m3_tty
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -183,6 +184,7 @@ SUPPLEMENT = {
     RELOCATION: ("GX-11", "Relocated CLI and package-external C product byte replay"),
 }
 BACKENDS = {
+    "32-tty-raw": ({"linux-x64", "linux-arm64"}, "Actual Linux controlling PTY"),
     "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
     **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
        for mode in m3_format_c.POSIX_PIPE_MODES},
@@ -1859,7 +1861,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
-                          ("readline_c", m3_readline_c),
+                          ("readline_c", m3_readline_c), ("tty_c", m3_tty),
                           ("util_console_c", m3_util_console_c)):
         receipt = provided.get(key)
         if not receipt:

@@ -33,6 +33,7 @@ import m3_product_cli
 import m3_readline_c
 import m3_stream_c
 import m3_util_console_c
+import m3_tty
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
@@ -65,7 +66,7 @@ PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c,
-            m3_util_console_c.SCOPE: m3_util_console_c}
+            m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 
@@ -439,7 +440,10 @@ def run(args):
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
-            NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals)
+            if args.lane == m3_tty.SCOPE:
+                m3_tty.run(args, output, supply, loader, report, lineage, originals)
+            else:
+                NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals)
             return int(report['status'] != 'pass')
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
@@ -740,7 +744,7 @@ def main():
     runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
-        if args.lane in ('oracle', 'commander', 'clack') and not (args.oracle_cache and args.oracle_receipt):
+        if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE) and not (args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
