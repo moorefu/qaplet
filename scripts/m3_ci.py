@@ -21,6 +21,7 @@ from input_lock import component, consume_identity
 import m3_abort_c
 import m3_checkpoint_c
 import m3_format_c
+import m3_json_c
 import m3_package_c
 import m3_path_url_c
 import m3_product_cli
@@ -50,7 +51,8 @@ CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
 PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
-            'format-c': m3_format_c, m3_abort_c.SCOPE: m3_abort_c, m3_package_c.SCOPE: m3_package_c}
+            'format-c': m3_format_c, m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
+            m3_package_c.SCOPE: m3_package_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 

@@ -63,23 +63,25 @@ def reviewed_source():
             'Format Host source changed since the fixture graphs were reviewed')
 
 
-def compile_consumer(args, report, directory, tree, helpers, sdk, work, output):
-    here = work / HOST
+def compile_consumer(args, report, directory, tree, helpers, sdk, work, output, *, spec=SPEC):
+    (host, (source_name, _, wraps)), = spec.hosts.items()
+    here = work / host
     (here / 'tmp').mkdir(parents=True)
     environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
-                       BUILDLOG=str(output / f'{HOST}.build-commands.log'))
-    source, include, archive = sdk / SOURCE, sdk / 'include', sdk / 'lib/libqaplet.a'
-    obj, image = here / 'host.o', here / f'{HOST}.com'
-    report[SPEC.consumers] = [dict(source=identity(source), archive=identity(archive),
-                                   include_directories=[str(include)], private_headers=False, wrapped_symbols=[])]
-    build_command(report, directory, HOST + '-compile',
+                       BUILDLOG=str(output / f'{host}.build-commands.log'))
+    source, include, archive = sdk / source_name, sdk / 'include', sdk / 'lib/libqaplet.a'
+    obj, image = here / 'host.o', here / f'{host}.com'
+    report[spec.consumers] = [dict(source=identity(source), archive=identity(archive),
+                                   include_directories=[str(include)], private_headers=False, wrapped_symbols=list(wraps))]
+    build_command(report, directory, host + '-compile',
                   [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-I' + str(include), '-c', source, '-o', obj],
                   args.compile_timeout, here, environment)
-    link_portable(args, report, directory, tree, helpers, HOST, [obj, archive], image, here, environment)
+    link_portable(args, report, directory, tree, helpers, host, [obj, archive], image, here, environment,
+                  libraries=(*('-Wl,--wrap=' + symbol for symbol in wraps), '-lm', '-lpthread'))
     helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
                                             consumption_purpose('build', args.controlled_probe))
-    publish_ape(here, output, HOST, helpers, helper_source)
-    report['artifacts'].append(audit(args, report, directory, tree, HOST, output))
+    publish_ape(here, output, host, helpers, helper_source)
+    report['artifacts'].append(audit(args, report, directory, tree, host, output))
 
 
 def build(args, producer, handoff_ref, handoff):
