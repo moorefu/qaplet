@@ -93,6 +93,8 @@ def run(output, supply, loader, report, lineage, originals):
         row = dict(artifact=identity(artifact), fixtures=[identity(fixtures[member]) for member in members])
         row['command'] = supervised(arguments(loader, row), here, TIMEOUT, environment, OUTPUT_LIMIT,
                                     stdio='regular-files')
+        # File-only uploads need a retained file in the actual working directory.
+        (here / 'case-cwd.txt').write_bytes(b'Stream C working directory.\n')
         report['cases'][case_id] = row
     outcomes = replay(originals, report, report['lineage'], lineage, report['target'])
     report.update(status='pass' if all(row['status'] == 'pass' for row in outcomes['ordinary'].values()) else 'fail',

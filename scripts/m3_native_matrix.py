@@ -732,8 +732,12 @@ def check_stdio_cleanup(originals, command, case, target, cwd, stdin):
         mode = "overlapped_read_handle" if system == "Windows" else "nonblocking_read_fd"
         require(set(observed) == {mode, "writer_open_at_leader_exit"}
                 and (not held or not expected) and observed[mode] is True
-                and observed["writer_open_at_leader_exit"] is held and command["leader_observation"] is not None,
+                and observed["writer_open_at_leader_exit"] is held,
                 "Expected a supported SDK stdin pipe and a measured writer state through leader exit")
+        limit = command["timeout_seconds"]
+        # The exit poll can be late. A live observation past the watchdog deadline is a failure.
+        require(type(limit) in (int, float) and 0 < limit < math.inf and observed_leader_running_time(command) <= limit,
+                "SDK stdin pipe leader did not complete within bounded supervision")
     require(command["stdio"] == {"stdin": input_kind, "stdout": stdout, "stderr": stderr},
             "Actual stdio profile differs from the fixture")
     if profile == "regular-files":
