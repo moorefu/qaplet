@@ -223,3 +223,23 @@ GitHub 供件的配方与本地供件一致，SDK 组件集合为 c96f1c80079a2b
 同源码第十轮 M0 的五份原生公开 SDK 原件使用独立的 M0 供件完成回读。两种 Linux 与两种 macOS 各通过 241 个必需项，Windows 通过 239 个必需项。每端均实际完成 1,000 次 SDK 生命周期。Ubuntu 供件的 Fast 241 项、包消费 112 项、受控故障 25 项通过。Windows 独立旧 CLI 78 项与当前诊断 6 项通过。该轮实际 ARM64 64 KiB 来宾已通过 241 项 SDK 合同。原始串口及供件已在 Ubuntu 和 Windows 独立回读。[来宾原件](https://github.com/moorefu/qaplet/actions/runs/46576717562/artifacts/15454488878) · [第 44 票第十轮验收](validation-44-round10-verified.md) · [M0 生产原件](https://github.com/moorefu/qaplet/actions/runs/46576717562/artifacts/15453182795) · [原生 SDK 独立回读](E:/qaplet-m3-build-work-20261129/m0-native-replay-46576717562/native-matrix-replay.json)
 
 固定 npm 原版 Commander 的 12 项在五个原生目标通过，共 60 项。独立读取核对签名 Node、npm 锁、原始参数、输出和日志。[Commander 独立回读](E:/qaplet-m3-build-work-20261129/archive-replay-46576717492/commander-originals-replay.json)
+
+## 第十一轮 GitHub 验收
+
+2026-12-01，集成提交 `25f5b2846e8192103d02ad3c8ba7f92d0b610ae0` 的 M3 工作流通过。五个原生目标、Ubuntu 供件、签名 Node 和 npm 输入共八份原始 ZIP 均按 GitHub 发布大小和 SHA-256 保存。独立读取复现五端启动、旧 SDK、1,000 次 Node 生命周期、100 次混合资源及当前选择的原生合同。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46584717862) · [原始 ZIP 收据](E:/qaplet-m3-build-work-20261129/archive-replay-46584717862/retained-artifacts-m3-attempt1-final.json) · [独立原生回读](E:/qaplet-m3-build-work-20261129/archive-replay-46584717862/archive-replay-summary.json)
+
+| 原生目标 | 已通过 | 非通过 | 未运行 |
+| --- | ---: | ---: | ---: |
+| Linux x64 | 195 | 0 | 238 |
+| Linux ARM64 | 194 | 0 | 234 |
+| Windows x64 | 192 | 0 | 242 |
+| macOS Intel | 192 | 0 | 233 |
+| macOS ARM64 | 192 | 0 | 233 |
+
+新增正式路由覆盖五项包解析、十五项 Path/URL 和十七项包外 C 检查点。五端各独立回读十七项普通 C 和四项受控 C，均通过。原版 Commander 五端各 12 项通过。原版 Clack 的 Linux 实际 PTY 9 项及 Windows 私有 Console 8 项均通过。[Commander 回读](E:/qaplet-m3-build-work-20261129/archive-replay-46584717862/commander-originals-replay.json) · [Linux Clack](E:/qaplet-m3-build-work-20261129/archive-replay-46584717862/linux-x64/clack-independent.json) · [Windows Clack](E:/qaplet-m3-build-work-20261129/archive-replay-46584717862/win-x64/clack-independent.json)
+
+修复批量处理查询字符，并在编码结果相同时省去重复转换。Intel Mac 使用原来 50,000 字符的夹具和 30 秒外层监控。Qaplet 退出 0，用时 3.629 秒，两路原始输出为空。固定 Node 退出 0，用时 0.246 秒。前一轮同夹具在 Intel Mac 的产品期限失败原件按 `0536911` 保留。[第十一轮 Intel 原件](https://github.com/moorefu/qaplet/actions/runs/46584717862/artifacts/15457767382)
+
+GitHub Ubuntu 供件配方为 `27f63a29cb37374392d07cfacba7be028c1e201a004a38c8504afc18082e9e80`，SDK 组件集合为 `1bec9007dc5bcd972fbb9199af442eef29d42677dd2d7d52a2f97fd607f119ef`，发布 ZIP 实算 SHA-256 为 `4126c91f56f108bb30bc9af01cad012154caf0c1a73c8619e272388c1e22bb83`。本地 Ubuntu 构建与 GitHub 供件使用各自的 SDK、发布包和消费者身份。最终 Ubuntu make check 有 389 项通过、262 项按条件跳过，系统 C 引导通过。Windows 预检通过，两端本地分别实跑并独立回读 56 项固定 Node 差分与 21 项包外 C 检查点。[GitHub Ubuntu 供件](https://github.com/moorefu/qaplet/actions/runs/46584717862/artifacts/15456502712) · [本地 Ubuntu 检查](E:/qaplet-m3-build-work-20261129/local-full-25f5b28/make-check.log) · [本地固定 SDK 与回读](E:/qaplet-m3-build-work-20261129/m3-r11-staged-worktree/out/sdk-25f5b28)
+
+同轮 M0 的独立供件已完成五原生旧 SDK 矩阵回读。两种 Linux 和两种 macOS 各通过 241 个必需项，Windows 通过 239 个必需项，每端各实际完成 1,000 次旧 SDK 生命周期。实际 64 KiB 和 Full 原件由同提交独立 M0 作业记录，第 44 票原接收身份继续固定 `0536911`。[第十一轮 M0 作业](https://github.com/moorefu/qaplet/actions/runs/46584717924) · [五原生 SDK 回读](E:/qaplet-m3-build-work-20261129/m0-native-replay-46584717924/native-matrix-replay.json)
