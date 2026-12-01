@@ -908,6 +908,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
+        if suite == ROOT / DIRECTORY_METADATA:
+            require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
+                    "Missing required directory/metadata side effect")
         if suite == ROOT / PACKAGE_RESOLUTION:
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
