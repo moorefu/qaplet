@@ -80,3 +80,7 @@
 2026-12-02，第三十二轮五个 GitHub 原生目标各通过 346–351 项，并完成 1,000 次生命周期和 100 次混合资源验收。八份原始 ZIP 已独立回读。每个目标仍有 78–85 项必需合同待执行，第 43 票继续为 `in_progress`。[第三十二轮原件和回读](../validation-43-round32-verified.md)
 
 2026-12-02，第三十五轮的五个 GitHub 原生目标均完成 1,000 次 Node 生命周期和 100 次混合资源验收。八份原始 ZIP 独立回读确认每端通过 356–366 项，尚有 64–71 项必需合同待运行。第 43 票继续为 `in_progress`。[第三十五轮原件和回读](../validation-43-round35-verified.md)
+
+2026-12-02，第 38 轮五个 GitHub 原生目标均完成 1,000 次生命周期和 100 次混合资源。八份原始 ZIP 已独立回读，两种 macOS 各保留 `26-options` 与 `26-numeric-flags` 失败。修复后的新配方待五个目标实跑。第 43 票继续为 `in_progress`。[第 38 轮原件和回读](../validation-43-round38-verified.md)
+
+2026-12-02，R41 补充验收在 Ubuntu WSL2 x64 的独立网络命名空间中使用 `240d7f0` 封存供件，实际仅有回环接口，进程有效 capability 为零。`43-same-supply-relocated` 和 `03-sdk-entry-boundary` 均通过。[网络隔离和执行原件](F:/qaplet-m3-build-work-20261201/r41-relocated-offline-verified/namespace-result.json)
