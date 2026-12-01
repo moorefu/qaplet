@@ -62,6 +62,13 @@ class GuestCommandBudget(unittest.TestCase):
         self.assertIn('100 mixed binary IO/cancel/strict-error cycles', process['expected_stdout'])
         self.assertIn('--m3-cjs', by_id['qaplet-host.m3-cjs']['argv'])
 
+    def test_sdk_guest_file_error_uses_guest_path_syntax(self):
+        for page in (4096, 65536):
+            with self.subTest(page=page):
+                command = next(case for case in sdk_guest.catalog(page)
+                               if case['case_id'] == 'qaplet-m2-example.file-error')
+                self.assertEqual(command['argv'][-1], '/payload/sdk/missing.bin')
+
     def test_actual_sdk_64k_init_limits_the_extension_to_the_cjs_host(self):
         cjs = next(c for c in sdk_guest.catalog(65536) if c['case_id'] == 'qaplet-host.m3-cjs')
         ordinary = {'case_id': 'ordinary', 'argv': ['/payload/probe']}

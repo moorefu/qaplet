@@ -39,7 +39,7 @@ def catalog(page):
                 "expected_exit_code": code, "expected_stdout": stdout,
                 **({"stderr_contains": stderr} if stderr else {"expected_stderr": ""})})
     for suffix in sdk_m2_example.CASES:
-        argv = sdk_m2_example.arguments(suffix, '/payload/qaplet-m2-example.com', loader, Path('/payload/sdk'))
+        argv = sdk_m2_example.arguments(suffix, '/payload/qaplet-m2-example.com', loader, PurePosixPath('/payload/sdk'))
         if suffix not in ('metadata', 'arguments', 'file-error'):
             argv[-1] = '/payload/sdk/m2-example-input.bin'
         result.append({'case_id': 'qaplet-m2-example.' + suffix,
