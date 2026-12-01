@@ -82,7 +82,7 @@ BRIDGE = 'scripts/m3_tty_console_bridge.py'
 BRIDGE_EXECUTABLE = 'bridge/interpreter.exe'
 CONSOLE_MODES = 'console-modes.json'
 RAW_LIMITS = {PTY_LOG: 65536, CONSOLE_LOGS[0]: 65536, CONSOLE_LOGS[1]: 4096,
-              MODE_LOG: 8192, HANDLE_LOG: 4096, CONSOLE_MODES: 8192}
+              MODE_LOG: 8192, HANDLE_LOG: 4096, CONSOLE_MODES: 8192, **classic_console.RAW_LIMITS}
 ORACLE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_console.py', 'scripts/node_tty_evidence.py',
                   'scripts/sdk_node_tty.py', 'scripts/m2_tty_terminal.py')
 
@@ -182,15 +182,13 @@ def bridge_arguments(bridge, case_id, argv):
     return [bridge['executable']['path'], '-B', bridge['driver']['path'], *gate, *argv]
 
 
-def raw_limits(case_id, target, classic):
+def raw_names(case_id, target, classic=False):
     if classic and case_id == RESIZE and target == 'win-x64':
-        return classic_console.RAW_LIMITS
+        return tuple(classic_console.RAW_LIMITS)
     base = CONSOLE_LOGS if target == 'win-x64' else (PTY_LOG,)
     if case_id == HOST_CASE:
-        names = (*base, MODE_LOG, HANDLE_LOG)
-    else:
-        names = (*base, CONSOLE_MODES) if target == 'win-x64' else base
-    return {name: RAW_LIMITS[name] for name in names}
+        return (*base, MODE_LOG, HANDLE_LOG)
+    return (*base, CONSOLE_MODES) if target == 'win-x64' else base
 
 
 def execute(case_id, side, target, here, command, bridge, classic):
@@ -207,7 +205,7 @@ def execute(case_id, side, target, here, command, bridge, classic):
     else:
         from sdk_node_tty import run_pty
         capture = run_pty(command, here / PTY_LOG, mode, cwd=here)
-    return capture, {name: identity(here / name) for name in raw_limits(case_id, target, classic is not None)
+    return capture, {name: identity(here / name) for name in raw_names(case_id, target, classic is not None)
                      if (here / name).is_file()}
 
 
@@ -254,7 +252,7 @@ def run(args, output, supply, loader, report, lineage, originals):
                   replay=result)
 
 
-def preflight(originals, directory, cases, target, classic):
+def preflight(originals, directory, cases, target, classic=False):
     from m3_native_matrix import case_file, case_preflights, owned_directory
 
     local = originals.path(str(directory))
@@ -264,7 +262,7 @@ def preflight(originals, directory, cases, target, classic):
         paths = [expected]
         for side in case_sides(case_id, target):
             here = expected / side
-            paths.extend([here, *(here / name for name in raw_limits(case_id, target, classic)),
+            paths.extend([here, *(here / name for name in raw_names(case_id, target, classic)),
                           here / source_fixture(case_id).name])
         # Also inspect the fixed locations for omitted rows. Following a redirect
         # here exposes cross-case aliases. The submitted row must use owned paths.
@@ -286,10 +284,9 @@ def preflight(originals, directory, cases, target, classic):
             row = rows[side]
             here = directory / 'cases' / case_id / side
             cwd = owned_directory(originals, directory, local, here)
-            limits = raw_limits(case_id, target, classic)
-            require(set(row['raw']) == set(limits), 'TTY raw capture inventory differs')
+            require(set(row['raw']) == set(raw_names(case_id, target, classic)), 'TTY raw capture inventory differs')
             files = {name: case_file(originals, ref, here / name, cwd / name,
-                                     limit=limits[name], single_link=True)
+                                     limit=RAW_LIMITS[name], single_link=True)
                      for name, ref in row['raw'].items()}
             command = row['command']
             if target == 'win-x64':

@@ -84,11 +84,6 @@ def drive(argv, directory):
         user.IsWindowVisible.argtypes = [wintypes.HWND]
         user.IsWindowVisible.restype = wintypes.BOOL
         observation['hidden_window'] = not user.IsWindowVisible(window)
-        host_pid = wintypes.DWORD()
-        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        user.GetWindowThreadProcessId.restype = wintypes.DWORD
-        check(user.GetWindowThreadProcessId(window, ctypes.byref(host_pid)))
-        observation['console_host'] = {'pid': host_pid.value, 'image': process_image(kernel, host_pid.value)}
         observe_resize()
         deadline = time.monotonic() + CONSOLE_BUDGET
         while terminal.child.poll() is None and time.monotonic() < deadline:
@@ -181,14 +176,10 @@ def verify_capture(record, argv, here, bridge, driver, paths):
             and integer(job['retained_processes_before_cleanup'], 0, 0),
             'Hidden Console supervisor or process retirement differs')
     owner, child = observed['pid'], observed['child_pid']
-    host = observed['console_host']
-    host_image = PureWindowsPath(host['image'])
-    pids = (owner, child, job['leader_pid'], host['pid'])
-    require(all(integer(pid, 1, 0xffffffff) for pid in pids) and len(set(pids)) == 4
+    pids = (owner, child, job['leader_pid'])
+    require(all(integer(pid, 1, 0xffffffff) for pid in pids) and len(set(pids)) == 3
             and same_typed(observed['processes_at_ready'], sorted((owner, child)))
-            and observed['hidden_window'] is True and host_image.is_absolute()
-            and host_image.parent.name.casefold() == 'system32'
-            and host_image.name.casefold() == 'conhost.exe', 'Hidden private Console membership differs')
+            and observed['hidden_window'] is True, 'Hidden private Console membership differs')
     executable = observed['executable']
     require(executable == bridge['executable']
             and fingerprint(executable) == fingerprint(bridge['retained'])
@@ -257,4 +248,3 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
-

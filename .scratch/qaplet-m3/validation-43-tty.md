@@ -39,3 +39,23 @@ Linux 和 Windows 分别提取归档并独立回读 Ubuntu 五项通过、Window
 Windows 的 `32-tty-raw` 在私有 ConPTY 先读取宿主模式，确认产品与固定 Node 都进入 raw，再各写入一个 `03` 字节。实际输入模式分别为 `504` 和 `520`，退出后两端恢复模式与代码页 `[503,15,15,437,1252]`，借用端点各写入 16 字节并确认子进程、ConPTY、句柄及读取任务已回收。`32-tty-resize` 的产品通过。固定 Node 在两次成功的 `ResizePseudoConsole` 系统调用后触发原夹具的 3 秒期限并退出 1，归档重放保留该项未通过。
 
 只含文件的 `originals.zip` 有 1,245 个文件，共 412,562,638 字节，SHA-256 为 `67a58ee1918cba866b89abe68d2ab0c4ba95aca8b9ca040aee74ab7ec61fc4d8`。Windows 与 Ubuntu 分别提取同一归档并独立回放，得到上述相同结果。`32-tty-raw` 对五个声明的目标均为必需项，Linux ARM64、macOS ARM64 和 macOS x64 仍为 `not_run`。第 43 票继续为 `in_progress`。[原件目录](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/) · [Windows 独立回读](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/win-x64-summary.json) · [Ubuntu 独立回读](F:/qaplet-m3-build-work-20261201/r36-r37-review-fix-proof/linux-x64-summary.json)
+
+## Windows 原生 Console resize
+
+独立私有 Console 内，封存 Qaplet 和签名 Node v24.21.0 均以原始 `tty-resize.mjs`
+启动。监督器在 80×24 的屏幕上读到 `tty:ready` 并看到夹具写出的空文件
+`resize.ready` 后，调用 `SetConsoleScreenBufferSize` 和 `SetConsoleWindowInfo`。
+两个进程各读回 90×31、100×33 的窗口和缓冲区尺寸，经原夹具的 `resize` 回调和
+`getWindowSize()` 验证最终 100×33 后退出 0。该路径没有注入按键或窗口事件。
+退出后读回三路 mode 和两种代码页，确认只剩 Console 所有者。借用输出端点继续
+写入并读回独立标记。运行与回放绑定固定夹具、实际子进程镜像、签名发行物、
+工作目录、监督器退出和 Job 退役，以及私有屏幕的前后帧。
+
+Windows `32-tty-resize` 使用此路由。上节 ConPTY 的固定 Node 期限失败保留为
+原历史结果。GitHub 的 `tty-c` 路由使用同一 Ubuntu 审计供给与签名 Node 原件，
+只调度 Linux x64 和 Windows x64。Linux ARM64、macOS ARM64、macOS x64 的目录
+适用性保持原声明，远端运行待取得。第 43 票保持 `in_progress`。
+
+最初的独立探针、封存执行与文件归档回放记录分别见
+[Console 探针](F:/qaplet-m3-build-work-20261201/out/r36-classic-console-resize/summary.json)
+和 [x64 原件及回放](F:/qaplet-m3-build-work-20261201/r36-classic-tty-proof/)。
