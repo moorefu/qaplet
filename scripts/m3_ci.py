@@ -20,6 +20,7 @@ from foundation import command, host_facts
 from input_lock import component, consume_identity
 import m3_abort_c
 import m3_checkpoint_c
+import m3_files_c
 import m3_format_c
 import m3_json_c
 import m3_package_c
@@ -52,7 +53,7 @@ CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
 PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
-            m3_package_c.SCOPE: m3_package_c}
+            m3_package_c.SCOPE: m3_package_c, m3_files_c.SCOPE: m3_files_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 

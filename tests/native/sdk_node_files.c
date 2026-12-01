@@ -71,7 +71,7 @@ static int stop_conversion(const char *fixture){
  char *path=leaf(fixture,"host-stop.mjs");CHECK(path);qaplet_progress p=QAPLET_PROGRESS_INIT;CHECK(entry(r,path,&p)==QAPLET_EXECUTION_STOPPED&&o.seen==1);free(path);
  qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL)&&s.termination_reason==QAPLET_EXECUTION_STOPPED);CHECK(!finish(r));return 0;
 }
-static int directory_limits(const char *fixture) {
+static int directory_limits(const char *path) {
  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
  config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
@@ -84,11 +84,8 @@ static int directory_limits(const char *fixture) {
  CHECK(!register_host(runtime,&result,0));
  qaplet_m3_snapshot initial=QAPLET_M3_SNAPSHOT_INIT;
  CHECK(!qaplet_get_m3_snapshot(runtime,&initial,NULL));
- char *path=leaf(fixture,"host-directory-limits.mjs");
- CHECK(path);
  qaplet_progress progress=QAPLET_PROGRESS_INIT;
  CHECK(!entry(runtime,path,&progress)&&progress.phase==QAPLET_PHASE_DONE&&result.seen==3);
- free(path);
  CHECK(result.handles[0]==initial.native_handles);
  CHECK(result.handles[1]==initial.native_handles+1);
  CHECK(result.handles[2]==initial.native_handles);
@@ -96,7 +93,7 @@ static int directory_limits(const char *fixture) {
  CHECK(!qaplet_get_snapshot(runtime,&core,NULL)&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason);
  return finish(runtime);
 }
-static int metadata_work(const char *fixture) {
+static int metadata_work(const char *path) {
  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
  config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  config.native.limits.operations=1;
@@ -104,11 +101,8 @@ static int metadata_work(const char *fixture) {
  CHECK(!qaplet_create_m3(&config,&runtime,NULL));
  observed result={0};
  CHECK(!register_host(runtime,&result,0));
- char *path=leaf(fixture,"host-metadata-work.mjs");
- CHECK(path);
  qaplet_progress progress=QAPLET_PROGRESS_INIT;
  CHECK(!qaplet_run_entry(runtime,path,strlen(path),&progress,NULL));
- free(path);
  qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
  CHECK(!qaplet_run(runtime,&drive,NULL)&&result.seen==3);
  CHECK(result.work[0]==1&&result.work[1]==0&&result.work[2]==0);
@@ -117,7 +111,7 @@ static int metadata_work(const char *fixture) {
  CHECK(!resources.operations&&!resources.operation_data_bytes);
  return finish(runtime);
 }
-static int traversal_limits(const char *fixture) {
+static int traversal_limits(const char *path) {
  qaplet_m3_config config=QAPLET_M3_CONFIG_INIT;
  config.stdio[0]=config.stdio[1]=config.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
@@ -129,11 +123,8 @@ static int traversal_limits(const char *fixture) {
  CHECK(!register_host(runtime,&result,0));
  qaplet_m3_snapshot initial=QAPLET_M3_SNAPSHOT_INIT;
  CHECK(!qaplet_get_m3_snapshot(runtime,&initial,NULL));
- char *path=leaf(fixture,"host-traversal-limits.mjs");
- CHECK(path);
  qaplet_progress progress=QAPLET_PROGRESS_INIT;
  CHECK(!entry(runtime,path,&progress)&&progress.phase==QAPLET_PHASE_DONE&&result.seen==1);
- free(path);
  CHECK(result.handles[0]==initial.native_handles);
  qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
  CHECK(!qaplet_get_snapshot(runtime,&core,NULL)&&core.lifecycle==QAPLET_OPEN&&!core.termination_reason);
@@ -188,4 +179,47 @@ static int windows_lifetime(const char *fixture){
  qaplet_m2_snapshot final=QAPLET_M2_SNAPSHOT_INIT;CHECK(!qaplet_get_m2_snapshot(r,&final,NULL)&&final.native_handles==baseline.native_handles&&final.native_handles_peak==baseline.native_handles+2);CHECK(!finish(r));
  return 0;
 }
-int main(int argc,char **argv){CHECK(argc==2);CHECK(!legacy_control());CHECK(!isolation(argv[1]));CHECK(!limits(argv[1]));CHECK(!directory_limits(argv[1]));CHECK(!metadata_work(argv[1]));CHECK(!traversal_limits(argv[1]));CHECK(!stop_conversion(argv[1]));CHECK(!native_limits(argv[1],0));CHECK(!native_limits(argv[1],1));CHECK(!legacy_control());CHECK(!windows_lifetime(argv[1]));puts("logical file ownership and retirement: pass");return 0;}
+typedef struct {
+ const char *mode;
+ const char *fixture;
+ int (*run)(const char *path);
+} filesystem_case;
+
+static const filesystem_case filesystem_cases[] = {
+ {"directory-limits", "host-directory-limits.mjs", directory_limits},
+ {"metadata-work", "host-metadata-work.mjs", metadata_work},
+ {"traversal-limits", "host-traversal-limits.mjs", traversal_limits},
+};
+
+int main(int argc,char **argv){
+ CHECK(argc==2||argc==3);
+ if(argc==3){
+  for(size_t i=0;i<sizeof(filesystem_cases)/sizeof(filesystem_cases[0]);++i){
+   const filesystem_case *test=&filesystem_cases[i];
+   if(strcmp(argv[1],test->mode))continue;
+   CHECK(!test->run(argv[2]));
+   printf("file public C %s: pass\n",test->mode);
+   return 0;
+  }
+  fprintf(stderr,"unknown public filesystem case: %s\n",argv[1]);
+  return 1;
+ }
+ CHECK(!legacy_control());
+ CHECK(!isolation(argv[1]));
+ CHECK(!limits(argv[1]));
+ for(size_t i=0;i<sizeof(filesystem_cases)/sizeof(filesystem_cases[0]);++i){
+  const filesystem_case *test=&filesystem_cases[i];
+  char *path=leaf(argv[1],test->fixture);
+  CHECK(path);
+  int result=test->run(path);
+  free(path);
+  CHECK(!result);
+ }
+ CHECK(!stop_conversion(argv[1]));
+ CHECK(!native_limits(argv[1],0));
+ CHECK(!native_limits(argv[1],1));
+ CHECK(!legacy_control());
+ CHECK(!windows_lifetime(argv[1]));
+ puts("logical file ownership and retirement: pass");
+ return 0;
+}
