@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import zipfile
 
 from build_ape import BuildError
+from core_gate import interval
 import node_oracle
 import m3_checkpoint_c
 import m3_format_c
@@ -915,6 +916,13 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(all("sha256" in item["after"] and same(item["source"], item["after"])
                         for side in (left, right) for item in side["inputs"].values()),
                     binding + " companion changed during execution")
+        if suite in (ROOT / DIRECTORY_METADATA, ROOT / PERFORMANCE):
+            for side in (left, right):
+                command = side["command"]
+                require(type(command.get("exit_code")) is int, "Differential command requires an integer exit code")
+                require(all(isinstance(command.get(key), str) for key in ("started_at", "finished_at")),
+                        "Differential command requires start and finish timestamps")
+                interval(command)
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
