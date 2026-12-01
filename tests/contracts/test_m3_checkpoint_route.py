@@ -9,11 +9,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = "tests/fixtures/node-checkpoints/oracle-suite.json"
-CASE_IDS = {
+CLEAN_CASE_IDS = {
     "16-root-order-cjs", "16-root-order-mjs", "16-manual-abort-cjs",
     "16-manual-abort-mjs", "16-abort-callback-mjs", "16-cjs-promise-export",
     "16-cjs-handled-export",
 }
+
+
+ERROR_CASE_IDS = {
+    "16-callback-error-mjs", "16-cjs-rejected-export", "16-microtask-error-mjs",
+    "16-uncaught-microtask-mjs", "16-uncaught-tick-mjs",
+}
+CASE_IDS = CLEAN_CASE_IDS | ERROR_CASE_IDS | {"16-validation-mjs"}
 
 
 class NativeCheckpointRoute(unittest.TestCase):
@@ -35,4 +42,12 @@ class NativeCheckpointRoute(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(cases[name]["route"]["cases"], [name])
                 self.assertEqual(cases[name]["source"], "tests/fixtures/node-checkpoints/" + case["fixture"])
-                self.assertEqual(case["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
+                self.assertEqual(set(cases[name]["applicable"]), {
+                    "linux-x64", "linux-arm64", "win-x64", "darwin-x64", "darwin-arm64",
+                })
+                self.assertEqual(case["stdio"], "regular-files")
+                if name in ERROR_CASE_IDS:
+                    self.assertEqual(case["contract"]["exit_code"], 1)
+                    self.assertEqual(case["contract"]["stdout"], "empty")
+                else:
+                    self.assertEqual(case["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})

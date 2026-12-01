@@ -83,6 +83,104 @@
         "stdout": "empty",
         "stderr": "empty"
       }
+    },
+    {
+      "id": "16-callback-error-mjs",
+      "api": "process.nextTick",
+      "option": "Uncaught ordinary nextTick callback reports the original error",
+      "fixture": "callback-error.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "ordinary tick failure"
+      }
+    },
+    {
+      "id": "16-cjs-rejected-export",
+      "api": "module.exports and Promise",
+      "option": "Rejected CommonJS export reports its unhandled rejection",
+      "fixture": "cjs-rejected-export.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "exported rejection"
+      }
+    },
+    {
+      "id": "16-microtask-error-mjs",
+      "api": "queueMicrotask",
+      "option": "Uncaught ordinary microtask reports the original error",
+      "fixture": "microtask-error.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "ordinary microtask failure"
+      }
+    },
+    {
+      "id": "16-uncaught-microtask-mjs",
+      "api": "queueMicrotask, process.nextTick, Promise",
+      "option": "Uncaught microtask stops later jobs and ticks before a file write",
+      "fixture": "uncaught-microtask.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "uncaught checkpoint callback"
+      },
+      "files": [
+        "checkpoint-forbidden"
+      ]
+    },
+    {
+      "id": "16-uncaught-tick-mjs",
+      "api": "process.nextTick, queueMicrotask, Promise",
+      "option": "Uncaught nextTick stops later jobs and ticks before a file write",
+      "fixture": "uncaught-tick.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "uncaught checkpoint callback"
+      },
+      "files": [
+        "checkpoint-forbidden"
+      ]
+    },
+    {
+      "id": "16-validation-mjs",
+      "api": "node:process, process.nextTick, queueMicrotask",
+      "option": "Callback validation, argument and receiver semantics, and Node environment filtering",
+      "fixture": "validation.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
     }
   ]
 }

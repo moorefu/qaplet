@@ -656,6 +656,7 @@ class OracleInvocationContract(unittest.TestCase):
         self.assertEqual(len(active_process_ids), 21)
         hook = "29-guest-promise-constructor-and-file-close"
         exit_finish = "node-oracle-exit-finish-suite-resolved"
+        checkpoints = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
@@ -673,7 +674,11 @@ class OracleInvocationContract(unittest.TestCase):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
                     report["cases"] = []
-                    if args.suite.stem == exit_finish:
+                    if args.suite == checkpoints:
+                        self.assertEqual(os.environ["QAPLET_CHECKPOINT_FORBIDDEN"], "checkpoint-forbidden")
+                        self.assertEqual(os.environ["NODE_OPTIONS"], "qaplet-checkpoint-sentinel-NODE_OPTIONS")
+                        self.assertIn("16-validation-mjs", case_ids)
+                    if args.suite.stem == exit_finish or args.suite == checkpoints:
                         report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
                                            for case_id in case_ids]
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
@@ -688,6 +693,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
+                        patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
@@ -978,6 +984,70 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                                       "win-x64", root, frozen)
 
         return root, row, replay
+
+    def test_checkpoint_replay_requires_real_first_error_and_absent_owned_file(self):
+        suite = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"
+        data = {
+            "oracle": b"file:///fixture/uncaught-tick.mjs:3\n"
+                      b"process.nextTick(() => { throw new TypeError('uncaught checkpoint callback'); });\n"
+                      b"                         ^\n\nTypeError: uncaught checkpoint callback\n"
+                      b"    at file:///fixture/uncaught-tick.mjs:3:117\n\nNode.js v24.21.0\n",
+            "product": b"qaplet: code=7 uncaught checkpoint callback\n",
+        }
+        root, row, replay = self.prepare_raw_replay(suite, "16-uncaught-tick-mjs", {})
+        row.update(api="process.nextTick, queueMicrotask, Promise",
+                   option="Uncaught nextTick stops later jobs and ticks before a file write",
+                   contract={"exit_code": 1, "stdout": "empty", "stderr": "present"})
+        for role in data:
+            row[role]["command"]["exit_code"] = 1
+
+        def stderr(role, content):
+            log = root / (role + "-capture") / "stderr.log"
+            log.write_bytes(content)
+            row[role]["command"]["logs"]["stderr"] = identity(log)
+
+        for role, content in data.items():
+            stderr(role, content)
+        self.assertEqual(replay()["status"], "pass")
+
+        diagnostics = {
+            "oracle": [data["oracle"].replace(b"\nTypeError: uncaught checkpoint callback\n",
+                                             b"\nError: unrelated first cause\n"),
+                       b"TypeError: uncaught checkpoint callback\n",
+                       b"RangeError: earlier error\n" + data["oracle"]],
+            "product": [b"qaplet: code=6 uncaught checkpoint callback\n",
+                        b"qaplet: code=7 uncaught checkpoint callback\nqaplet: later error\n"],
+        }
+        for role, messages in diagnostics.items():
+            for wrong in messages:
+                with self.subTest(role=role, wrong=wrong):
+                    stderr(role, wrong)
+                    self.assertEqual(replay()["status"], "invalid")
+            stderr(role, data[role])
+
+        cmd = row["product"]["command"]
+        for name, wrong in (("exit_code", True), ("exit_code", 2), ("timed_out", True),
+                            ("timeout_seconds", 31)):
+            with self.subTest(field=name, wrong=wrong):
+                original = cmd[name]
+                cmd[name] = wrong
+                self.assertEqual(replay()["status"], "invalid")
+                cmd[name] = original
+
+        contract = row.pop("contract")
+        self.assertEqual(replay()["status"], "invalid")
+        row["contract"] = contract
+        forbidden, = row["product"]["files"]
+        effect = root / "product" / forbidden
+        effect.mkdir()
+        self.assertEqual(replay()["status"], "invalid")
+        effect.rmdir()
+        effect.write_bytes(b"ran")
+        self.assertEqual(replay()["status"], "invalid")
+        row["product"]["files"][forbidden] = identity(effect)
+        self.assertEqual(replay()["status"], "invalid")
+        row["product"]["files"].clear()
+        self.assertEqual(replay()["status"], "invalid")
 
     def retain_mutation_tree(self, root, row, role):
         (root / (role + "-tree.zip")).unlink(missing_ok=True)
