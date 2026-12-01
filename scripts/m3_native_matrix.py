@@ -25,6 +25,7 @@ import m3_buffer_c
 import m3_application_evidence
 import m3_checkpoint_c
 import m3_checkpoint_cli
+import m3_directory_os
 import m3_exit_finish
 import m3_exit_finish_c
 import m3_files_c
@@ -218,6 +219,10 @@ def catalog():
         require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
                 f"Wrong or duplicate supplemental package CLI route: {case_id}")
         oracle_cases[case_id] = {"suite": PACKAGE_RESOLUTION, "cases": [case_id]}
+    for case_id in m3_directory_os.CASES:
+        require(case_id not in oracle_cases and definitions[case_id]["source"] == m3_directory_os.fixture(case_id),
+                f"Wrong or duplicate directory OS route: {case_id}")
+        oracle_cases[case_id] = {"suite": DIRECTORY_METADATA, "cases": [case_id]}
     for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
         require(route["suite"] == suite and case_id not in oracle_cases,
@@ -516,6 +521,11 @@ def collect_oracle(args):
             ), result)
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
+            if name == DIRECTORY_METADATA and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
+                                        [executable, *result["flags"]], command[:-1], args.target,
+                                        timeout, args.max_output_bytes)
             if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
@@ -1138,7 +1148,6 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     rows = receipt["cases"]
     commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
     verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
-    verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
     suffix = ["--"] if suite_name in ARGUMENT_SEPARATOR_SUITES else []
@@ -1150,10 +1159,24 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     require(sorted(row["id"] for row in rows) == sorted(expected_cases),
             "Complete unique differential suite responses required")
     oracle_route = [oracle["executable"]["path"], *lock["flags"]]
+    directory_outcomes = {}
+    if suite_name == DIRECTORY_METADATA and "directory_os" in receipt:
+        ordinary = [raw / "oracle-profile-capture",
+                    *(raw / case["id"] / (role + "-capture")
+                      for case in declared_cases for role in ("oracle", "product"))]
+        directory = report_path.with_name(report_path.stem + "-directory-os")
+        try:
+            directory_outcomes = m3_directory_os.replay(originals, receipt, frozen_files, directory, target,
+                                                       oracle_route, route, ordinary)
+        except m3_directory_os.REPLAY_ERRORS as error:
+            directory_outcomes = {case: {"status": "invalid", "reason": str(error)}
+                                  for case in m3_directory_os.applicable(target)}
+    verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     outcomes = {row["id"]: replay_oracle_case(originals, row, expected_cases[row["id"]], suite,
                                              oracle_route, route, suffix, target, raw / row["id"], frozen_files,
                                              profile=lock["profile"] if is_child else None)
                 for row in rows}
+    outcomes.update(directory_outcomes)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
         try:
@@ -1796,8 +1819,8 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
-        if case_id in m3_package_cli.CASES and case_id not in cases:
-            # Historical or partial package receipts can lack this supplemental execution.
+        if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES) and case_id not in cases:
+            # Historical or partial receipts can lack these supplemental executions.
             continue
         results = {name: cases[name] for name in route["cases"]}
         required["not_run"].remove(case_id)
