@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {"id": "19-strong-sync", "api": "process.exit", "option": "sync", "fixture": "node-exit/sync.cjs", "application_code": 31},
+    {"id": "19-strong-async", "api": "process.exit", "option": "async", "fixture": "node-exit/async.cjs", "application_code": 32},
+    {"id": "19-strong-executor", "api": "process.exit", "option": "executor", "fixture": "node-exit/executor.cjs", "application_code": 33},
+    {"id": "19-strong-then", "api": "process.exit", "option": "then", "fixture": "node-exit/then.cjs", "application_code": 34},
+    {"id": "19-strong-await", "api": "process.exit", "option": "await", "fixture": "node-exit/await.mjs", "application_code": 35},
+    {"id": "19-strong-async-generator", "api": "process.exit", "option": "async-generator", "fixture": "node-exit/async-generator.cjs", "application_code": 36},
+    {"id": "19-strong-nested", "api": "process.exit", "option": "nested", "fixture": "node-exit/nested.cjs", "application_code": 37},
+    {"id": "19-strong-exit-signed", "api": "process.exit", "option": "exit-signed", "fixture": "node-exit/exit-signed.cjs", "application_code": -1},
+    {"id": "19-strong-ordinary", "api": "process.exit", "option": "ordinary", "fixture": "node-exit/ordinary.cjs", "application_code": 47},
+    {"id": "19-strong-tla", "api": "process.exit", "option": "tla", "fixture": "node-exit/tla.mjs", "application_code": 48},
+    {"id": "19-strong-dynamic", "api": "process.exit", "option": "dynamic", "fixture": "node-exit/dynamic.mjs", "application_code": 49, "inputs": ["exit-child.mjs"]},
+    {"id": "19-strong-generator-await", "api": "process.exit", "option": "generator-await", "fixture": "node-exit/generator-await.cjs", "application_code": 50},
+    {"id": "19-strong-queued", "api": "process.exit", "option": "queued", "fixture": "node-exit/queued.cjs", "application_code": 51},
+    {"id": "19-strong-warning-callback", "api": "process.exit", "option": "warning-callback", "fixture": "node-exit/warning-callback.cjs", "application_code": 54},
+    {"id": "19-strong-tick", "api": "process.exit", "option": "tick", "fixture": "node-exit/tick.cjs", "application_code": 55},
+    {"id": "19-strong-microtask", "api": "process.exit", "option": "microtask", "fixture": "node-exit/microtask.cjs", "application_code": 55}
+  ]
+}

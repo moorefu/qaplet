@@ -117,6 +117,11 @@
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build sealed exit and finish C Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C JSON consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-json-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -130,6 +135,11 @@
           "name": "Build the sealed-package public C resolver consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-package-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C filesystem consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "id": "upload-supply",
@@ -358,6 +368,11 @@
           "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
         },
         {
+          "name": "Replay public C exit and finish contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exit-finish-c"
+        },
+        {
           "name": "Run sealed-package public C JSON contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane json-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/json-c"
@@ -371,6 +386,11 @@
           "name": "Run sealed-package public C resolver contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane package-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-c"
+        },
+        {
+          "name": "Run sealed-package public C filesystem contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/files-c"
         },
         {
           "name": "Run Qaplet-only public CLI contracts",

@@ -426,7 +426,8 @@ class M3WorkflowContract(unittest.TestCase):
             inventory = m3_ci.catalog()
             selected = set(m3_ci.current_ci_suites(args.target, inventory))
             required = sorted(case_id for case_id, case in inventory['cases'].items()
-                              if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected)
+                              if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
+                              and case_id != '19-strong-exit')
             row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
                    'cases': {'pass': [], 'nonpassing': {}}}
             replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
@@ -455,7 +456,12 @@ class M3WorkflowContract(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                             m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
                 row['oracle']['scope'] = 'current-ci'
-                row['oracle']['replayed_suites'][PROMISE_HOOKS]['unmapped-raw-case'] = 'invalid'
+                complete = root / 'complete-oracle-only'
+                complete.mkdir()
+                m3_ci.verify_oracle_lane(args, complete, root, lineage, acquired, root / 'index.json', {})
+
+                from m3_exit_finish import STRONG_SUITE
+                row['oracle']['replayed_suites'][STRONG_SUITE]['19-strong-sync'] = 'invalid'
                 third = root / 'invalid-unmapped-case'
                 third.mkdir()
                 with self.assertRaisesRegex(ValueError, 'every suite case'):

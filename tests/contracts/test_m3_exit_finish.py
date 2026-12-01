@@ -17,7 +17,7 @@ from workflow_support import identity
 
 
 class ExitFinishCatalogContract(unittest.TestCase):
-    def test_catalog_scores_only_the_seven_public_exit_and_finish_contracts(self):
+    def test_catalog_keeps_seven_original_cli_exit_and_finish_contracts(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
             subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
@@ -34,7 +34,12 @@ class ExitFinishCatalogContract(unittest.TestCase):
                          ["19-exit-listeners", "19-listener-order", "19-listener-nested", "19-listener-code"])
         for case_id in required:
             self.assertEqual(cases[case_id]["applicable"], [row["target"] for row in inventory["native"]])
-        for case_id in ("19-strong-exit", "19-exit-resources", "20-unsettled-custom", "20-c-held"):
+        strong = cases["19-strong-exit"]
+        self.assertEqual(strong["route"]["suite"], m3_exit_finish.STRONG_SUITE)
+        self.assertEqual(len(strong["route"]["cases"]), 16)
+        self.assertEqual(strong["c_route"]["lane"], "exit_finish_c")
+        self.assertIn("exit-sync", strong["c_route"]["modes"])
+        for case_id in ("19-exit-resources", "20-unsettled-custom", "20-c-held"):
             self.assertIsNone(cases[case_id]["route"])
         difference = inventory["declarations"]["20-node-process-unsettled-custom-diagnostic"]["difference"]
         self.assertIn("Qaplet reports UNSETTLED_ENTRY on stderr while fixed Node leaves stderr empty", difference)
