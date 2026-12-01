@@ -122,6 +122,11 @@
           "run": "python scripts/m3_ci.py build-readline-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package Readline terminal consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-readline-terminal --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C checkpoint consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -456,6 +461,11 @@
           "name": "Run sealed-package non-TTY Readline contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane readline-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/readline-c"
+        },
+        {
+          "name": "Run native x64 Readline terminal contracts with signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane readline-terminal --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/readline-terminal --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
           "name": "Run sealed-package public C checkpoints",

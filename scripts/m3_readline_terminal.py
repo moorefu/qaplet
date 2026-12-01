@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: MIT
+"""Run and independently replay the original Readline terminal contracts."""
+from functools import partial
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import shutil
+
+import m3_checkpoint_c as public_c
+import m3_readline_c as readline
+import m3_readline_console as console
+import m3_tty as tty
+import m3_tty_classic_console as classic
+from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, fingerprint, host_logs,
+                             native_launcher, record_path, require, selected_file, verify_interval,
+                             verify_receipt_lineage)
+from m3_format_c import compile_consumer
+from node_oracle import require_native_host, supervised
+from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES
+from startup import check_ci_commit
+from workflow_support import identity, write_json
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCOPE = 'readline-terminal'
+TARGETS = tty.TARGETS
+INTERACTIVE, LIMITS, RESTORATION = ('34-readline-' + name for name in (
+    'pty-console', 'terminal-limits', 'terminal-restoration'))
+CASES = (INTERACTIVE, LIMITS, RESTORATION)
+TERMINAL_FIXTURE = 'terminal.mjs'
+LIMITS_FIXTURE = 'sdk-terminal-limits.mjs'
+HELD_FIXTURE = 'sdk-terminal-held.mjs'
+FIXTURES = (TERMINAL_FIXTURE, LIMITS_FIXTURE, HELD_FIXTURE)
+CONTROLS = readline.ReadlineCase('terminal-limits', LIMITS_FIXTURE, kind='controlled-sdk-limits')
+SPEC = PackageBuild(SCOPE, readline.FIXTURES, FIXTURES, {**readline.SPEC.hosts, **tty.SPEC.hosts},
+                    'readline_terminal_consumers')
+REVIEWED = {
+    TERMINAL_FIXTURE: 'e01d6ac82e55fefaa1cc8a6be91da31dcb816ab80b9f993ba1c5a949653b23fd',
+    LIMITS_FIXTURE: 'eefef75fc67ff81730b70bfa4c27171c478d9440645f131d77f967843ba73298',
+    HELD_FIXTURE: 'b6aa4afc3dd4a22436f87c1e3084455f6ddedcf9dc9cdd7ebe0f55caad8ac789',
+}
+RECIPE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_evidence.py', readline.DRIVER, 'scripts/sdk_node_tty.py')
+WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
+PTY_OBSERVATION = 'pty-observation.json'
+RAW_LIMITS = {**classic.RAW_LIMITS, console.INPUT_READY: 0, tty.PTY_LOG: 65536, PTY_OBSERVATION: 16384,
+              tty.MODE_LOG: 8192}
+
+
+def reviewed_inputs():
+    for fixture, digest in REVIEWED.items():
+        source = ROOT / 'tests/fixtures/node-readline' / fixture
+        require(identity(source)['sha256'] == digest, 'Readline terminal assertion changed: ' + fixture)
+    for _, host_source, _ in SPEC.hosts.values():
+        name = 'tests/native/' + host_source
+        digest = (readline.REVIEWED_INPUTS | tty.REVIEWED_INPUTS)[name]
+        require(identity(ROOT / name)['sha256'] == digest, 'Readline terminal Host changed: ' + name)
+
+
+def build(args, producer, handoff_ref, handoff):
+    reviewed_inputs()
+    return public_c.build(args, producer, handoff_ref, handoff, SPEC, partial(compile_consumer, spec=SPEC))
+
+
+def verify_build(originals, build_ref, handoff_ref, handoff):
+    reviewed_inputs()
+    return public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver=readline.DRIVER)
+
+
+def driver_names(target):
+    return (*RECIPE_DRIVERS, *WINDOWS_DRIVERS) if target == 'win-x64' else RECIPE_DRIVERS
+
+
+def stage_drivers(output, report):
+    directory = output / 'drivers'
+    directory.mkdir()
+    report['drivers'] = {}
+    for name in driver_names(report['target']):
+        source, retained = ROOT / name, directory / Path(name).name
+        shutil.copyfile(source, retained)
+        report['drivers'][name] = {'executed': identity(source), 'retained': identity(retained)}
+
+
+def check_drivers(originals, directory, lane, producer):
+    workspace = record_path(lane['workspace'])
+    recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
+    require(set(lane['drivers']) == set(driver_names(lane['target'])), 'Readline terminal driver inventory differs')
+    for name, record in lane['drivers'].items():
+        expected = fingerprint(identity(ROOT / name))
+        taken, saved = record['executed'], record['retained']
+        require(record_path(taken['path']) == workspace / name and fingerprint(taken) == fingerprint(saved) == expected,
+                'Readline terminal driver differs: ' + name)
+        if name in RECIPE_DRIVERS:
+            require(recipe[name] == expected, 'Readline terminal driver differs from the SDK recipe: ' + name)
+        selected_file(originals, saved, directory / 'drivers' / Path(name).name)
+
+
+def sides(case_id):
+    return (console.PRODUCT, console.ORACLE) if case_id == INTERACTIVE else (console.SDK,)
+
+
+def raw_names(case_id, side, windows):
+    names = (classic.FRAMES, classic.OBSERVATION, *classic.LOGS) if windows else (tty.PTY_LOG, PTY_OBSERVATION)
+    if case_id == RESTORATION:
+        return (*names, tty.MODE_LOG)
+    names = (*names, console.INPUT_READY)
+    if not windows or side == console.PRODUCT:
+        names = (*names, classic.READY)
+    return names
+
+
+def retained_outputs(here, names):
+    return {name: identity(here / name) for name in names if (here / name).is_file()}
+
+
+def terminal_argv(lane, loader, oracle, side):
+    fixtures, consumers = lane['fixtures'], lane['consumers']
+    if side == console.SDK:
+        return [*loader, consumers[tty.NAME]['path'], fixtures[HELD_FIXTURE]['path'], '--readline']
+    fixture = fixtures[TERMINAL_FIXTURE]['path']
+    if side == console.ORACLE:
+        return [*oracle, fixture, 'oracle']
+    return [*loader, lane['product']['path'], 'run', '--compat=node', fixture]
+
+
+def run(args, output, supply, loader, report, lineage, originals):
+    target = report['target']
+    require(target in TARGETS, 'Readline terminal measurements require native Linux or Windows x64')
+    report['host']['measurement'] = HOST_MEASUREMENT
+    build_ref = identity(supply / SPEC.receipt)
+    report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
+    _, artifacts, fixtures = verify_build(originals, build_ref, report['lineage'], lineage)
+    cli = supply / tty.CLI
+    if loader:
+        for path in (*artifacts.values(), cli):
+            path.chmod(path.stat().st_mode | 0o111)
+    report.update(product=identity(cli), consumers={name: identity(path) for name, path in artifacts.items()},
+                  fixtures={name: identity(fixtures[f'{SPEC.fixtures}/{name}']) for name in FIXTURES})
+    stage_drivers(output, report)
+    windows = target == 'win-x64'
+    if windows:
+        from m3_tty_console_bridge import interpreter_identity
+
+        interpreter = interpreter_identity()
+        retained = output / tty.BRIDGE_EXECUTABLE
+        retained.parent.mkdir()
+        shutil.copyfile(interpreter['path'], retained)
+        report['bridge'] = {'executable': interpreter, 'retained': identity(retained),
+                            'driver': report['drivers'][console.DRIVER]['executed']}
+    tty.stage_oracle(args, output, report)
+    oracle = tty.verify_oracle(originals, report['oracle'], record_path(output), target)
+    for case_id in (INTERACTIVE, RESTORATION):
+        report['cases'][case_id] = rows = {}
+        for side in sides(case_id):
+            here = output / 'cases' / case_id / side
+            here.mkdir(parents=True)
+            argv = terminal_argv(report, loader, oracle, side)
+            if windows:
+                bridge = report['bridge']
+                command = classic.run(here, bridge['executable']['path'], bridge['driver']['path'], [side, *argv])
+            else:
+                from node_tty_pty import run as run_pty
+
+                command = run_pty(argv, here / tty.PTY_LOG, 'host' if side == console.SDK else 'readline', cwd=here)
+                write_json(here / PTY_OBSERVATION, command)
+            rows[side] = {'command': command, 'raw': retained_outputs(here, raw_names(case_id, side, windows))}
+    work = output / 'cases' / LIMITS
+    work.mkdir()
+    argv = CONTROLS.arguments(loader, report['consumers'][readline.NAME]['path'],
+                             report['fixtures'][LIMITS_FIXTURE]['path'])
+    command = supervised(argv, work, TIMEOUT, os.environ, readline.OUTPUT_LIMIT, stdio=CONTROLS.stdio)
+    (work / 'case-cwd.txt').write_bytes(b'Readline terminal-budget SDK working directory.\n')
+    report['cases'][LIMITS] = {'command': command, 'artifact': report['consumers'][readline.NAME],
+                              'fixture': report['fixtures'][LIMITS_FIXTURE], 'result': None}
+    result = replay(originals, report, report['lineage'], lineage, target)
+    report.update(status='pass' if all(row['status'] == 'pass' for row in result['contracts'].values()) else 'fail',
+                  replay=result)
+
+
+def verify_subjects(originals, lane, native_build, artifacts, fixtures, handoff):
+    product = selected_file(originals, handoff['primary_artifacts'][0],
+                            record_path(handoff['supplier']['path']).parent.parent / tty.CLI)
+    require(selected_file(originals, lane['product'], native_build.parent / tty.CLI) == product,
+            'Readline terminal used a different product executable')
+    require(set(lane['consumers']) == set(artifacts) and set(lane['fixtures']) == set(FIXTURES),
+            'Readline terminal Host or fixture inventory differs')
+    for name, ref in lane['consumers'].items():
+        require(selected_file(originals, ref, native_build / ARTIFACTS / (name + '.com')) == artifacts[name],
+                'Readline terminal used a different audited Host: ' + name)
+    for name, ref in lane['fixtures'].items():
+        member = f'{SPEC.fixtures}/{name}'
+        require(selected_file(originals, ref, native_build / 'inputs' / member) == fixtures[member],
+                'Readline terminal used a different fixed fixture: ' + name)
+
+
+def preflight(originals, directory, cases, windows):
+    from m3_native_matrix import case_file, case_file_ids, case_preflights, owned_directory
+
+    local = originals.path(str(directory))
+    terminal_cases = (INTERACTIVE, RESTORATION)
+
+    def inventory(case_id):
+        paths = [directory / 'cases' / case_id / side / name
+                 for side in sides(case_id) for name in raw_names(case_id, side, windows)]
+        return case_file_ids(originals, directory, local, paths)
+
+    def check(case_id):
+        rows = cases.get(case_id)
+        if case_id not in cases:
+            return {}
+        require(isinstance(rows, dict) and set(rows) == set(sides(case_id)), 'Readline terminal side inventory differs')
+        paths = {}
+        for side, row in rows.items():
+            here = directory / 'cases' / case_id / side
+            physical = owned_directory(originals, directory, local, here)
+            require(set(row['raw']) == set(raw_names(case_id, side, windows)), 'Readline terminal capture inventory differs')
+            paths[side] = {name: case_file(originals, ref, here / name, physical / name,
+                                          limit=RAW_LIMITS[name], single_link=True)
+                           for name, ref in row['raw'].items()}
+        return paths
+
+    return case_preflights(terminal_cases, inventory, check)
+
+
+def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
+    command = json.loads(paths[PTY_OBSERVATION].read_bytes())
+    require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
+    verify_interval(command)
+    require(command['argv'] == argv and record_path(command['cwd']) == here
+            and command['case'] == ('host' if side == console.SDK else 'readline')
+            and command['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+            and command['timed_out_and_killed'] is False and type(command['exit_code']) is int
+            and command['exit_code'] == 0 and command['checks']['process_reaped'] is True
+            and command['exit_hook'] is None and command['busy_gate'] is None,
+            'Readline PTY controlling process, profile or exit differs')
+    require_native_host(command['host'], 'linux-x64')
+    require(all(command['host'][key] == lane_host[key] for key in ('kernel', 'cpu', 'page_size', 'execution_arch')),
+            'Readline PTY executed on a different native host')
+    require([entry['path'] for entry in command['inputs']] == [arg for arg in argv if arg.startswith('/')],
+            'Readline PTY executable, loader or fixture input inventory differs')
+    for entry in command['inputs']:
+        originals.file(entry)
+    require(command['transcript'] == raw[tty.PTY_LOG], 'Readline PTY transcript differs')
+    before, active, after = command['terminal_mode_before_raw_after']
+    flags = command['flags_before_after']
+    require(tty.linux_mode(before) and tty.linux_mode(after) and before == after
+            and before[3] & 0x0b == 0x0b and tty.int_words(flags, 2) and flags[0] == flags[1],
+            'Readline PTY complete mode or file status flags were not restored')
+    display = paths[tty.PTY_LOG].read_bytes().replace(b'\r\n', b'\n')
+    require(display.endswith(b'tty:borrower\n'), 'Readline PTY borrower write did not survive')
+    if side == console.SDK:
+        require(active is None and command['actions'] == [], 'Readline SDK received unexpected external PTY input')
+        return display, before, flags[0]
+    require(tty.linux_mode(active) and not active[3] & 0x0b, 'Readline PTY raw mode differs')
+    actions = [{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows} for columns, rows in classic.DIMENSIONS[1:]]
+    actions.extend({'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD)
+    require(classic.same_typed(command['actions'], actions), 'Readline PTY split UTF-8, key or resize actions differ')
+    require(display.count(b'tty:ready\n') == 1 and display.count(b'tty:resized 100x33\n') == 1,
+            'Readline PTY readiness or resize observation differs')
+    markers = (READLINE_OUTPUT + b'\n', b'readline:raw-ctrl-c\n', b'readline:restored\n', b'tty:borrower\n')
+    require(all(display.count(marker) == 1 for marker in markers)
+            and list(map(display.index, markers)) == sorted(map(display.index, markers)),
+            'Readline PTY edited Unicode line, raw Ctrl+C or restored output differs')
+
+
+def verify_restoration(path, windows, terminal_result):
+    typed = {'natural': (0, 6), 'raw-rollback': (0, 6), 'exception': (7, 2), 'exit': (0, 5),
+             'stop': (23, 3), 'failed': (18, 4), 'close': (0, 1)}
+    expected = [*typed, 'readline-records'] if windows else list(typed)
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    require(set(typed) == READLINE_ROUTES and [row['route'] for row in rows] == expected,
+            'Readline SDK lifecycle route inventory differs')
+    for row in rows:
+        before, active, after = (row[key] for key in ('before', 'raw', 'after'))
+        require(set(row) == {'route', 'before', 'raw', 'after'}
+                and all(tty.sdk_mode(mode, windows) for mode in (before, active, after))
+                and before == after != active, 'Readline SDK lost a terminal mode, code page or file flag')
+        if windows:
+            require(before['console'] + before['codepages'] == terminal_result and active['console'][0] & 15 == 8,
+                    'Readline SDK Console did not match the borrowed mode or enter raw mode')
+        else:
+            _, borrowed_mode, borrowed_flags = terminal_result
+            require(before['termios'][:6] == borrowed_mode[:6] and before['flags'] == [borrowed_flags] * 3
+                    and not active['termios'][3] & 0x0b, 'Readline SDK PTY borrowed or raw mode differs')
+    if not windows:
+        expected_lines = [f'tty:sdk:restored {route} code={code} reason={reason}'.encode()
+                          for route, (code, reason) in typed.items()]
+        require(terminal_result[0].splitlines() == [*expected_lines, b'tty:borrower'],
+                'Readline SDK cleanup did not produce the typed route results')
+
+
+def replay(originals, lane, handoff_ref, handoff, target):
+    from m3_native_matrix import CASE_REPLAY_ERRORS
+
+    require((lane['schema'], lane['scope'], lane['target'], lane['formal_m3']) ==
+            ('qaplet-m3-ci-lane.v1', SCOPE, target, False) and target in TARGETS,
+            'Select the native Readline terminal lane')
+    verify_receipt_lineage(lane, handoff_ref, handoff)
+    producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff)
+    check_ci_commit(producer, lane)
+    if lane['ci'] is not None:
+        require(lane['ci']['commit'] == handoff['source'] and lane['ci']['run_id'] == producer['ci']['run_id'],
+                'Readline terminal ran with a different workflow supply')
+    directory, native_build, loader = native_launcher(originals, lane, handoff, target)
+    verify_subjects(originals, lane, native_build, artifacts, fixtures, handoff)
+    check_drivers(originals, directory, lane, producer)
+    oracle = tty.verify_oracle(originals, lane['oracle'], directory, target)
+    windows = target == 'win-x64'
+    bridge = lane.get('bridge')
+    if windows:
+        require(bridge['driver'] == lane['drivers'][console.DRIVER]['executed']
+                and PureWindowsPath(bridge['executable']['path']).is_absolute()
+                and fingerprint(bridge['executable']) == fingerprint(bridge['retained']),
+                'Readline private Console interpreter or driver differs')
+        selected_file(originals, bridge['retained'], directory / tty.BRIDGE_EXECUTABLE)
+    else:
+        require(bridge is None, 'Readline PTY received a Windows Console bridge')
+    cases = lane['cases']
+    require(isinstance(cases, dict) and set(cases) <= set(CASES), 'Unexpected Readline terminal contract inventory')
+    prepared, errors = preflight(originals, directory, cases, windows)
+    result = {}
+    for case_id in CASES:
+        outcome = result[case_id] = {'kind': CONTROLS.kind if case_id == LIMITS else ORDINARY, 'status': 'not_run'}
+        if case_id not in cases:
+            continue
+        if case_id in errors:
+            outcome.update(status='fail', reason=errors[case_id])
+            continue
+        try:
+            rows = cases[case_id]
+            if case_id == LIMITS:
+                require(rows['artifact'] == lane['consumers'][readline.NAME]
+                        and rows['fixture'] == lane['fixtures'][LIMITS_FIXTURE], 'Readline SDK limits subjects differ')
+                raw = readline.verify_case(originals, rows, CONTROLS, directory, case_id, loader, target, set(), (LIMITS,))
+            else:
+                raw = {}
+                for side, row in rows.items():
+                    here = directory / 'cases' / case_id / side
+                    paths = prepared[case_id][side]
+                    for ref in row['raw'].values():
+                        originals.file(ref)
+                    argv = terminal_argv(lane, loader, oracle, side)
+                    if windows:
+                        terminal_result = console.verify_capture(row['command'], argv, here, bridge, paths, side)
+                    else:
+                        terminal_result = verify_pty(originals, row['command'], argv, here, lane['host'],
+                                                     row['raw'], paths, side)
+                    if case_id == RESTORATION:
+                        verify_restoration(paths[tty.MODE_LOG], windows, terminal_result)
+                    raw[side] = row['raw']
+            outcome.update(status='pass', raw=raw)
+        except CASE_REPLAY_ERRORS as error:
+            outcome.update(status='fail', reason=str(error))
+    return {'contracts': result}

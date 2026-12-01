@@ -45,6 +45,7 @@ import m3_signals_c
 import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
+import m3_readline_terminal
 import m3_relocated
 import m3_stdio_c
 import m3_stream_c
@@ -310,6 +311,9 @@ def catalog():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
                 f"Wrong or overlapping system signal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "signals_cli", "target": target, "driver": driver}
+    for case_id in m3_readline_terminal.CASES:
+        require(cases[case_id]["route"] is None, f"Overlapping Readline terminal evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "readline_terminal", "targets": list(m3_readline_terminal.TARGETS)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -2033,7 +2037,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
-                          ("readline_c", m3_readline_c), ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
+                          ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
+                          ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
                           ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli)):
         receipt = provided.get(key)
@@ -2063,6 +2068,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 result.update(outcomes)
                 group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
+                                                     m3_readline_terminal,
                                                      m3_execution_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
