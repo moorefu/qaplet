@@ -117,15 +117,32 @@
   const nativeArrayFrom=Array.from,NativeArray=Array;
   const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,NativeArray,[_qIterable(value),map,thisArg]));
   const fromCodePoint=String.fromCodePoint;
+  const replaceRegExp=regexpDescriptors[Symbol.replace].value,encodeComponent=encodeURIComponent;
+  // WHATWG path percent-encode set. These characters are all escaped by
+  // encodeURIComponent, and the facade has already replaced lone surrogates.
+  const pathEscape=_qRegex(/[\u0000-\u0020"#<>?^`{}\u007f-\u{10ffff}]+/gu);
+  const codePointChunkSize=1024;
+  function codePointText(input,start,end) {
+    return apply(fromCodePoint,undefined,apply(arrayMethods.slice.value,input,[start,end]));
+  }
+  function _qPathRun(input,start,special,stateOverride) {
+    let end=start;
+    const limit=end+codePointChunkSize<input.length ? end+codePointChunkSize : input.length;
+    while(end<limit) {
+      const c=input[end];
+      if(c===47 || (special && c===92) || (!stateOverride && (c===63 || c===35)))break;
+      end++;
+    }
+    const text=codePointText(input,start,end);
+    return {__proto__:null,text:apply(replaceRegExp,pathEscape,[text,encodeComponent]),end};
+  }
   function _qQueryRun(input,start,hasFragment) {
     const hash=hasFragment ? apply(arrayMethods.indexOf.value,input,[35,start]) : -1;
     const end=hash===-1 ? input.length : hash;
     let text='';
     // Cap the argument count while converting dense private code point runs.
-    const chunkSize=1024;
-    for(let at=start;at<end;at+=chunkSize) {
-      const chunk=apply(arrayMethods.slice.value,input,[at,at+chunkSize<end ? at+chunkSize : end]);
-      text+=apply(fromCodePoint,undefined,chunk);
+    for(let at=start;at<end;at+=codePointChunkSize) {
+      text+=codePointText(input,at,at+codePointChunkSize<end ? at+codePointChunkSize : end);
     }
     return {__proto__:null,text,end};
   }
@@ -1375,9 +1392,14 @@ _qGet(URLStateMachine,"prototype",false)["parse path"] = function parsePath(c) {
       this.state = "fragment";
     }
   } else {
-    _qMember(this,"validateURLUnit",false)(c);
-
-    this.buffer += utf8PercentEncodeCodePoint(c, isPathPercentEncode);
+    if (_qGet(this,"validationErrors",false) === null) {
+      const run = _qPathRun(_qGet(this,"input",false), _qGet(this,"pointer",false), isSpecial(_qGet(this,"url",false)), _qGet(this,"stateOverride",false));
+      this.buffer += _qGet(run,"text",false);
+      this.pointer = _qGet(run,"end",false) - 1;
+    } else {
+      _qMember(this,"validateURLUnit",false)(c);
+      this.buffer += utf8PercentEncodeCodePoint(c, isPathPercentEncode);
+    }
   }
 
   return true;
