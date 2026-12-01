@@ -35,6 +35,7 @@ from evidence import read_json
 from input_lock import InputLock, check_loader_bundle, check_portable_helper
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
+from sdk import digest
 from workflow_support import identity, write_json
 
 
@@ -90,7 +91,8 @@ ORACLE_CASE_ALIASES = {
     "18-performance-shape-cjs": (PERFORMANCE, "18-performance-shape.cjs"),
 }
 CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
-SUITES = [
+# The complete inventory before exit/finish joined native CI.
+PRE_EXIT_FINISH_CI_SUITES = (
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
         "interop-nul-boundary", "json", "stream-composition", "fs-async", "fs-stream",
@@ -110,8 +112,8 @@ SUITES = [
     TIMERS,
     ROOT_WAIT,
     EXCEPTION_EVENTS,
-    m3_exit_finish.SUITE,
-]
+)
+SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
 PROCESS = "tests/fixtures/node-oracle/process-suite.json"
@@ -119,6 +121,15 @@ ARGUMENT_SEPARATOR_SUITES = (PROCESS, CHILD_PROCESS, EXCEPTION_EVENTS)
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
 PROMISE_HOOKS = "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
 CURRENT_CI_SCOPE = "current-ci"
+HISTORICAL_CURRENT_CI_SCOPE = "historical-current-ci"
+ROUND_14_CI_SOURCE = "0d8794b9b3910229064a96e6effdc0557d52c69a"
+# Round 15's ZIP layout and published encoding commits share a supplier recipe and CI inventory.
+ROUND_15_CI_RECIPE = "b939deb86f0e7bf1345295cc95f3f471790485ef7801df4eda35f2ff1de3d3f6"
+HISTORICAL_CURRENT_CI_RECIPES = {
+    ROUND_14_CI_SOURCE: "8cf2dd05a41cbb61d0edb4138ad71154141afb308b16f5a77cd05ca13800d279",
+    "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616": ROUND_15_CI_RECIPE,
+    "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
+}
 UTIL_CONSOLE = "tests/fixtures/node-oracle/util-console-suite.json"
 HISTORICAL_ORACLE_SUITES = {
     UTIL_CONSOLE: {
@@ -310,11 +321,11 @@ def child_suite(target, fixture_directory, child, loader, context, missing):
     return resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing)
 
 
-def current_ci_suites(target, inventory):
+def current_ci_suites(target, inventory, suites=SUITES):
     hooks = read(ROOT / PROMISE_HOOKS)["cases"]
     require(hooks, "Promise hook suite must have declared cases")
     applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
-    return [name for name in SUITES if name != PROMISE_HOOKS or applicable]
+    return [name for name in suites if name != PROMISE_HOOKS or applicable]
 
 
 def current_process_cases():
@@ -1579,6 +1590,25 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
             result["error"] = str(error)
 
 
+def historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha):
+    producer = originals.read(handoff["supplier"])
+    recipe = producer["sdk_recipe"]
+    recipe_contents = {key: value for key, value in recipe.items()
+                       if key not in ("git_commit", "working_tree_dirty", "sha256")}
+    require(handoff["schema"] == CI_SUPPLY
+            and (producer["report_kind"], producer["scope"], producer["status"], producer["host"]["os"])
+            == ("qaplet-sdk", "build", "pass", "Linux")
+            and recipe["git_commit"] == handoff["source"] and recipe["working_tree_dirty"] is False
+            and digest(recipe_contents) == recipe["sha256"] == handoff["recipe"] == producer["sdk"]["recipe_id"]
+            == recipe_sha and producer["sdk"]["sha256"] == handoff["sdk"]
+            and same(producer["package"], handoff["archive"]),
+            "Invalid historical current CI Oracle supplier")
+    suites = set(current_ci_suites(target, inventory, PRE_EXIT_FINISH_CI_SUITES))
+    if handoff["source"] == ROUND_14_CI_SOURCE:
+        suites.remove(DIRECTORY_MUTATIONS)
+    return suites
+
+
 def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition):
     index = originals.read(index_ref)
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
@@ -1590,8 +1620,13 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
     if scope == CURRENT_CI_SCOPE:
-        require(set(index["suites"]) == set(current_ci_suites(target, inventory)),
-                "Incomplete or unexpected current CI Oracle suites")
+        recipe_sha = HISTORICAL_CURRENT_CI_RECIPES.get(handoff.get("source"))
+        if recipe_sha:
+            expected_suites = historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha)
+            scope = HISTORICAL_CURRENT_CI_SCOPE
+        else:
+            expected_suites = set(current_ci_suites(target, inventory))
+        require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
     row["oracle"] = {"receipt": index_ref, "host": index["host"], "errors": {}, "extra_cases": {}}

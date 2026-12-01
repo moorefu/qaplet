@@ -42,7 +42,7 @@ class JsonCWorkflow(unittest.TestCase):
 
 class JsonCReplay(unittest.TestCase):
     def test_catalog_and_raw_replay_credit_only_the_exact_ordinary_case(self):
-        from m3_json_c import CASES, HOST
+        from m3_json_c import CASES, HOST, record_path
 
         inventory = catalog()['cases']
         names = {name for name, entry in inventory.items() if entry.get('source') == 'tests/native/sdk_node_json.c'}
@@ -107,12 +107,12 @@ class JsonCReplay(unittest.TestCase):
                     'commands': [], 'host_logs': {},
                     'loader': {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}}
 
-            def replay(receipt):
+            def replay(receipt, target='win-x64'):
                 path = output / 'lane.json'
                 path.write_text(json.dumps(receipt), encoding='utf-8')
                 row = {'cases': {'not_run': sorted(names), 'pass': [], 'nonpassing': {}}}
                 with patch('m3_json_c.verify_build', return_value=({'ci': None}, artifact)):
-                    replay_public_cases(Originals([]), {'json_c': identity(path)}, 'win-x64', handoff_ref, handoff, row)
+                    replay_public_cases(Originals([]), {'json_c': identity(path)}, target, handoff_ref, handoff, row)
                 return row
 
             self.assertEqual(replay(lane)['cases']['pass'], [case_id])
@@ -126,6 +126,29 @@ class JsonCReplay(unittest.TestCase):
                     forged = deepcopy(lane)
                     forged['cases'][case_id]['command'][key] = changed
                     self.assertIn(detail, replay(forged)['cases']['nonpassing'][case_id]['reason'])
+
+            forged = deepcopy(lane)
+            forged_command = forged['cases'][case_id]['command']
+            forged_command['pid'] = forged_command['supervisor_cleanup']['leader_pid'] = 0
+            self.assertIn('PID', replay(forged)['cases']['nonpassing'].get(case_id, {}).get('reason', ''))
+
+            linux = deepcopy(lane)
+            linux['target'] = 'linux-x64'
+            linux_command = linux['cases'][case_id]['command']
+            linux_command['supervisor_cleanup'] = {
+                'scope': 'owned POSIX process group', 'complete': True, 'group_sigkill_sent': True,
+                'retained_processes_before_cleanup': 0, 'escaped_sessions_claimed': False,
+                'descendants_reaped_by_runner': False, 'live_group_members_after': 0,
+            }
+            launcher = (record_path(output), record_path(artifact.parent.parent), [])
+            with patch('m3_json_c.native_launcher', return_value=launcher):
+                result = replay(linux, 'linux-x64')
+                self.assertEqual(result['cases']['pass'], [case_id], result['cases']['nonpassing'])
+                for pid in (False, None, -1, 101.0):
+                    with self.subTest(linux_pid=pid):
+                        linux_command['pid'] = pid
+                        failure = replay(linux, 'linux-x64')['cases']['nonpassing'].get(case_id, {})
+                        self.assertIn('PID', failure.get('reason', ''))
 
             for field in ('source', 'recipe', 'sdk', 'target'):
                 with self.subTest(field=field):

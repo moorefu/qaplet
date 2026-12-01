@@ -705,6 +705,73 @@ class OracleInvocationContract(unittest.TestCase):
 
         self.assertEqual(legacy_suite.read_bytes(), legacy_bytes)
 
+    def test_current_ci_replays_only_a_known_frozen_historical_inventory(self):
+        from m3_native_matrix import (CI_SUPPLY, DIRECTORY_MUTATIONS, catalog, current_ci_suites,
+                                      replay_target_oracle)
+        from m3_exit_finish import SUITE
+        from sdk import digest
+
+        target = "linux-x64"
+        inventory = catalog()
+        selected = set(current_ci_suites(target, inventory))
+        historic = selected - {SUITE}
+        source = "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616"
+        recipe_content = {"version": 1, "files": []}
+        recipe_hash = digest(recipe_content)
+        archive = {"sha256": "archive", "size_bytes": 10}
+        host = {"os": "Linux", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            supplier_path, handoff_path, index_path, cli = (root / name for name in
+                                                             ("build.json", "lineage.json", "index.json", "qaplet.com"))
+            cli.write_bytes(b"supplied CLI")
+            supplier = {"status": "pass", "scope": "build", "report_kind": "qaplet-sdk", "host": host,
+                        "sdk_recipe": {**recipe_content, "git_commit": source, "sha256": recipe_hash,
+                                       "working_tree_dirty": False},
+                        "sdk": {"sha256": "sdk", "recipe_id": recipe_hash}, "package": archive}
+            write_json(supplier_path, supplier)
+            handoff = {"schema": CI_SUPPLY, "status": "pass", "source": source, "recipe": recipe_hash,
+                       "sdk": "sdk", "archive": archive, "supplier": identity(supplier_path),
+                       "primary_artifacts": [identity(cli)]}
+            write_json(handoff_path, handoff)
+            acquisition = {"sha256": "acquisition", "size_bytes": 1}
+
+            def replay(suites, include_new_case=True):
+                supply_ref = identity(handoff_path)
+                write_json(index_path, {"target": target, "scope": "current-ci", "host": host,
+                                        "handoff": supply_ref, "cli": identity(cli), "loader": None,
+                                        "acquisition": acquisition, "suites": dict.fromkeys(suites, {})})
+                row = {"cases": {"pass": [], "nonpassing": {}, "not_run": ["20-hooks"] if include_new_case else []}}
+                replay_target_oracle(Originals([]), identity(index_path), target, supply_ref,
+                                     handoff, inventory, row, acquisition)
+                return row
+
+            with (
+                patch("m3_native_matrix.validate_loader"),
+                patch("m3_native_matrix.oracle_suite", return_value={}) as verify_suite,
+                patch("m3_native_matrix.HISTORICAL_CURRENT_CI_RECIPES", {source: recipe_hash}, create=True),
+            ):
+                result = replay(historic)
+                self.assertEqual(result["oracle"]["scope"], "historical-current-ci")
+                self.assertEqual(set(result["oracle"]["replayed_suites"]), historic)
+                self.assertEqual(result["cases"]["not_run"], ["20-hooks"])
+                self.assertEqual(verify_suite.call_count, len(historic))
+                for changed in (historic - {DIRECTORY_MUTATIONS}, selected):
+                    with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
+                        replay(changed)
+
+                supplier["sdk_recipe"]["files"] = [{"path": "changed"}]
+                write_json(supplier_path, supplier)
+                handoff["supplier"] = identity(supplier_path)
+                with self.assertRaisesRegex(ValueError, "historical current CI Oracle supplier"):
+                    replay(historic)
+
+                handoff["source"] = "a" * 40
+                with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
+                    replay(historic)
+                self.assertEqual(replay(selected, include_new_case=False)["oracle"]["scope"], "current-ci")
+
     def test_current_ci_process_replay_rejects_changed_selected_cases(self):
         legacy = json.loads((ROOT / "tests/fixtures/node-oracle/process-suite.json").read_bytes())["cases"]
         checkout = PurePosixPath("/producer/qaplet")

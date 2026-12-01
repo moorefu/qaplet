@@ -446,10 +446,14 @@ class M3WorkflowContract(unittest.TestCase):
                 row['cases']['pass'] = required
                 row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
                 row['oracle'].pop('scope')
-                second = root / 'old-scope'
-                second.mkdir()
-                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
-                    m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
+                for name, scope in (('old-scope', None), ('historical-scope', 'historical-current-ci')):
+                    with self.subTest(scope=scope):
+                        if scope:
+                            row['oracle']['scope'] = scope
+                        second = root / name
+                        second.mkdir()
+                        with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                            m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
                 row['oracle']['scope'] = 'current-ci'
                 row['oracle']['replayed_suites'][PROMISE_HOOKS]['unmapped-raw-case'] = 'invalid'
                 third = root / 'invalid-unmapped-case'

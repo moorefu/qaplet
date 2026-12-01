@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Fixed Node exit and natural finish contracts for the ordinary native matrix."""
 from pathlib import Path, PurePosixPath
+import re
 
 import node_oracle
 from node_exit_acceptance import CASES as EXIT_FIXTURES
@@ -17,6 +18,7 @@ WARNING = {
     "product": b"qaplet: UNSETTLED_ENTRY",
 }
 TAGGED = {"oracle": b"Error [ERR_UNKNOWN_BUILTIN_MODULE]:", "product": b"qaplet: code=6 UNSUPPORTED"}
+NODE_ERROR_HEADING = re.compile(rb"[A-Za-z]*Error(?: \[[^\]]+\])?:")
 
 
 def native_cases(template, target):
@@ -46,18 +48,28 @@ def resolved_suite(cases, checkout):
 
 
 def diagnostics_match(name, role, stderr):
-    lines = stderr.splitlines()
-    warning = (WARNING[role] in lines if role == "product" else
-               any(line.startswith(WARNING[role]) for line in lines))
-    if warning != FINISH_FIXTURES[name][2]:
-        return False
+    warning, tagged = WARNING[role], TAGGED[role]
+    expected = [warning] if FINISH_FIXTURES[name][2] else []
     if name in TAGGED_EXITS:
-        return (TAGGED[role] in lines if role == "product" else
-                any(line.startswith(TAGGED[role]) for line in lines))
+        expected.append(tagged)
     if name in EXIT_ERRORS:
-        field = b"qaplet: code=7 " if role == "product" else b"Error: "
-        return any(line.startswith(field + EXIT_ERRORS[name]) for line in lines)
-    return True
+        prefix = b"qaplet: code=7 " if role == "product" else b"Error: "
+        expected.append(prefix + EXIT_ERRORS[name])
+
+    lines = stderr.splitlines()
+    if role == "product":
+        return sorted(lines) == sorted(expected)
+
+    # Node also prints source excerpts, paths and stack frames around these headings.
+    headings = []
+    for line in lines:
+        if line.startswith(warning):
+            headings.append(warning)
+        elif line.startswith(tagged):
+            headings.append(tagged)
+        elif line.startswith((b"Warning:", b"qaplet:")) or NODE_ERROR_HEADING.match(line):
+            headings.append(line)
+    return sorted(headings) == sorted(expected)
 
 
 def comparison(case, oracle, product, target, read_file):

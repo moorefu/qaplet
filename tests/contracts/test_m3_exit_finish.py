@@ -99,3 +99,28 @@ class ExitFinishRawContract(unittest.TestCase):
         (root / "oracle/stderr.log").write_bytes(node_unsupported + node_warning)
         (root / "product/stderr.log").write_bytes(node_unsupported)
         self.assertEqual(compare()["differences"], ["oracle:stderr:exit-diagnostic", "product:stderr:exit-diagnostic"])
+
+    def test_diagnostics_reject_surplus_and_contradictory_fields(self):
+        warning = b"Warning: Detected unsettled top-level await at file:///fixture.mjs:12\n"
+        unsettled = b"qaplet: UNSETTLED_ENTRY\n"
+        tagged = b"qaplet: code=6 UNSUPPORTED\n"
+        thrown = b"qaplet: code=7 final hook\n"
+        root, _, compare = self.prepare("20-unsettled-zero", "linux-x64", 0, b"exit:13:13\n", warning, unsettled)
+        self.assertEqual(compare()["status"], "match")
+        product = root / "product/stderr.log"
+        for extra in (tagged, thrown, unsettled, b"qaplet: code=9 unexpected\n"):
+            with self.subTest(extra=extra):
+                product.write_bytes(unsettled + extra)
+                self.assertIn("product:stderr:exit-diagnostic", compare()["differences"])
+        product.write_bytes(unsettled)
+        oracle = root / "oracle/stderr.log"
+        for extra in (warning, b"Error: final hook\n", b"TypeError: unexpected\n", unsettled):
+            with self.subTest(extra=extra):
+                oracle.write_bytes(warning + extra)
+                self.assertIn("oracle:stderr:exit-diagnostic", compare()["differences"])
+
+        header = b"Error [ERR_UNKNOWN_BUILTIN_MODULE]: No such built-in module\n"
+        root, _, compare = self.prepare("20-settled-tagged", "win-x64", 0, b"0", header, tagged)
+        (root / "product/stderr.log").write_bytes(tagged + thrown)
+        (root / "oracle/stderr.log").write_bytes(header + header)
+        self.assertEqual(compare()["differences"], ["oracle:stderr:exit-diagnostic", "product:stderr:exit-diagnostic"])

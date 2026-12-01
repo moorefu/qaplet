@@ -95,6 +95,8 @@ def verify_case(originals, row, mode, directory, launcher, target, used):
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0
             and type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT
             and command['max_output_bytes'] == OUTPUT_LIMIT, 'The JSON Host actual arguments, timeout or exit differ')
+    pid = command.get('pid')
+    require(type(pid) is int and pid > 0, 'The JSON Host command requires a positive integer PID')
     verify_interval(command)
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
