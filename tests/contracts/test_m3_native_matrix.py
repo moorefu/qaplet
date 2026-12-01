@@ -946,6 +946,37 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             (expected / "old.txt").mkdir()
         self.assertEqual(replay()["status"], "invalid")
 
+    def test_mutation_replay_rejects_an_unreadable_nested_directory(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-mutation-async", {})
+        for role in ("oracle", "product"):
+            (root / role / "mutations/a").mkdir(parents=True)
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+        unreadable = root / "product/mutations/a"
+        (unreadable / "unverified").touch()
+        scandir = os.scandir
+
+        def deny_scan(path):
+            if Path(path) == unreadable:
+                raise PermissionError("Cannot scan retained mutation directory")
+            return scandir(path)
+
+        with patch("os.scandir", side_effect=deny_scan):
+            self.assertEqual(replay(), {"status": "invalid", "reason": "Cannot scan retained mutation directory"})
+
+    def test_mutation_replay_rejects_nonobject_archive_identity(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-remove-async", {})
+        for role in ("oracle", "product"):
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+        for identity_record in (None, []):
+            with self.subTest(identity_record=identity_record):
+                row["mutation_trees"]["product"] = identity_record
+                self.assertEqual(replay(), {"status": "invalid", "reason": "Invalid filesystem mutation tree identity"})
+
+
     def test_mutation_replay_rejects_a_dangling_link_in_the_raw_tree(self):
         if os.name == "nt":
             self.skipTest("Requires creation of a portable dangling symlink")

@@ -333,13 +333,21 @@ def guard_mutation_targets(report, suite):
 
 def mutation_tree_entries(root):
     entries = {}
-    for path in root.rglob("*"):
+    pending = [root]
+    while pending:
+        path = pending.pop()
         info = path.lstat()
         kind = stat.S_IFMT(info.st_mode)
         reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         name = path.relative_to(root).as_posix()
         require(not reparse and kind in (stat.S_IFDIR, stat.S_IFREG), "Nonordinary filesystem mutation entry: " + name)
-        entries[name + "/" if kind == stat.S_IFDIR else name] = path
+        if path == root:
+            require(kind == stat.S_IFDIR, "Filesystem mutation root must be a directory")
+        else:
+            entries[name + "/" if kind == stat.S_IFDIR else name] = path
+        if kind == stat.S_IFDIR:
+            # Keep scan errors visible instead of treating an unreadable subtree as empty.
+            pending.extend(path.iterdir())
     return entries
 
 
@@ -958,6 +966,7 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
         require(same_actual_leaf(originals.path(str(directory / role)), local),
                 "Filesystem mutation case root differs from its retained directory")
         record = reports[role]
+        require(isinstance(record, dict), "Invalid filesystem mutation tree identity")
         require("path" in record, record.get("error", "Missing filesystem mutation tree archive"))
         archive = originals.file(record)
         filename = role + "-tree.zip"

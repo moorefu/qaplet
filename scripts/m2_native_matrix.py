@@ -129,8 +129,11 @@ def verify_backend_commands(incoming, evidence):
         require(type(timeout) is int and timeout > 0, "Backend host probe requires a positive recorded deadline")
         interval(command)
         expected = f"sysctl: unknown oid '{key}'\n"
-        recorded = host.get("translation", {}).get(key, {})
-        require(not stdout and stderr == expected.encode("utf-8") and type(recorded.get("exit_code")) is int and
+        translation = host.get("translation")
+        require(isinstance(translation, dict), "Invalid Intel Darwin host translation evidence")
+        recorded = translation.get(key)
+        require(isinstance(recorded, dict) and type(recorded.get("exit_code")) is int and
+                not stdout and stderr == expected.encode("utf-8") and
                 recorded == {"exit_code": 1, "stdout": "", "stderr": expected},
                 "Intel Darwin host probe differs from retained output")
 
