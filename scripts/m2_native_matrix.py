@@ -119,10 +119,19 @@ def verify_backend_commands(incoming, evidence):
                 argv[:2] == ["/usr/sbin/sysctl", "-n"] and
                 argv[2] in ("sysctl.proc_translated", "hw.optional.arm64"), "Backend command incomplete")
         key = argv[2]
-        require(sum(other["argv"] == argv for other in commands) == 1 and
-                all(not case or all(case.get(log) != command[log] for log in ("stdout_log", "stderr_log"))
-                    for case in (command_for(row) for row in incoming["cases"])),
-                "Unavailable Intel Darwin host probe cannot replace a backend command")
+        require(sum(other["argv"] == argv for other in commands) == 1, "Duplicate Intel Darwin host probe")
+        for case in incoming["cases"]:
+            selected = case.get("command")
+            if not selected:
+                candidates = case.get("commands")
+                require(isinstance(candidates, list) and candidates, "Invalid backend case command")
+                selected = candidates[0]
+            require(isinstance(selected, dict), "Invalid backend case command")
+            require(type(selected.get("exit_code")) is int and selected["exit_code"] == 0 and
+                    selected.get("timed_out") is False and selected in commands,
+                    "Backend case requires a verified successful command")
+            require(all(selected[log] != command[log] for log in ("stdout_log", "stderr_log")),
+                    "Unavailable Intel Darwin host probe cannot replace a backend command")
         require(all(isinstance(command.get(field), str) for field in ("started_at", "finished_at")),
                 "Backend host probe requires recorded timestamps")
         timeout = command["timeout_seconds"]
@@ -827,6 +836,7 @@ def evaluate(args, report):
                     require({row["case_id"] for row in cases} == set(required) and
                             len({row["case_id"] for row in cases}) == len(cases), "Backend mandatory inventory missing/duplicate/unexpected")
                     require(all(row["status"] == "pass" for row in cases), "Backend case incomplete")
+                    verify_backend_commands(incoming, evidence)
                     if scope == "backend-stdio":
                         for group in (module.COMMON, module.TTY):
                             actual_cases = [row for row in cases if row["case_id"] in group]
@@ -837,7 +847,6 @@ def evaluate(args, report):
                     else:
                         for row in cases:
                             require(module.matches_contract(row, observed), "Actual backend semantics differ")
-                    verify_backend_commands(incoming, evidence)
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
                     validate_cycle(incoming, producer, evidence, mode, minimum)

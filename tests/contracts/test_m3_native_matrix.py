@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path, PurePosixPath
+import struct
 import subprocess
 import sys
 import tempfile
@@ -945,6 +946,33 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             self.retain_mutation_tree(root, row, role)
             (expected / "old.txt").mkdir()
         self.assertEqual(replay()["status"], "invalid")
+
+    def test_mutation_replay_rejects_malformed_archive_members(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-mutation-sync", {})
+        for role in ("oracle", "product"):
+            (root / role / "qaplet-mutation").mkdir()
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+
+        archive = root / "product-tree.zip"
+        original = archive.read_bytes()
+        with ZipFile(archive) as tree:
+            directory = tree.getinfo("qaplet-mutation/")
+        central = original.index(b"PK\x01\x02")
+        for defect, offset, value in (
+                ("unsupported compression", central + 10, struct.pack("<H", 99)),
+                ("encryption", central + 8, struct.pack("<H", 1)),
+                ("directory local signature", directory.header_offset, b"BAD!"),
+                ("directory local encryption", directory.header_offset + 6, struct.pack("<H", 1)),
+                ("directory local compression", directory.header_offset + 8, struct.pack("<H", 8)),
+                ("directory local size", directory.header_offset + 22, struct.pack("<I", 1))):
+            with self.subTest(defect=defect):
+                archive.write_bytes(original[:offset] + value + original[offset + len(value):])
+                row["mutation_trees"]["product"] = identity(archive)
+                result = replay()
+                self.assertEqual(result["status"], "invalid", result)
+                self.assertIn("filesystem mutation", result["reason"])
 
     def test_mutation_replay_rejects_an_unreadable_nested_directory(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"

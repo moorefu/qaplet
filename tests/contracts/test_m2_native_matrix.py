@@ -54,7 +54,7 @@ class NativeM2MatrixContract(unittest.TestCase):
             suite_error.write_bytes(b"")
             suite = dict(probe, argv=["m2-waker.com", "--suite"], exit_code=0,
                          stdout_log=str(altered), stderr_log=str(suite_error))
-            original = {"commands": [probe, suite], "cases": [{"commands": [suite]}],
+            original = {"commands": [probe, suite], "cases": [{"commands": [copy.deepcopy(suite)]}],
                         "host": {"os": "Darwin", "cpu": "x86_64", "execution_arch": "x86_64",
                                  "execution_mode": "native",
                                  "translation": {key: {"exit_code": 1, "stdout": "", "stderr": error}}}}
@@ -72,6 +72,13 @@ class NativeM2MatrixContract(unittest.TestCase):
                     ("wrong recorded summary", lambda row: row["host"]["translation"][key].update(exit_code=True)),
                     ("nonzero suite", lambda row: row["commands"][1].update(exit_code=1)),
                     ("probe substituted for suite", lambda row: row["cases"][0].update(commands=[row["commands"][0]])),
+                    ("missing successful command", lambda row: row["commands"].pop()),
+                    ("different successful command", lambda row: row["cases"][0].update(
+                        commands=[dict(row["commands"][1], argv=["other.com"])])),
+                    ("null case commands", lambda row: row["cases"][0].update(commands=None)),
+                    ("empty case commands", lambda row: row["cases"][0].update(commands=[])),
+                    ("nonobject case command", lambda row: row["cases"][0].update(commands=[["invalid"]])),
+                    ("nonobject direct case command", lambda row: row["cases"][0].update(command=["invalid"])),
                     ("noninteger exit", lambda row: row["commands"][0].update(exit_code=1.0)),
                     ("timeout", lambda row: row["commands"][0].update(timed_out=True)),
                     ("bad deadline", lambda row: row["commands"][0].update(timeout_seconds=False)),

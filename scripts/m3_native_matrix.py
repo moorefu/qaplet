@@ -11,6 +11,7 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import stat
+import struct
 import subprocess
 import tarfile
 from types import SimpleNamespace
@@ -955,6 +956,10 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
+# Local file header through the stored and uncompressed sizes.
+ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIII")
+
+
 def verify_mutation_trees(originals, case, reports, directory, fixture):
     directory = recorded_path(directory)
     expected_contents = {case["fixture"]: fixture.read_bytes(),
@@ -981,23 +986,36 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
         require(expected_contents.keys() <= loose.keys() <= expected,
                 "Loose filesystem mutation tree differs from the fixed graph")
         try:
-            with zipfile.ZipFile(archive) as tree:
+            with archive.open("rb") as stream, zipfile.ZipFile(stream) as tree:
                 members = tree.infolist()
                 require(len(members) == len(expected) and {member.filename for member in members} == expected,
                         "Archived filesystem mutation tree differs from the fixed graph")
                 for member in members:
-                    kind = stat.S_IFMT(member.external_attr >> 16)
                     name = member.filename
-                    if name in expected_directories:
-                        require(kind == stat.S_IFDIR and member.file_size == 0,
-                                "Invalid filesystem mutation directory: " + name)
-                    else:
-                        contents = expected_contents[name]
-                        require(kind == stat.S_IFREG and member.file_size == len(contents) and
-                                tree.read(member) == contents and loose[name].stat().st_size == len(contents) and
-                                loose[name].read_bytes() == contents,
+                    is_directory = name in expected_directories
+                    contents = b"" if is_directory else expected_contents[name]
+                    kind = stat.S_IFDIR if is_directory else stat.S_IFREG
+                    require(stat.S_IFMT(member.external_attr >> 16) == kind,
+                            "Invalid filesystem mutation archive member type: " + name)
+
+                    # The collector writes plaintext, stored entries to a seekable file.
+                    flags = 0 if name.isascii() else 0x0800
+                    size = len(contents)
+                    require(member.compress_type == zipfile.ZIP_STORED and member.flag_bits == flags and
+                            member.compress_size == member.file_size == size,
+                            "Invalid filesystem mutation archive member storage: " + name)
+                    stream.seek(member.header_offset)
+                    header = stream.read(ZIP_LOCAL_STORAGE.size)
+                    require(len(header) == ZIP_LOCAL_STORAGE.size and ZIP_LOCAL_STORAGE.unpack(header) ==
+                            (b"PK\x03\x04", flags, zipfile.ZIP_STORED, member.CRC, size, size),
+                            "Invalid filesystem mutation archive member local header: " + name)
+
+                    require(tree.read(member) == contents,
+                            "Archived filesystem mutation member differs from the fixed contents: " + name)
+                    if not is_directory:
+                        require(loose[name].stat().st_size == size and loose[name].read_bytes() == contents,
                                 "Filesystem mutation file differs from the fixed contents: " + name)
-        except zipfile.BadZipFile as error:
+        except (EOFError, NotImplementedError, UnicodeDecodeError, zipfile.BadZipFile) as error:
             raise ValueError("Invalid filesystem mutation tree archive") from error
     distinct_file_ids(archives)
 
