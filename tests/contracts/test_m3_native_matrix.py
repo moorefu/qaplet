@@ -17,7 +17,7 @@ RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
 from m3_native_matrix import (Originals, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
-                              replay_oracle_case, replay_relocated,
+                              replay_oracle_case, replay_relocated, retain_mutation_trees,
                               verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
@@ -907,12 +907,11 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         return root, row, replay
 
     def retain_mutation_tree(self, root, row, role):
-        cwd = root / role
-        archive = root / (role + "-tree.zip")
-        with ZipFile(archive, "w") as tree:
-            for leaf in sorted(cwd.rglob("*")):
-                tree.write(leaf, leaf.relative_to(cwd).as_posix())
-        row.setdefault("mutation_trees", {})[role] = identity(archive)
+        (root / (role + "-tree.zip")).unlink(missing_ok=True)
+        retained = dict.fromkeys(("oracle", "product"), {"status": "not_run"})
+        retained[role] = row[role]
+        retain_mutation_trees({"cases": [retained]})
+        row.setdefault("mutation_trees", {})[role] = retained["mutation_trees"][role]
 
     def test_mutation_replay_rejects_the_same_changed_contents_on_both_sides(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
@@ -963,6 +962,8 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         for defect, offset, value in (
                 ("unsupported compression", central + 10, struct.pack("<H", 99)),
                 ("encryption", central + 8, struct.pack("<H", 1)),
+                ("truncated central member comment", original.rindex(b"PK\x01\x02") + 32,
+                 struct.pack("<H", 1)),
                 ("directory local signature", directory.header_offset, b"BAD!"),
                 ("directory local encryption", directory.header_offset + 6, struct.pack("<H", 1)),
                 ("directory local compression", directory.header_offset + 8, struct.pack("<H", 8)),
@@ -972,7 +973,7 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 row["mutation_trees"]["product"] = identity(archive)
                 result = replay()
                 self.assertEqual(result["status"], "invalid", result)
-                self.assertIn("filesystem mutation", result["reason"])
+                self.assertIn("mutation archive", result["reason"])
 
     def test_mutation_replay_rejects_zip64_offsets_and_truncated_member_names(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
@@ -1015,7 +1016,7 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 row["mutation_trees"]["product"] = identity(archive)
                 result = replay()
                 self.assertEqual(result["status"], "invalid", result)
-                self.assertIn("filesystem mutation", result["reason"])
+                self.assertIn("mutation archive", result["reason"])
 
     def test_mutation_replay_rejects_unindexed_archive_bytes(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
@@ -1049,7 +1050,7 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 row["mutation_trees"]["product"] = identity(archive)
                 result = replay()
                 self.assertEqual(result["status"], "invalid", result)
-                self.assertIn("filesystem mutation archive", result["reason"])
+                self.assertIn("mutation archive", result["reason"])
 
     def test_mutation_replay_rejects_an_unreadable_nested_directory(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"

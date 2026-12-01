@@ -5,13 +5,13 @@ import argparse
 from collections import defaultdict
 from copy import deepcopy
 import hashlib
+from io import BytesIO
 import json
 import math
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import stat
-import struct
 import subprocess
 import tarfile
 from types import SimpleNamespace
@@ -354,6 +354,21 @@ def mutation_tree_entries(root):
     return entries
 
 
+def mutation_zip_bytes(entries):
+    """Encode tree paths and bytes without host metadata."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", allowZip64=False) as tree:
+        for name, contents in sorted(entries.items()):
+            member = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            member.create_system = 3  # Unix permission and file type bits
+            if name.endswith("/"):
+                member.external_attr = ((stat.S_IFDIR | 0o755) << 16) | 0x10
+            else:
+                member.external_attr = (stat.S_IFREG | 0o644) << 16
+            tree.writestr(member, contents, compress_type=zipfile.ZIP_STORED)
+    return buffer.getvalue()
+
+
 def retain_mutation_trees(report):
     for row in report["cases"]:
         trees = row["mutation_trees"] = {}
@@ -366,11 +381,12 @@ def retain_mutation_trees(report):
             try:
                 entries = mutation_tree_entries(cwd)
                 # Keep empty directory observations through regular-file artifact uploads.
-                with zipfile.ZipFile(archive, "x") as tree:
-                    for name, path in sorted(entries.items()):
-                        tree.write(path, name)
+                contents = {name: b"" if name.endswith("/") else path.read_bytes() for name, path in entries.items()}
+                data = mutation_zip_bytes(contents)
+                with archive.open("xb") as stream:
+                    stream.write(data)
                 trees[role] = identity(archive)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, zipfile.LargeZipFile) as error:
                 trees[role] = {"error": str(error)}
                 report["status"] = "run_failed"
 
@@ -956,17 +972,13 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
-# Fixed fields of the collector's local header and end-of-central-directory record.
-ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIIIHH")
-ZIP_END = struct.Struct("<4sHHHHIIH")
-
-
 def verify_mutation_trees(originals, case, reports, directory, fixture):
     directory = recorded_path(directory)
     expected_contents = {case["fixture"]: fixture.read_bytes(),
                          **{name: contents.encode("utf-8") for name, contents in case["retained_files"].items()}}
     expected_directories = {name + "/" for name in case["directories"]}
-    expected = expected_contents.keys() | expected_directories
+    expected = {**expected_contents, **dict.fromkeys(expected_directories, b"")}
+    canonical = mutation_zip_bytes(expected)
     parent = originals.path(str(directory))
     archives = []
     for role in ("oracle", "product"):
@@ -984,57 +996,13 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
         # The loose artifact may elide empty directories. The independently retained
         # tree must list every directory and agree with every actual loose file.
         loose = mutation_tree_entries(local)
-        require(expected_contents.keys() <= loose.keys() <= expected,
+        require(expected_contents.keys() <= loose.keys() <= expected.keys(),
                 "Loose filesystem mutation tree differs from the fixed graph")
-        try:
-            with archive.open("rb") as stream, zipfile.ZipFile(stream) as tree:
-                members = tree.infolist()
-                require(len(members) == len(expected) and {member.filename for member in members} == expected,
-                        "Archived filesystem mutation tree differs from the fixed graph")
-                require(0 <= tree.start_dir <= record["size_bytes"], "Invalid filesystem mutation archive directory offset")
-                next_offset = 0
-                for member in sorted(members, key=lambda entry: entry.header_offset):
-                    name = member.filename
-                    require(member.orig_filename == name, "Invalid filesystem mutation archive member name: " + name)
-                    is_directory = name in expected_directories
-                    contents = b"" if is_directory else expected_contents[name]
-                    kind = stat.S_IFDIR if is_directory else stat.S_IFREG
-                    require(stat.S_IFMT(member.external_attr >> 16) == kind,
-                            "Invalid filesystem mutation archive member type: " + name)
-
-                    # The collector writes plaintext, stored entries to a seekable file.
-                    flags = 0 if name.isascii() else 0x0800
-                    size = len(contents)
-                    require(member.compress_type == zipfile.ZIP_STORED and member.flag_bits == flags and
-                            member.compress_size == member.file_size == size,
-                            "Invalid filesystem mutation archive member storage: " + name)
-                    require(member.header_offset == next_offset <= tree.start_dir - ZIP_LOCAL_STORAGE.size,
-                            "Invalid filesystem mutation archive member header offset: " + name)
-                    stream.seek(member.header_offset)
-                    header = stream.read(ZIP_LOCAL_STORAGE.size)
-                    require(len(header) == ZIP_LOCAL_STORAGE.size,
-                            "Truncated filesystem mutation archive member local header: " + name)
-                    *storage, name_length, extra_length = ZIP_LOCAL_STORAGE.unpack(header)
-                    require(storage == [b"PK\x03\x04", flags, zipfile.ZIP_STORED, member.CRC, size, size],
-                            "Invalid filesystem mutation archive member local header: " + name)
-                    next_offset += ZIP_LOCAL_STORAGE.size + name_length + extra_length + size
-
-                    require(tree.read(member) == contents,
-                            "Archived filesystem mutation member differs from the fixed contents: " + name)
-                    if not is_directory:
-                        require(loose[name].stat().st_size == size and loose[name].read_bytes() == contents,
-                                "Filesystem mutation file differs from the fixed contents: " + name)
-                require(next_offset == tree.start_dir, "Invalid filesystem mutation archive local extent")
-
-                # The collector emits one central directory and an un-commented trailer.
-                end_offset = stream.seek(-ZIP_END.size, os.SEEK_END)
-                trailer = stream.read(ZIP_END.size)
-                require(len(trailer) == ZIP_END.size and ZIP_END.unpack(trailer) ==
-                        (b"PK\x05\x06", 0, 0, len(members), len(members),
-                         end_offset - tree.start_dir, tree.start_dir, 0),
-                        "Invalid filesystem mutation archive central directory extent")
-        except (EOFError, NotImplementedError, OverflowError, UnicodeDecodeError, zipfile.BadZipFile) as error:
-            raise ValueError("Invalid filesystem mutation tree archive") from error
+        require(record["size_bytes"] == len(canonical) and archive.read_bytes() == canonical,
+                "Filesystem mutation archive differs from the canonical tree")
+        for name, contents in expected_contents.items():
+            require(loose[name].stat().st_size == len(contents) and loose[name].read_bytes() == contents,
+                    "Filesystem mutation file differs from the fixed contents: " + name)
     distinct_file_ids(archives)
 
 
