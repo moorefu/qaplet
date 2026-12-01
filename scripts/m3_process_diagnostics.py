@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import tarfile
+from urllib.parse import unquote, urlsplit
 import zipfile
 
 import m3_checkpoint_c as public_c
@@ -217,18 +218,31 @@ def verify_command(originals, command, here, target, raw):
     return {stream: originals.file(ref).read_bytes() for stream, ref in raw.items()}
 
 
-def verify_oracle_warning(stderr, version):
+def verify_oracle_warning(stderr, version, fixture, target):
     lines = stderr.replace(b'\r\n', b'\n').splitlines()
     marker = b'Error: unsafe diagnostic getter after observer 1'
     require(lines.count(marker) == 1 and lines[-1:] == [b'Node.js ' + version.encode('ascii')],
             'Fixed Node did not throw the expected Proxy diagnostic after one actual observer call')
-    frames = lines[lines.index(marker) + 1:][:3]
-    patterns = (rb'    at Object\.get \(file:///\S+:\d+:\d+\)',
+    patterns = (rb'    at Object\.get \((file://\S+):3:47\)',
                 rb'    at process\.onWarning \(node:internal/process/warning:\d+:\d+\)',
-                rb'    at process\.emit \(node:events:\d+:\d+\)')
-    require(len(frames) == len(patterns)
-            and all(re.fullmatch(pattern, frame) is not None for pattern, frame in zip(patterns, frames)),
+                rb'    at process\.emit \(node:events:\d+:\d+\)',
+                rb'    at (file://\S+):7:9')
+    frames = lines[lines.index(marker) + 1:][:len(patterns)]
+    matches = [re.fullmatch(pattern, frame) for pattern, frame in zip(patterns, frames)]
+    require(len(matches) == len(patterns) and all(matches),
             'Fixed Node diagnostic did not pass through the default warning printer')
+
+    selected = record_path(fixture).as_posix()
+    for index in (0, 3):
+        observed = urlsplit(matches[index][1])
+        path = unquote(observed.path, errors='strict')
+        if target == 'win-x64' and observed.netloc:
+            path = f'//{observed.netloc.decode("ascii")}{path}'
+        elif target == 'win-x64':
+            path = path.removeprefix('/')
+        require(path == selected and (not observed.netloc or target == 'win-x64')
+                and not observed.query and not observed.fragment,
+                'Fixed Node diagnostic frame differs from the selected fixture')
 
 
 def working_directories(here):
@@ -292,7 +306,7 @@ def verify_warning(originals, row, here, target, raw, sealed, producer, cli_path
         verify_fixtures(originals, run['fixtures'], sealed)
         streams = verify_command(originals, run['command'], cwd, target, raw[side])
         if side == 'oracle':
-            verify_oracle_warning(streams['stderr'], lock['version'])
+            verify_oracle_warning(streams['stderr'], lock['version'], run['fixtures'][WARNING_FIXTURE]['path'], target)
         else:
             require(not any(streams.values()), 'Product warning printer must leave raw streams empty')
 

@@ -173,15 +173,19 @@ class ProcessDiagnosticsReplay(unittest.TestCase):
         self.assertEqual(cases[diagnostics.NATIVE_STATUS]['status'], 'pass')
 
     def test_fixed_warning_observation_requires_observer_before_default_printer(self):
+        fixture = r'C:\works\parent (test)\fixture.mjs'
         good = (b'Error: unsafe diagnostic getter after observer 1\n'
                 b'    at Object.get (file:///C:/works/parent%20(test)/fixture.mjs:3:47)\n'
                 b'    at process.onWarning (node:internal/process/warning:98:15)\n'
-                b'    at process.emit (node:events:526:24)\n\nNode.js v24.21.0\n')
-        diagnostics.verify_oracle_warning(good, 'v24.21.0')
+                b'    at process.emit (node:events:526:24)\n'
+                b'    at file:///C:/works/parent%20(test)/fixture.mjs:7:9\n\nNode.js v24.21.0\n')
+        diagnostics.verify_oracle_warning(good, 'v24.21.0', fixture, 'win-x64')
         for changed in (good.replace(b'observer 1', b'observer 0'),
-                        good.replace(b'process.onWarning', b'listener')):
-            with self.assertRaises(ValueError):
-                diagnostics.verify_oracle_warning(changed, 'v24.21.0')
+                        good.replace(b'process.onWarning', b'listener'),
+                        good.replace(b'fixture.mjs:3:47', b'unrelated.mjs:3:47'),
+                        good.replace(b'fixture.mjs:7:9', b'unrelated.mjs:7:9')):
+            with self.subTest(stderr=changed), self.assertRaises(ValueError):
+                diagnostics.verify_oracle_warning(changed, 'v24.21.0', fixture, 'win-x64')
 
 
 if __name__ == '__main__':

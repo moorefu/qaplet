@@ -79,6 +79,32 @@ class M3WorkflowContract(unittest.TestCase):
                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c')
 
+    def test_sync_files_and_execution_c_are_supplied_and_run_on_all_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        native = jobs['native']
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        steps = supply['steps']
+        seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
+        upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
+        for lane in ('sync-files-c', 'execution-c'):
+            with self.subTest(lane=lane):
+                build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
+                self.assertLess(seal, steps.index(build))
+                self.assertLess(steps.index(build), upload)
+                self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(build['run'],
+                                 f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
+                                 '--commit ${{ github.sha }}')
+                run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
+                self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+                self.assertEqual(run['run'],
+                                 f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
+                                 '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                 f'--output out/m3-ci/results/{lane}')
+
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
@@ -442,6 +468,16 @@ class M3WorkflowContract(unittest.TestCase):
         for target in m3_ci.TARGETS:
             with self.subTest(target=target):
                 self.assertIn(m3_stream_oracle.SUITE, m3_ci.current_ci_suites(target, inventory))
+
+    def test_current_ci_requires_sync_files_on_windows_and_linux_and_keeps_darwin_applicable(self):
+        from m3_sync_files import SUITE
+
+        inventory = m3_ci.catalog()
+        for target in m3_ci.TARGETS:
+            with self.subTest(target=target):
+                windows_or_linux = target in ('win-x64', 'linux-x64', 'linux-arm64')
+                self.assertEqual(SUITE in m3_ci.current_ci_suites(target, inventory), windows_or_linux)
+                self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -25,9 +25,13 @@ import m3_buffer_c
 import m3_application_evidence
 import m3_checkpoint_c
 import m3_checkpoint_cli
+import m3_directory_os
 import m3_exit_finish
 import m3_exit_finish_c
+import m3_execution_c
 import m3_files_c
+import m3_sync_files
+import m3_sync_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
@@ -130,7 +134,8 @@ PRE_EXIT_FINISH_CI_SUITES = (
 )
 PRE_STRONG_EXIT_CI_SUITES = (*PRE_EXIT_FINISH_CI_SUITES, m3_exit_finish.SUITE)
 PRE_STREAM_CI_SUITES = (*PRE_STRONG_EXIT_CI_SUITES, m3_exit_finish.STRONG_SUITE)
-CURRENT_CI_SUITES = (*PRE_STREAM_CI_SUITES, m3_stream_oracle.SUITE)
+PRE_SYNC_FILES_CI_SUITES = (*PRE_STREAM_CI_SUITES, m3_stream_oracle.SUITE)
+CURRENT_CI_SUITES = (*PRE_SYNC_FILES_CI_SUITES, m3_sync_files.SUITE)
 SUITES = CURRENT_CI_SUITES
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -153,9 +158,13 @@ HISTORICAL_CURRENT_CI_RECIPES = {
     "e633d3245c17a346ed72699fb102feef290519af": ROUND_15_CI_RECIPE,
 }
 ROUND_24_CI_SOURCE = "3b80bd409dec5ed9e975b61bf38a52da229d0dda"
+ROUND_28_CI_RECIPE = "e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758"
+PRE_SYNC_FILES_CI_RECIPES = {
+    "9127de467c2474fd472ef6fba95d60894b256a79": ROUND_28_CI_RECIPE,
+}
 PRE_STREAM_CI_RECIPES = {
     ROUND_24_CI_SOURCE: "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
-    "2ee7df9e880c25b17b5f377b9d8352e33b713c17": "e40f141ce1cc69ca5d20632ec79761fe59c5a6650573da58e16de9561a2f4758",
+    "2ee7df9e880c25b17b5f377b9d8352e33b713c17": ROUND_28_CI_RECIPE,
 }
 PRE_READLINE_PIPE_DRIVER = {
     "sha256": "7233090b5050bc70fdee96b6901831827d75dc811e873b95e29c4472dd98641d",
@@ -237,6 +246,10 @@ def catalog():
         require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
                 f"Wrong or duplicate supplemental package CLI route: {case_id}")
         oracle_cases[case_id] = {"suite": PACKAGE_RESOLUTION, "cases": [case_id]}
+    for case_id in m3_directory_os.CASES:
+        require(case_id not in oracle_cases and definitions[case_id]["source"] == m3_directory_os.fixture(case_id),
+                f"Wrong or duplicate directory OS route: {case_id}")
+        oracle_cases[case_id] = {"suite": DIRECTORY_METADATA, "cases": [case_id]}
     for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
         require(route["suite"] == suite and case_id not in oracle_cases,
@@ -271,9 +284,11 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
-    for case_id, modes in m3_exit_finish_c.CONTRACTS.items():
-        require(cases[case_id]["route"] is None, f"Overlapping exit/finish C evidence route: {case_id}")
-        cases[case_id]["c_route"] = {"lane": "exit_finish_c", "modes": list(modes)}
+    for lane, contracts in (("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+                            ("execution_c", m3_execution_c.CONTRACTS)):
+        for case_id, modes in contracts.items():
+            require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
+            cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
     cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
@@ -383,7 +398,11 @@ def current_ci_suites(target, inventory, suites=CURRENT_CI_SUITES):
     hooks = read(ROOT / PROMISE_HOOKS)["cases"]
     require(hooks, "Promise hook suite must have declared cases")
     applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
-    return [name for name in suites if name != PROMISE_HOOKS or applicable]
+    deferred = {PROMISE_HOOKS} if not applicable else set()
+    if TARGETS[target][0] == "Darwin":
+        # The explicit numeric fixture still needs native Darwin validation.
+        deferred.add(m3_sync_files.SUITE)
+    return [name for name in suites if name not in deferred]
 
 
 def current_process_cases():
@@ -547,6 +566,11 @@ def collect_oracle(args):
                 retain_mutation_trees(result)
             if name == m3_stream_oracle.SUITE:
                 m3_stream_oracle.finish_collection(result, m3_stream_oracle.cases(), args.target)
+            if name == DIRECTORY_METADATA and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
+                                        [executable, *result["flags"]], command[:-1], args.target,
+                                        timeout, args.max_output_bytes)
             if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
@@ -741,6 +765,12 @@ def preflight_complete_capture(command):
             and reported == sizes and sum(reported.values()) <= budget
             and type(overshoot) is int and overshoot == 0 and capture["truncated"] is False,
             "Completed capture counters differ from the retained stdout, stderr or budget")
+
+
+def preflight_successful_capture(command):
+    if (command["exit_code"] == 0 and command["timed_out"] is False
+            and command["supervisor_reason"] is None and command["capture"]["truncated"] is False):
+        preflight_complete_capture(command)
 
 
 def preflight_case_cleanup(originals, command, target, capture, local, *, complete=True, single_link=False):
@@ -1207,6 +1237,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     if not historical:
         require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
                 "Oracle supervisor differs from the supplied SDK recipe")
+    sync_files = suite_name == m3_sync_files.SUITE
     if is_child:
         require(receipt["product_inputs"]["path"] == index["handoff"]["path"] and
                 receipt["product_pagesize_claim"] == "none; Oracle host facts do not establish product 64K coverage",
@@ -1247,6 +1278,17 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                         "Checkpoint CLI environment differs from the fixed sentinel inputs")
         require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
         declared_cases = originals.read(receipt["suite"])["cases"]
+        if sync_files:
+            require(not historical and same(identity(MATRIX), frozen_files["compat/matrix.json"]),
+                    "Synchronous filesystem capability catalog differs from the supplied SDK recipe")
+            checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+            require(recorded_path(receipt["suite"]["path"]) == checkout / suite_name,
+                    "Synchronous filesystem suite used a different checkout")
+            for case in declared_cases:
+                fixture = (suite.parent / case["fixture"]).resolve()
+                relative = fixture.relative_to(ROOT).as_posix()
+                require(same(identity(fixture), frozen_files[relative]),
+                        "Synchronous filesystem fixture differs from the sealed SDK recipe: " + relative)
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
@@ -1284,9 +1326,12 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     else:
         require(sorted(row["id"] for row in rows) == sorted(expected_cases),
                 "Complete unique differential suite responses required")
+    if sync_files:
+        local_raw = m3_sync_files.owned_directory(originals, raw, originals.path(str(report_path.parent)) / raw.name)
+        m3_sync_files.preflight_profile(originals, oracle, target, raw, local_raw)
+    elif suite_name != m3_stream_oracle.SUITE:
         commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
         verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
-    verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     route = [index["loader"]["path"]] if index["loader"] else []
     route.extend([index["cli"]["path"], "run", "--compat=node"])
     suffix = ["--"] if suite_name in ARGUMENT_SEPARATOR_SUITES else []
@@ -1295,6 +1340,22 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             "CLI or loader differs from selected route")
     originals.file(receipt["product_launcher"])
     oracle_route = [oracle["executable"]["path"], *lock["flags"]]
+    directory_outcomes = {}
+    if suite_name == DIRECTORY_METADATA and "directory_os" in receipt:
+        ordinary = [raw / "oracle-profile-capture",
+                    *(raw / case["id"] / (role + "-capture")
+                      for case in declared_cases for role in ("oracle", "product"))]
+        directory = report_path.with_name(report_path.stem + "-directory-os")
+        try:
+            local_archive = (index.get("scope") is None
+                             and handoff["source"] == "240d7f025a3b0c5cfde5821866b7cac7923ddde9"
+                             and handoff["recipe"] == ROUND_28_CI_RECIPE)
+            directory_outcomes = m3_directory_os.replay(originals, receipt, frozen_files, directory, target,
+                                                       oracle_route, route, ordinary, local_archive=local_archive)
+        except m3_directory_os.REPLAY_ERRORS as error:
+            directory_outcomes = {case: {"status": "invalid", "reason": str(error)}
+                                  for case in m3_directory_os.applicable(target)}
+    verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
     for row in rows:
         name = row["id"]
         if name in errors:
@@ -1303,6 +1364,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             outcomes[name] = replay_oracle_case(originals, row, expected_cases[name], suite, oracle_route, route,
                                                 suffix, target, raw / name, frozen_files,
                                                 profile=lock["profile"] if is_child else None)
+    outcomes.update(directory_outcomes)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
         try:
@@ -1473,6 +1535,13 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             require(frozen, "Console pressure fixture is absent from the SDK recipe")
         if suite == ROOT / CHECKPOINTS_ORACLE:
             require(frozen and same(frozen, identity(path)), "Checkpoint fixture differs from the supplied SDK recipe")
+        if suite == ROOT / m3_sync_files.SUITE:
+            require(all(row[key] == case[key] for key in ("api", "option", "contract")),
+                    "Synchronous filesystem case differs from its fixed contract")
+            try:
+                m3_sync_files.preflight_case(originals, row, case, target, directory, path)
+            except (AttributeError, IndexError, RuntimeError) as error:
+                raise ValueError("Invalid synchronous filesystem raw capture: " + str(error)) from error
         expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
@@ -1866,26 +1935,35 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("package_c", m3_package_c),
-                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("buffer_c", m3_buffer_c),
+                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
+                          ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
-                          ("readline_c", m3_readline_c), ("tty_c", m3_tty),
-                          ("util_console_c", m3_util_console_c)):
+                           ("readline_c", m3_readline_c), ("tty_c", m3_tty),
+                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
         result = row[key] = {"receipt": receipt}
         try:
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
-            lane = originals.read(receipt)
-            m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
-            inputs = {'acquisition': oracle_acquisition} if consumer is m3_process_diagnostics else {}
-            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
+            if consumer is m3_execution_c:
+                result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
+                lane = consumer.read_lane(originals, receipt)
+                expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_leaf(originals, receipt["path"], expected_receipt)
+                outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, result["capture_preflight"])
+            else:
+                lane = originals.read(receipt)
+                expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
+                inputs = {"acquisition": oracle_acquisition} if consumer is m3_process_diagnostics else {}
+                outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_format_c:
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
                 group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c,
-                                                                  m3_process_diagnostics)
+                                                      m3_process_diagnostics, m3_execution_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
@@ -1937,6 +2015,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
+    requires_directory_os = False
     if scope == CURRENT_CI_SCOPE:
         recipe_sha = HISTORICAL_CURRENT_CI_RECIPES.get(handoff.get("source"))
         if recipe_sha:
@@ -1947,8 +2026,12 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             if archived_recipe and handoff.get("recipe") == archived_recipe:
                 verify_archived_ci_supplier(originals, handoff, archived_recipe)
                 expected_suites = set(current_ci_suites(target, inventory, PRE_STREAM_CI_SUITES))
+            elif (archived_recipe := PRE_SYNC_FILES_CI_RECIPES.get(handoff.get("source"))) and handoff.get("recipe") == archived_recipe:
+                verify_archived_ci_supplier(originals, handoff, archived_recipe)
+                expected_suites = set(current_ci_suites(target, inventory, PRE_SYNC_FILES_CI_SUITES))
             else:
                 expected_suites = set(current_ci_suites(target, inventory))
+                requires_directory_os = True
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
@@ -1958,9 +2041,21 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
+            if suite_name == m3_sync_files.SUITE:
+                index_path = recorded_path(index_ref["path"])
+                report_path = recorded_path(report["path"])
+                filename = "node-oracle-fs-sync-suite.json"
+                require(index_path.name == "index.json" and report_path.name == filename,
+                        "Filesystem suite name or selected index differs")
+                local_index, _ = m3_checkpoint_c.bound_leaf(originals, index_ref["path"], index_path)
+                m3_sync_files.preflight_file(originals, report, report_path, local_index.parent / filename,
+                                             m3_sync_files.OUTPUT_LIMIT)
             suites[suite_name] = oracle_suite(originals, report, suite_name, target, supply_ref, handoff, index,
                                               selected_acquisition,
                                               historical_current_ci=scope == HISTORICAL_CURRENT_CI_SCOPE)
+            if requires_directory_os and suite_name == DIRECTORY_METADATA:
+                for case in m3_directory_os.applicable(target):
+                    suites[suite_name].setdefault(case, {"status": "not_run", "reason": "Missing Directory OS original"})
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, zipfile.BadZipFile) as error:
             row["oracle"]["errors"][suite_name] = str(error)
     required = row["cases"]
@@ -1972,12 +2067,13 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
-        if case_id in m3_package_cli.CASES and case_id not in cases:
-            # Historical or partial package receipts can lack this supplemental execution.
+        if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES) and case_id not in cases:
+            # Historical or partial receipts can lack these supplemental executions.
             continue
         results = {name: cases[name] for name in route["cases"]}
         statuses = {item["status"] for item in results.values()}
-        if route["suite"] == m3_stream_oracle.SUITE and "not_run" in statuses and statuses <= {"pass", "not_run"}:
+        if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES) and (
+                "not_run" in statuses and statuses <= {"pass", "not_run"}):
             continue
         required["not_run"].remove(case_id)
         if statuses == {"pass"}:
