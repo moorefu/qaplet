@@ -54,3 +54,5 @@
 2026-12-01，第七轮实际 ARM64 64 KiB 的 CJS 用时 18 分 13 秒并通过，完整 SDK 保留 240/241。旧进程部分写入用例触发 Runtime 截止期，同字节实际来宾单项复跑三次通过。Intel Mac 的失败原件仅 CJS 达到 180 秒命令时限。第八轮为这两个执行环境按范围调整 CJS 的外部监控，继续复验原生和实际页大小路线。本票保持 `in_progress`。[第七轮 GitHub 验收](../validation-github-ci.md#第七轮-github-验收) · [第八轮候选](../validation-github-ci.md#第八轮候选)
 
 2026-12-01，第八轮 `26c6c63` 的 Full Core、五个原生公开 SDK、实际 ARM64 64 KiB 和独立旧系统后端均取得原件。独立回读核对了公开 ABI、模块与实际清理，另发现 Windows 回读 Linux 来宾时的文件路径拼写问题。第九轮 `1f92e84` 使用新配方，本票保留 `in_progress`。[第八轮原件逐项复核](../validation-44-round8-verified.md)
+
+2026-12-01，第九轮 `1f92e84` 的 M0 Full 235/235、五原生 SDK、实际 ARM64 64 KiB SDK 241/241、独立 M2 后端与聚合门禁均取得原件并复核。第九轮 M3 供应另有五原生旧模式通过及三个适用原生 C9 通过，SDK 与 APE 按各自供应绑定。第十轮 `0536911` 继续刷新适用原件，本票保留 `in_progress`。[第九轮原件复核](../validation-44-round9-verified.md)
