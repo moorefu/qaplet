@@ -808,7 +808,7 @@ class PathURLRouteContract(unittest.TestCase):
                 self.assertIsNone(cases[case_id]["route"], case_id)
 
 
-class DirectoryMetadataRouteContract(unittest.TestCase):
+class NativeDifferentialRouteContract(unittest.TestCase):
     def test_catalog_routes_only_ordinary_directory_and_metadata_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
@@ -835,7 +835,7 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                 self.assertIsNone(cases[case_id]["route"], case_id)
 
 
-    def prepare_raw_replay(self, suite, case_id):
+    def prepare_raw_replay(self, suite, case_id, outputs=None, product_suffix=()):
         case = next(entry for entry in json.loads(suite.read_bytes())["cases"] if entry["id"] == case_id)
         fixture = suite.parent / case["fixture"]
         original = identity(fixture)
@@ -854,9 +854,11 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
             local.write_bytes(fixture.read_bytes())
             files = {}
             for name in case.get("files", []):
+                content = b"hello" if outputs is None else outputs.get(name)
                 path = cwd / name
-                path.write_bytes(b"hello")
-                files[name] = identity(path)
+                if content is not None:
+                    path.write_bytes(content)
+                files[name] = identity(path) if content is not None else {"exists": False}
             stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
             for path in (stdin, stdout, stderr):
                 path.touch()
@@ -864,7 +866,9 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                        "created_suspended": True, "assigned_before_resume": True, "terminate_owned_job": True,
                        "retained_processes_before_cleanup": 0, "live_job_members_before_cleanup": [],
                        "active_processes": 0}
-            command = {"cwd": str(cwd), "pid": pid, "exit_code": 0, "argv": [role, str(local)],
+            suffix = product_suffix if role == "product" else ()
+            command = {"cwd": str(cwd), "pid": pid, "exit_code": 0,
+                       "argv": [role, str(local), *suffix, *case.get("arguments", [])],
                        "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
                        "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
                        "stdio": {"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
@@ -876,7 +880,7 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                          "fixture_after": identity(local), "inputs": {}, "files": files}
 
         def replay():
-            return replay_oracle_case(Originals([]), row, case, suite, ["oracle"], ["product"], [],
+            return replay_oracle_case(Originals([]), row, case, suite, ["oracle"], ["product"], product_suffix,
                                       "win-x64", root, frozen)
 
         return root, row, replay
@@ -940,6 +944,57 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                     self.assertEqual(replay()["status"], "invalid")
             command["timeout_seconds"] = 10
         self.assertEqual(replay()["status"], "pass")
+
+
+    def test_exception_replay_requires_exact_raw_trace_from_each_process(self):
+        suite = ROOT / "tests/fixtures/node-exceptions/oracle-suite.json"
+        wanted = b'[["unhandled","first"],["caught","listener threw","uncaughtException"]]'
+        root, row, replay = self.prepare_raw_replay(suite, "21-listener-throw-batch",
+                                                   {"trace.json": wanted}, ("--",))
+        self.assertEqual(replay()["status"], "pass")
+        for changed in (b'[["caught","listener threw","uncaughtException"],["unhandled","first"]]', None):
+            for role in ("oracle", "product"):
+                path = root / role / "trace.json"
+                if changed is None:
+                    path.unlink()
+                    row[role]["files"]["trace.json"] = {"exists": False}
+                else:
+                    path.write_bytes(changed)
+                    row[role]["files"]["trace.json"] = identity(path)
+            self.assertEqual(replay()["status"], "invalid")
+
+    def test_exception_replay_checks_intentional_missing_file(self):
+        suite = ROOT / "tests/fixtures/node-exceptions/oracle-suite.json"
+        wanted = (b'["sync","Error","ENOENT",true,"open","missing-ticket-21-entry.data",false]\n'
+                  b'["returned-promise",true]\n'
+                  b'["rejection","AbortError","ABORT_ERR",true,true,false,false,false]\n'
+                  b'["callback","uncaughtException","Error","ENOENT",true,"open","missing-ticket-21-entry.data",false]\n')
+        root, row, replay = self.prepare_raw_replay(suite, "21-exception-error-channels",
+                                                   {"events.log": wanted}, ("--",))
+        self.assertEqual(replay()["status"], "pass")
+        missing = "missing-ticket-21-entry.data"
+        for role in ("oracle", "product"):
+            created = root / role / missing
+            created.touch()
+            row[role]["files"][missing] = identity(created)
+        self.assertEqual(replay()["status"], "invalid")
+
+    def test_exception_oracle_catalog_counts_six_independent_ordinary_cases(self):
+        suite = "tests/fixtures/node-exceptions/oracle-suite.json"
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            inventory = json.loads(report.read_bytes())
+        expected = {"21-root-handled", "21-exception-error-channels", "21-initial-rejection-batch",
+                    "21-listener-throw-batch", "21-deleted-error-stack", "21-late-warning-cutoff"}
+        cases = inventory["cases"]
+        self.assertEqual({case_id for case_id, row in cases.items()
+                          if row["route"] and row["route"]["suite"] == suite}, expected)
+        for case_id in expected:
+            self.assertEqual(cases[case_id]["route"]["cases"], [case_id])
+            self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in inventory["native"]})
+        self.assertIsNone(cases["21-exception-public-c"]["route"])
+        self.assertIsNone(cases["21-unsupported-exception-modes"]["route"])
 
 
 class NativeM3MatrixContract(unittest.TestCase):
