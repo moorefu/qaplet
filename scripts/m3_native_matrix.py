@@ -34,6 +34,7 @@ import m3_json_c
 import m3_package_c
 import m3_package_cli
 import m3_path_url_c
+import m3_process_diagnostics
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
@@ -186,6 +187,8 @@ BACKENDS = {
     "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
     **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
        for mode in m3_format_c.POSIX_PIPE_MODES},
+    **{name: ({"win-x64"}, "Controlled Windows x64 NTSTATUS provider")
+       for name in m3_process_diagnostics.WIN_CASES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
     "08-windows-current": ({"win-x64"}, "Actual Windows current directory and drive-relative paths"),
     "26-windows-filemap": ({"win-x64"}, "Actual Windows mapped file"),
@@ -1806,7 +1809,8 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
-        replay_public_cases(originals, provided, target, supply_ref, handoff, row)
+        replay_public_cases(originals, provided, target, supply_ref, handoff, row,
+                            oracle_acquisition=selected_acquisition)
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
@@ -1851,8 +1855,9 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
             row[lane] = {"receipt": reference, "status": "invalid", "reason": str(error)}
 
 
-def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
+def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *, oracle_acquisition=None):
     for key, consumer in (("process_view_c", m3_process_view_c),
+                          ("process_diagnostics", m3_process_diagnostics),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
@@ -1869,12 +1874,14 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
             lane = originals.read(receipt)
             m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
-            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
+            inputs = {'acquisition': oracle_acquisition} if consumer is m3_process_diagnostics else {}
+            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_format_c:
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c)
+                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c,
+                                                                  m3_process_diagnostics)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
