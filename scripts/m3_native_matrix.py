@@ -1770,17 +1770,23 @@ def replay_relocation_cases(originals, record, report, target, handoff, supplier
     root = PurePosixPath(launch_path(report["execution_directory"]))
     names = {"host": sdk_node_example.HOST, "cli": "qaplet.com", "fixture": sdk_node_example.ENTRY,
              "matrix": sdk_node_example.MATRIX}
-    if loader:
-        names["loader"] = PurePosixPath(launch_path(loader["path"])).name
+    archive_members = {name: names[name] for name in ("cli", "fixture", "matrix")}
     expected = sdk_node_example.selected_inputs(supplier["package"], host, loader)
+    if loader:
+        basename = PurePosixPath(launch_path(loader["path"])).name
+        names["loader"], packaged = (m3_relocated.launcher_destination(supplier["package"], basename)
+                                     if current else (basename, None))
+        if packaged is not None:
+            archive_members["package launcher"] = basename
+            expected["package launcher"] = packaged
     for name, relative in names.items():
         for phase in ("relocated", "relocated_after"):
             relocated = report[phase][name]
             require(same(relocated, expected[name]) and launch_path(relocated["path"]) == str(root / relative),
-                    "Relocated path or bytes differ before or after execution")
+                    f"Relocated path or bytes differ before or after execution: {name}")
     with zipfile.ZipFile(originals.file(handoff["archive"])) as archive:
-        for name in ("cli", "fixture", "matrix"):
-            data = archive.read(names[name])
+        for name, member in archive_members.items():
+            data = archive.read(member)
             require(len(data) == expected[name]["size_bytes"] and hashlib.sha256(data).hexdigest() == expected[name]["sha256"],
                     f"Relocation {name} differs from the sealed archive member")
             if name == "matrix":

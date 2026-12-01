@@ -34,6 +34,7 @@ ENTRY_STDOUT = b'M3 explicit mode, one start, same-application drive, eval rejec
 TEMP_PREFIX = 'qaplet SDK relocated '
 OUTPUT_LIMIT = 2 * 1024 * 1024
 DRIVER = 'scripts/sdk_node_example.py'
+LAUNCHER_DIRECTORY = 'native-launcher'
 
 
 class RelocationBuild(public_c.PackageBuild):
@@ -74,6 +75,16 @@ def run_additional(directory, work, loader, entry_host):
     return records
 
 
+def launcher_destination(package, basename):
+    members = {member['file']: member for member in package['members']}
+    packaged = members.get(basename)
+    if packaged is None:
+        return basename, None
+    require(all(PurePosixPath(name).parts[0] != LAUNCHER_DIRECTORY for name in members),
+            'Relocation launcher directory overlaps the sealed SDK package')
+    return f'{LAUNCHER_DIRECTORY}/{basename}', packaged
+
+
 def run(output, supply, loader, report, lineage, originals):
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
@@ -98,17 +109,20 @@ def run(output, supply, loader, report, lineage, originals):
             local = work / path.name
             shutil.copyfile(path, local)
             local.chmod(0o755)
+        local_inputs = {**inputs, **{name: identity(path) for name, path in fixtures.items()},
+                        'qaplet.com': identity(cli)}
         launch = []
         if loader:
             original = Path(loader[0])
-            local = work / original.name
+            relative, packaged = launcher_destination(producer['package'], original.name)
+            local = work / relative
+            if packaged is not None:
+                local.parent.mkdir()
+                local_inputs[original.name] = packaged
             shutil.copyfile(original, local)
             local.chmod(0o755)
             launch = [local]
-        local_inputs = {**inputs, **{name: identity(path) for name, path in fixtures.items()},
-                        'qaplet.com': identity(cli)}
-        if launch:
-            local_inputs[launch[0].name] = report['loader']
+            local_inputs[relative] = report['loader']
         suite['inputs_before'] = snapshot(work, local_inputs)
         selected = example.selected_inputs(producer['package'], inputs[example.HOST], report['loader'] if launch else None)
         example.run_cases(suite, suite_dir, work, work / example.HOST, launch, TIMEOUT, selected)
@@ -251,12 +265,17 @@ def replay(originals, lane, handoff_ref, handoff, target):
                     (lane['workspace'], lane['main_checkout'], str(native_build.parent), str(lane_dir)))
             and suite['host'] == lane['host'], 'Relocation directory or native host observation differs')
     loader = lane['loader'] if launch_source else None
-    launch = [str(work / record_path(loader['path']).name)] if loader else []
+    launch = []
     inputs = {path.name: identity(path) for path in artifacts.values()}
     inputs.update({name: identity(path) for name, path in fixtures.items()})
     inputs['qaplet.com'], = [row for row in producer['package']['members'] if row['file'] == 'qaplet.com']
     if loader:
-        inputs[record_path(loader['path']).name] = loader
+        basename = record_path(loader['path']).name
+        relative, packaged = launcher_destination(producer['package'], basename)
+        if packaged is not None:
+            inputs[basename] = packaged
+        inputs[relative] = loader
+        launch = [str(work / relative)]
     for phase in ('inputs_before', 'inputs_after'):
         require(suite[phase].keys() == inputs.keys(), 'Relocation copied input inventory differs')
         for name, expected in inputs.items():
