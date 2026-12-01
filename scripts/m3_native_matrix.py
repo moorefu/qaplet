@@ -1189,8 +1189,7 @@ def evaluate(args):
             try:
                 require(partial_ci, "Checkpoint C requires its matching Ubuntu CI supply")
                 lane = originals.read(lane_ref)
-                require(originals.file(lane_ref) == originals.path(str(recorded_path(lane["evidence_directory"]) / "lane.json")),
-                        "Checkpoint lane receipt is outside its original evidence directory")
+                m3_checkpoint_c.bound_file(originals, lane_ref, recorded_path(lane["evidence_directory"]) / "lane.json")
                 outcomes = m3_checkpoint_c.replay(originals, lane, supply_ref, handoff, target)
                 row["checkpoint_c"].update(outcomes)
                 for case_id, outcome in outcomes["ordinary"].items():
@@ -1202,7 +1201,8 @@ def evaluate(args):
                         required["pass"].append(case_id)
                     else:
                         required["nonpassing"][case_id] = outcome
-            except (BuildError, KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
+            except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
+                    TypeError, ValueError, zipfile.BadZipFile) as error:
                 row["checkpoint_c"]["error"] = str(error)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)

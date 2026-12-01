@@ -4,6 +4,7 @@
 import hashlib
 import platform
 from pathlib import Path, PurePosixPath
+import stat
 from types import SimpleNamespace
 import tempfile
 from zipfile import ZipFile
@@ -70,12 +71,28 @@ def fingerprint(record):
     return {key: record[key] for key in ('sha256', 'size_bytes')}
 
 
-def selected_file(originals, record, expected):
+def bound_file(originals, record, expected):
     fingerprint(record)
-    path = originals.file(record)
-    require(record_path(record['path']) == expected and path == originals.path(str(expected)) and path.is_file(),
-            f'Unexpected checkpoint original path: {record["path"]}')
-    return path
+    reason = f'Unexpected checkpoint original path: {record["path"]}'
+    require(isinstance(record['path'], str), reason)
+    leaf = originals.path(str(expected.parent)) / expected.name
+    info = leaf.lstat()
+    require(stat.S_ISREG(info.st_mode) and
+            not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT, reason)
+    resolved = originals.path(record['path'])
+    require(resolved == leaf and resolved.samefile(leaf), reason)
+    return originals.file(record)
+
+
+def selected_file(originals, record, expected):
+    require(record_path(record['path']) == expected, f'Unexpected checkpoint original path: {record["path"]}')
+    return bound_file(originals, record, expected)
+
+
+def verify_interval(record):
+    require(all(isinstance(record.get(field), str) for field in ('started_at', 'finished_at')),
+            'Checkpoint command timestamps must be strings')
+    interval(record)
 
 
 def verify_receipt_lineage(record, handoff_ref, handoff):
@@ -165,7 +182,7 @@ def verify_build_command(originals, record, argv, cwd, logs, directory, label, t
             type(record['exit_code']) is int and record['exit_code'] == 0 and
             record['timed_out'] is False and type(record['timeout_seconds']) is int and
             record['timeout_seconds'] == timeout, f'Checkpoint build command differs: {label}')
-    interval(record)
+    verify_interval(record)
     result = []
     for stream in ('stdout', 'stderr'):
         filename = f'{label}.{stream}.log'
@@ -177,12 +194,11 @@ def verify_build_command(originals, record, argv, cwd, logs, directory, label, t
 
 def verify_build(originals, build_ref, handoff_ref, handoff):
     producer, archive = checked_sdk(originals, handoff)
-    report = originals.read(build_ref)
-    verify_receipt_lineage(report, handoff_ref, handoff)
     supply = record_path(handoff['supplier']['path']).parent.parent
     root = supply / 'checkpoint-c'
-    require(originals.file(build_ref) == originals.path(str(root / 'build.json')),
-            'Checkpoint build receipt must come from the selected Ubuntu supply')
+    bound_file(originals, build_ref, root / 'build.json')
+    report = originals.read(build_ref)
+    verify_receipt_lineage(report, handoff_ref, handoff)
     require((report['schema'], report['status'], report['distribution'], report['host']['os'],
              report['host']['cpu'], report['host']['execution_arch'], report['host']['execution_mode']) ==
             ('qaplet-m3-checkpoint-c-build.v1', 'pass', 'ubuntu', 'Linux', 'x86_64', 'x86_64', 'native') and
@@ -346,7 +362,7 @@ def verify_host(originals, lane, directory, workspace, target):
         require(command['argv'] == ['/usr/sbin/sysctl', '-n', key] and command['cwd'] == str(workspace) and
                 command['timed_out'] is False and type(command['exit_code']) is int and command['timeout_seconds'] == TIMEOUT,
                 f'Checkpoint Darwin host invocation differs: {key}')
-        interval(command)
+        verify_interval(command)
         actual = {'exit_code': command['exit_code']}
         for stream in ('stdout', 'stderr'):
             filename = f'{key}.{stream}.log'
@@ -393,32 +409,39 @@ def replay(originals, lane, handoff_ref, handoff, target):
         if lane.get('loader_manifest'):
             selected_file(originals, lane['loader_manifest'], native_build.parent / 'loaders/helpers.json')
         launcher = [loader['path']]
-    require(set(lane['cases']) <= {'16-c-' + mode for mode in MODES}, 'Unexpected checkpoint case')
+    cases = lane['cases']
+    require(isinstance(cases, dict) and set(cases) <= {'16-c-' + mode for mode in MODES},
+            'Checkpoint cases must be an object with known IDs')
     groups = {'ordinary': {}, 'controlled': {}}
     used = set()
     for mode, (binary, fixture_file, kind) in MODES.items():
         name = '16-c-' + mode
-        row = lane['cases'].get(name)
         outcome = {'kind': kind, 'status': 'not_run'}
-        if row is not None:
+        if name in cases:
+            row = cases[name]
             try:
+                require(isinstance(row, dict), 'Checkpoint case must be an object')
                 fixture_name = FIXTURES + '/' + fixture_file
-                require(record_path(row['artifact']['path']) == native_build / ARTIFACTS / (binary + '.com') and
-                        record_path(row['fixture']['path']) == native_build / 'inputs' / fixture_name,
-                        'Checkpoint case command input path differs from the supplied image or fixture')
-                verify_case(originals, row, mode, kind, directory / 'cases' / name, launcher,
-                            artifacts[binary], fixtures[fixture_name], used)
+                case_artifact = selected_file(originals, row['artifact'], native_build / ARTIFACTS / (binary + '.com'))
+                case_fixture = selected_file(originals, row['fixture'], native_build / 'inputs' / fixture_name)
+                require(case_artifact == artifacts[binary] and case_fixture == fixtures[fixture_name],
+                        'Checkpoint case used different audited image or sealed fixture bytes')
+                verify_case(originals, row, mode, kind, directory / 'cases' / name, launcher, used)
                 outcome.update(status='pass', raw=row['raw'])
-            except (KeyError, OSError, TypeError, ValueError) as error:
-                outcome.update(status='fail', reason=row.get('reason', str(error)), raw=row.get('raw', {}))
+            except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+                outcome.update(status='fail', reason=str(error))
+                if isinstance(row, dict):
+                    outcome['raw'] = row.get('raw', {})
+                    if isinstance(row.get('reason'), str):
+                        outcome['reported_reason'] = row['reason']
         groups['ordinary' if kind == ORDINARY else 'controlled'][name] = outcome
     return groups
 
 
-def verify_case(originals, row, mode, kind, directory, launcher, artifact, fixture, used):
+def verify_case(originals, row, mode, kind, directory, launcher, used):
     require(row['kind'] == kind, 'Checkpoint evidence scope differs from the fixed case')
-    require(originals.file(row['artifact']) == artifact and originals.file(row['fixture']) == fixture,
-            'Checkpoint case used different audited image or sealed fixture bytes')
+    local_case = originals.path(str(directory.parent.parent)) / directory.parent.name / directory.name
+    require(originals.path(str(directory)) == local_case, 'Checkpoint case directory is outside its evidence root')
     command = row['command']
     argv = [*launcher, row['artifact']['path'], mode.removeprefix('allocation-'), row['fixture']['path']]
     require(command['argv'] == argv and record_path(command['cwd']) == directory and
@@ -426,7 +449,7 @@ def verify_case(originals, row, mode, kind, directory, launcher, artifact, fixtu
             type(command['exit_code']) is int and command['exit_code'] == 0 and
             type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT,
             'Checkpoint case invocation, timeout or exit differs')
-    interval(command)
+    verify_interval(command)
     require(set(row['raw']) == {'stdin', 'stdout', 'stderr'}, 'Incomplete checkpoint case captures')
     bytes_by_stream = {}
     for key, filename in (('stdin', 'stdin.bin'), ('stdout', 'stdout.log'), ('stderr', 'stderr.log')):
