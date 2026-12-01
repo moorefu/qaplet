@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "id": "18-long-root-wait",
+      "api": "Root application wait and performance.now",
+      "option": "Run the real 31-second timer through the root entry and check elapsed performance time",
+      "fixture": "long-root-wait.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

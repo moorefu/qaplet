@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import zipfile
 
 from build_ape import BuildError
+from core_gate import interval
 import node_oracle
 import m3_abort_c
 import m3_checkpoint_c
@@ -52,12 +53,15 @@ PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
 DIRECTORY_METADATA = "tests/fixtures/node-fs/oracle-suite.json"
+ROOT_WAIT = "tests/fixtures/node-execution/oracle-root-wait-suite.json"
+ROOT_WAIT_TIMEOUT = 60
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
     PATH_URL: "Path/URL",
     PERFORMANCE: "Performance",
     DIRECTORY_METADATA: "Directory/metadata",
+    ROOT_WAIT: "Root wait",
 }
 # Match differential IDs to independently named formal cases.
 ORACLE_CASE_ALIASES = {
@@ -87,6 +91,7 @@ SUITES = [
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
     PERFORMANCE,
+    ROOT_WAIT,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -351,7 +356,8 @@ def collect_oracle(args):
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
-                timeout=args.timeout, max_output_bytes=args.max_output_bytes,
+                timeout=max(args.timeout, ROOT_WAIT_TIMEOUT) if name == ROOT_WAIT else args.timeout,
+                max_output_bytes=args.max_output_bytes,
             ), result)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
@@ -817,7 +823,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE, DIRECTORY_METADATA, ROOT_WAIT):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
@@ -870,6 +876,17 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
+def verify_root_wait(command):
+    limit = command["timeout_seconds"]
+    require(type(limit) in (int, float) and ROOT_WAIT_TIMEOUT <= limit < math.inf,
+            "Root wait requires at least 60 seconds of outer supervision")
+    require(all(isinstance(command[key], str) for key in ("started_at", "finished_at")),
+            "Root wait requires recorded start and finish timestamps")
+    start, end = interval(command)
+    require(30 < (end - start).total_seconds() <= limit,
+            "Raw command did not sustain the required root wait")
+
+
 def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target, directory, frozen_files, *, profile=None):
     try:
         require(row["platform"] == target, "Case platform differs")
@@ -919,6 +936,9 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if suite == ROOT / DIRECTORY_METADATA:
             require(all(item.get("exists") is not False for side in (left, right) for item in side["files"].values()),
                     "Missing required directory/metadata side effect")
+        if suite == ROOT / ROOT_WAIT:
+            for side in (left, right):
+                verify_root_wait(side["command"])
         if suite == ROOT / PACKAGE_RESOLUTION:
             for side in (left, right):
                 verify_package_tree(originals, side["command"]["cwd"], path.name, case["inputs"])
