@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build and verify ordinary public C module-format cases from the sealed SDK."""
+"""Build and verify public C module-format cases from the sealed SDK."""
 import os
 from pathlib import Path
 import re
@@ -38,7 +38,11 @@ METADATA_FIXTURES = {'entry.cjs', 'package.json', 'present/one.js', 'present/two
                      'absent/one.js', 'absent/two.js', 'absent/package.json', 'invalid/one.js',
                      'invalid/package.json', 'cache/one.js', 'cache/package.json'}
 LIFETIME_FIXTURES = {'entry.mjs', 'package.json', 'child.js'}
+HELD_FIXTURES = {'entry.mjs', 'small.mjs'}
 WARNING_FIXTURES = {'entry.mjs', 'package.json', 'body.js'}
+POSIX_PIPE_MODES = ('warning-drain-deadline', 'warning-drain-error', 'warning-drain-stop')
+PIPE_FIXTURE = 'controlled-posix-pipe'
+WARNING_DRAIN_DIGEST = '76f603fbf512ae6a827748cff4a3922afa03c686d2e62197dc03166d72e82eee'
 REVIEWED_HOST_SHA256 = '7514d1a64d96eabef0a3fce20df52c82ca4887627b96910065e9eda82ce8dd2d'
 # Sorted relative paths, sizes and SHA-256 values for the final files the C Host
 # writes, including the callback replacements and the exact space-padded inputs.
@@ -53,17 +57,23 @@ FIXTURE_DIGESTS = {
     'resolver-count': '5516dcc0996ba2dd0f9e7b4d407636f0769dc0efa40e112bfe4e12abb2e4d1b6',
     'resolver-byte': '8b2ca38164bd1215366b0d26fb5444d94a65fcbc29e901843f997392373ac38e',
     'native-byte': 'e3ad5d9f68eb692dd11d0287e6f825f674c62cb9a435cf26022436b1e5831740',
+    'native-held': '7997be25567477bb56ecc227ed2d47e509b854d901adc195dfb796bd4531f15c',
+    'native-held-unhandled': '515767bd68577754fe73b020d57b086bfb7e0c7d98e570bcc3f597985cd5e31e',
     'pending': '9204c6e5c3b3e2888f2c05d02a15a72fb2ed9d5032eb40203565326bcd23eacd',
     'stop': 'cad6e2427a072e0ac963915bd034154fdb0e8e15ca7a8e72628221f8f518edf4',
     'entry-url': 'dfed0bcb0f86a3de23344251c90a2812cb76e0ca30ddaacc7e669d8ac42eac6f',
     'candidate-close': '349b61dce783d31610f96475ba543d42d966fe20def8ad4ce0a66c70e79f6101',
     'warning-byte': '1208bd45accc26fa4a5860a1812f8ccd9b7b6cb1b755895d4868caa933bffb56',
     'warning-throw': 'dfc2cbff39bd15d91250861db8de5be04d484f54a5293fec2cb69a8ec5fc246a',
-    'warning-drain': '76f603fbf512ae6a827748cff4a3922afa03c686d2e62197dc03166d72e82eee',
+    **dict.fromkeys(('warning-drain', *POSIX_PIPE_MODES), WARNING_DRAIN_DIGEST),
 }
 
 
 CASES = {'12-c-' + mode: mode for mode in FIXTURE_DIGESTS}
+
+
+def applicable_cases(target):
+    return {name: mode for name, mode in CASES.items() if target != 'win-x64' or mode not in POSIX_PIPE_MODES}
 
 
 def reviewed_source():
@@ -117,7 +127,8 @@ def run(output, supply, loader, report, lineage, originals):
         image.chmod(image.stat().st_mode | 0o111)
     environment = {name: value for name, value in os.environ.items() if name not in ENVIRONMENT_KEYS}
     report['environment_removed'] = list(ENVIRONMENT_KEYS)
-    for name, mode in CASES.items():
+    applicable = applicable_cases(report['target'])
+    for name, mode in applicable.items():
         here = output / 'cases' / name
         here.mkdir(parents=True)
         artifact = identity(image)
@@ -126,8 +137,8 @@ def run(output, supply, loader, report, lineage, originals):
         fixtures = {path.relative_to(here).as_posix(): identity(path) for path in sorted(here.rglob('*')) if path.is_file()}
         report['cases'][name] = dict(artifact=artifact, command=command, fixtures=fixtures)
     outcomes = replay(originals, report, report['lineage'], lineage, report['target'])
-    report.update(status='pass' if all(row['status'] == 'pass' for row in outcomes.values()) else 'fail',
-                  replay=outcomes)
+    passed = all(outcomes[name]['status'] == 'pass' for name in applicable)
+    report.update(status='pass' if passed else 'fail', replay=outcomes)
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
@@ -144,24 +155,32 @@ def replay(originals, lane, handoff_ref, handoff, target):
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected format C case inventory')
     outcomes, used = {}, set()
+    applicable = applicable_cases(target)
     for name, mode in CASES.items():
-        outcome = outcomes[name] = {'status': 'not_run'}
+        controlled = mode in POSIX_PIPE_MODES
+        outcome = outcomes[name] = dict(kind=PIPE_FIXTURE if controlled else public_c.ORDINARY, status='not_run')
+        if name not in applicable:
+            outcome['reason'] = 'The warning Host requires an owned POSIX nonblocking pipe'
+            continue
         if name in cases:
             try:
                 row = cases[name]
                 expected_image = native_build / ARTIFACTS / (HOST + '.com')
                 require(selected_file(originals, row['artifact'], expected_image) == image,
                         'The case did not use the audited Ubuntu format Host')
-                verify_case(originals, row, name, mode, directory, launcher, target, used)
+                physical = set()
+                verify_case(originals, row, name, mode, directory, launcher, target, physical, cases)
+                require(used.isdisjoint(physical), 'The format C case aliases another original')
+                used.update(physical)
                 outcome.update(status='pass', raw={'stdin': row['command']['stdin'], **row['command']['logs']},
-                               fixtures=row['fixtures'])
-            except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+                               fixtures=row['fixtures'], supervisor_cleanup=row['command']['supervisor_cleanup'])
+            except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
                 outcome.update(status='fail', reason=str(error))
     return outcomes
 
 
-def verify_case(originals, row, name, mode, directory, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation
+def verify_case(originals, row, name, mode, directory, launcher, target, used, case_names):
+    from m3_native_matrix import check_command, check_invocation, preflight_native_c_cleanup, same_actual_leaf
 
     here = directory / 'cases' / name
     local = originals.path(str(directory)) / 'cases' / name
@@ -172,21 +191,35 @@ def verify_case(originals, row, name, mode, directory, launcher, target, used):
     require(command['argv'] == [*launcher, row['artifact']['path'], mode, command['cwd']]
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0
             and type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT
-            and command['max_output_bytes'] == OUTPUT_LIMIT, 'The format Host actual arguments, timeout or exit differ')
+            and type(command['max_output_bytes']) is int and command['max_output_bytes'] == OUTPUT_LIMIT,
+            'The format Host actual arguments, timeout or exit differ')
+    require(type(command['pid']) is int and command['pid'] > 0, 'The format Host requires a positive integer PID')
     verify_interval(command)
+    require(set(command['logs']) == {'stdout', 'stderr'}, 'The format Host raw stream inventory differs')
+    refs = {'stdin': command['stdin'], **command['logs']}
+    local_capture = local.with_name(capture.name)
+    paths, sizes = [], {}
+    for key, filename in STREAMS.items():
+        path, info = public_c.bound_leaf(originals, refs[key]['path'], capture / filename)
+        require(same_actual_leaf(path, local_capture / filename), 'The format Host capture was redirected')
+        paths.append(path)
+        sizes[key] = info.st_size
+    stderr_limit = OUTPUT_LIMIT - len(OUTPUT) if mode == 'warning-drain' else 0
+    require(sizes['stdin'] == 0 and sizes['stdout'] == len(OUTPUT) and sizes['stderr'] <= stderr_limit,
+            'The format Host raw streams differ')
+    used.update(preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths, case_names))
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
-    refs = {'stdin': command['stdin'], **command['logs']}
-    require(set(refs) == set(STREAMS), 'The format Host raw stream inventory differs')
     streams = {key: checked_case_file(originals, refs[key], capture / filename, used).read_bytes()
                for key, filename in STREAMS.items()}
     stderr = streams['stderr']
     stderr_ok = TYPELESS_WARNING.fullmatch(stderr) is not None if mode == 'warning-drain' else stderr == b''
     require(not streams['stdin'] and streams['stdout'] == OUTPUT and stderr_ok, 'The format Host raw streams differ')
     fixtures = row['fixtures']
-    expected = {'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
+    expected = {'native-held': HELD_FIXTURES, 'native-held-unhandled': HELD_FIXTURES,
+                'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
                 'entry-url': LIFETIME_FIXTURES, 'candidate-close': LIFETIME_FIXTURES,
-                'warning-throw': WARNING_FIXTURES, 'warning-drain': WARNING_FIXTURES}
+                **dict.fromkeys(('warning-throw', 'warning-drain', *POSIX_PIPE_MODES), WARNING_FIXTURES)}
     expected_files = expected.get(mode, RESOURCE_FIXTURES)
     require(isinstance(fixtures, dict) and set(fixtures) == expected_files, 'The format Host fixture inventory differs')
     expected_dirs = {name.rsplit('/', 1)[0] for name in expected_files if '/' in name}
