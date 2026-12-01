@@ -96,7 +96,7 @@ def capture_graph(here):
 
 
 def verify_graph(originals, recorded, local, directory, mode, used):
-    from m3_native_matrix import mutation_tree_entries, mutation_zip_bytes
+    from m3_native_matrix import mutation_tree_entries, mutation_zip_bytes, same_actual_leaf
 
     loose = mutation_tree_entries(local)
     files = {name for name in loose if not name.endswith('/')}
@@ -118,7 +118,9 @@ def verify_graph(originals, recorded, local, directory, mode, used):
             and loose.keys() <= entries.keys(), 'The filesystem fixture graph differs from the reviewed case')
     # File-only native artifact uploads can omit the entire empty depth-limit subtree.
     canonical = mutation_zip_bytes(entries)
-    tree = checked_file(originals, recorded['tree'], directory.with_name(mode + '-tree.zip'), used)
+    tree_name = mode + '-tree.zip'
+    tree = checked_file(originals, recorded['tree'], directory.with_name(tree_name), used)
+    require(same_actual_leaf(tree, local.with_name(tree_name)), 'The filesystem fixture archive is outside its case')
     require(tree.stat().st_size == len(canonical) and tree.read_bytes() == canonical,
             'The filesystem fixture archive differs from the canonical tree')
     for name, contents in expected.items():

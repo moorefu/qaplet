@@ -101,10 +101,11 @@ class FilesCReplay(unittest.TestCase):
                     'commands': [], 'host_logs': {},
                     'loader': {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}}
 
-            def replay(receipt, relocated=None):
+            def replay(receipt, relocated=None, path_overrides=()):
                 path = (relocated or output) / 'lane.json'
                 write_json(path, receipt)
-                originals = Originals([f'{output}={relocated}'] if relocated else [])
+                transport_map = [f'{output}={relocated}'] if relocated else []
+                originals = Originals([*transport_map, *path_overrides])
                 ref = {**identity(path), 'path': str(output / 'lane.json')}
                 row = {'cases': {'not_run': sorted(names), 'pass': [], 'nonpassing': {}}}
                 with patch('m3_files_c.verify_build', return_value=({'ci': None}, artifact, fixtures)):
@@ -138,6 +139,22 @@ class FilesCReplay(unittest.TestCase):
                                                          'path': cases[traversal]['graph']['tree']['path']}
             self.assertIn('canonical', replay(forged, relocated)['cases']['nonpassing'][traversal]['reason'])
             tree.write_bytes(original)
+
+            detached = root / 'detached-cases'
+            detached.mkdir()
+            detached_tree = tree.replace(detached / tree.name)
+            source_cases = output / 'cases'
+            target_cases = relocated / 'cases'
+            forged = {**lane, 'cases': {traversal: cases[traversal]}}
+            overrides = [f'{source_cases}={detached}',
+                         f'{source_cases / "traversal-limits"}={target_cases / "traversal-limits"}',
+                         f'{source_cases / "traversal-limits-capture"}={target_cases / "traversal-limits-capture"}']
+            try:
+                self.assertFalse(tree.exists())
+                failure = replay(forged, relocated, overrides)['cases']['nonpassing'].get(traversal, {})
+                self.assertIn('outside its case', failure.get('reason', ''))
+            finally:
+                detached_tree.replace(tree)
 
             omitted = deepcopy(lane)
             del omitted['cases'][metadata]
