@@ -28,6 +28,7 @@ import m3_checkpoint_cli
 import m3_directory_os
 import m3_exit_finish
 import m3_exit_finish_c
+import m3_execution_c
 import m3_files_c
 import m3_sync_files
 import m3_sync_files_c
@@ -275,9 +276,11 @@ def catalog():
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
-    for case_id, modes in m3_exit_finish_c.CONTRACTS.items():
-        require(cases[case_id]["route"] is None, f"Overlapping exit/finish C evidence route: {case_id}")
-        cases[case_id]["c_route"] = {"lane": "exit_finish_c", "modes": list(modes)}
+    for lane, contracts in (("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+                            ("execution_c", m3_execution_c.CONTRACTS)):
+        for case_id, modes in contracts.items():
+            require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
+            cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
     cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
@@ -1910,21 +1913,29 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c),
-                          ("util_console_c", m3_util_console_c)):
+                          ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
         receipt = provided.get(key)
         if not receipt:
             continue
         result = row[key] = {"receipt": receipt}
         try:
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
-            lane = originals.read(receipt)
-            m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
-            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
+            if consumer is m3_execution_c:
+                result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
+                lane = consumer.read_lane(originals, receipt)
+                expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_leaf(originals, receipt["path"], expected_receipt)
+                outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, result["capture_preflight"])
+            else:
+                lane = originals.read(receipt)
+                expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
+                outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
             if consumer is m3_format_c:
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c)
+                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c, m3_execution_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
