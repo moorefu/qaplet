@@ -1017,6 +1017,40 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 self.assertEqual(result["status"], "invalid", result)
                 self.assertIn("filesystem mutation", result["reason"])
 
+    def test_mutation_replay_rejects_unindexed_archive_bytes(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-mutation-sync", {})
+        for role in ("oracle", "product"):
+            expected = root / role / "qaplet-mutation"
+            expected.mkdir()
+            self.retain_mutation_tree(root, row, role)
+            expected.rmdir()
+        self.assertEqual(replay()["status"], "pass")
+
+        archive = root / "product-tree.zip"
+        original = archive.read_bytes()
+        omitted = root / "omitted"
+        omitted.mkdir()
+        with ZipFile(root / "omitted.zip", "w") as tree:
+            tree.write(omitted, omitted.name)
+        prefix = (root / "omitted.zip").read_bytes()
+
+        with ZipFile(archive) as tree:
+            central = tree.start_dir
+        gap = bytearray(original)
+        # Shift the central directory offset along with the inserted bytes.
+        struct.pack_into("<I", gap, len(gap) - 6, central + 3)
+        gap[central:central] = b"gap"
+        for defect, data in (("omitted empty directory", prefix + original),
+                             ("bytes after the archive", original + b"trailing data"),
+                             ("gap before the central directory", gap)):
+            with self.subTest(defect=defect):
+                archive.write_bytes(data)
+                row["mutation_trees"]["product"] = identity(archive)
+                result = replay()
+                self.assertEqual(result["status"], "invalid", result)
+                self.assertIn("filesystem mutation archive", result["reason"])
+
     def test_mutation_replay_rejects_an_unreadable_nested_directory(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
         root, row, replay = self.prepare_raw_replay(suite, "28-mutation-async", {})

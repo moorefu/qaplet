@@ -956,8 +956,9 @@ def verify_package_tree(originals, cwd, fixture, companions):
             "Package resolution case tree differs from the fixed graph")
 
 
-# Fixed local file header fields written by the collector.
-ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIII4x")
+# Fixed fields of the collector's local header and end-of-central-directory record.
+ZIP_LOCAL_STORAGE = struct.Struct("<4s2xHH4xIIIHH")
+ZIP_END = struct.Struct("<4sHHHHIIH")
 
 
 def verify_mutation_trees(originals, case, reports, directory, fixture):
@@ -991,7 +992,8 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
                 require(len(members) == len(expected) and {member.filename for member in members} == expected,
                         "Archived filesystem mutation tree differs from the fixed graph")
                 require(0 <= tree.start_dir <= record["size_bytes"], "Invalid filesystem mutation archive directory offset")
-                for member in members:
+                next_offset = 0
+                for member in sorted(members, key=lambda entry: entry.header_offset):
                     name = member.filename
                     require(member.orig_filename == name, "Invalid filesystem mutation archive member name: " + name)
                     is_directory = name in expected_directories
@@ -1006,19 +1008,31 @@ def verify_mutation_trees(originals, case, reports, directory, fixture):
                     require(member.compress_type == zipfile.ZIP_STORED and member.flag_bits == flags and
                             member.compress_size == member.file_size == size,
                             "Invalid filesystem mutation archive member storage: " + name)
-                    require(0 <= member.header_offset <= tree.start_dir - ZIP_LOCAL_STORAGE.size,
+                    require(member.header_offset == next_offset <= tree.start_dir - ZIP_LOCAL_STORAGE.size,
                             "Invalid filesystem mutation archive member header offset: " + name)
                     stream.seek(member.header_offset)
                     header = stream.read(ZIP_LOCAL_STORAGE.size)
-                    require(len(header) == ZIP_LOCAL_STORAGE.size and ZIP_LOCAL_STORAGE.unpack(header) ==
-                            (b"PK\x03\x04", flags, zipfile.ZIP_STORED, member.CRC, size, size),
+                    require(len(header) == ZIP_LOCAL_STORAGE.size,
+                            "Truncated filesystem mutation archive member local header: " + name)
+                    *storage, name_length, extra_length = ZIP_LOCAL_STORAGE.unpack(header)
+                    require(storage == [b"PK\x03\x04", flags, zipfile.ZIP_STORED, member.CRC, size, size],
                             "Invalid filesystem mutation archive member local header: " + name)
+                    next_offset += ZIP_LOCAL_STORAGE.size + name_length + extra_length + size
 
                     require(tree.read(member) == contents,
                             "Archived filesystem mutation member differs from the fixed contents: " + name)
                     if not is_directory:
                         require(loose[name].stat().st_size == size and loose[name].read_bytes() == contents,
                                 "Filesystem mutation file differs from the fixed contents: " + name)
+                require(next_offset == tree.start_dir, "Invalid filesystem mutation archive local extent")
+
+                # The collector emits one central directory and an un-commented trailer.
+                end_offset = stream.seek(-ZIP_END.size, os.SEEK_END)
+                trailer = stream.read(ZIP_END.size)
+                require(len(trailer) == ZIP_END.size and ZIP_END.unpack(trailer) ==
+                        (b"PK\x05\x06", 0, 0, len(members), len(members),
+                         end_offset - tree.start_dir, tree.start_dir, 0),
+                        "Invalid filesystem mutation archive central directory extent")
         except (EOFError, NotImplementedError, OverflowError, UnicodeDecodeError, zipfile.BadZipFile) as error:
             raise ValueError("Invalid filesystem mutation tree archive") from error
     distinct_file_ids(archives)
