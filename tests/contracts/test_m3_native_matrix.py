@@ -649,6 +649,36 @@ class ModuleFormatRouteContract(unittest.TestCase):
             self.assertIsNone(cases[case_id]["route"])
 
 
+class PathURLRouteContract(unittest.TestCase):
+    def test_catalog_routes_the_ordinary_path_url_assertions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            catalog = json.loads(report.read_bytes())
+        suite = "tests/fixtures/node-path-url/oracle-suite.json"
+        cases = catalog["cases"]
+        expected = {"08-file-conversion", "08-file-errors", "08-file-getters", "08-identity-cjs",
+                    "08-identity", "08-params", "08-path-budgets", "08-path-errors", "08-path-lexical",
+                    "08-path-normalize", "08-path-resolution", "08-url-construction", "08-url-errors",
+                    "08-url-mutators", "08-url-representative"}
+        self.assertEqual({case_id for case_id, case in cases.items()
+                          if case["route"] and case["route"]["suite"] == suite}, expected)
+        entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
+        self.assertEqual(set(entries), expected)
+        for case_id in expected:
+            with self.subTest(case_id=case_id):
+                case, entry = cases[case_id], entries[case_id]
+                self.assertEqual(case["route"]["cases"], [case_id])
+                self.assertEqual(case["source"], "tests/fixtures/node-path-url/" + entry["fixture"])
+                self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
+                self.assertEqual(entry["stdio"], "regular-files")
+                self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
+        self.assertEqual(cases["08-windows-current"]["applicable"], ["win-x64"])
+        for case_id in cases.keys() - expected:
+            if case_id.startswith("08-"):
+                self.assertIsNone(cases[case_id]["route"], case_id)
+
+
 class NativeM3MatrixContract(unittest.TestCase):
     def test_posix_child_must_match_the_exact_sdk_zip_member(self):
         with tempfile.TemporaryDirectory() as directory:

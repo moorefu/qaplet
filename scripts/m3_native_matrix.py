@@ -44,6 +44,7 @@ CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
+PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -55,6 +56,7 @@ SUITES = [
     CHILD_PROCESS,
     "tests/fixtures/node-oracle/buffer-suite.json",
     MODULE_FORMAT,
+    PATH_URL,
     CHECKPOINTS_ORACLE,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
@@ -788,6 +790,12 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 relative = source.relative_to(ROOT).as_posix()
                 require(relative in frozen_files and same(identity(source), frozen_files[relative]),
                         "Module format input differs from the supplied SDK recipe: " + relative)
+        if suite_name == PATH_URL:
+            sources = [MATRIX, suite, *(suite.parent / case["fixture"] for case in declared_cases)]
+            for source in sources:
+                relative = source.relative_to(ROOT).as_posix()
+                require(relative in frozen_files and same(identity(source), frozen_files[relative]),
+                        "Path/URL input differs from the supplied SDK recipe: " + relative)
         if any(case.get("expected_difference") for case in declared_cases):
             require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
                     "Expected-difference suite differs from the supplied SDK recipe")
