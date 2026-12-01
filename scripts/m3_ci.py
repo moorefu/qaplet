@@ -23,6 +23,7 @@ import m3_buffer_c
 import m3_checkpoint_c
 import m3_exit_finish_c
 import m3_files_c
+import m3_sync_files_c
 import m3_format_c
 import m3_json_c
 import m3_package_c
@@ -60,7 +61,7 @@ PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
-            m3_files_c.SCOPE: m3_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
+            m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_stream_c.SCOPE: m3_stream_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
