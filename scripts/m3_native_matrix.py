@@ -41,6 +41,7 @@ import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
+import m3_stdio_c
 import m3_stream_c
 import m3_stream_oracle
 import m3_util_console_c
@@ -1944,7 +1945,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
-                          ("readline_c", m3_readline_c),
+                          ("readline_c", m3_readline_c), ("stdio_c", m3_stdio_c),
                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
         receipt = provided.get(key)
         if not receipt:
@@ -1967,7 +1968,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                 result["cases"] = outcomes
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_util_console_c, m3_execution_c)
+                group = ("contracts" if consumer in (m3_exit_finish_c, m3_readline_c, m3_stdio_c,
+                                                       m3_util_console_c, m3_execution_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
