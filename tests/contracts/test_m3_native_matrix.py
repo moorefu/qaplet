@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 from zipfile import ZipFile
@@ -14,13 +15,101 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, check_invocation, collect_oracle, replay_current_process_suite,
+from m3_native_matrix import (Originals, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
                               replay_oracle_case, replay_relocated,
                               verify_case_files,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
                               verify_suite_capture_uniqueness)
 import sdk_node_example
 from workflow_support import identity, write_json
+
+
+class CheckpointReplayContract(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.build = self.root / "supply/checkpoint-c"
+        self.artifact = self.build / "artifacts/qaplet-node-checkpoints.com"
+        self.fixture = self.build / "inputs/sdk/node-checkpoints/quota-mixed.mjs"
+        for path in (self.artifact, self.fixture):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"case input")
+        build = self.build / "build.json"
+        write_json(build, {})
+        producer = self.root / "producer.json"
+        write_json(producer, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
+                   "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}]}})
+        archive = self.root / "sdk.zip"
+        archive.touch()
+        self.handoff = self.root / "lineage.json"
+        lineage = {"source": "source", "recipe": "recipe", "sdk": "sdk"}
+        write_json(self.handoff, dict(lineage, schema="qaplet-m3-ci-supply.v1", status="pass",
+                   supplier=identity(producer), archive=identity(archive),
+                   input_lock=identity(ROOT / "toolchains/qaplet.lock.json")))
+        self.lane = dict(lineage, schema="qaplet-m3-ci-lane.v1", scope="checkpoint-c", target="win-x64",
+                         formal_m3=False, build=identity(build), lineage=identity(self.handoff), ci=None,
+                         evidence_directory=str(self.root), workspace=str(self.root), commands=[], host_logs={},
+                         host=dict(os="Windows", cpu="x86_64", execution_arch="x86_64", execution_mode="native",
+                                   kernel="10", page_size=4096),
+                         loader={"status": "not_applicable", "route": "Windows PE CreateProcess"}, cases={})
+        for mode in ("quota-small", "quota-roomy"):
+            case_dir = self.root / "cases" / ("16-c-" + mode)
+            case_dir.mkdir(parents=True)
+            raw = {}
+            for stream, name, content in (("stdin", "stdin.bin", b""), ("stderr", "stderr.log", b""),
+                                          ("stdout", "stdout.log", b"checkpoint public C: pass\n")):
+                capture = case_dir / name
+                capture.write_bytes(content)
+                raw[stream] = identity(capture)
+            command = dict(argv=[str(self.artifact), mode, str(self.fixture)], cwd=str(case_dir),
+                           stdio="actual regular files", timeout_seconds=30, exit_code=0, timed_out=False,
+                           started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
+                           stdin=raw["stdin"], stdout_log=raw["stdout"]["path"], stderr_log=raw["stderr"]["path"])
+            self.lane["cases"][case_dir.name] = dict(kind="ordinary", command=command, raw=raw,
+                                                     artifact=identity(self.artifact), fixture=identity(self.fixture))
+
+    def assert_rejected_case(self, reason):
+        lane = self.root / "lane.json"
+        selection = self.root / "selection.json"
+        write_json(lane, self.lane)
+        write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(self.handoff),
+                                   native={"win-x64": {"checkpoint_c": identity(lane)}}))
+        counts = sum(1 for _ in self.root.glob("matrix-*.json"))
+        report = self.root / f"matrix-{counts}.json"
+        build = ({"ci": None}, {"qaplet-node-checkpoints": self.artifact},
+                 {"sdk/node-checkpoints/quota-mixed.mjs": self.fixture})
+        with patch("m3_checkpoint_c.verify_build", return_value=build):
+            self.assertEqual(evaluate(SimpleNamespace(selection=selection, report=report, path_map=[],
+                                                      endurance_driver=None)), 1)
+        matrix = json.loads(report.read_bytes())
+        row = next(row for row in matrix["native"] if row["target"] == "win-x64")
+        self.assertEqual(row["cases"]["pass"], ["16-c-quota-roomy"])
+        self.assertIn(reason, row["cases"]["nonpassing"]["16-c-quota-small"]["reason"])
+
+    def test_malformed_command_timestamp_is_a_case_failure(self):
+        command = self.lane["cases"]["16-c-quota-small"]["command"]
+        for field, value in (("started_at", None), ("finished_at", 7)):
+            with self.subTest(field=field):
+                original = command[field]
+                command[field] = value
+                self.assert_rejected_case("timestamp")
+                command[field] = original
+
+    def test_present_non_object_case_is_a_failure(self):
+        for value in (None, "invalid", [], 7):
+            with self.subTest(value=value):
+                self.lane["cases"]["16-c-quota-small"] = value
+                self.assert_rejected_case("must be an object")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink control")
+    def test_same_bytes_through_a_symlink_outside_the_case_are_rejected(self):
+        capture = Path(self.lane["cases"]["16-c-quota-small"]["raw"]["stdout"]["path"])
+        outside = self.root / "outside.log"
+        outside.write_bytes(capture.read_bytes())
+        capture.unlink()
+        capture.symlink_to(outside)
+        self.assert_rejected_case("original path")
 
 
 class RelocationReplayContract(unittest.TestCase):
