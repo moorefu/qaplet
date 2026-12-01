@@ -17,6 +17,7 @@ import zipfile
 from build_ape import BuildError
 import node_oracle
 import m3_checkpoint_c
+import m3_path_url_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1183,27 +1184,7 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
-        if provided.get("checkpoint_c"):
-            lane_ref = provided["checkpoint_c"]
-            row["checkpoint_c"] = {"receipt": lane_ref}
-            try:
-                require(partial_ci, "Checkpoint C requires its matching Ubuntu CI supply")
-                lane = originals.read(lane_ref)
-                m3_checkpoint_c.bound_file(originals, lane_ref, recorded_path(lane["evidence_directory"]) / "lane.json")
-                outcomes = m3_checkpoint_c.replay(originals, lane, supply_ref, handoff, target)
-                row["checkpoint_c"].update(outcomes)
-                for case_id, outcome in outcomes["ordinary"].items():
-                    required = row["cases"]
-                    if case_id not in required["not_run"] or outcome["status"] == "not_run":
-                        continue
-                    required["not_run"].remove(case_id)
-                    if outcome["status"] == "pass":
-                        required["pass"].append(case_id)
-                    else:
-                        required["nonpassing"][case_id] = outcome
-            except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
-                    TypeError, ValueError, zipfile.BadZipFile) as error:
-                row["checkpoint_c"]["error"] = str(error)
+        replay_public_c(originals, provided, target, supply_ref, handoff, row)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:
@@ -1218,6 +1199,32 @@ def evaluate(args):
         evidence["status"] = "pass"
     write_json(args.report, evidence)
     return evidence["status"] != "pass"
+
+
+def replay_public_c(originals, provided, target, supply_ref, handoff, row):
+    for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c)):
+        receipt = provided.get(key)
+        if not receipt:
+            continue
+        result = row[key] = {"receipt": receipt}
+        try:
+            require(handoff.get("schema") == CI_SUPPLY, "Public C lane requires its matching Ubuntu CI supply")
+            lane = originals.read(receipt)
+            m3_checkpoint_c.bound_file(originals, receipt, recorded_path(lane["evidence_directory"]) / "lane.json")
+            outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
+            result.update(outcomes)
+            required = row["cases"]
+            for case_id, outcome in outcomes["ordinary"].items():
+                if case_id not in required["not_run"] or outcome["status"] == "not_run":
+                    continue
+                required["not_run"].remove(case_id)
+                if outcome["status"] == "pass":
+                    required["pass"].append(case_id)
+                else:
+                    required["nonpassing"][case_id] = outcome
+        except (AttributeError, BuildError, IndexError, KeyError, OSError, RuntimeError,
+                TypeError, ValueError, zipfile.BadZipFile) as error:
+            result["error"] = str(error)
 
 
 def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition):
