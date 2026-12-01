@@ -42,6 +42,7 @@ HISTORICAL_ORACLE_HANDOFFS = {
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
 WINDOWS_CHILD = "sdk/process-child.exe"
+CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
 SUITES = [
     *(f"tests/fixtures/node-oracle/{name}-suite.json" for name in (
         "bootstrap", "capabilities", "process", "current-process", "events", "abort", "cjs", "interop",
@@ -52,6 +53,7 @@ SUITES = [
     "tests/fixtures/node-readline/oracle-suite.json",
     CHILD_PROCESS,
     "tests/fixtures/node-oracle/buffer-suite.json",
+    CHECKPOINTS_ORACLE,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -725,6 +727,9 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         require(same(receipt["suite"], expected_suite), "Oracle suite differs from checked-in catalog")
         if not historical and suite_name == UTIL_CONSOLE:
             require(same(frozen_files[suite_name], expected_suite), "Console suite differs from the supplied SDK recipe")
+        if suite_name == CHECKPOINTS_ORACLE:
+            require(suite_name in frozen_files and same(frozen_files[suite_name], expected_suite),
+                    "Checkpoint suite differs from the supplied SDK recipe")
         declared_cases = originals.read(receipt["suite"])["cases"]
         if any(case.get("expected_difference") for case in declared_cases):
             require(suite_name in frozen_files and same(receipt["suite"], frozen_files[suite_name]),
@@ -774,6 +779,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                 "Expected-difference fixture is absent from the distinct supplied SDK recipe")
         if case.get("contract", {}).get("stderr") == node_oracle.CONSOLE_PIPE_TRACE:
             require(frozen, "Console pressure fixture is absent from the SDK recipe")
+        if suite == ROOT / CHECKPOINTS_ORACLE:
+            require(frozen and same(frozen, identity(path)), "Checkpoint fixture differs from the supplied SDK recipe")
         expected = {**frozen, "path": str(path)} if frozen else identity(path)
         require(same(row["fixture"], expected), "Wrong original fixture")
         originals.file(row["fixture"])
