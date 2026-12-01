@@ -22,6 +22,7 @@ import m3_abort_c
 import m3_buffer_c
 import m3_builtin_capabilities
 import m3_checkpoint_c
+import m3_child_sdk_c
 import m3_exit_finish_c
 import m3_execution_c
 import m3_files_c
@@ -81,7 +82,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_stdio_c.SCOPE: m3_stdio_c,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
             m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c,
-            m3_relocated.SCOPE: m3_relocated}
+            m3_relocated.SCOPE: m3_relocated, m3_child_sdk_c.SCOPE: m3_child_sdk_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
 
 

@@ -149,6 +149,22 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('--oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json',
                       run['run'])
 
+    def test_child_sdk_c_uses_one_ubuntu_supply_on_applicable_native_routes(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        seal = next(i for i, step in enumerate(supply) if step.get('id') == 'seal')
+        upload = next(i for i, step in enumerate(supply) if step.get('id') == 'upload-supply')
+        build, = [step for step in supply if 'build-child-sdk-c ' in step.get('run', '')]
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(seal, supply.index(build))
+        self.assertLess(supply.index(build), upload)
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        run, = [step for step in jobs['native']['steps'] if '--lane child-sdk-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane child-sdk-c --supply out/m3-ci/supply '
+                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/child-sdk-c')
+
     def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
         timestamp = '2026-01-01T00:00:00+00:00'
         dates = {'started_at': timestamp, 'finished_at': timestamp}
