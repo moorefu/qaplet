@@ -42,16 +42,31 @@ class ReadlinePtyReplay(unittest.TestCase):
             log = terminal.tty.PTY_LOG
             paths = {log: here / log, terminal.PTY_OBSERVATION: here / terminal.PTY_OBSERVATION}
 
+            observation_path = paths[terminal.PTY_OBSERVATION]
+
             def replay(command):
-                write_json(paths[terminal.PTY_OBSERVATION], command)
                 originals = Originals([])
                 raw = {name: identity(path) for name, path in paths.items()}
                 for ref in raw.values():
                     originals.file(ref)
                 return terminal.verify_pty(originals, command, argv, here, observation['host'], raw, paths, side)
 
+            write_json(observation_path, observation)
             display, _, _ = replay(observation)
             self.assertEqual(display, b'tty:borrower\n')
+
+            honest = observation_path.read_bytes()
+            for member, passing, failing in (
+                ('status', b'"status": "pass"', b'"status": "fail"'),
+                ('mode_restored', b'"mode_restored": true', b'"mode_restored": false'),
+            ):
+                self.assertEqual(honest.count(passing), 1)
+                for first, second in ((failing, passing), (passing, failing)):
+                    with self.subTest(duplicate=member, first=first):
+                        observation_path.write_bytes(honest.replace(passing, first + b', ' + second))
+                        with self.assertRaisesRegex(ValueError, 'Duplicate JSON key: ' + member):
+                            replay(observation)
+
             for label, field, value, reason in (
                 ('status', 'status', 'fail', 'nonpassing observation'),
                 ('cleanup', 'checks', dict(observation['checks'], mode_restored=False), 'nonpassing observation'),
@@ -64,5 +79,6 @@ class ReadlinePtyReplay(unittest.TestCase):
             ):
                 with self.subTest(label=label):
                     changed = dict(observation, **{field: value})
+                    write_json(observation_path, changed)
                     with self.assertRaisesRegex(ValueError, reason):
                         replay(changed)

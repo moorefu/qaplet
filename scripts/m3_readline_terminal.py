@@ -12,6 +12,7 @@ import m3_readline_console as console
 import m3_tty as tty
 import m3_tty_classic_console as classic
 from core_gate import interval
+from evidence import read_json
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, fingerprint, host_logs,
                              native_launcher, record_path, require, selected_file,
                              verify_receipt_lineage)
@@ -244,7 +245,7 @@ def preflight(originals, directory, cases, windows):
 
 
 def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
-    command = json.loads(paths[PTY_OBSERVATION].read_bytes())
+    command = read_json(paths[PTY_OBSERVATION])
     require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
     checks = command['checks']
     expected_checks = PTY_COMMON_CHECKS if side == console.SDK else PTY_COMMON_CHECKS | PTY_INTERACTIVE_CHECKS
