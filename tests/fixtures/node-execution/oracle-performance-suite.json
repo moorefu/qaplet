@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "id": "18-performance-cjs",
+      "api": "node:perf_hooks.performance",
+      "option": "CommonJS identity, receiver checks and a continuous monotonic clock across a microtask",
+      "fixture": "performance.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "18-performance-mjs",
+      "api": "node:perf_hooks.performance",
+      "option": "ESM and global object identity and a continuous clock across an awaited checkpoint",
+      "fixture": "performance.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "18-performance-shape-cjs",
+      "api": "performance.now",
+      "option": "Global accessor, method descriptor and receiver validation through a proxy",
+      "fixture": "performance-shape.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

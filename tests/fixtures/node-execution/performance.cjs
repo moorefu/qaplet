@@ -16,7 +16,9 @@ for (let i = 0; i < 1000; ++i) {
   if (!Number.isFinite(next) || next < last) throw new Error('performance moved backwards');
   last = next;
 }
+process.exitCode = 1;
 queueMicrotask(() => {
   if (performance.now() < last) throw new Error('clock reset at checkpoint');
   if (require('perf_hooks').performance !== performance) throw new Error('bare identity');
+  process.exitCode = 0;
 });

@@ -49,19 +49,23 @@ WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
 PATH_URL = "tests/fixtures/node-path-url/oracle-suite.json"
+PERFORMANCE = "tests/fixtures/node-execution/oracle-performance-suite.json"
 RECIPE_BOUND_FIXTURE_SUITES = {
     MODULE_FORMAT: "Module format",
     PACKAGE_RESOLUTION: "Package resolution",
     PATH_URL: "Path/URL",
+    PERFORMANCE: "Performance",
 }
-# Credit direct evidence for the declared APIs. Entry and relative search
-# remain supplementary observations.
-PACKAGE_CASE_IDS = {
-    "13-conditions-cjs": "13-conditions.cjs",
-    "13-conditions-mjs": "13-conditions.mjs",
-    "13-targets-cjs": "13-targets.cjs",
-    "13-targets-mjs": "13-targets.mjs",
-    "13-create-require-mjs": "13-create-require.mjs",
+# Match differential IDs to independently named formal cases.
+ORACLE_CASE_ALIASES = {
+    "13-conditions-cjs": (PACKAGE_RESOLUTION, "13-conditions.cjs"),
+    "13-conditions-mjs": (PACKAGE_RESOLUTION, "13-conditions.mjs"),
+    "13-targets-cjs": (PACKAGE_RESOLUTION, "13-targets.cjs"),
+    "13-targets-mjs": (PACKAGE_RESOLUTION, "13-targets.mjs"),
+    "13-create-require-mjs": (PACKAGE_RESOLUTION, "13-create-require.mjs"),
+    "18-performance-cjs": (PERFORMANCE, "18-performance.cjs"),
+    "18-performance-mjs": (PERFORMANCE, "18-performance.mjs"),
+    "18-performance-shape-cjs": (PERFORMANCE, "18-performance-shape.cjs"),
 }
 CHECKPOINTS_ORACLE = "tests/fixtures/node-checkpoints/oracle-suite.json"
 SUITES = [
@@ -78,6 +82,7 @@ SUITES = [
     PATH_URL,
     CHECKPOINTS_ORACLE,
     PACKAGE_RESOLUTION,
+    PERFORMANCE,
 ]
 BOOTSTRAP = "tests/fixtures/node-oracle/bootstrap-suite.json"
 INTEROP = "tests/fixtures/node-oracle/interop-suite.json"
@@ -146,10 +151,10 @@ def catalog():
         for case in read(ROOT / suite)["cases"]:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
-    for run_id, case_id in PACKAGE_CASE_IDS.items():
+    for run_id, (suite, case_id) in ORACLE_CASE_ALIASES.items():
         route = oracle_cases[run_id]
-        require(route["suite"] == PACKAGE_RESOLUTION and case_id not in oracle_cases,
-                f"Wrong or duplicate package route: {case_id}")
+        require(route["suite"] == suite and case_id not in oracle_cases,
+                f"Wrong or duplicate differential route: {case_id}")
         oracle_cases[case_id] = route
     oracle_cases["14-interop-manifest"] = {
         "suite": INTEROP, "cases": [case["id"] for case in read(ROOT / INTEROP)["cases"]],
@@ -808,7 +813,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
-            if suite_name in (PACKAGE_RESOLUTION, PATH_URL):
+            if suite_name in (PACKAGE_RESOLUTION, PATH_URL, PERFORMANCE):
                 sources.add(MATRIX)
             for case in declared_cases:
                 fixture = (suite.parent / case["fixture"]).resolve()
