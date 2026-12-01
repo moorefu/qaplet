@@ -31,9 +31,13 @@ class SyncFileCatalog(unittest.TestCase):
                 self.assertEqual(case['route']['cases'], [case_id])
                 self.assertEqual(set(case['applicable']), set(TARGETS))
 
-    def test_explicit_darwin_suite_collects_and_replays_only_the_xnu_flag_derivation(self):
+    def test_explicit_darwin_suite_collects_and_replays_only_fixed_derivations(self):
         source = ROOT / 'tests/fixtures/node-fs/numeric-flags.mjs'
         original = source.read_bytes()
+        options = ROOT / 'tests/fixtures/node-fs/options.mjs'
+        original_options = options.read_bytes()
+        append_check = b"eq(fs.readFileSync(p).at(-1),120);"
+        positioned_check = b"eq(fs.readFileSync(p).toString('hex'),'784234d806df42002100');"
         template = json.loads((ROOT / m3_sync_files.SUITE).read_bytes())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -67,6 +71,11 @@ class SyncFileCatalog(unittest.TestCase):
                                 linux = b'create:64,exclusive:128,truncate:512,append:1024'
                                 self.assertEqual(path.read_bytes().count(xnu), 1)
                                 self.assertEqual(path.read_bytes().replace(xnu, linux, 1), original)
+                            elif case['id'] == '26-options':
+                                self.assertEqual(path, generated / options.name)
+                                body = path.read_bytes()
+                                self.assertEqual(body.count(positioned_check), 1)
+                                self.assertEqual(body.replace(positioned_check, append_check, 1), original_options)
                             else:
                                 self.assertEqual(path, (ROOT / m3_sync_files.SUITE).parent.joinpath(
                                     frozen['fixture']).resolve())
@@ -85,10 +94,12 @@ class SyncFileCatalog(unittest.TestCase):
                         return m3_sync_files.replay_darwin_suite(
                             originals, receipt, ROOT, recorded_path(ROOT), recorded, template)
 
-                    self.assertEqual(replay(Originals([])), identity(expected))
+                    refs = {'26-numeric-flags': identity(expected),
+                            '26-options': identity(generated / options.name)}
+                    self.assertEqual(replay(Originals([])), refs)
                     moved = root / (target + '-archive')
                     shutil.copytree(output, moved)
-                    self.assertEqual(replay(Originals([f'{output}={moved}'])), identity(expected))
+                    self.assertEqual(replay(Originals([f'{output}={moved}'])), refs)
 
                     manifest = generated / 'suite.json'
                     proper = manifest.read_bytes()
@@ -98,6 +109,16 @@ class SyncFileCatalog(unittest.TestCase):
                         replay(Originals([]))
                     manifest.write_bytes(proper)
                     receipt['suite'] = identity(manifest)
+
+                    derived_options = generated / options.name
+                    proper = derived_options.read_bytes()
+                    derived_options.write_bytes(proper.replace(b'7842', b'7042', 1))
+                    option_row = next(row for row in receipt['cases'] if row['id'] == '26-options')
+                    option_row['fixture'] = identity(derived_options)
+                    with self.assertRaisesRegex(ValueError, 'differs from its fixed derivation: options.mjs'):
+                        replay(Originals([]))
+                    derived_options.write_bytes(proper)
+                    option_row['fixture'] = identity(derived_options)
 
                     outside = root / (target + '.mjs')
                     outside.write_bytes(expected.read_bytes())
@@ -112,6 +133,7 @@ class SyncFileCatalog(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'byte length'):
                         replay(Originals([]))
         self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(options.read_bytes(), original_options)
 
     def test_archived_and_current_ci_accept_their_exact_filesystem_suite_inventories(self):
         from m3_native_matrix import CI_SUPPLY, CURRENT_CI_SUITES, PRE_STREAM_CI_SUITES, PRE_SYNC_FILES_CI_SUITES

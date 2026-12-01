@@ -15,8 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-/* Locked Cosmopolitan dispatch ABIs. Numeric Linux flags keep kernel
- * semantics; the Windows dispatch still owns its fd table. */
+/* Locked Cosmopolitan dispatch ABIs. Numeric Linux and Darwin flags
+ * keep kernel semantics; the Windows dispatch still owns its fd table. */
 extern int __sys_openat(int,const char *,int,unsigned);
 extern int sys_open_nt(int,const char *,uint32_t,int32_t);
 
@@ -104,6 +104,14 @@ static int numeric_flags(JSContext *c,int value,int *out){
 }
 static int open_file(const char *path,int flags,unsigned mode,int numeric,file_error_origin *native_error){
   *native_error=FILE_ERROR_NATIVE;
+  if(numeric && IsXnu()){
+    /* libuv passes numeric flags directly in the host namespace. Cosmo's
+     * open() would reinterpret them, so add XNU's O_CLOEXEC (sys/fcntl.h)
+     * and use the native openat dispatch with Cosmo's host AT_FDCWD. */
+    const int xnu_cloexec=0x01000000;
+    return __sys_openat(AT_FDCWD,path,flags|xnu_cloexec,mode);
+  }
+  flags|=O_CLOEXEC;
   if(numeric && IsWindows()){
     /* libuv uses TRUNCATE_EXISTING without Cosmo's CREATE_ALWAYS fallback.
      * Windows rejects that disposition. This is an adapter refusal, not an
@@ -220,7 +228,7 @@ static void execute_open(qaplet_runtime *r,file_open_request *request,char *path
   if(file->windows_flags)raw=windows_open(r,file,path,request->mode,&origin);
   else {
     reset_windows_open_error();
-    raw=open_file(path,request->flags|O_CLOEXEC,request->mode,request->numeric,&origin);
+    raw=open_file(path,request->flags,request->mode,request->numeric,&origin);
     if(raw<0)origin=windows_open_error(errno,origin);
     file->fd=raw;
   }

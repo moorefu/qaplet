@@ -161,6 +161,7 @@ PRE_SYNC_FILES_CI_RECIPES = {
     "9127de467c2474fd472ef6fba95d60894b256a79": ROUND_28_CI_RECIPE,
 }
 PRE_DARWIN_SYNC_FILES_CI_SOURCE = "19052016d172e49313a62851719e93387181d129"
+INITIAL_DARWIN_SYNC_FILES_CI_SOURCE = "9b0b7a8596f52f964fa448b4afe211c79fc0ec04"
 PRE_STREAM_CI_RECIPES = {
     ROUND_24_CI_SOURCE: "978d5646ab3d01e3e4780c1eafce4c22fda78bd590598a5b84054a9fe7694060",
     "2ee7df9e880c25b17b5f377b9d8352e33b713c17": ROUND_28_CI_RECIPE,
@@ -1232,7 +1233,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     sync_files = suite_name == m3_sync_files.SUITE
     darwin_sync = sync_files and TARGETS[target][0] == "Darwin"
     report_path = recorded_path(report_record["path"])
-    derived_fixture = None
+    derived_fixtures = {}
     if is_child:
         require(receipt["product_inputs"]["path"] == index["handoff"]["path"] and
                 receipt["product_pagesize_claim"] == "none; Oracle host facts do not establish product 64K coverage",
@@ -1290,8 +1291,13 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 require(same(identity(fixture), frozen_files[relative]),
                         "Synchronous filesystem fixture differs from the sealed SDK recipe: " + relative)
             if darwin_sync:
-                derived_fixture = m3_sync_files.replay_darwin_suite(
-                    originals, receipt, ROOT, checkout, report_path, template)
+                archived_darwin_sync = (index.get("scope") == CURRENT_CI_SCOPE
+                                        and handoff.get("source") == INITIAL_DARWIN_SYNC_FILES_CI_SOURCE
+                                        and handoff.get("recipe") == ROUND_28_CI_RECIPE)
+                if archived_darwin_sync:
+                    verify_archived_ci_supplier(originals, handoff, ROUND_28_CI_RECIPE)
+                derived_fixtures = m3_sync_files.replay_darwin_suite(
+                    originals, receipt, ROOT, checkout, report_path, template, archived=archived_darwin_sync)
         binding = RECIPE_BOUND_FIXTURE_SUITES.get(suite_name)
         if binding:
             sources = {suite}
@@ -1366,8 +1372,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             outcomes[name] = replay_oracle_case(originals, row, expected_cases[name], suite, oracle_route, route,
                                                 suffix, target, raw / name, frozen_files,
                                                 profile=lock["profile"] if is_child else None,
-                                                derived_fixture=derived_fixture if name == m3_sync_files.NUMERIC_CASE
-                                                else None)
+                                                derived_fixture=derived_fixtures.get(name))
     outcomes.update(directory_outcomes)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
