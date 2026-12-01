@@ -34,6 +34,7 @@ class NativeM2MatrixContract(unittest.TestCase):
         try:
             from core_gate import Evidence
             from m2_native_matrix import verify_backend_commands
+            from workflow_support import identity
         finally:
             sys.path.remove(script_dir)
 
@@ -52,13 +53,28 @@ class NativeM2MatrixContract(unittest.TestCase):
                      "timeout_seconds": 30, "stdout_log": str(empty), "stderr_log": str(diagnostic)}
             suite_error = root / "suite.stderr.log"
             suite_error.write_bytes(b"")
-            suite = dict(probe, argv=["m2-waker.com", "--suite"], exit_code=0,
-                         stdout_log=str(altered), stderr_log=str(suite_error))
-            original = {"commands": [probe, suite], "cases": [{"commands": [copy.deepcopy(suite)]}],
+            # Use recorded Darwin paths even when replay runs on another host.
+            producer = root / "build.json"
+            artifact = {**identity(altered), "name": "m2-waker", "path": "/darwin/m2-waker.com"}
+            loader = {**identity(empty), "path": "/darwin/ape-x86_64.macho"}
+            producer.write_text(json.dumps({"schema_version": 1, "report_kind": "m2-waker", "scope": "build", "report_id": "waker-build",
+                                            "status": "pass", "started_at": probe["started_at"],
+                                            "finished_at": probe["finished_at"],
+                                            "artifacts": [artifact]}), encoding="utf-8")
+            raw = {"case_id": "facts", "status": "pass", "actual": {}}
+            output = root / "suite.stdout.log"
+            output.write_text(json.dumps(raw), encoding="utf-8")
+            suite = dict(probe, argv=[loader["path"], "m2-waker.com", "--suite"], cwd="/darwin", exit_code=0,
+                         stdout_log=output.as_posix(), stderr_log=suite_error.as_posix())
+            original = {"commands": [probe, suite], "cases": [{**raw, "commands": [copy.deepcopy(suite)]}],
+                        "report_kind": "m2-waker", "artifacts": [artifact], "loader": loader,
+                        "producer_report": identity(producer), "evidence_directory": root.as_posix(),
                         "host": {"os": "Darwin", "cpu": "x86_64", "execution_arch": "x86_64",
                                  "execution_mode": "native",
                                  "translation": {key: {"exit_code": 1, "stdout": "", "stderr": error}}}}
-            verify_backend_commands(original, Evidence({}, root))
+            paths = {"path_mappings": [{"source": artifact["path"], "root": str(altered)},
+                                       {"source": loader["path"], "root": str(empty)}]}
+            verify_backend_commands(original, Evidence(paths, root))
 
             for name, change in (
                     ("wrong OID", lambda row: row["commands"][0]["argv"].__setitem__(2, "hw.machine")),
@@ -87,7 +103,7 @@ class NativeM2MatrixContract(unittest.TestCase):
                     incoming = copy.deepcopy(original)
                     change(incoming)
                     with self.assertRaises(ValueError):
-                        verify_backend_commands(incoming, Evidence({}, root))
+                        verify_backend_commands(incoming, Evidence(paths, root))
 
     @unittest.skipUnless(os.environ.get("QAPLET_M2_DARWIN_BACKEND_SELECTION"), "Actual Intel Darwin backend evidence required")
     def test_intel_darwin_backend_replays_with_unavailable_host_probe_oids(self):
@@ -105,6 +121,44 @@ class NativeM2MatrixContract(unittest.TestCase):
                                     "backend-process": ("pass", 13), "backend-tty": ("pass", 19)})
         self.assertEqual(intel["mandatory"]["normal"]["status"], "not_run")
         self.assertEqual(intel["status"], "blocked")
+
+
+    @unittest.skipUnless(os.environ.get("QAPLET_M2_DARWIN_BACKEND_SELECTION"), "Actual Intel Darwin backend evidence required")
+    def test_intel_darwin_cases_require_the_retained_native_suite(self):
+        source = Path(os.environ["QAPLET_M2_DARWIN_BACKEND_SELECTION"])
+        selection = json.loads(source.read_bytes())
+        intel = next(row for row in selection["native"] if row["target"] == "macos-x86_64")
+        reference = intel["reports"]["backend-stdio"]["report"]
+        original = json.loads(Path(reference["path"] if isinstance(reference, dict) else reference).read_bytes())
+
+        for defect in ("missing commands", "probe substituted", "probe relabeled", "unrelated command"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory(prefix="qaplet-m2-intel-suite-") as directory:
+                root = Path(directory)
+                incoming = copy.deepcopy(original)
+                probe, _, suite = incoming["commands"]
+                if defect == "missing commands":
+                    incoming["commands"] = []
+                else:
+                    replacement = dict(probe, exit_code=0)
+                    if defect == "probe relabeled":
+                        replacement["argv"] = suite["argv"]
+                    elif defect == "unrelated command":
+                        replacement = dict(suite, argv=["/usr/bin/true"])
+                    incoming["commands"] = [replacement]
+                    for case in incoming["cases"]:
+                        case["commands"] = [replacement]
+                path = root / "stdio.json"
+                path.write_text(json.dumps(incoming), encoding="utf-8")
+                intel["reports"]["backend-stdio"]["report"] = str(path)
+                chosen = root / "selection.json"
+                chosen.write_text(json.dumps(selection), encoding="utf-8")
+                output = root / "matrix.json"
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/m2_native_matrix.py"), "evaluate",
+                                         "--selection", str(chosen), "--report", str(output)], capture_output=True)
+                replay = json.loads(output.read_bytes())
+                self.assertEqual(result.returncode, 1, replay["reason"])
+                self.assertEqual(replay["status"], "fail")
+                self.assertIn("Intel Darwin backend suite", replay["reason"])
 
 
     @unittest.skipUnless(os.environ.get("QAPLET_M2_MATRIX_SELECTION"), "Actual explicit native selection required")

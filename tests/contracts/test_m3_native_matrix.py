@@ -980,6 +980,49 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 self.assertEqual(result["status"], "invalid", result)
                 self.assertIn("filesystem mutation", result["reason"])
 
+    def test_mutation_replay_rejects_zip64_offsets_and_truncated_member_names(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-mutation-sync", {})
+        for role in ("oracle", "product"):
+            (root / role / "qaplet-mutation").mkdir()
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+
+        archive = root / "product-tree.zip"
+        original = archive.read_bytes()
+        with ZipFile(archive) as tree:
+            directory = tree.getinfo("qaplet-mutation/")
+            name = directory.filename.encode()
+            local = directory.header_offset
+            directory_offset = tree.start_dir
+        central = original.index(name, directory_offset) - 46
+        end = original.rindex(b"PK\x05\x06")
+
+        huge_offset = bytearray(original)
+        zip64 = struct.pack("<HHQ", 1, 8, (1 << 64) - 1)
+        extra_length = struct.unpack_from("<H", original, central + 30)[0]
+        central_size = struct.unpack_from("<I", original, end + 12)[0]
+        struct.pack_into("<I", huge_offset, central + 42, 0xffffffff)
+        struct.pack_into("<H", huge_offset, central + 30, extra_length + len(zip64))
+        struct.pack_into("<I", huge_offset, end + 12, central_size + len(zip64))
+        extra_end = central + 46 + len(name) + extra_length
+        huge_offset[extra_end:extra_end] = zip64
+
+        nul_name = bytearray(original)
+        struct.pack_into("<H", nul_name, local + 26, len(name) + 1)
+        struct.pack_into("<H", nul_name, central + 28, len(name) + 1)
+        struct.pack_into("<II", nul_name, end + 12, central_size + 1, directory_offset + 1)
+        nul_name.insert(central + 46 + len(name), 0)
+        nul_name.insert(local + 30 + len(name), 0)
+
+        for defect, data in (("ZIP64 local offset", huge_offset), ("NUL-terminated raw name", nul_name)):
+            with self.subTest(defect=defect):
+                archive.write_bytes(data)
+                row["mutation_trees"]["product"] = identity(archive)
+                result = replay()
+                self.assertEqual(result["status"], "invalid", result)
+                self.assertIn("filesystem mutation", result["reason"])
+
     def test_mutation_replay_rejects_an_unreadable_nested_directory(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
         root, row, replay = self.prepare_raw_replay(suite, "28-mutation-async", {})
