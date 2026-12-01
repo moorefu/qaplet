@@ -28,6 +28,7 @@ import m3_format_faults_c
 import m3_json_c
 import m3_package_c
 import m3_path_url_c
+import m3_process_diagnostics
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
@@ -60,6 +61,7 @@ CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
 PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
+            m3_process_diagnostics.SCOPE: m3_process_diagnostics,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
@@ -443,7 +445,9 @@ def run(args):
             if args.lane == m3_tty.SCOPE:
                 m3_tty.run(args, output, supply, loader, report, lineage, originals)
             else:
-                NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals)
+                case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
+                               if args.lane == m3_process_diagnostics.SCOPE else {})
+                NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
             return int(report['status'] != 'pass')
         if args.lane == 'm2-c9':
             run_legacy_cycles(args, report, output, supply, lineage, loader)
