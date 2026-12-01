@@ -160,6 +160,16 @@ class ProcessViewCReplayContract(unittest.TestCase):
         self.assertEqual(set(result["pass"]), {BUDGET, ISOLATION})
         self.assertIn("raw stdin, stdout or stderr", result["nonpassing"][WARNING]["reason"])
 
+    def test_raw_captures_cannot_exceed_the_combined_output_budget(self):
+        command = self.lane["cases"][ISOLATION]["command"]
+        for stream in ("stdout", "stderr"):
+            capture = Path(command[stream + "_log"])
+            capture.write_bytes(b"X" * 32769)
+            command["logs"][stream] = identity(capture)
+        result = self.replay()["cases"]
+        self.assertEqual(result["pass"], [BUDGET])
+        self.assertIn("capture budget", result["nonpassing"][ISOLATION]["reason"])
+
     def test_all_public_c_cases_apply_to_the_five_native_targets(self):
         inventory = catalog()
         targets = {row["target"] for row in inventory["native"]}

@@ -89,6 +89,8 @@ def run(output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
+    from m3_native_matrix import same_actual_leaf
+
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native public C process-view lane')
     verify_receipt_lineage(lane, handoff_ref, handoff)
@@ -110,7 +112,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
             artifact = selected_file(originals, row['artifact'], native_build / ARTIFACTS / (HOST + '.com'))
             member = f'{FIXTURES}/node-process-{mode}.mjs'
             fixture = selected_file(originals, row['fixture'], native_build / 'inputs' / member)
-            require(artifact == artifacts[HOST] and fixture == fixtures[member],
+            require(same_actual_leaf(artifact, artifacts[HOST]) and same_actual_leaf(fixture, fixtures[member]),
                     'Process-view case differs from the audited Host or sealed fixture')
             verify_companions(originals, row['companions'], mode, native_build, fixture, fixtures)
             raw = verify_case(originals, row, mode, directory, case_id, launcher, target, used)
@@ -121,34 +123,43 @@ def replay(originals, lane, handoff_ref, handoff, target):
 
 
 def verify_companions(originals, companions, mode, native_build, fixture, fixtures):
+    from m3_native_matrix import same_actual_leaf
+
     member = f'{FIXTURES}/{ISOLATION_CHILD}'
     require(isinstance(companions, dict) and set(companions) == ({member} if mode == 'isolation' else set()),
             'Process-view fixture companion inventory differs')
     if mode == 'isolation':
         child = selected_file(originals, companions[member], native_build / 'inputs' / member)
-        require(child == fixtures[member] == fixture.parent / ISOLATION_CHILD,
+        require(same_actual_leaf(child, fixtures[member]) and same_actual_leaf(child, fixture.parent / ISOLATION_CHILD),
                 'Isolation import did not use the sibling sealed fixture')
 
 
 def verify_case(originals, row, mode, directory, case_id, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation, distinct_file_ids
+    from m3_native_matrix import check_command, check_invocation, distinct_file_ids, same_actual_leaf
 
     here = directory / 'cases' / case_id
     local = originals.path(str(directory)) / 'cases' / case_id
     capture = here.with_name(case_id + '-capture')
-    require(originals.path(str(here)) == local and originals.path(str(capture)) == local.with_name(capture.name),
+    local_capture = local.with_name(capture.name)
+    require(same_actual_leaf(originals.path(str(here)), local)
+            and same_actual_leaf(originals.path(str(capture)), local_capture),
             'Process-view case or capture directory was redirected')
     command = row['command']
     require(command['argv'] == arguments(launcher, row['artifact']['path'], mode, row['fixture']['path'])
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0
             and type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT
             and command['max_output_bytes'] == OUTPUT_LIMIT, 'Process-view C actual invocation, timeout or exit differs')
+    require(set(command['logs']) == {'stdout', 'stderr'}, 'Process-view C raw stream inventory differs')
+    raw = {'stdin': command['stdin'], **command['logs']}
+    paths = {key: selected_file(originals, raw[key], capture / name) for key, name in STREAMS.items()}
+    require(all(same_actual_leaf(paths[key], local_capture / name) for key, name in STREAMS.items()),
+            'Process-view C capture is outside its actual case capture directory')
+    require(paths['stdin'].stat().st_size == 0, 'Process-view C stdin must be empty')
+    require(sum(paths[stream].stat().st_size for stream in ('stdout', 'stderr')) <= OUTPUT_LIMIT,
+            'Process-view C stdout and stderr exceed the combined capture budget')
     verify_interval(command)
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
-    raw = {'stdin': command['stdin'], **command['logs']}
-    require(set(raw) == set(STREAMS), 'Process-view C raw stream inventory differs')
-    paths = {key: selected_file(originals, raw[key], capture / name) for key, name in STREAMS.items()}
     streams = {key: path.read_bytes() for key, path in paths.items()}
     require(streams == {'stdin': b'', 'stdout': SUCCESS, 'stderr': WARNING if mode == 'warning-copy-limit' else b''},
             'Process-view C raw stdin, stdout or stderr differs')
