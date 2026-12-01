@@ -127,6 +127,11 @@
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build sealed-package controlled C format fault Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-format-faults-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build sealed exit and finish C Hosts",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -381,6 +386,11 @@
           "name": "Run sealed-package public C format contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane format-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-c"
+        },
+        {
+          "name": "Run sealed-package controlled C format faults",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane format-faults-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-faults-c"
         },
         {
           "name": "Run sealed-package public C process-view contracts",
