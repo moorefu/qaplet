@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -145,6 +146,80 @@ class GuestCommandBudget(unittest.TestCase):
             sdk_guest.verify_deadline(dict(case, finished_at='2026-11-06T00:05:01Z'), expected)
         with self.assertRaisesRegex(Exception, 'timeout'):
             sdk_guest.verify_deadline(dict(case, timeout_seconds=300), {'case_id': 'ordinary'})
+
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Guest init requires a POSIX shell')
+    def test_sdk_64k_execution_ends_before_output_capture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            command = {'case_id': 'probe', 'argv': ['/payload/probe'], 'timeout_seconds': 1}
+            data = {'commands': [command], 'files': [], 'page_size': 65536}
+            original = arm64_guest.init_script(data, 'token', 60, sdk_64k=True).decode()
+            script = root / 'init'
+            script.write_text(original.replace('/tmp/', temporary + '/')
+                .replace('/bin/busybox', str(root / 'busybox'))
+                .replace('/usr/bin/getconf', str(root / 'getconf'))
+                .replace('/proc/uptime', str(root / 'uptime'))
+                .replace('/dev/vport0p1', str(root / 'journal'))
+                .replace('sha256sum /init', 'sha256sum ' + str(script)))
+            busybox = root / 'busybox'
+            busybox.write_text("""#!/bin/sh
+case "$1" in
+    date) cat "$FIXTURE_ROOT/utc";;
+    mount|ln|ip|poweroff) ;;
+    cat)
+        if [ "$2" = /sys/class/virtio-ports/vport0p1/name ]; then
+            printf 'org.qaplet.evidence\\n'
+        else
+            exec cat "$2"
+        fi;;
+    uname) if [ "$2" = -m ]; then echo aarch64; else echo Linux; fi;;
+    awk) echo 64;;
+    timeout)
+        [ "$2 $3 $4 $5" = '-s KILL 1 /payload/probe' ] || exit 127
+        printf '20.25 0.00\\n' >"$FIXTURE_ROOT/uptime"
+        printf '2026-11-30T00:00:00Z\\n' >"$FIXTURE_ROOT/utc"
+        printf 'fixture\\n';;
+    base64)
+        printf '22.25 0.00\\n' >"$FIXTURE_ROOT/uptime"
+        printf '2026-11-30T00:00:02Z\\n' >"$FIXTURE_ROOT/utc"
+        exec base64 "$2";;
+    *) exec "$@";;
+esac
+""")
+            busybox.chmod(0o755)
+            getconf = root / 'getconf'
+            getconf.write_text('#!/bin/sh\necho 65536\n')
+            getconf.chmod(0o755)
+            (root / 'uptime').write_text('20.00 0.00\n')
+            (root / 'utc').write_text('2026-11-30T00:00:00Z\n')
+            process = subprocess.run(['/bin/sh', script], capture_output=True, text=True,
+                                     env={**os.environ, 'FIXTURE_ROOT': temporary}, check=True)
+            self.assertIn('token CASE probe START 2026-11-30T00:00:00Z', process.stdout)
+            journal = (root / 'journal').read_text()
+            records = dict(line.split(' ', 4)[3:] for line in journal.splitlines()
+                           if line.startswith('token CASE probe '))
+            self.assertEqual(records['UPTIME'], '20.00 20.25')
+            self.assertEqual(records['EXIT'], '0')
+            self.assertEqual(records['STDOUT'], 'Zml4dHVyZQo=')
+            self.assertEqual((root / 'utc').read_text().strip(), '2026-11-30T00:00:02Z')
+            sdk_guest.verify_deadline({'case_id': 'probe', 'started_at': records['START'],
+                                       'finished_at': records['END'], 'timeout_seconds': 1}, command)
+
+
+    def test_sdk_64k_consumer_uses_subsecond_execution_deadline(self):
+        case = {'case_id': 'probe', 'started_at': '2026-11-30T00:00:00Z',
+                'finished_at': '2026-11-30T00:00:01Z', 'timeout_seconds': 1}
+        expected = {'timeout_seconds': 1}
+        forward_utc = dict(case, elapsed_centiseconds=100, finished_at='2026-11-30T00:00:10Z')
+        self.assertEqual(sdk_guest.verify_deadline(forward_utc, expected), 1)
+        self.assertEqual(sdk_guest.verify_deadline(dict(case, elapsed_centiseconds=100), expected), 1)
+        with self.assertRaisesRegex(ValueError, 'exceeded deadline: probe'):
+            sdk_guest.verify_deadline(dict(case, elapsed_centiseconds=101), expected)
+        for invalid in (None, True, 1.0, '1', -1):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'elapsed time is malformed'):
+                sdk_guest.verify_deadline(dict(case, elapsed_centiseconds=invalid), expected)
+
 
 
 class Sdk64kOuterClock(unittest.TestCase):
@@ -303,6 +378,40 @@ class ActualSdk64kGuestTransport(unittest.TestCase):
                 'path': str(sidecar), 'sha256': hashlib.sha256(changed).hexdigest(), 'size_bytes': len(changed)}
             with self.assertRaisesRegex(ValueError, 'booted /init'):
                 verify_guest_transport(Evidence({}, ROOT), report, {}, sdk_64k=True)
+
+    def test_replay_binds_deadline_to_complete_guest_uptime_original(self):
+        case = self.guest['cases'][0]
+        if 'elapsed_centiseconds' not in case:
+            self.skipTest('Historical SDK journal uses UTC case endpoints')
+        token = ('QAPLET_' + self.guest['report_id'].replace('-', '')).encode()
+        prefix = token + f" CASE {case['case_id']} UPTIME ".encode()
+        original = Evidence({}, ROOT).read(self.guest['qemu']['protocol']['log'])
+        body = original.rpartition(token + b' JOURNAL ')[0]
+        row = next(line for line in body.splitlines(keepends=True) if line.startswith(prefix))
+        timeout = case['timeout_seconds']
+        for name, replacement, claim, reason in (
+            ('missing', b'', None, 'Incomplete actual guest command'),
+            ('duplicate', row + row, None, 'Duplicate serial case field'),
+            ('malformed', prefix + b'1.00 nope\n', None, 'Malformed guest command uptime'),
+            ('reversed', prefix + b'1.00 0.99\n', None, 'Guest command uptime is reversed'),
+            ('mismatch', row, case['elapsed_centiseconds'] + 1, 'differs from sealed journal'),
+            ('late-success', prefix + f'0.00 {timeout}.01\n'.encode(), timeout * 100 + 1, 'exceeded deadline'),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                changed = body.replace(row, replacement, 1)
+                raw = changed + token + f' JOURNAL {len(changed)} {hashlib.sha256(changed).hexdigest()}\n'.encode()
+                report = deepcopy(self.guest)
+                if claim is not None:
+                    report['cases'][0]['elapsed_centiseconds'] = claim
+                journal = report['qemu']['protocol']['log']
+                journal.update(sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
+                for row_case in report['cases']:
+                    row_case['protocol_log'] = journal
+                mapped = Path(temporary) / 'qemu-evidence.log'
+                mapped.write_bytes(raw)
+                evidence = Evidence({'path_mappings': [{'source': journal['path'], 'root': mapped}]}, ROOT)
+                with self.assertRaisesRegex(ValueError, reason):
+                    verify_guest_transport(evidence, report, {}, sdk_64k=True)
 
     def test_replay_requires_exactly_one_init_observation_in_the_sealed_journal(self):
         token = ('QAPLET_' + self.guest['report_id'].replace('-', '')).encode()

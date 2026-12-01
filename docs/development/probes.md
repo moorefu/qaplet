@@ -145,4 +145,8 @@ ARM64 64K Linux loader、patched packer、有效 headers、来源/patch/result S
 命令支持 Unicode/空格路径、前后 guest SHA、独立 TMPDIR、actual cwd、原始 stdout/
 stderr/串口、时限与 cleanup；宿主/guest 及 native/emulated-system 分开记录。
 guest kernel/config/rootfs 和 QEMU binary/version/TCG/machine/CPU 均有实际身份。
+
+`--sdk-64k` 在各条 BusyBox `timeout` 调用前后采样客体 `/proc/uptime`。`START` 继续实时输出。
+封存的 `UPTIME` 记录以百分之一秒为单位。runner 和独立读取器根据该区间执行各条命令原有时限，输出编码与串口写入在计时区间之外。
+更早的原件沿用原 runner 和读取器。本次变动更新 SDK 的 `sdk_guest.py` 与 M0 页验证的 `arm64_guest.py` 配方输入，当前成绩需要重新供应和实跑。
 完整 CI 的 page-gap 选择与 native startup importer 由 06 接入同一入口。
