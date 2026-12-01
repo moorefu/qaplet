@@ -1704,6 +1704,72 @@ class NativeDifferentialRouteContract(unittest.TestCase):
 
 
 class NativeM3MatrixContract(unittest.TestCase):
+    def test_archived_discovery_keeps_its_score_only_without_a_rejected_supplement(self):
+        import m3_builtin_capabilities as capabilities
+        from m3_native_matrix import CI_SUPPLY, MATRIX, ROUND_38_CI_SOURCE
+        from sdk import digest
+
+        target = "win-x64"
+        source = ROUND_38_CI_SOURCE
+        differential = {"status": "pass", "differences": [], "known_difference": None}
+        host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cli, archive, supplier, handoff, index = (root / name for name in
+                                                       ("qaplet.com", "sdk.zip", "build.json", "supply.json", "index.json"))
+            cli.touch()
+            archive.touch()
+            recipe = {"version": 1, "files": [{**identity(MATRIX), "path": "compat/matrix.json"}]}
+            recipe_sha = digest(recipe)
+            write_json(supplier, {"report_kind": "qaplet-sdk", "scope": "build", "status": "pass",
+                                  "host": {"os": "Linux"}, "package": identity(archive),
+                                  "sdk_recipe": {**recipe, "sha256": recipe_sha,
+                                                 "git_commit": source, "working_tree_dirty": False},
+                                  "sdk": {"sha256": "sdk", "recipe_id": recipe_sha}})
+            write_json(handoff, {"schema": CI_SUPPLY, "status": "pass", "source": source, "recipe": recipe_sha,
+                                 "input_lock": identity(ROOT / "toolchains/qaplet.lock.json"), "sdk": "sdk",
+                                 "supplier": identity(supplier), "archive": identity(archive),
+                                 "primary_artifacts": [identity(cli)]})
+            acquisition = identity(archive)
+            oracle = root / "node-oracle-capabilities-suite.json"
+            write_json(oracle, {})
+            write_json(index, {"target": target, "scope": "current-ci", "host": host, "loader": None,
+                               "handoff": identity(handoff), "cli": identity(cli),
+                               "acquisition": acquisition, "suites": {capabilities.SUITE: identity(oracle)}})
+            malformed = root / "rejected.json"
+            malformed.touch()
+            lane = root / "lane.json"
+            write_json(lane, {"evidence_directory": str(root)})
+
+            for selection, outcome in ((None, None), (malformed, "invalid"), (lane, "not_run")):
+                with (
+                    self.subTest(selection=selection),
+                    patch("m3_native_matrix.ROUND_28_CI_RECIPE", recipe_sha),
+                    patch("m3_native_matrix.current_ci_suites", return_value=(capabilities.SUITE,)),
+                    patch("m3_native_matrix.oracle_suite", return_value={"04-builtin-common": differential}),
+                    patch.object(capabilities, "replay", return_value={
+                        "contracts": {capabilities.DISCOVERY: {"status": "not_run"}},
+                    }),
+                ):
+                    provided = {"oracle": identity(index)}
+                    if selection is not None:
+                        provided["builtin_capabilities"] = identity(selection)
+                    config = root / "selection.json"
+                    report = root / ("archived.json" if outcome is None else f"{outcome}.json")
+                    write_json(config, {"schema": "qaplet-m3-native-selection.v1", "handoff": identity(handoff),
+                                        "oracle_acquisition": acquisition, "native": {target: provided}})
+                    evaluate(SimpleNamespace(selection=config, report=report, path_map=[], endurance_driver=None))
+                    row = next(item for item in json.loads(report.read_bytes())["native"] if item["target"] == target)
+                    self.assertEqual(row["oracle"]["replayed_suites"][capabilities.SUITE], {"04-builtin-common": "pass"})
+                    if outcome is None:
+                        self.assertIn(capabilities.DISCOVERY, row["cases"]["pass"])
+                    else:
+                        self.assertNotIn(capabilities.DISCOVERY, row["cases"]["pass"])
+                        result = row["cases"]["nonpassing"][capabilities.DISCOVERY]
+                        self.assertEqual(result["fixed_node_differential"], {**differential, "historical_builtin": True})
+                        self.assertEqual(result["sealed_cli"]["status"], outcome)
+
     def test_posix_child_must_match_the_exact_sdk_zip_member(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
