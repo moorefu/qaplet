@@ -835,52 +835,95 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                 self.assertIsNone(cases[case_id]["route"], case_id)
 
 
-    def test_replay_requires_raw_created_file_on_each_side(self):
-        suite = ROOT / "tests/fixtures/node-fs/oracle-suite.json"
-        case = next(entry for entry in json.loads(suite.read_bytes())["cases"]
-                    if entry["id"] == "28-metadata-sync")
+    def prepare_raw_replay(self, suite, case_id):
+        case = next(entry for entry in json.loads(suite.read_bytes())["cases"] if entry["id"] == case_id)
         fixture = suite.parent / case["fixture"]
         original = identity(fixture)
         frozen = {fixture.relative_to(ROOT).as_posix(): original}
         row = {"platform": "win-x64", "fixture": original, "status": "match", "differences": [],
                "known_difference": None}
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            for pid, role in enumerate(("oracle", "product"), start=101):
-                cwd = root / role
-                capture = root / (role + "-capture")
-                cwd.mkdir()
-                capture.mkdir()
-                local = cwd / fixture.name
-                local.write_bytes(fixture.read_bytes())
-                seed = cwd / "metadata.txt"
-                seed.write_bytes(b"hello")
-                stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
-                for path in (stdin, stdout, stderr):
-                    path.touch()
-                cleanup = {"scope": "owned non-breakaway Job", "complete": True, "leader_pid": pid,
-                           "created_suspended": True, "assigned_before_resume": True, "terminate_owned_job": True,
-                           "retained_processes_before_cleanup": 0, "live_job_members_before_cleanup": [],
-                           "active_processes": 0}
-                command = {"cwd": str(cwd), "pid": pid, "exit_code": 0, "argv": [role, str(local)],
-                           "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
-                           "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
-                           "stdio": {"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
-                           "parent_fstat_regular": [True] * 3, "capture": {"truncated": False},
-                           "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup}
-                row[role] = {"command": command, "pid": pid, "status": "executed", "fixture": identity(local),
-                             "fixture_after": identity(local), "inputs": {}, "files": {"metadata.txt": identity(seed)}}
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        for pid, role in enumerate(("oracle", "product"), start=101):
+            cwd = root / role
+            capture = root / (role + "-capture")
+            cwd.mkdir()
+            capture.mkdir()
+            local = cwd / fixture.name
+            local.write_bytes(fixture.read_bytes())
+            files = {}
+            for name in case.get("files", []):
+                path = cwd / name
+                path.write_bytes(b"hello")
+                files[name] = identity(path)
+            stdin, stdout, stderr = (capture / name for name in ("stdin.bin", "stdout.log", "stderr.log"))
+            for path in (stdin, stdout, stderr):
+                path.touch()
+            cleanup = {"scope": "owned non-breakaway Job", "complete": True, "leader_pid": pid,
+                       "created_suspended": True, "assigned_before_resume": True, "terminate_owned_job": True,
+                       "retained_processes_before_cleanup": 0, "live_job_members_before_cleanup": [],
+                       "active_processes": 0}
+            command = {"cwd": str(cwd), "pid": pid, "exit_code": 0, "argv": [role, str(local)],
+                       "stdin": identity(stdin), "stdout_log": str(stdout), "stderr_log": str(stderr),
+                       "logs": {"stdout": identity(stdout), "stderr": identity(stderr)},
+                       "stdio": {"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
+                       "parent_fstat_regular": [True] * 3, "capture": {"truncated": False},
+                       "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup,
+                       "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00"}
+            row[role] = {"command": command, "pid": pid, "status": "executed", "fixture": identity(local),
+                         "fixture_after": identity(local), "inputs": {}, "files": files}
 
-            def replay():
-                return replay_oracle_case(Originals([]), row, case, suite, ["oracle"], ["product"], [],
-                                          "win-x64", root, frozen)
+        def replay():
+            return replay_oracle_case(Originals([]), row, case, suite, ["oracle"], ["product"], [],
+                                      "win-x64", root, frozen)
 
-            self.assertEqual(replay()["status"], "pass")
+        return root, row, replay
+
+    def test_replay_requires_raw_created_file_on_each_side(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-metadata-sync")
+        self.assertEqual(replay()["status"], "pass")
+        for role in ("oracle", "product"):
+            (root / role / "metadata.txt").unlink()
+            row[role]["files"]["metadata.txt"] = {"exists": False}
+        self.assertEqual(replay(), {"status": "invalid",
+                                    "reason": "Missing required directory/metadata side effect"})
+
+    def test_new_differential_cases_reject_malformed_command_metadata_on_either_side(self):
+        cases = {
+            "tests/fixtures/node-fs/oracle-suite.json": "28-metadata-sync",
+            "tests/fixtures/node-execution/oracle-performance-suite.json": "18-performance-cjs",
+        }
+        missing = object()
+        invalid_fields = (
+            ("started_at", missing),
+            ("finished_at", missing),
+            ("started_at", None),
+            ("finished_at", "invalid"),
+            ("finished_at", "2026-01-01T00:00:01"),
+            ("finished_at", "2025-12-31T23:59:59+00:00"),
+            ("exit_code", missing),
+            ("exit_code", False),
+            ("exit_code", 0.0),
+        )
+        for suite, case in cases.items():
+            _, row, replay = self.prepare_raw_replay(ROOT / suite, case)
+            self.assertEqual(replay()["status"], "pass", case)
             for role in ("oracle", "product"):
-                (root / role / "metadata.txt").unlink()
-                row[role]["files"]["metadata.txt"] = {"exists": False}
-            self.assertEqual(replay(), {"status": "invalid",
-                                        "reason": "Missing required directory/metadata side effect"})
+                command = row[role]["command"]
+                for key, value in invalid_fields:
+                    with self.subTest(case=case, role=role, field=key, value=value):
+                        original = command[key]
+                        if value is missing:
+                            del command[key]
+                        else:
+                            command[key] = value
+                        try:
+                            self.assertEqual(replay()["status"], "invalid")
+                        finally:
+                            command[key] = original
+            self.assertEqual(replay()["status"], "pass", case)
 
 
 class NativeM3MatrixContract(unittest.TestCase):
