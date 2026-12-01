@@ -117,6 +117,11 @@
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package public Abort/EventTarget C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-abort-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "id": "upload-supply",
           "if": "${{ always() && steps.seal.outcome == 'success' }}",
           "uses": "actions/upload-artifact@v7",
@@ -341,6 +346,11 @@
           "name": "Run sealed-package public Path/URL C contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
+        },
+        {
+          "name": "Run sealed-package public Abort/EventTarget C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane abort-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/abort-c"
         },
         {
           "if": "${{ always() }}",
