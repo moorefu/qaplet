@@ -62,7 +62,11 @@ class UtilConsoleRawContract(unittest.TestCase):
             argv=[self.row['artifact']['path'], 'run', '--compat=node', str(fixture)], cwd=str(self.cwd),
             stdio={'stdin': 'empty regular file', 'stdout': 'regular file', 'stderr': 'regular file'},
             parent_fstat_regular=[True, True, True], timeout_seconds=30, max_output_bytes=1114112,
-            exit_code=0, timed_out=False, supervisor_reason=None, capture={'truncated': False},
+            exit_code=0, timed_out=False, supervisor_reason=None, capture={
+                'truncated': False, 'retained_budget_bytes': 1114112,
+                'observed_temporary_bytes': {'stdout': 1048576, 'stderr': 29},
+                'observed_overshoot_bytes': 0,
+            },
             started_at='2026-01-01T00:00:00+00:00', finished_at='2026-01-01T00:00:01+00:00',
             stdin=raw['stdin'], logs={key: raw[key] for key in ('stdout', 'stderr')},
             stdout_log=raw['stdout']['path'], stderr_log=raw['stderr']['path'], pid=10,
@@ -76,7 +80,7 @@ class UtilConsoleRawContract(unittest.TestCase):
     def replay(self):
         originals = Originals([])
         prepared = util_console.preflight_case(originals, self.row, self.name, self.case, record_path(self.root),
-                                               self.root, [], 'win-x64', [])
+                                               self.root, [], 'win-x64')
         return util_console.verify_case(originals, self.row, self.case, 'win-x64', *prepared)
 
     def test_full_default_budget_on_its_original_cwd_and_both_streams(self):
@@ -97,6 +101,13 @@ class UtilConsoleRawContract(unittest.TestCase):
         stdout.write_bytes(b'x' + stdout.read_bytes()[1:])
         self.command['logs']['stdout'] = identity(stdout)
         with self.assertRaisesRegex(ValueError, 'raw output'):
+            self.replay()
+
+    def test_complete_capture_counters_match_the_retained_streams(self):
+        capture = self.command['capture']
+        capture['observed_temporary_bytes']['stdout'] = 1000000000
+        capture['observed_overshoot_bytes'] = 1000000000
+        with self.assertRaisesRegex(ValueError, 'capture counters'):
             self.replay()
 
     def test_a_held_pass_requires_both_stop_and_direct_close(self):

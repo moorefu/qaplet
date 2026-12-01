@@ -14,4 +14,6 @@
 | `darwin-x64` | 327 | 98 | 0 |
 | `darwin-arm64` | 327 | 98 | 0 |
 
+同一源码的 [M0 Full](https://github.com/moorefu/qaplet/actions/runs/46694389892) 通过，[独立回读](F:/qaplet-m3-build-work-20261201/m0-native-replay-46694389892/verified.json)在实际 64 KiB 页宿主通过 241/241 项，报告 SHA-256 为 `e4b7c791cd0f38ac2512a120a7fe9df8c6f1707d2f692978317d222859115681`。
+
 正式矩阵为 `incomplete`，第 43 票保留 `in_progress`。

@@ -26,6 +26,7 @@ GROUPS = (
 )
 LIMIT = 1 << 20
 PROFILE_LIMIT = 8 << 20
+PROFILE_INPUTS = {"addons.cjs", "fallback.cjs", "sync.mjs", "package.json"}
 IDENTITY_STDERR_LIMIT = 16 << 10
 
 
@@ -103,7 +104,7 @@ def replay_suite(originals, receipt, report_path, checkout, frozen_files, matrix
 
     parent = originals.path(str(report_path.parent))
     local = owned_directory(originals, report_path.parent, parent, directory)
-    case_file(originals, receipt["suite"], directory / "suite.json", local / "suite.json", [], limit=LIMIT)
+    case_file(originals, receipt["suite"], directory / "suite.json", local / "suite.json", limit=LIMIT)
     suite = selected_file(originals, receipt["suite"], directory / "suite.json")
     recorded_directory = PureWindowsPath(str(directory)) if target == "win-x64" else directory
     declared = resolved_suite(recorded_directory)
@@ -125,7 +126,7 @@ def replay_suite(originals, receipt, report_path, checkout, frozen_files, matrix
     return declared["cases"]
 
 
-def preflight_command(originals, command, target, cwd, capture, local_capture, observed, *,
+def preflight_command(originals, command, target, cwd, capture, local_capture, *,
                       limit, complete):
     from m3_native_matrix import case_file, preflight_case_cleanup, recorded_path, require
 
@@ -152,61 +153,76 @@ def preflight_command(originals, command, target, cwd, capture, local_capture, o
         ref = refs[name]
         size = 0 if name == "stdin" else min(remaining, reported[name])
         require(name == "stdin" or command[name + "_log"] == ref["path"], "Stream raw output path differs")
-        case_file(originals, ref, capture / filename, local_capture / filename, observed, limit=size)
+        case_file(originals, ref, capture / filename, local_capture / filename, limit=size)
         require(ref["size_bytes"] == size, "Stream raw length differs from its capture counters")
         remaining -= size
-    preflight_case_cleanup(originals, command, target, capture, local_capture, observed, complete=complete)
+    preflight_case_cleanup(originals, command, target, capture, local_capture, complete=complete)
 
 
 def preflight_rows(originals, report_path, raw, target, oracle, rows, cases):
-    from m3_native_matrix import case_file, case_preflights, owned_directory, require, require_absent_leaf
+    from m3_native_matrix import (case_capture_paths, case_file, case_file_ids, case_preflights,
+                                  owned_directory, recorded_path, require, require_absent_leaf)
 
     root = report_path.parent
     local = originals.path(str(root))
     owned_directory(originals, root, local, raw)
     profile = "oracle-profile"
-    observed_rows = {row["id"]: row for row in rows}
+    package = raw / profile / "node_modules/qaplet-oracle-profile"
 
-    def command_at(name, role, command, observed, *, limit, complete):
+    def expected_paths(name):
+        if name == profile:
+            yield from case_capture_paths(raw / profile, target)
+            yield from (package / filename for filename in PROFILE_INPUTS)
+            return
+        case = cases[name]
+        fixture = recorded_path(case["fixture"]).name
+        for role in ("oracle", "product"):
+            cwd = raw / name / role
+            yield from case_capture_paths(cwd, target)
+            yield from (cwd / filename for filename in (fixture, *case["inputs"], *case["files"]))
+
+    def inventory(name):
+        return case_file_ids(originals, root, local, expected_paths(name))
+
+    def command_at(name, role, command, *, limit, complete):
         cwd = raw / name / role if role else raw / name
         capture = cwd.with_name(cwd.name + "-capture")
         local_cwd = owned_directory(originals, root, local, cwd)
         local_capture = owned_directory(originals, root, local, capture)
-        preflight_command(originals, command, target, cwd, capture, local_capture, observed,
-                          limit=limit, complete=complete)
+        preflight_command(originals, command, target, cwd, capture, local_capture, limit=limit, complete=complete)
         return cwd, local_cwd
 
-    def check(name, observed):
+    def check(name):
         if name == profile:
             probe = oracle["probe"]
-            cwd, local_cwd = command_at(name, None, probe, observed, limit=PROFILE_LIMIT, complete=True)
+            cwd, local_cwd = command_at(name, None, probe, limit=PROFILE_LIMIT, complete=True)
             require(probe["max_output_bytes"] == PROFILE_LIMIT and probe["logs"]["stderr"]["size_bytes"] == 0
                     and 0 < probe["logs"]["stdout"]["size_bytes"] <= 512, "Stream profile capture differs")
-            package = cwd / "node_modules/qaplet-oracle-profile"
             local_package = owned_directory(originals, cwd, local_cwd, package)
-            by_name = {PurePosixPath(ref["path"].replace("\\", "/")).name: ref for ref in oracle["profile_inputs"]}
-            names = {"addons.cjs", "fallback.cjs", "sync.mjs", "package.json"}
-            require(len(oracle["profile_inputs"]) == len(names) and by_name.keys() == names,
+            by_name = {recorded_path(ref["path"]).name: ref for ref in oracle["profile_inputs"]}
+            require(len(oracle["profile_inputs"]) == len(PROFILE_INPUTS) and by_name.keys() == PROFILE_INPUTS,
                     "Unexpected Stream profile inputs")
             for filename, ref in by_name.items():
-                case_file(originals, ref, package / filename, local_package / filename, observed, limit=512)
+                case_file(originals, ref, package / filename, local_package / filename, limit=512)
             return
 
-        row, case = observed_rows[name], cases[name]
+        if name not in rows:
+            return
+        row, case = rows[name], cases[name]
         complete = row["status"] not in ("run_failed", "not_run")
         for role in ("oracle", "product"):
             side = row[role]
             if "command" not in side and not complete:
                 continue
             command = side["command"]
-            cwd, local_cwd = command_at(name, role, command, observed, limit=LIMIT, complete=complete)
+            cwd, local_cwd = command_at(name, role, command, limit=LIMIT, complete=complete)
             if row["status"] in ("match", "expected_difference"):
                 stderr_limit = IDENTITY_STDERR_LIMIT if name == IDENTITY and role == "oracle" else 0
                 require(command["logs"]["stdout"]["size_bytes"] == 0
                         and command["logs"]["stderr"]["size_bytes"] <= stderr_limit,
                         "Stream raw stdio differs from the declared contract")
-            fixture = PurePosixPath(case["fixture"].replace("\\", "/")).name
-            case_file(originals, side["fixture"], cwd / fixture, local_cwd / fixture, observed, limit=LIMIT)
+            fixture = recorded_path(case["fixture"]).name
+            case_file(originals, side["fixture"], cwd / fixture, local_cwd / fixture, limit=LIMIT)
             for key, mapping in (("inputs", {item: value["after"] for item, value in side["inputs"].items()}),
                                  ("files", side["files"])):
                 require(mapping.keys() == set(case[key]), "Stream file inventory differs")
@@ -214,9 +230,9 @@ def preflight_rows(originals, report_path, raw, target, oracle, rows, cases):
                     if ref == {"exists": False}:
                         require_absent_leaf(local_cwd / filename, ref, "Absent Stream result or input exists")
                     else:
-                        case_file(originals, ref, cwd / filename, local_cwd / filename, observed, limit=LIMIT)
+                        case_file(originals, ref, cwd / filename, local_cwd / filename, limit=LIMIT)
 
-    _, errors = case_preflights([profile, *observed_rows], check)
+    _, errors = case_preflights([profile, *cases], inventory, check)
     require(profile not in errors, errors.get(profile))
     return errors
 

@@ -671,35 +671,73 @@ def owned_directory(originals, root, local, directory):
     return local
 
 
-def case_file(originals, ref, expected, local, observed, *, limit):
+def case_capture_paths(cwd, target):
+    capture = cwd.with_name(cwd.name + "-capture")
+    yield from (capture / name for name in m3_format_c.STREAMS.values())
+    if TARGETS[target][0] == "Darwin":
+        for phase in ("before", "after"):
+            for stream in ("stdout", "stderr"):
+                yield capture / f"group-{phase}.{stream}.log"
+
+
+def case_file_ids(originals, root, local, paths):
+    """Find surviving regular originals from the fixed layout without reading a receipt."""
+    for path in paths:
+        try:
+            parent = owned_directory(originals, root, local, path.parent)
+            info = (parent / path.name).lstat()
+        except (OSError, RuntimeError, ValueError):
+            # The row preflight separately checks which originals must be present.
+            continue
+        if stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            yield info.st_dev, info.st_ino
+
+
+def case_file(originals, ref, expected, local, *, limit):
     """Check the claimed path and physical length before any content read."""
     require(recorded_path(ref["path"]) == expected, f"Unexpected original path: {ref['path']}")
     path, info = m3_checkpoint_c.bound_leaf(originals, ref["path"], expected)
     require(same_actual_leaf(path, local), f"Evidence file was redirected: {expected}")
-    observed.append((info.st_dev, info.st_ino))
     require(m3_checkpoint_c.fingerprint(ref)["size_bytes"] == info.st_size <= limit,
             f"Original exceeds its byte limit or differs in length: {expected}")
     return path
 
 
-def case_preflights(cases, check):
+def case_preflights(cases, inventory, check):
     prepared, errors, owners = {}, {}, {}
     for name in cases:
-        observed = []
-        try:
-            prepared[name] = check(name, observed)
-        except CASE_REPLAY_ERRORS as error:
-            errors[name] = str(error)
-        for physical in observed:
+        for physical in inventory(name):
             owners.setdefault(physical, []).append(name)
     for names in owners.values():
         if len(names) > 1:
             for name in names:
-                errors.setdefault(name, "Distinct observations alias the same physical case file")
+                errors[name] = "Distinct observations alias the same physical case file"
+    for name in cases:
+        if name in errors:
+            continue
+        try:
+            prepared[name] = check(name)
+        except CASE_REPLAY_ERRORS as error:
+            errors[name] = str(error)
     return prepared, errors
 
 
-def preflight_case_cleanup(originals, command, target, capture, local, observed, *, complete=True):
+def preflight_complete_capture(command):
+    capture = command["capture"]
+    budget = command["max_output_bytes"]
+    retained = capture["retained_budget_bytes"]
+    reported = capture["observed_temporary_bytes"]
+    sizes = {stream: command["logs"][stream]["size_bytes"] for stream in ("stdout", "stderr")}
+    overshoot = capture["observed_overshoot_bytes"]
+    require(type(budget) is int and type(retained) is int and retained == budget
+            and isinstance(reported, dict) and reported.keys() == sizes.keys()
+            and all(type(size) is int and size >= 0 for size in reported.values())
+            and reported == sizes and sum(reported.values()) <= budget
+            and type(overshoot) is int and overshoot == 0 and capture["truncated"] is False,
+            "Completed capture counters differ from the retained stdout, stderr or budget")
+
+
+def preflight_case_cleanup(originals, command, target, capture, local, *, complete=True):
     group = (command.get("supervisor_cleanup") or {}).get("darwin_group")
     if TARGETS[target][0] != "Darwin":
         require(group is None, "Unexpected Darwin cleanup observations on " + target)
@@ -712,7 +750,7 @@ def preflight_case_cleanup(originals, command, target, capture, local, observed,
             require(logs.keys() == {"stdout", "stderr"}, "Darwin observation requires exactly stdout and stderr")
             for stream, ref in logs.items():
                 name = f"group-{phase}.{stream}.log"
-                case_file(originals, ref, capture / name, local / name, observed, limit=DARWIN_CLEANUP_LOG_LIMIT)
+                case_file(originals, ref, capture / name, local / name, limit=DARWIN_CLEANUP_LOG_LIMIT)
 
 
 def preflight_native_c_cleanup(originals, command, target, capture, local_capture, streams, case_names):
@@ -1229,12 +1267,16 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     raw = report_path.with_name(report_path.stem + "-raw")
     rows = receipt["cases"]
     expected_cases = {case["id"]: case for case in declared_cases}
-    require(sorted(row["id"] for row in rows) == sorted(expected_cases),
-            "Complete unique differential suite responses required")
-    errors = {}
+    errors, outcomes = {}, {}
     if suite_name == m3_stream_oracle.SUITE:
-        errors = m3_stream_oracle.preflight_rows(originals, report_path, raw, target, oracle, rows, expected_cases)
+        observed = {row["id"]: row for row in rows}
+        require(len(observed) == len(rows) and observed.keys() <= expected_cases.keys(),
+                "Known unique Stream suite responses required")
+        errors = m3_stream_oracle.preflight_rows(originals, report_path, raw, target, oracle, observed, expected_cases)
+        outcomes = {name: {"status": "not_run"} for name in expected_cases if name not in observed}
     else:
+        require(sorted(row["id"] for row in rows) == sorted(expected_cases),
+                "Complete unique differential suite responses required")
         commands = [row[side]["command"] for row in rows for side in ("oracle", "product") if "command" in row[side]]
         verify_suite_capture_uniqueness(originals, [oracle["probe"], *commands])
     verify_profile_probe(originals, oracle, lock, target, raw / "oracle-profile")
@@ -1246,7 +1288,6 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             "CLI or loader differs from selected route")
     originals.file(receipt["product_launcher"])
     oracle_route = [oracle["executable"]["path"], *lock["flags"]]
-    outcomes = {}
     for row in rows:
         name = row["id"]
         if name in errors:
@@ -1924,8 +1965,11 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             # Historical or partial package receipts can lack this supplemental execution.
             continue
         results = {name: cases[name] for name in route["cases"]}
+        statuses = {item["status"] for item in results.values()}
+        if route["suite"] == m3_stream_oracle.SUITE and "not_run" in statuses and statuses <= {"pass", "not_run"}:
+            continue
         required["not_run"].remove(case_id)
-        if all(item["status"] == "pass" for item in results.values()):
+        if statuses == {"pass"}:
             required["pass"].append(case_id)
         else:
             required["nonpassing"][case_id] = results

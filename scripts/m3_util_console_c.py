@@ -122,7 +122,7 @@ def run(output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights, same_actual_leaf
+    from m3_native_matrix import CASE_REPLAY_ERRORS, case_capture_paths, case_file_ids, case_preflights, same_actual_leaf
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native util/console lane')
@@ -140,17 +140,25 @@ def replay(originals, lane, handoff_ref, handoff, target):
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected util/console case inventory')
     local = originals.path(str(directory))
-    prepared, errors = case_preflights(
-        cases, lambda name, observed: preflight_case(originals, cases[name], name, CASES[name],
-                                                     directory, local, launcher, target, observed))
+
+    def inventory(name):
+        cwd = directory / 'cases' / name
+        paths = [*case_capture_paths(cwd, target), cwd / CASES[name].member]
+        return case_file_ids(originals, directory, local, paths)
+
+    def check(name):
+        if name in cases:
+            return preflight_case(originals, cases[name], name, CASES[name], directory, local, launcher, target)
+
+    prepared, errors = case_preflights(CASES, inventory, check)
     ordinary, controlled = {}, {}
     for name, case in CASES.items():
         group = ordinary if case.kind == ORDINARY else controlled
         outcome = group[name] = dict(kind=case.kind, status='not_run')
+        if name not in cases:
+            continue
         if name in errors:
             outcome.update(status='fail', reason=errors[name])
-            continue
-        if name not in cases:
             continue
         try:
             row = cases[name]
@@ -177,8 +185,8 @@ def contract_results(ordinary, controlled):
             '31-console-held': dict(kind=public_c.HELD, status=status, modes=modes)}
 
 
-def preflight_case(originals, row, name, case, directory, local, launcher, target, observed):
-    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
+def preflight_case(originals, row, name, case, directory, local, launcher, target):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup, preflight_complete_capture
 
     cwd = directory / 'cases' / name
     capture = cwd.with_name(name + '-capture')
@@ -187,7 +195,7 @@ def preflight_case(originals, row, name, case, directory, local, launcher, targe
     fixture_ref = row['fixture']
     require(fixture_ref == row['fixture_after'] and fingerprint(fixture_ref) == fingerprint(row['sealed_fixture']),
             'Util/console invoked fixture differs from the unchanged sealed bytes')
-    case_file(originals, fixture_ref, cwd / case.member, local_cwd / case.member, observed,
+    case_file(originals, fixture_ref, cwd / case.member, local_cwd / case.member,
               limit=(ROOT / 'tests/fixtures/node-util' / case.member).stat().st_size)
     command = row['command']
     require(command['argv'] == case.argv(launcher, row['artifact']['path'], fixture_ref['path'])
@@ -199,6 +207,7 @@ def preflight_case(originals, row, name, case, directory, local, launcher, targe
             'Util/console actual invocation, timeout, capture budget or exit differs')
     verify_interval(command)
     require(set(command['logs']) == {'stdout', 'stderr'}, 'Util/console raw stream inventory differs')
+    preflight_complete_capture(command)
     raw = {'stdin': command['stdin'], **command['logs']}
     expected = {'stdin': b'', 'stdout': case.stdout, 'stderr': case.stderr}
     paths = {}
@@ -206,11 +215,10 @@ def preflight_case(originals, row, name, case, directory, local, launcher, targe
         ref, subject = raw[stream], capture / filename
         require(record_path(ref['path']) == subject and (stream == 'stdin' or command[stream + '_log'] == ref['path']),
                 'Util/console raw stream path differs')
-        path = case_file(originals, ref, subject, local_capture / filename, observed,
-                         limit=len(expected[stream]))
+        path = case_file(originals, ref, subject, local_capture / filename, limit=len(expected[stream]))
         require(ref['size_bytes'] == len(expected[stream]), 'Util/console raw capture byte length differs')
         paths[stream] = path
-    preflight_case_cleanup(originals, command, target, capture, local_capture, observed)
+    preflight_case_cleanup(originals, command, target, capture, local_capture)
     return cwd, raw, paths
 
 

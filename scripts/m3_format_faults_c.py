@@ -7,7 +7,6 @@ from functools import partial
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 
 import m3_checkpoint_c as public_c
@@ -153,33 +152,11 @@ def preflight_junction(originals, observation, here, local):
     require(observation['logs'].keys() == JUNCTION_STREAMS.keys(), 'Missing Windows junction creation streams')
     for stream, limit in JUNCTION_STREAMS.items():
         filename = 'junction.' + stream
-        case_file(originals, observation['logs'][stream], here / filename, local / filename, [], limit=limit)
-
-
-def inventory_case(originals, directory, local, here, case, target, observed):
-    from m3_native_matrix import owned_directory
-
-    captures = list(STREAMS.values())
-    if target.startswith('darwin-'):
-        captures.extend(f'group-{phase}.{stream}.log' for phase in ('before', 'after') for stream in ('stdout', 'stderr'))
-    capture = here.with_name(here.name + '-capture')
-    paths = [capture / name for name in captures]
-    paths.extend(here / name for name in case.files())
-    if case.kind == CANONICAL_CLOSE:
-        paths.extend(here / ('junction.' + stream) for stream in JUNCTION_STREAMS)
-    for path in paths:
-        try:
-            parent = owned_directory(originals, directory, local, path.parent)
-            info = (parent / path.name).lstat()
-        except (OSError, ValueError):
-            # The row's preflight separately validates every required original.
-            continue
-        if stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            observed.append((info.st_dev, info.st_ino))
+        case_file(originals, observation['logs'][stream], here / filename, local / filename, limit=limit)
 
 
 def preflight_case(originals, row, case, directory, local, here, launcher, target, fixtures):
-    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup, preflight_complete_capture
 
     require(row['kind'] == case.kind, 'Format fault scope differs from the fixed controlled case')
     capture = here.with_name(here.name + '-capture')
@@ -197,7 +174,7 @@ def preflight_case(originals, row, case, directory, local, here, launcher, targe
     for name, member in files.items():
         ref = row['fixtures'][name]
         sealed = fixtures[f'{FIXTURES}/{member}']
-        path = case_file(originals, ref, here / name, local_cwd / name, [], limit=sealed.stat().st_size)
+        path = case_file(originals, ref, here / name, local_cwd / name, limit=sealed.stat().st_size)
         require(not path.samefile(sealed) and fingerprint(ref) == fingerprint(identity(sealed)),
                 'Staged format fault fixture differs from the sealed member or aliases it')
     entry = 'entry.mjs' if case.kind == CANONICAL_CLOSE else case.entry
@@ -208,13 +185,14 @@ def preflight_case(originals, row, case, directory, local, here, launcher, targe
             and command['max_output_bytes'] == OUTPUT_LIMIT and type(command['pid']) is int and command['pid'] > 0,
             'Format fault invocation, timeout or exit differs')
     require(command['logs'].keys() == {'stdout', 'stderr'}, 'Missing format fault raw streams')
+    preflight_complete_capture(command)
     raw = {'stdin': command['stdin'], **command['logs']}
     expected = {'stdin': b'', 'stdout': case.stdout, 'stderr': b''}
     captures = {stream: case_file(originals, raw[stream], capture / filename, local_capture / filename,
-                                 [], limit=len(expected[stream]))
+                                 limit=len(expected[stream]))
                 for stream, filename in STREAMS.items()}
     verify_interval(command)
-    preflight_case_cleanup(originals, command, target, capture, local_capture, [])
+    preflight_case_cleanup(originals, command, target, capture, local_capture)
     return raw, captures
 
 
@@ -238,7 +216,8 @@ def verify_case(originals, row, case, target, here, raw, captures):
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights, same_actual_leaf
+    from m3_native_matrix import (CASE_REPLAY_ERRORS, case_capture_paths, case_file_ids, case_preflights,
+                                  same_actual_leaf)
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the controlled native Format fault C lane')
@@ -254,14 +233,20 @@ def replay(originals, lane, handoff_ref, handoff, target):
     local = originals.path(str(directory))
     applicable = {name for name, case in CASES.items() if case.kind != CANONICAL_CLOSE or target == 'win-x64'}
 
-    def check(name, observed):
+    def inventory(name):
         here = directory / 'cases' / name
         case = CASES[name]
-        inventory_case(originals, directory, local, here, case, target, observed)
-        if name in cases:
-            return preflight_case(originals, cases[name], case, directory, local, here, launcher, target, fixtures)
+        paths = [*case_capture_paths(here, target), *(here / filename for filename in case.files())]
+        if case.kind == CANONICAL_CLOSE:
+            paths.extend(here / ('junction.' + stream) for stream in JUNCTION_STREAMS)
+        return case_file_ids(originals, directory, local, paths)
 
-    prepared, errors = case_preflights(sorted(applicable), check)
+    def check(name):
+        if name in cases:
+            return preflight_case(originals, cases[name], CASES[name], directory, local, directory / 'cases' / name,
+                                  launcher, target, fixtures)
+
+    prepared, errors = case_preflights(sorted(applicable), inventory, check)
     outcomes = {}
     for name, case in CASES.items():
         outcome = outcomes[name] = {'kind': case.kind, 'status': 'not_run'}

@@ -42,6 +42,10 @@ LIFETIME_FIXTURES = {'entry.mjs', 'package.json', 'child.js'}
 HELD_FIXTURES = {'entry.mjs', 'small.mjs'}
 WARNING_FIXTURES = {'entry.mjs', 'package.json', 'body.js'}
 POSIX_PIPE_MODES = ('warning-drain-deadline', 'warning-drain-error', 'warning-drain-stop')
+CASE_FIXTURES = {'native-held': HELD_FIXTURES, 'native-held-unhandled': HELD_FIXTURES,
+                 'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
+                 'entry-url': LIFETIME_FIXTURES, 'candidate-close': LIFETIME_FIXTURES,
+                 **dict.fromkeys(('warning-throw', 'warning-drain', *POSIX_PIPE_MODES), WARNING_FIXTURES)}
 PIPE_FIXTURE = 'controlled-posix-pipe'
 WARNING_DRAIN_DIGEST = '76f603fbf512ae6a827748cff4a3922afa03c686d2e62197dc03166d72e82eee'
 REVIEWED_HOST_SHA256 = '7514d1a64d96eabef0a3fce20df52c82ca4887627b96910065e9eda82ce8dd2d'
@@ -156,14 +160,22 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected format C case inventory')
-    from m3_native_matrix import CASE_REPLAY_ERRORS, case_preflights
+    from m3_native_matrix import CASE_REPLAY_ERRORS, case_capture_paths, case_file_ids, case_preflights
 
     local = originals.path(str(directory))
     applicable = applicable_cases(target)
-    prepared, errors = case_preflights(
-        (name for name in cases if name in applicable),
-        lambda name, observed: preflight_case(originals, cases[name], name, CASES[name],
-                                                     directory, local, launcher, target, observed))
+
+    def inventory(name):
+        here = directory / 'cases' / name
+        expected = CASE_FIXTURES.get(applicable[name], RESOURCE_FIXTURES)
+        paths = [*case_capture_paths(here, target), *(here / filename for filename in expected)]
+        return case_file_ids(originals, directory, local, paths)
+
+    def check(name):
+        if name in cases:
+            return preflight_case(originals, cases[name], name, applicable[name], directory, local, launcher, target)
+
+    prepared, errors = case_preflights(applicable, inventory, check)
     outcomes = {}
     for name, mode in CASES.items():
         kind = CASE_KINDS.get(mode, public_c.ORDINARY)
@@ -171,9 +183,11 @@ def replay(originals, lane, handoff_ref, handoff, target):
         if name not in applicable:
             outcome['reason'] = 'The warning Host requires an owned POSIX nonblocking pipe'
             continue
+        if name not in cases:
+            continue
         if name in errors:
             outcome.update(status='fail', reason=errors[name])
-        elif name in cases:
+        else:
             try:
                 row = cases[name]
                 expected_image = native_build / ARTIFACTS / (HOST + '.com')
@@ -187,8 +201,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
     return outcomes
 
 
-def preflight_case(originals, row, name, mode, directory, local, launcher, target, observed):
-    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
+def preflight_case(originals, row, name, mode, directory, local, launcher, target):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup, preflight_complete_capture
 
     here = directory / 'cases' / name
     capture = here.with_name(name + '-capture')
@@ -203,23 +217,19 @@ def preflight_case(originals, row, name, mode, directory, local, launcher, targe
     require(type(command['pid']) is int and command['pid'] > 0, 'The format Host requires a positive integer PID')
     verify_interval(command)
     require(set(command['logs']) == {'stdout', 'stderr'}, 'The format Host raw stream inventory differs')
+    preflight_complete_capture(command)
     refs = {'stdin': command['stdin'], **command['logs']}
     limits = {'stdin': 0, 'stdout': len(OUTPUT),
               'stderr': OUTPUT_LIMIT - len(OUTPUT) if mode == 'warning-drain' else 0}
-    streams = {key: case_file(originals, refs[key], capture / filename, local_capture / filename,
-                              observed, limit=limits[key])
+    streams = {key: case_file(originals, refs[key], capture / filename, local_capture / filename, limit=limits[key])
                for key, filename in STREAMS.items()}
-    preflight_case_cleanup(originals, command, target, capture, local_capture, observed)
+    preflight_case_cleanup(originals, command, target, capture, local_capture)
     fixtures = row['fixtures']
-    expected = {'native-held': HELD_FIXTURES, 'native-held-unhandled': HELD_FIXTURES,
-                'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
-                'entry-url': LIFETIME_FIXTURES, 'candidate-close': LIFETIME_FIXTURES,
-                **dict.fromkeys(('warning-throw', 'warning-drain', *POSIX_PIPE_MODES), WARNING_FIXTURES)}
-    expected_files = expected.get(mode, RESOURCE_FIXTURES)
+    expected_files = CASE_FIXTURES.get(mode, RESOURCE_FIXTURES)
     require(isinstance(fixtures, dict) and set(fixtures) == expected_files, 'The format Host fixture inventory differs')
     verify_fixture_tree(local_cwd, expected_files, 'The format Host')
     for name, ref in fixtures.items():
-        case_file(originals, ref, here / name, local_cwd / name, observed, limit=FIXTURE_LIMIT)
+        case_file(originals, ref, here / name, local_cwd / name, limit=FIXTURE_LIMIT)
     return here, streams
 
 
