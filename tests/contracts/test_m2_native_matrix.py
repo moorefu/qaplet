@@ -27,6 +27,75 @@ class NativeM2MatrixContract(unittest.TestCase):
             self.assertEqual(sum(len(scope["required_case_ids"]) for scope in signals),
                              9 if row["os"] == "Windows" else 16)
 
+
+    def test_only_native_intel_host_probes_may_report_unknown_oids(self):
+        script_dir = str(ROOT / "scripts")
+        sys.path.insert(0, script_dir)
+        try:
+            from core_gate import Evidence
+            from m2_native_matrix import verify_backend_commands
+        finally:
+            sys.path.remove(script_dir)
+
+        with tempfile.TemporaryDirectory(prefix="qaplet-m2-intel-probe-") as directory:
+            root = Path(directory)
+            empty = root / "empty.log"
+            empty.write_bytes(b"")
+            altered = root / "altered.log"
+            altered.write_bytes(b"unexpected sysctl output\n")
+            key = "sysctl.proc_translated"
+            error = f"sysctl: unknown oid '{key}'\n"
+            diagnostic = root / "sysctl.stderr.log"
+            diagnostic.write_bytes(error.encode("utf-8"))
+            probe = {"argv": ["/usr/sbin/sysctl", "-n", key], "exit_code": 1, "timed_out": False,
+                     "started_at": "2026-01-01T12:00:00Z", "finished_at": "2026-01-01T12:00:01Z",
+                     "timeout_seconds": 30, "stdout_log": str(empty), "stderr_log": str(diagnostic)}
+            suite_error = root / "suite.stderr.log"
+            suite_error.write_bytes(b"")
+            suite = dict(probe, argv=["m2-waker.com", "--suite"], exit_code=0,
+                         stdout_log=str(altered), stderr_log=str(suite_error))
+            original = {"commands": [probe, suite], "cases": [{"commands": [suite]}],
+                        "host": {"os": "Darwin", "cpu": "x86_64", "execution_arch": "x86_64",
+                                 "execution_mode": "native",
+                                 "translation": {key: {"exit_code": 1, "stdout": "", "stderr": error}}}}
+            verify_backend_commands(original, Evidence({}, root))
+
+            for name, change in (
+                    ("wrong OID", lambda row: row["commands"][0]["argv"].__setitem__(2, "hw.machine")),
+                    ("wrong architecture", lambda row: row["host"].update(cpu="aarch64", execution_arch="aarch64")),
+                    ("wrong raw diagnostic", lambda row: row["commands"][0].update(stderr_log=str(altered))),
+                    ("unexpected stdout", lambda row: row["commands"][0].update(stdout_log=str(altered))),
+                    ("wrong recorded summary", lambda row: row["host"]["translation"][key].update(exit_code=True)),
+                    ("nonzero suite", lambda row: row["commands"][1].update(exit_code=1)),
+                    ("probe substituted for suite", lambda row: row["cases"][0].update(commands=[row["commands"][0]])),
+                    ("noninteger exit", lambda row: row["commands"][0].update(exit_code=1.0)),
+                    ("timeout", lambda row: row["commands"][0].update(timed_out=True)),
+                    ("bad deadline", lambda row: row["commands"][0].update(timeout_seconds=False)),
+                    ("reversed timestamps", lambda row: row["commands"][0].update(finished_at="2026-01-01T11:59:59Z"))):
+                with self.subTest(name=name):
+                    incoming = copy.deepcopy(original)
+                    change(incoming)
+                    with self.assertRaises(ValueError):
+                        verify_backend_commands(incoming, Evidence({}, root))
+
+    @unittest.skipUnless(os.environ.get("QAPLET_M2_DARWIN_BACKEND_SELECTION"), "Actual Intel Darwin backend evidence required")
+    def test_intel_darwin_backend_replays_with_unavailable_host_probe_oids(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-m2-intel-backend-") as directory:
+            output = Path(directory) / "matrix.json"
+            subprocess.run([sys.executable, str(ROOT / "scripts/m2_native_matrix.py"), "evaluate",
+                            "--selection", os.environ["QAPLET_M2_DARWIN_BACKEND_SELECTION"], "--report", str(output)],
+                           capture_output=True)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "blocked", report["reason"])
+        intel = next(row for row in report["coverage"] if row["target"] == "macos-x86_64")
+        observed = {name: (scope["status"], scope["cases"])
+                    for name, scope in intel["mandatory"].items() if name.startswith("backend-")}
+        self.assertEqual(observed, {"backend-waker": ("pass", 19), "backend-stdio": ("pass", 19),
+                                    "backend-process": ("pass", 13), "backend-tty": ("pass", 19)})
+        self.assertEqual(intel["mandatory"]["normal"]["status"], "not_run")
+        self.assertEqual(intel["status"], "blocked")
+
+
     @unittest.skipUnless(os.environ.get("QAPLET_M2_MATRIX_SELECTION"), "Actual explicit native selection required")
     def test_required_skip_in_actual_special_catalog_cannot_be_hidden_by_passing_report(self):
         selected = json.loads(Path(os.environ["QAPLET_M2_MATRIX_SELECTION"]).read_text(encoding="utf-8"))
