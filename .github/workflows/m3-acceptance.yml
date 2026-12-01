@@ -102,6 +102,11 @@
           "run": "python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json --supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts --report out/m3-ci/supply/m2-cycles/build.json"
         },
         {
+          "name": "Build the sealed-package public C process-view consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C checkpoint consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -356,6 +361,11 @@
           "name": "Run sealed-package public C format contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane format-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-c"
+        },
+        {
+          "name": "Run sealed-package public C process-view contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-view-c"
         },
         {
           "name": "Run sealed-package public C checkpoints",

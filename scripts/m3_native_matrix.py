@@ -31,6 +31,7 @@ import m3_format_c
 import m3_json_c
 import m3_package_c
 import m3_path_url_c
+import m3_process_view_c
 import m3_product_cli
 import sdk_node_endurance
 import sdk_node_example
@@ -1574,7 +1575,8 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
 
 
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
-    for key, consumer in (("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+    for key, consumer in (("process_view_c", m3_process_view_c),
+                          ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("abort_c", m3_abort_c), ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("product_cli", m3_product_cli)):

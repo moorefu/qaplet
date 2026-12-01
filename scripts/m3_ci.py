@@ -26,6 +26,7 @@ import m3_format_c
 import m3_json_c
 import m3_package_c
 import m3_path_url_c
+import m3_process_view_c
 import m3_product_cli
 from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
@@ -52,7 +53,8 @@ CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
-PUBLIC_C = {'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
+PUBLIC_C = {m3_process_view_c.SCOPE: m3_process_view_c,
+            'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c}
