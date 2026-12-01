@@ -58,26 +58,31 @@ class M3WorkflowContract(unittest.TestCase):
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c')
 
     def test_stream_c_routes_an_ubuntu_link_to_all_five_native_targets(self):
+        for lane in ('stream-c', 'stream-budget-c'):
+            with self.subTest(lane=lane):
+                self.check_stream_c_route(lane)
+
+    def check_stream_c_route(self, lane):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
         self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
         steps = supply['steps']
-        build, = [step for step in steps if 'build-stream-c ' in step.get('run', '')]
+        build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
         seal = next(step for step in steps if step.get('id') == 'seal')
         upload = next(step for step in steps if step.get('id') == 'upload-supply')
         self.assertLess(steps.index(seal), steps.index(build))
         self.assertLess(steps.index(build), steps.index(upload))
         self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
-        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-stream-c --supply out/m3-ci/supply '
+        self.assertEqual(build['run'], f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
         self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
                          {row['runner'] for row in NATIVE})
-        run, = [step for step in native['steps'] if '--lane stream-c ' in step.get('run', '')]
+        run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane stream-c --supply out/m3-ci/supply '
+        self.assertEqual(run['run'], f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
-                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c')
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/' + lane)
 
     def test_sync_files_and_execution_c_are_supplied_and_run_on_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']

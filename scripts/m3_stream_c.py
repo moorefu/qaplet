@@ -21,12 +21,12 @@ from workflow_support import identity
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = 'stream-c'
 CASES = {
-    '22-writable-budget': ('writable', WRITABLE_FIXTURES, sdk_node_writable.C_STDOUT),
-    '23-readable-budget': ('readable', sdk_node_readable.FIXTURES, sdk_node_readable.EXPECTED),
+    '22-writable-budget': ('writable', tuple('node-writable/' + name for name in WRITABLE_FIXTURES), sdk_node_writable.C_STDOUT),
+    '23-readable-budget': ('readable', tuple('node-readable/' + name for name in sdk_node_readable.FIXTURES), sdk_node_readable.EXPECTED),
 }
 SPEC = PackageBuild(
     SCOPE, 'sdk',
-    tuple(f'node-{stream}/{name}' for stream, names, _ in CASES.values() for name in names),
+    tuple(name for _, names, _ in CASES.values() for name in names),
     {f'qaplet-node-{stream}': (f'host-node-{stream}.c', f'sdk_node_{stream}.c', ())
      for stream, _, _ in CASES.values()},
     'stream_consumers',
@@ -68,9 +68,9 @@ def verify_build(originals, build_ref, handoff_ref, handoff):
     return producer, artifacts, fixtures
 
 
-def case_inputs(case_id):
-    stream, names, _ = CASES[case_id]
-    return f'qaplet-node-{stream}', [f'sdk/node-{stream}/{name}' for name in names]
+def case_inputs(case_id, cases=CASES):
+    stream, names, _ = cases[case_id]
+    return f'qaplet-node-{stream}', [f'sdk/{name}' for name in names]
 
 
 def arguments(launcher, row):
@@ -78,13 +78,17 @@ def arguments(launcher, row):
 
 
 def run(output, supply, loader, report, lineage, originals):
+    run_cases(output, supply, loader, report, lineage, originals, SPEC, CASES, verify_build, replay)
+
+
+def run_cases(output, supply, loader, report, lineage, originals, spec, cases, build_reader, replay_lane, *, anchor=None):
     report['host']['measurement'] = HOST_MEASUREMENT
-    build_ref = identity(supply / SPEC.receipt)
+    build_ref = identity(supply / spec.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
-    _, artifacts, fixtures = verify_build(originals, build_ref, report['lineage'], lineage)
+    _, artifacts, fixtures = build_reader(originals, build_ref, report['lineage'], lineage)
     environment = node_environment()
-    for case_id in CASES:
-        host, members = case_inputs(case_id)
+    for case_id in cases:
+        host, members = case_inputs(case_id, cases)
         artifact = artifacts[host]
         if loader:
             artifact.chmod(artifact.stat().st_mode | 0o111)
@@ -94,35 +98,47 @@ def run(output, supply, loader, report, lineage, originals):
         row['command'] = supervised(arguments(loader, row), here, TIMEOUT, environment, OUTPUT_LIMIT,
                                     stdio='regular-files')
         # File-only uploads need a retained file in the actual working directory.
-        (here / 'case-cwd.txt').write_bytes(b'Stream C working directory.\n')
+        if anchor:
+            (here / anchor).touch(exist_ok=False)
+            row['cwd_anchor'] = identity(here / anchor)
+        else:
+            (here / 'case-cwd.txt').write_bytes(b'Stream C working directory.\n')
         report['cases'][case_id] = row
-    outcomes = replay(originals, report, report['lineage'], lineage, report['target'])
+    outcomes = replay_lane(originals, report, report['lineage'], lineage, report['target'])
     report.update(status='pass' if all(row['status'] == 'pass' for row in outcomes['ordinary'].values()) else 'fail',
                   replay=outcomes)
 
 
 def replay(originals, lane, handoff_ref, handoff, target):
+    return replay_cases(originals, lane, handoff_ref, handoff, target, SCOPE, CASES, verify_build)
+
+
+def replay_cases(originals, lane, handoff_ref, handoff, target, scope, expected_cases, build_reader, *,
+                 preflight=None, anchor=None):
     from m3_native_matrix import same_actual_leaf
 
-    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
+    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', scope, target)
             and lane['formal_m3'] is False, 'Select the native public C stream lane')
     verify_receipt_lineage(lane, handoff_ref, handoff)
-    producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff)
+    producer, artifacts, fixtures = build_reader(originals, lane['build'], handoff_ref, handoff)
     check_ci_commit(producer, lane)
     if lane['ci'] is not None:
         require(lane['ci']['commit'] == handoff['source'] and lane['ci']['run_id'] == producer['ci']['run_id'],
                 'The stream C lane used a different workflow supply')
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
-    require(isinstance(cases, dict) and cases.keys() <= CASES.keys(), 'Unexpected stream C budget case inventory')
+    require(isinstance(cases, dict) and cases.keys() <= expected_cases.keys(), 'Unexpected stream C budget case inventory')
     outcomes = {}
-    for case_id, (_, _, expected) in CASES.items():
+    for case_id, (_, _, expected) in expected_cases.items():
         outcome = outcomes[case_id] = dict(kind=ORDINARY, status='not_run')
         if case_id not in cases:
             continue
         try:
             row = cases[case_id]
-            host, members = case_inputs(case_id)
+            if preflight is not None:
+                require(case_id not in preflight, preflight.get(case_id))
+                selected_file(originals, row['cwd_anchor'], directory / 'cases' / case_id / anchor)
+            host, members = case_inputs(case_id, expected_cases)
             artifact = selected_file(originals, row['artifact'], native_build / ARTIFACTS / (host + '.com'))
             require(same_actual_leaf(artifact, artifacts[host]), 'Stream C case used a different audited Host')
             require(isinstance(row['fixtures'], list) and len(row['fixtures']) == len(members),
@@ -130,16 +146,17 @@ def replay(originals, lane, handoff_ref, handoff, target):
             for ref, member in zip(row['fixtures'], members, strict=True):
                 fixture = selected_file(originals, ref, native_build / 'inputs' / member)
                 require(same_actual_leaf(fixture, fixtures[member]), 'Stream C case used a different sealed fixture')
-            raw = verify_case(originals, row, expected, directory, case_id, launcher, target, cases)
+            raw = verify_case(originals, row, expected, directory, case_id, launcher, target, cases,
+                              strict_capture=preflight is not None)
             outcome.update(status='pass', raw=raw)
         except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             outcome.update(status='fail', reason=str(error))
     return {'ordinary': outcomes}
 
 
-def verify_case(originals, row, stdout, directory, case_id, launcher, target, case_names):
-    from m3_native_matrix import (check_command, check_invocation, distinct_file_ids, preflight_native_c_cleanup,
-                                  same_actual_leaf)
+def verify_case(originals, row, stdout, directory, case_id, launcher, target, case_names, *, strict_capture):
+    from m3_native_matrix import (check_command, check_invocation, distinct_file_ids, preflight_complete_capture,
+                                  preflight_native_c_cleanup, same_actual_leaf)
 
     here = directory / 'cases' / case_id
     local = originals.path(str(directory)) / 'cases' / case_id
@@ -173,6 +190,8 @@ def verify_case(originals, row, stdout, directory, case_id, launcher, target, ca
     physical = distinct_file_ids(paths.values())
     require_distinct_peer_captures(local_capture, case_id, case_names, physical)
     preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths.values(), case_names)
+    if strict_capture:
+        preflight_complete_capture(command)
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     require(all(paths[stream].read_bytes() == data for stream, data in expected.items()),

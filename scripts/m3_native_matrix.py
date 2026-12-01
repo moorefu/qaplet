@@ -41,6 +41,7 @@ import m3_path_url_c
 import m3_process_view_c
 import m3_product_cli
 import m3_readline_c
+import m3_stream_budget_c
 import m3_stream_c
 import m3_stream_oracle
 import m3_util_console_c
@@ -282,7 +283,8 @@ def catalog():
                           "applicable": list(TARGETS), "applicability": "All native targets",
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("exit_finish_c", m3_exit_finish_c.CONTRACTS),
-                            ("execution_c", m3_execution_c.CONTRACTS)):
+                            ("execution_c", m3_execution_c.CONTRACTS),
+                            ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
@@ -1943,7 +1945,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("buffer_c", m3_buffer_c),
-                          ("stream_c", m3_stream_c), ("product_cli", m3_product_cli),
+                          ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c), ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c),
                           ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c)):
         receipt = provided.get(key)
@@ -1952,7 +1954,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row):
         result = row[key] = {"receipt": receipt}
         try:
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
-            if consumer is m3_execution_c:
+            if consumer in (m3_execution_c, m3_stream_budget_c):
                 result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
                 lane = consumer.read_lane(originals, receipt)
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"

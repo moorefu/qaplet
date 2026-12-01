@@ -7,7 +7,9 @@
 
 typedef struct {
   uint64_t baseline;
-  unsigned seen;
+  const unsigned *steps;
+  size_t step_count;
+  size_t next;
   int forbidden;
 } observation;
 
@@ -20,6 +22,7 @@ static qaplet_code sample(qaplet_runtime *r, uint64_t call, size_t argc,
   if (marker == 99) { trace->forbidden = 1; return QAPLET_HOST_ERROR; }
   if (marker < 0 || marker > 12 || marker != (int)marker) return QAPLET_HOST_ERROR;
   unsigned step = (unsigned)marker;
+  if (trace->next == trace->step_count || step != trace->steps[trace->next]) return QAPLET_HOST_ERROR;
   static const uint64_t streams[] = {0, 2, 2, 0, 2, 1, 1, 0, 2, 1, 1, 0, 0};
   static const uint64_t bytes[] = {0, 0, 0, 0, 4, 4, 4, 0, 0, 0, 0, 0, 0};
   qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
@@ -38,7 +41,7 @@ static qaplet_code sample(qaplet_runtime *r, uint64_t call, size_t argc,
       (unsigned long long)state.listeners_current);
     return QAPLET_HOST_ERROR;
   }
-  trace->seen |= 1u << step;
+  trace->next++;
   return QAPLET_OK;
 }
 
@@ -52,7 +55,12 @@ static int run(const char *fixture, int held, qaplet_code cause) {
   qaplet_runtime *r = NULL;
   CHECK(qaplet_create_m3_with_resources(&config, &limits, &r, NULL, NULL) == QAPLET_OK);
 
-  observation trace = {0};
+  static const unsigned budget_steps[] = {0, 11, 12, 1, 1, 2, 2, 3, 9, 10, 3, 4, 5, 6, 7};
+  static const unsigned held_steps[] = {0, 8};
+  observation trace = {
+    .steps = held ? held_steps : budget_steps,
+    .step_count = held ? sizeof(held_steps) / sizeof(*held_steps) : sizeof(budget_steps) / sizeof(*budget_steps),
+  };
   qaplet_host_export items[] = {QAPLET_HOST_EXPORT_INIT, QAPLET_HOST_EXPORT_INIT};
   items[0].name = "sample";
   items[0].name_length = sizeof("sample") - 1;
@@ -77,11 +85,11 @@ static int run(const char *fixture, int held, qaplet_code cause) {
   diagnostic.message = message;
   diagnostic.capacity = sizeof(message);
   qaplet_code result = qaplet_run_entry(r, fixture, strlen(fixture), &progress, &diagnostic);
-  const unsigned mask = held ? (1u << 8) | 1u : ((1u << 13) - 1u) & ~(1u << 8);
-  for (unsigned i = 0; result == QAPLET_OK && trace.seen != mask && i < 32; i++)
+  for (unsigned i = 0; result == QAPLET_OK && trace.next < trace.step_count && i < 32; i++)
     result = qaplet_pump(r, &progress, &diagnostic);
   if (result != QAPLET_OK) fprintf(stderr, "Composition entry error %d: %s\n", result, message);
-  CHECK(result == QAPLET_OK && trace.seen == mask && !trace.forbidden);
+  CHECK(result == QAPLET_OK && trace.next == trace.step_count && !trace.forbidden);
+  if (held) CHECK(progress.phase == QAPLET_PHASE_PENDING);
   qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r, &core, NULL) == QAPLET_OK && core.lifecycle == QAPLET_OPEN &&
         core.termination_reason == QAPLET_OK);
@@ -98,7 +106,11 @@ static int run(const char *fixture, int held, qaplet_code cause) {
         core.termination_reason == cause && !core.engine_current_bytes);
   qaplet_node_resource_snapshot state = QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_node_resource_snapshot(r, &state, NULL) == QAPLET_OK && !state.stream_objects_current &&
-        !state.stream_queued_current_bytes && !state.stream_queued_current_items && !state.listeners_current);
+        !state.stream_queued_current_bytes && !state.stream_queued_current_items && !state.listeners_current &&
+        !state.backing_current_bytes);
+  qaplet_resource_snapshot native = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_resource_snapshot(r, &native, NULL) == QAPLET_OK &&
+        !native.operations && !native.operation_data_bytes);
   CHECK(qaplet_quiesce(r, 1000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
   CHECK(qaplet_destroy(r, NULL) == QAPLET_OK);
   return 0;
