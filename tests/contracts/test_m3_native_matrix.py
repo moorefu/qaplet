@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
+from m3_native_matrix import (Originals, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
                               replay_oracle_case, replay_relocated,
                               verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
@@ -872,6 +872,8 @@ class DirectoryMetadataRouteContract(unittest.TestCase):
                        "timed_out": False, "supervisor_reason": None, "supervisor_cleanup": cleanup,
                        "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:01+00:00",
                        "timeout_seconds": 10}
+            if suite == ROOT / TIMERS:
+                command["leader_observation"] = {"running_at_seconds": 0.75, "exited_by_seconds": 0.8}
             row[role] = {"command": command, "pid": pid, "status": "executed", "fixture": identity(local),
                          "fixture_after": identity(local), "inputs": {}, "files": files}
 
