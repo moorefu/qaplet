@@ -102,6 +102,11 @@
           "run": "python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json --supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts --report out/m3-ci/supply/m2-cycles/build.json"
         },
         {
+          "name": "Build the sealed-package public C checkpoint consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "id": "upload-supply",
           "if": "${{ always() && steps.seal.outcome == 'success' }}",
           "uses": "actions/upload-artifact@v7",
@@ -311,6 +316,11 @@
           "name": "Run historical public C9 lifecycle and mixed cycles",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}",
           "run": "python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9"
+        },
+        {
+          "name": "Run sealed-package public C checkpoints",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c"
         },
         {
           "if": "${{ always() }}",

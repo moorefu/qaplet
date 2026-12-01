@@ -14,7 +14,9 @@ import tarfile
 from types import SimpleNamespace
 import zipfile
 
+from build_ape import BuildError
 import node_oracle
+import m3_checkpoint_c
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
@@ -1139,6 +1141,27 @@ def evaluate(args):
                                      selected_acquisition)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
+        if provided.get("checkpoint_c"):
+            lane_ref = provided["checkpoint_c"]
+            row["checkpoint_c"] = {"receipt": lane_ref}
+            try:
+                require(partial_ci, "Checkpoint C requires its matching Ubuntu CI supply")
+                lane = originals.read(lane_ref)
+                require(originals.file(lane_ref) == originals.path(str(recorded_path(lane["evidence_directory"]) / "lane.json")),
+                        "Checkpoint lane receipt is outside its original evidence directory")
+                outcomes = m3_checkpoint_c.replay(originals, lane, supply_ref, handoff, target)
+                row["checkpoint_c"].update(outcomes)
+                for case_id, outcome in outcomes["ordinary"].items():
+                    required = row["cases"]
+                    if case_id not in required["not_run"] or outcome["status"] == "not_run":
+                        continue
+                    required["not_run"].remove(case_id)
+                    if outcome["status"] == "pass":
+                        required["pass"].append(case_id)
+                    else:
+                        required["nonpassing"][case_id] = outcome
+            except (BuildError, KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
+                row["checkpoint_c"]["error"] = str(error)
         if provided.get("relocated"):
             row["cases"]["not_run"].remove(RELOCATION)
             try:

@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build and replay the sealed SDK's external public C checkpoint cases."""
+import hashlib
+import platform
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+import tempfile
+from zipfile import ZipFile
+
+from build_ape import BuildError, FORBIDDEN, headers
+from core_gate import interval
+from foundation import decode, host_facts
+from input_lock import check_portable_helper, consume_identity
+from m2_fixture_binding import verify_link_inputs
+from native_toolchain import recheck
+from sdk import check_package
+from node_oracle import TARGETS
+import sdk_node_checkpoints
+from sdk_node_format import regular_case
+from sdk_node_mixed import require_identity
+from startup import check_ci_commit
+from workflow_support import identity, workspace, write_json
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = 'checkpoint-c/build.json'
+ARTIFACTS = 'artifacts'
+FIXTURES = 'sdk/node-checkpoints'
+ORDINARY = 'ordinary'
+HELD = 'controlled-held-executor'
+ALLOCATION = 'controlled-allocation'
+TIMEOUT = 30
+COMPILE_TIMEOUT = 300
+HOSTS = {
+    'qaplet-node-checkpoints': ('host-node-checkpoints.c', 'sdk_node_checkpoints.c', ()),
+    'qaplet-node-checkpoint-faults': ('node-checkpoint-faults.c', 'sdk_node_checkpoints_faults.c', ('calloc', 'malloc')),
+}
+PUBLIC_HOST, ALLOCATION_HOST = HOSTS
+PUBLIC_ARCHIVES = ('sdk/lib/libqaplet.a', 'sdk/lib/.aarch64/libqaplet.a')
+PUBLIC_HEADER = 'sdk/include/qaplet.h'
+MODES = {
+    **{mode: (PUBLIC_HOST, fixture, HELD if mode in ('held-stop', 'held-exception') else ORDINARY)
+       for mode, fixture in sdk_node_checkpoints.CASES.items()},
+    **{'allocation-' + kind: (ALLOCATION_HOST, 'allocation-' + kind + '.mjs', ALLOCATION)
+       for kind in ('native', 'engine')},
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def input_files():
+    return {PUBLIC_HEADER, *PUBLIC_ARCHIVES, *('sdk/' + row[0] for row in HOSTS.values()),
+            *(FIXTURES + '/' + fixture for _, fixture, _ in MODES.values())}
+
+
+def record_path(path):
+    return PurePosixPath(str(path).replace('\\', '/'))
+
+
+def blob(data):
+    return {'sha256': hashlib.sha256(data).hexdigest(), 'size_bytes': len(data)}
+
+
+def fingerprint(record):
+    require(type(record['size_bytes']) is int, 'Byte length must be an integer')
+    return {key: record[key] for key in ('sha256', 'size_bytes')}
+
+
+def selected_file(originals, record, expected):
+    fingerprint(record)
+    path = originals.file(record)
+    require(record_path(record['path']) == expected and path == originals.path(str(expected)) and path.is_file(),
+            f'Unexpected checkpoint original path: {record["path"]}')
+    return path
+
+
+def verify_receipt_lineage(record, handoff_ref, handoff):
+    require(all(record[key] == handoff[key] for key in ('source', 'recipe', 'sdk')) and
+            fingerprint(record['lineage']) == fingerprint(handoff_ref),
+            'Checkpoint source, recipe, SDK or lineage differs')
+
+
+def checked_sdk(originals, handoff):
+    producer = originals.read(handoff['supplier'])
+    archive = originals.file(handoff['archive'])
+    require((producer['report_kind'], producer['scope'], producer['status'], producer['host']['os']) ==
+            ('qaplet-sdk', 'build', 'pass', 'Linux'), 'Checkpoint requires a passing Ubuntu SDK producer')
+    recipe = producer['sdk_recipe']
+    require((recipe['git_commit'], recipe['sha256'], recipe['working_tree_dirty'], producer['sdk']['sha256']) ==
+            (handoff['source'], handoff['recipe'], False, handoff['sdk']) and
+            fingerprint(producer['package']) == fingerprint(handoff['archive']),
+            'Checkpoint supplier differs from the selected sealed SDK')
+    consume_identity(producer, {})
+    check_package(producer, archive.parent)
+    return producer, archive
+
+
+def build(args, producer, handoff_ref, handoff):
+    host = host_facts()
+    require(host['os'] == 'Linux' and host['execution_arch'] == host['cpu'] == 'x86_64' and
+            platform.freedesktop_os_release().get('ID') == 'ubuntu',
+            'Checkpoint consumers must be compiled on native Ubuntu x64')
+    supply = args.supply.resolve()
+    report_path = supply / BUILD
+    output = report_path.parent
+    output.mkdir()
+    originals = output / 'evidence'
+    originals.mkdir()
+    check_package(producer, supply / 'sdk/artifacts')
+    require_identity(supply / 'sdk/build.json', handoff['supplier'])
+    archive = supply / 'sdk/artifacts/qaplet-sdk.zip'
+    require_identity(archive, handoff['archive'])
+    options = SimpleNamespace(controlled_probe=False, timeout=TIMEOUT, compile_timeout=COMPILE_TIMEOUT,
+                              helper_source_cache=Path(workspace(ROOT)['cache_root']) / 'sources/ape-loader')
+    native = producer['native_toolchain']
+    tree = Path(native['tree'])
+    helpers = producer['portable_helpers']
+    locked = consume_identity(producer, {})
+    check_portable_helper(helpers, locked)
+    original_tree = Path(native['original_tree'])
+    report = dict(schema='qaplet-m3-checkpoint-c-build.v1', status='fail', host=host,
+                  distribution='ubuntu', ci=producer['ci'], lineage=handoff_ref, source=handoff['source'],
+                  recipe=handoff['recipe'], sdk=handoff['sdk'], supplier=handoff['supplier'],
+                  archive=handoff['archive'], commands=[], artifacts=[], inputs={}, build_logs={})
+    try:
+        recheck(native, original_tree, locked.component('cosmocc'))
+        main = Path(workspace(ROOT)['main_checkout'])
+        with tempfile.TemporaryDirectory(prefix='qaplet-m3-checkpoint-c-') as temporary, ZipFile(archive) as sealed:
+            external = Path(temporary).resolve()
+            require(not external.is_relative_to(main) and not external.is_relative_to(ROOT),
+                    'Compile the checkpoint consumers outside the source checkout')
+            report['external'] = str(external)
+            for name in sorted(input_files()):
+                data = sealed.read(name)
+                actual, retained = external / name, output / 'inputs' / name
+                for path in (actual, retained):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                report['inputs'][name] = {'actual': identity(actual), 'retained': identity(retained)}
+            artifacts = output / ARTIFACTS
+            artifacts.mkdir()
+            sdk_node_checkpoints.compile_consumers(options, report, originals, tree, helpers,
+                                                   external / 'sdk', external / 'build', artifacts)
+            for name, record in report['inputs'].items():
+                require_identity(external / name, record['actual'])
+        report['external_removed'] = not external.exists()
+        recheck(native, original_tree, locked.component('cosmocc'))
+        require_identity(archive, handoff['archive'])
+        for command in report['commands']:
+            for stream in ('stdout_log', 'stderr_log'):
+                path = Path(command[stream])
+                report['build_logs'][path.name] = identity(path)
+        report['status'] = 'pass'
+    finally:
+        write_json(report_path, report)
+    return 0
+
+
+def verify_build_command(originals, record, argv, cwd, logs, directory, label, timeout):
+    require(record['argv'] == list(map(str, argv)) and record['cwd'] == str(cwd) and
+            type(record['exit_code']) is int and record['exit_code'] == 0 and
+            record['timed_out'] is False and type(record['timeout_seconds']) is int and
+            record['timeout_seconds'] == timeout, f'Checkpoint build command differs: {label}')
+    interval(record)
+    result = []
+    for stream in ('stdout', 'stderr'):
+        filename = f'{label}.{stream}.log'
+        recorded = logs[filename]
+        require(record[stream + '_log'] == recorded['path'], f'Checkpoint build capture differs: {filename}')
+        result.append(selected_file(originals, recorded, directory / filename).read_bytes())
+    return result[0]
+
+
+def verify_build(originals, build_ref, handoff_ref, handoff):
+    producer, archive = checked_sdk(originals, handoff)
+    report = originals.read(build_ref)
+    verify_receipt_lineage(report, handoff_ref, handoff)
+    supply = record_path(handoff['supplier']['path']).parent.parent
+    root = supply / 'checkpoint-c'
+    require(originals.file(build_ref) == originals.path(str(root / 'build.json')),
+            'Checkpoint build receipt must come from the selected Ubuntu supply')
+    require((report['schema'], report['status'], report['distribution'], report['host']['os'],
+             report['host']['cpu'], report['host']['execution_arch'], report['host']['execution_mode']) ==
+            ('qaplet-m3-checkpoint-c-build.v1', 'pass', 'ubuntu', 'Linux', 'x86_64', 'x86_64', 'native') and
+            report['external_removed'] is True and report['supplier'] == handoff['supplier'] and
+            report['archive'] == handoff['archive'], 'Missing same-supply Ubuntu checkpoint build evidence')
+    check_ci_commit(producer, report)
+    require(report['ci'] == producer['ci'], 'Checkpoint build ran outside its SDK supply job')
+    external = record_path(report['external'])
+    checkout = record_path(handoff['workspace'])
+    require(external.is_absolute() and '..' not in external.parts and not external.is_relative_to(checkout)
+            and external.name.startswith('qaplet-m3-checkpoint-c-'), 'Checkpoint build directory was not external')
+    members = {row['file']: row for row in producer['package']['members']}
+    require(set(report['inputs']) == input_files(), 'Checkpoint sealed compiler and fixture input inventory differs')
+    retained = {}
+    with ZipFile(archive) as sealed:
+        for name, record in report['inputs'].items():
+            data = sealed.read(name)
+            path = selected_file(originals, record['retained'], root / 'inputs' / name)
+            require(record_path(record['actual']['path']) == external / name and
+                    fingerprint(record['actual']) == fingerprint(members[name]) == blob(data) and
+                    path.read_bytes() == data, f'Checkpoint input differs from the sealed SDK: {name}')
+            retained[name] = path
+    recipe = {entry['path']: entry for entry in producer['sdk_recipe']['files']}
+    sources = {f'sdk/{source}': f'tests/native/{repo}' for source, repo, _ in HOSTS.values()}
+    sources[PUBLIC_HEADER] = 'include/qaplet.h'
+    sources.update({name: 'tests/fixtures/node-checkpoints/' + PurePosixPath(name).name
+                    for name in retained if name.startswith(FIXTURES + '/')})
+    for name, source in sources.items():
+        require(fingerprint(identity(ROOT / source)) == fingerprint(recipe[source]) == fingerprint(members[name]),
+                f'Checkpoint input differs from the reviewed source recipe: {source}')
+    driver = Path(sdk_node_checkpoints.__file__).relative_to(ROOT).as_posix()
+    require(fingerprint(identity(ROOT / driver)) == fingerprint(recipe[driver]),
+            'Checkpoint build driver differs from the reviewed source recipe')
+    artifacts = verify_artifacts(originals, report, producer, root, external, checkout)
+    return producer, artifacts, {name: path for name, path in retained.items() if name.startswith(FIXTURES + '/')}
+
+
+def verify_artifacts(originals, report, producer, root, external, checkout):
+    tree = record_path(producer['native_toolchain']['tree']) / 'bin'
+    helpers = producer['portable_helpers']
+    locked = consume_identity(producer, {})
+    check_portable_helper(helpers, locked)
+    compiler = tree / 'cosmocc'
+    sdk = external / 'sdk'
+    artifacts = {}
+    build_dir = root / 'evidence'
+    require(len(report['commands']) == 7 * len(HOSTS) and len(report['build_logs']) == 14 * len(HOSTS),
+            'Incomplete checkpoint compiler, repack or audit command inventory')
+    for index, ((name, (source, _, wraps)), artifact, packing, consumer) in enumerate(
+            zip(HOSTS.items(), report['artifacts'], report['packing'], report['node_checkpoint_consumers'], strict=True)):
+        require(artifact['name'] == packing['name'] == name and artifact['audit']['status'] == 'pass' and
+                artifact['audit']['forbidden_service_symbols'] == [], f'Missing audited checkpoint APE: {name}')
+        binary = root / ARTIFACTS / (name + '.com')
+        path = selected_file(originals, artifact, binary)
+        artifacts[name] = path
+        work = external / 'build' / name
+        obj, ape = work / 'host.o', work / (name + '.com')
+        source_input = report['inputs']['sdk/' + source]['actual']
+        require(consumer == {'source': source_input, 'archive': report['inputs'][PUBLIC_ARCHIVES[0]]['actual'],
+                             'include_directories': [str(sdk / 'include')], 'private_headers': False,
+                             'wrapped_symbols': list(wraps)}, f'Checkpoint C compile boundary differs: {name}')
+        compile_call, link, repack, pecheck, x64, arm64, imports = report['commands'][index * 7:(index + 1) * 7]
+        require(packing['commands'] == [link, repack, pecheck] and artifact['audit']['commands'] == [x64, arm64, imports],
+                f'Checkpoint build command subjects differ: {name}')
+        require(packing['repacked_output']['path'] == str(ape) and
+                fingerprint(packing['repacked_output']) == fingerprint(artifact) and
+                packing['packer'] == helpers['packer'] and packing['embedded_arm64_loader'] == helpers['loader'],
+                f'Checkpoint repack differs from the audited APE: {name}')
+        selected_file(originals, packing['original_packer_output'], build_dir / 'packing' / (name + '.original-packer.com'))
+        verify_link_inputs(link['argv'], str(compiler), [str(obj)], str(external / PUBLIC_ARCHIVES[0]), wraps)
+        require(link['argv'][-1] == str(ape), f'Checkpoint link output differs: {name}')
+        sidecars = [binary.with_suffix(suffix) for suffix in ('.com.dbg', '.aarch64.elf')]
+        actual_sidecars = [selected_file(originals, record, file) for record, file in
+                           zip(artifact['headers']['sidecars'], sidecars, strict=True)]
+        observed = headers(path, actual_sidecars)
+        for actual, expected in zip(observed['sidecars'], artifact['headers']['sidecars'], strict=True):
+            actual['path'] = expected['path']
+        require(observed == artifact['headers'], f'Checkpoint portable headers differ: {name}')
+        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
+        argv_repack = [helpers['packer']['path'], '-V', '-1', '-l', tree / 'ape-x86_64.elf', '-l',
+                       helpers['loader']['path'], '-M', tree / 'ape-m1.c', '-o', ape,
+                       ape.with_suffix('.com.dbg'), ape.with_suffix('.aarch64.elf')]
+        loader = tree / 'ape-x86_64.elf'
+        calls = [
+            (compile_call, argv_compile, work, 'compile', COMPILE_TIMEOUT),
+            (link, link['argv'], work, 'link', COMPILE_TIMEOUT),
+            (repack, argv_repack, work, 'repack', COMPILE_TIMEOUT),
+            (pecheck, [tree / 'pecheck', ape], work, 'repacked-pecheck', TIMEOUT),
+            (x64, [loader, tree / 'x86_64-linux-cosmo-nm', '-g', '--defined-only', sidecars[0]], checkout, 'x86_64-symbols', TIMEOUT),
+            (arm64, [loader, tree / 'aarch64-linux-cosmo-nm', '-g', '--defined-only', sidecars[1]], checkout, 'aarch64-symbols', TIMEOUT),
+            (imports, [loader, tree / 'x86_64-linux-cosmo-objdump', '-p', binary], checkout, 'pe-imports', TIMEOUT),
+        ]
+        streams = [verify_build_command(originals, command, argv, cwd, report['build_logs'], build_dir,
+                                        name + '-' + label, budget)
+                   for command, argv, cwd, label, budget in calls]
+        require(all(stream.strip() for stream in streams[4:6]) and b'DLL Name:' in streams[6],
+                f'Incomplete checkpoint link and PE audit: {name}')
+        audit_text = streams[4:]
+        for arch, item in zip(('x86_64', 'aarch64'), artifact['audit']['maps'], strict=True):
+            layout = selected_file(originals, item, root / ARTIFACTS / (name + '.' + arch + '.map')).read_bytes()
+            require(b'Linker script and memory map' in layout and b'LOAD ' in layout, f'Missing checkpoint link map: {arch}')
+            audit_text.append(layout)
+        require(not any(FORBIDDEN.search(data.decode('utf-8', 'replace')) for data in audit_text),
+                f'Unexpected checkpoint service symbol: {name}')
+    return artifacts
+
+
+def case_stdout(mode, kind):
+    marker = (b'checkpoint controlled allocation first cause; observed NULL: pass\n' if kind == ALLOCATION
+              else b'checkpoint public C: pass\n')
+    return b'\x11' * 65536 + marker if mode == 'logical-io' else marker
+
+
+def run(output, supply, loader, report, lineage, originals):
+    build_ref = identity(supply / BUILD)
+    report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs={})
+    _, artifacts, fixtures = verify_build(originals, build_ref, report['lineage'], lineage)
+    for command in report['commands']:
+        for stream in ('stdout_log', 'stderr_log'):
+            path = Path(command[stream])
+            report['host_logs'][path.name] = identity(path)
+    if loader:
+        for artifact in artifacts.values():
+            artifact.chmod(artifact.stat().st_mode | 0o111)
+    case_dir = output / 'cases'
+    case_dir.mkdir()
+    for mode, (binary, fixture_file, kind) in MODES.items():
+        name = '16-c-' + mode
+        fixture = fixtures[FIXTURES + '/' + fixture_file]
+        observed = {'commands': [], 'cases': []}
+        row = report['cases'][name] = dict(kind=kind, artifact=identity(artifacts[binary]), fixture=identity(fixture))
+        try:
+            regular_case(observed, case_dir, name, [*loader, artifacts[binary], mode.removeprefix('allocation-'), fixture],
+                         case_stdout(mode, kind).decode(), TIMEOUT, controlled=kind != ORDINARY)
+        except (OSError, UnicodeError, ValueError) as error:
+            row['reason'] = str(error)
+        if observed['commands']:
+            row['command'], = observed['commands']
+        row['raw'] = {key: identity(case_dir / name / filename)
+                      for key, filename in (('stdin', 'stdin.bin'), ('stdout', 'stdout.log'), ('stderr', 'stderr.log'))
+                      if (case_dir / name / filename).is_file()}
+    results = replay(originals, report, report['lineage'], lineage, report['target'])
+    report.update(status='pass' if all(case['status'] == 'pass' for case in results['ordinary'].values()) else 'fail',
+                  replay=results)
+    if report['status'] == 'fail':
+        report['reason'] = 'One or more public C checkpoint cases failed raw evidence replay'
+
+
+def verify_host(originals, lane, directory, workspace, target):
+    host = lane['host']
+    system, arch = TARGETS[target]
+    require((host['os'], host['cpu'], host['execution_arch'], host['execution_mode']) ==
+            (system, arch, arch, 'native') and isinstance(host['kernel'], str) and host['kernel'] and
+            type(host['page_size']) is int and host['page_size'] > 0, 'Checkpoint native OS, CPU or kernel/page facts differ')
+    if system != 'Darwin':
+        require(lane['commands'] == [] and lane['host_logs'] == {}, 'Unexpected checkpoint host probes')
+        return
+    require(len(lane['host_logs']) == 4, 'Incomplete native Darwin checkpoint host captures')
+    probes = (('sysctl.proc_translated', 0), ('hw.optional.arm64', int(arch == 'aarch64')))
+    for command, (key, value) in zip(lane['commands'], probes, strict=True):
+        require(command['argv'] == ['/usr/sbin/sysctl', '-n', key] and command['cwd'] == str(workspace) and
+                command['timed_out'] is False and type(command['exit_code']) is int and command['timeout_seconds'] == TIMEOUT,
+                f'Checkpoint Darwin host invocation differs: {key}')
+        interval(command)
+        actual = {'exit_code': command['exit_code']}
+        for stream in ('stdout', 'stderr'):
+            filename = f'{key}.{stream}.log'
+            ref = lane['host_logs'][filename]
+            require(ref['path'] == command[stream + '_log'], f'Checkpoint Darwin host capture differs: {filename}')
+            actual[stream] = decode(selected_file(originals, ref, directory / filename).read_bytes())
+        require(actual == host['translation'][key], f'Checkpoint Darwin host observation differs: {key}')
+        observed = actual == {'exit_code': 0, 'stdout': f'{value}\n', 'stderr': ''}
+        absent_on_intel = arch == 'x86_64' and actual == {
+            'exit_code': 1, 'stdout': '', 'stderr': f"sysctl: unknown oid '{key}'\n"}
+        require(observed or absent_on_intel, f'Missing native Darwin checkpoint host observation: {key}')
+
+
+def replay(originals, lane, handoff_ref, handoff, target):
+    # Import the matrix's existing loader checks without creating a module dependency cycle.
+    from m3_native_matrix import validate_loader
+
+    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', 'checkpoint-c', target)
+            and lane['formal_m3'] is False, 'Select the native public C checkpoint lane')
+    verify_receipt_lineage(lane, handoff_ref, handoff)
+    producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff)
+    check_ci_commit(producer, lane)
+    if lane['ci'] is not None:
+        require(lane['ci']['commit'] == handoff['source'] and lane['ci']['run_id'] == producer['ci']['run_id'],
+                'Checkpoint native run used a different workflow supply')
+    directory = record_path(lane['evidence_directory'])
+    native_build = record_path(lane['build']['path']).parent
+    verify_host(originals, lane, directory, record_path(lane['workspace']), target)
+    loader = lane['loader']
+    if target == 'win-x64':
+        require(loader == {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'} and
+                lane.get('loader_manifest') is None, 'Checkpoint Windows requires the direct PE route')
+        launcher = []
+    else:
+        validate_loader(originals, target, lane['host'], handoff, loader, lane.get('loader_manifest'))
+        require((loader['os'], loader['arch']) == (lane['host']['os'], lane['host']['execution_arch']),
+                'Checkpoint loader metadata differs from native host')
+        system, arch = loader['os'], loader['arch']
+        official_arm = system == 'Linux' and arch == 'aarch64' and lane['host']['page_size'] != 65536
+        loader_dir = native_build.parent / ('official-arm64' if official_arm else 'loaders')
+        suffix = '.macho' if system == 'Darwin' else '.elf'
+        expected = loader_dir / ('ape-' + arch + suffix)
+        selected_file(originals, loader, expected)
+        if lane.get('loader_manifest'):
+            selected_file(originals, lane['loader_manifest'], native_build.parent / 'loaders/helpers.json')
+        launcher = [loader['path']]
+    require(set(lane['cases']) <= {'16-c-' + mode for mode in MODES}, 'Unexpected checkpoint case')
+    groups = {'ordinary': {}, 'controlled': {}}
+    used = set()
+    for mode, (binary, fixture_file, kind) in MODES.items():
+        name = '16-c-' + mode
+        row = lane['cases'].get(name)
+        outcome = {'kind': kind, 'status': 'not_run'}
+        if row is not None:
+            try:
+                fixture_name = FIXTURES + '/' + fixture_file
+                require(record_path(row['artifact']['path']) == native_build / ARTIFACTS / (binary + '.com') and
+                        record_path(row['fixture']['path']) == native_build / 'inputs' / fixture_name,
+                        'Checkpoint case command input path differs from the supplied image or fixture')
+                verify_case(originals, row, mode, kind, directory / 'cases' / name, launcher,
+                            artifacts[binary], fixtures[fixture_name], used)
+                outcome.update(status='pass', raw=row['raw'])
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                outcome.update(status='fail', reason=row.get('reason', str(error)), raw=row.get('raw', {}))
+        groups['ordinary' if kind == ORDINARY else 'controlled'][name] = outcome
+    return groups
+
+
+def verify_case(originals, row, mode, kind, directory, launcher, artifact, fixture, used):
+    require(row['kind'] == kind, 'Checkpoint evidence scope differs from the fixed case')
+    require(originals.file(row['artifact']) == artifact and originals.file(row['fixture']) == fixture,
+            'Checkpoint case used different audited image or sealed fixture bytes')
+    command = row['command']
+    argv = [*launcher, row['artifact']['path'], mode.removeprefix('allocation-'), row['fixture']['path']]
+    require(command['argv'] == argv and record_path(command['cwd']) == directory and
+            command['stdio'] == 'actual regular files' and command['timed_out'] is False and
+            type(command['exit_code']) is int and command['exit_code'] == 0 and
+            type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT,
+            'Checkpoint case invocation, timeout or exit differs')
+    interval(command)
+    require(set(row['raw']) == {'stdin', 'stdout', 'stderr'}, 'Incomplete checkpoint case captures')
+    bytes_by_stream = {}
+    for key, filename in (('stdin', 'stdin.bin'), ('stdout', 'stdout.log'), ('stderr', 'stderr.log')):
+        record = row['raw'][key]
+        reported = command['stdin']['path'] if key == 'stdin' else command[key + '_log']
+        require(record['path'] == reported, 'Checkpoint command capture path differs')
+        path = selected_file(originals, record, directory / filename)
+        stat = path.stat()
+        physical = (stat.st_dev, stat.st_ino)
+        require(physical not in used, 'Checkpoint capture aliases another case stream')
+        used.add(physical)
+        bytes_by_stream[key] = path.read_bytes()
+    require(row['raw']['stdin'] == command['stdin'] and bytes_by_stream ==
+            {'stdin': b'', 'stdout': case_stdout(mode, kind), 'stderr': b''},
+            'Checkpoint case raw stdin, stdout or stderr differs')
