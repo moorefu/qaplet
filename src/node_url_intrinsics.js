@@ -116,4 +116,17 @@
   // core; application iterables are consumed separately by the public facade.
   const nativeArrayFrom=Array.from,NativeArray=Array;
   const safeArrayFrom=(value,map,thisArg)=>_qArray(apply(nativeArrayFrom,NativeArray,[_qIterable(value),map,thisArg]));
+  const fromCodePoint=String.fromCodePoint;
+  function _qQueryRun(input,start,hasFragment) {
+    const hash=hasFragment ? apply(arrayMethods.indexOf.value,input,[35,start]) : -1;
+    const end=hash===-1 ? input.length : hash;
+    let text='';
+    // Cap the argument count while converting dense private code point runs.
+    const chunkSize=1024;
+    for(let at=start;at<end;at+=chunkSize) {
+      const chunk=apply(arrayMethods.slice.value,input,[at,at+chunkSize<end ? at+chunkSize : end]);
+      text+=apply(fromCodePoint,undefined,chunk);
+    }
+    return {__proto__:null,text,end};
+  }
   const globals=create(null);
