@@ -8,11 +8,13 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from m3_native_matrix import catalog, evaluate, recorded_path
+import m3_process_view_c
+from m3_native_matrix import Originals, catalog, evaluate, recorded_path
 from node_oracle import DARWIN_PS
 from workflow_support import identity, write_json
 
@@ -58,7 +60,7 @@ class ProcessViewCReplayContract(unittest.TestCase):
                                    kernel="10", page_size=4096),
                          loader={"status": "not_applicable", "route": "Windows PE CreateProcess"})
         self.inputs = {}
-        for mode in ("default-budgets", "isolation", "isolation-child", "snapshot", "warning-copy-limit"):
+        for mode in (*m3_process_view_c.CASES.values(), "isolation-child"):
             member = f"sdk/modules/node-process-{mode}.mjs"
             path = build.parent / "inputs" / member
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +77,11 @@ class ProcessViewCReplayContract(unittest.TestCase):
     def add_case(self, case_id, mode, fixture, companions, stderr=b""):
         here = self.output / "cases" / case_id
         here.mkdir(parents=True)
+        command = self.capture([str(self.host), "--" + mode, str(fixture)], here, stderr)
+        self.lane["cases"][case_id] = {"artifact": identity(self.host), "fixture": identity(fixture),
+                                       "companions": companions, "command": command}
+
+    def capture(self, argv, here, stderr):
         capture = here.with_name(here.name + "-capture")
         capture.mkdir()
         raw = {}
@@ -83,21 +90,19 @@ class ProcessViewCReplayContract(unittest.TestCase):
             path = capture / name
             path.write_bytes(data)
             raw[stream] = identity(path)
-        command = dict(argv=[str(self.host), "--" + mode, str(fixture)], cwd=str(here),
-                       stdio={"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
-                       parent_fstat_regular=[True, True, True], timeout_seconds=30, max_output_bytes=65536,
-                       exit_code=0, timed_out=False, supervisor_reason=None, capture={"truncated": False},
-                       started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
-                       stdin=raw["stdin"], logs={key: raw[key] for key in ("stdout", "stderr")},
-                       stdout_log=raw["stdout"]["path"], stderr_log=raw["stderr"]["path"], pid=10,
-                       supervisor_cleanup=dict(scope="owned non-breakaway Job", leader_pid=10, complete=True,
-                                               retained_processes_before_cleanup=0, terminate_owned_job=True,
-                                               created_suspended=True, assigned_before_resume=True,
-                                               live_job_members_before_cleanup=[], active_processes=0))
-        self.lane["cases"][case_id] = {"artifact": identity(self.host), "fixture": identity(fixture),
-                                       "companions": companions, "command": command}
+        return dict(argv=argv, cwd=str(here),
+                   stdio={"stdin": "empty regular file", "stdout": "regular file", "stderr": "regular file"},
+                   parent_fstat_regular=[True, True, True], timeout_seconds=30, max_output_bytes=65536,
+                   exit_code=0, timed_out=False, supervisor_reason=None, capture={"truncated": False},
+                   started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
+                   stdin=raw["stdin"], logs={key: raw[key] for key in ("stdout", "stderr")},
+                   stdout_log=raw["stdout"]["path"], stderr_log=raw["stderr"]["path"], pid=10,
+                   supervisor_cleanup=dict(scope="owned non-breakaway Job", leader_pid=10, complete=True,
+                                           retained_processes_before_cleanup=0, terminate_owned_job=True,
+                                           created_suspended=True, assigned_before_resume=True,
+                                           live_job_members_before_cleanup=[], active_processes=0))
 
-    def replay(self):
+    def replay(self, path_map=()):
         lane = self.output / "lane.json"
         selection = self.root / "selection.json"
         target = self.lane["target"]
@@ -105,7 +110,7 @@ class ProcessViewCReplayContract(unittest.TestCase):
         write_json(selection, {"schema": "qaplet-m3-native-selection.v1", "handoff": identity(self.handoff),
                                "native": {target: {"process_view_c": identity(lane)}}})
         report = self.root / f"matrix-{len(list(self.root.glob('matrix-*.json')))}.json"
-        args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
+        args = SimpleNamespace(selection=selection, report=report, path_map=path_map, endurance_driver=None)
         build = ({"ci": None}, {"qaplet-node-process": self.host}, self.inputs)
         with patch("m3_checkpoint_c.verify_build", return_value=build):
             self.assertEqual(evaluate(args), 1)
@@ -120,7 +125,39 @@ class ProcessViewCReplayContract(unittest.TestCase):
                         <= set(row["cases"]["not_run"]))
         self.assertNotIn("error", row["process_view_c"])
 
+    def test_recorded_cases_replay_from_file_only_zip(self):
+        self.output = self.root / "recorded"
+        handoff = json.loads(self.handoff.read_bytes())
+        build = ({"ci": None}, {m3_process_view_c.HOST: self.host}, self.inputs)
 
+        def run_host(argv, cwd, timeout, env, limit, *, stdio):
+            stderr = WARNING_LINES if argv[1] == "--warning-copy-limit" else b""
+            return self.capture(argv, cwd, stderr)
+
+        with (patch("m3_checkpoint_c.verify_build", return_value=build),
+              patch("m3_process_view_c.supervised", side_effect=run_host)):
+            m3_process_view_c.run(self.output, self.handoff.parent, [], self.lane, handoff, Originals([]))
+
+        self.assertEqual(self.lane["status"], "pass")
+        write_json(self.output / "lane.json", self.lane)
+        archive = self.root / "native.zip"
+        extracted = self.root / "extracted"
+        with ZipFile(archive, "w") as upload:
+            for item in self.output.rglob("*"):
+                if item.is_file():
+                    upload.write(item, item.relative_to(self.output).as_posix())
+        with ZipFile(archive) as upload:
+            upload.extractall(extracted)
+        self.assertEqual(set(self.replay([f"{self.output}={extracted}"])["cases"]["pass"]),
+                         set(m3_process_view_c.CASES))
+
+    def test_missing_case_working_directory_is_a_case_failure(self):
+        here = self.output / "cases" / ISOLATION
+        here.rmdir()
+        result = self.replay()["cases"]
+        self.assertEqual(result["pass"], [BUDGET])
+        self.assertIn(ISOLATION, result["nonpassing"][ISOLATION]["reason"])
+        self.assertFalse(here.exists())
 
     def test_missing_isolation_sibling_is_a_case_failure(self):
         self.lane["cases"][ISOLATION]["companions"] = {}
