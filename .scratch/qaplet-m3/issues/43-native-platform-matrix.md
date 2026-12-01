@@ -60,3 +60,5 @@
 2026-12-01，第十一轮 `25f5b28` 的五个 GitHub 原生目标通过当前已接入的原生合同和 1,000／100 耐久。Intel Mac 用原 50,000 字符夹具复验通过。五端每行仍有 233–242 个必需合同未运行，本票继续为 `in_progress`。[第十一轮原件和回读](../validation-github-ci.md#第十一轮-github-验收)
 
 2026-12-01，Ubuntu WSL x64 和 Windows x64 使用同一供件完成并独立回读八项 Abort／EventTarget 包外 C 合同。旧夹具在应用自然结束后仍要求保留监听的五项失败各自留存。新夹具核对自然结束、监听与 timer 退役，受控内存及 GC 回归单列。其余原生目标待新一轮实跑，第 43 票继续为 `in_progress`。[证据原件与拒绝对照](../validation-43-abort-c.md)
+
+2026-12-01，第十二轮 `ba7d249` 五个 GitHub 原生目标均通过当前接入的验收与 1,000／100 耐久。独立复核涵盖八份原件、五个平台的 Commander 和两端真实终端的 Clack。五端每行仍有 207–216 个必需合同待执行，本票继续为 `in_progress`。[第十二轮原件和回读](../validation-43-round12-verified.md)
