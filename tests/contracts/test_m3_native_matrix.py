@@ -622,6 +622,33 @@ class OracleInvocationContract(unittest.TestCase):
                 self.assertTrue((args.output_dir / "index.json").is_file())
 
 
+class ModuleFormatRouteContract(unittest.TestCase):
+    def test_catalog_routes_only_source_asserted_module_format_contracts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            catalog = json.loads(report.read_bytes())
+        suite = "tests/fixtures/node-format/oracle-suite.json"
+        cases = catalog["cases"]
+        expected = {"12-plain", "12-lexical", "12-runtime-once", "12-type-module", "12-type-commonjs",
+                    "12-identity", "12-dynamic", "12-resolution-errors", "12-handled-evaluation",
+                    "12-source-utf8", "12-bom-shebang", "12-body-boundary-observer", "12-long-query",
+                    "12-metadata-own-fields", "12-source-nul-esm", "12-source-nul-cjs",
+                    "12-format-warnings", "12-format-warning-order"}
+        defaults = {case_id for case_id, case in cases.items()
+                    if case["route"] and case["route"]["suite"] == suite}
+        self.assertEqual(defaults, expected)
+        inventory = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
+        for case_id in expected:
+            case = cases[case_id]
+            self.assertEqual(case["route"]["cases"], [case_id])
+            self.assertEqual(case["source"], "tests/fixtures/node-format/" + inventory[case_id]["fixture"])
+            self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
+        for case_id in ("12-body-boundary", "12-unhandled-evaluation", "12-default-format-warnings",
+                        "12-captured-url-service", "12-os-alias", "12-os-permission", "12-c-stop"):
+            self.assertIsNone(cases[case_id]["route"])
+
+
 class NativeM3MatrixContract(unittest.TestCase):
     def test_posix_child_must_match_the_exact_sdk_zip_member(self):
         with tempfile.TemporaryDirectory() as directory:
