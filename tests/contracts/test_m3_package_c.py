@@ -19,6 +19,11 @@ from workflow_support import identity
 
 
 class PackageCWorkflow(unittest.TestCase):
+    def test_cached_miss_uses_the_sealed_ordinary_route(self):
+        self.assertEqual(package.CASES.get('13-c-cached-miss'), 'cached-miss')
+        self.assertEqual(package.SPEC.input_sources()['sdk/node-package/cached-miss-quota.mjs'],
+                         'tests/fixtures/node-package/cached-miss-quota.mjs')
+
     def test_builds_after_seal_and_runs_every_native_target(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
