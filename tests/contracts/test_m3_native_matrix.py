@@ -672,6 +672,7 @@ class OracleInvocationContract(unittest.TestCase):
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
                                                       (target == "win-x64" and hook in case_ids)) else "pass"
+                    report["cases"] = []
 
                 host = {"os": system, "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                         "kernel": "test", "page_size": 4096}
@@ -830,9 +831,26 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
                 self.assertEqual(entry["stdio"], "regular-files")
                 self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
-        for case_id in cases.keys() - expected:
-            if case_id.startswith("28-"):
-                self.assertIsNone(cases[case_id]["route"], case_id)
+
+
+    def test_catalog_routes_ordinary_filesystem_mutations_on_all_targets(self):
+        suite = "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        expected = {"28-mutation-sync", "28-mutation-async", "28-recursive-mutation-sync",
+                    "28-remove-async", "28-rm-tree-sync"}
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "catalog.json"
+            subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
+            inventory = json.loads(report.read_bytes())
+        actual = {case_id: case for case_id, case in inventory["cases"].items()
+                  if case["route"] and case["route"]["suite"] == suite}
+        self.assertEqual(set(actual), expected)
+        for case_id, row in actual.items():
+            self.assertEqual(row["route"]["cases"], [case_id])
+            self.assertEqual(set(row["applicable"]), {native["target"] for native in inventory["native"]})
+        metadata_suite = "tests/fixtures/node-fs/oracle-suite.json"
+        for case_id, row in inventory["cases"].items():
+            if case_id.startswith("28-") and case_id not in expected and row["route"]:
+                self.assertEqual(row["route"]["suite"], metadata_suite)
 
 
     def prepare_raw_replay(self, suite, case_id, outputs=None, product_suffix=()):
@@ -886,6 +904,59 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                                       "win-x64", root, frozen)
 
         return root, row, replay
+
+    def retain_mutation_tree(self, root, row, role):
+        cwd = root / role
+        archive = root / (role + "-tree.zip")
+        with ZipFile(archive, "w") as tree:
+            for leaf in sorted(cwd.rglob("*")):
+                tree.write(leaf, leaf.relative_to(cwd).as_posix())
+        row.setdefault("mutation_trees", {})[role] = identity(archive)
+
+    def test_mutation_replay_rejects_the_same_changed_contents_on_both_sides(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-rm-tree-sync", {"outside": b"preserved"})
+        for role in ("oracle", "product"):
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+        for role in ("oracle", "product"):
+            path = root / role / "outside"
+            path.write_bytes(b"corrupted")
+            row[role]["files"]["outside"] = identity(path)
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "invalid")
+
+    def test_mutation_replay_keeps_empty_directory_originals_and_rejects_extra_entries(self):
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-mutation-sync", {})
+        for role in ("oracle", "product"):
+            expected = root / role / "qaplet-mutation"
+            expected.mkdir()
+            self.retain_mutation_tree(root, row, role)
+            # Regular-file artifact transfer can elide empty directories.
+            expected.rmdir()
+        self.assertEqual(replay()["status"], "pass")
+        for role in ("oracle", "product"):
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "invalid")
+        for role in ("oracle", "product"):
+            expected = root / role / "qaplet-mutation"
+            expected.mkdir()
+            self.retain_mutation_tree(root, row, role)
+            (expected / "old.txt").mkdir()
+        self.assertEqual(replay()["status"], "invalid")
+
+    def test_mutation_replay_rejects_a_dangling_link_in_the_raw_tree(self):
+        if os.name == "nt":
+            self.skipTest("Requires creation of a portable dangling symlink")
+        suite = ROOT / "tests/fixtures/node-fs/oracle-mutation-suite.json"
+        root, row, replay = self.prepare_raw_replay(suite, "28-remove-async", {})
+        for role in ("oracle", "product"):
+            self.retain_mutation_tree(root, row, role)
+        self.assertEqual(replay()["status"], "pass")
+        (root / "product/remove").symlink_to(root / "nonexistent", target_is_directory=True)
+        self.assertEqual(replay()["status"], "invalid")
+
 
     def test_replay_requires_raw_created_file_on_each_side(self):
         suite = ROOT / "tests/fixtures/node-fs/oracle-suite.json"
