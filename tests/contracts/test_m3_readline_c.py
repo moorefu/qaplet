@@ -6,6 +6,7 @@ import platform
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +68,17 @@ class ReadlinePipeContract(unittest.TestCase):
                 observation = command.pop('parent_input_pipe')
                 with self.assertRaises((KeyError, ValueError)):
                     check_invocation(originals, command, options, target, str(work))
+                timing = command['leader_observation']
+                command['parent_input_pipe'] = observation
+                for malformed in (True, {}, {'running_at_seconds': 2, 'exited_by_seconds': 1},
+                                  {'running_at_seconds': float('nan'), 'exited_by_seconds': 1},
+                                  {'running_at_seconds': 0, 'exited_by_seconds': float('inf')},
+                                  {'running_at_seconds': 5.1, 'exited_by_seconds': 5.2}):
+                    with self.subTest(timing=malformed):
+                        command['leader_observation'] = malformed
+                        with self.assertRaisesRegex(ValueError, 'leader|supervision'):
+                            check_invocation(originals, command, options, target, str(work))
+                command['leader_observation'] = timing
                 command['parent_input_pipe'] = dict(observation, writer_open_at_leader_exit=bool(payload))
                 with self.assertRaises(ValueError):
                     check_invocation(originals, command, options, target, str(work))
@@ -94,6 +106,52 @@ class ReadlinePipeContract(unittest.TestCase):
             self.assertEqual(read['result'], identity(result))
             with self.assertRaisesRegex(ValueError, 'alias'):
                 readline.verify_case(originals, row, case, directory, case_id, launcher, target, used, [case_id])
+            command['stderr_log'] = command['stdout_log']
+            with patch('m3_native_matrix.identity', wraps=identity) as digest:
+                with self.assertRaisesRegex(ValueError, 'path'):
+                    readline.verify_case(Originals([]), row, case, directory, case_id, launcher, target, set(), [case_id])
+                digest.assert_not_called()
+            command['stderr_log'] = command['logs']['stderr']['path']
+
+            peer = case_dir.with_name('33-readline-limits')
+            peer.mkdir()
+            peer_capture = peer.with_name(peer.name + '-capture')
+            peer_capture.mkdir()
+            aliases = ((Path(command['stderr_log']), peer_capture / 'stdin.bin'), (result, peer / 'result.json'))
+            for own, other in aliases:
+                with self.subTest(own=own.name, other=other.name):
+                    os.link(own, other)
+                    with patch('m3_native_matrix.identity', wraps=identity) as digest:
+                        with self.assertRaisesRegex(ValueError, 'alias'):
+                            readline.verify_case(Originals([]), row, case, directory, case_id, launcher,
+                                                 target, set(), [case_id, peer.name])
+                        digest.assert_not_called()
+                    other.unlink()
+
+            capture = case_dir.with_name(case_id + '-capture')
+            group = {}
+            for phase in ('before', 'after'):
+                logs = {}
+                for stream in ('stdout', 'stderr'):
+                    sample = capture / f'group-{phase}.{stream}.log'
+                    sample.write_bytes(b'')
+                    logs[stream] = identity(sample)
+                group[phase] = {'logs': logs}
+            cleanup = command['supervisor_cleanup']
+            cleanup['darwin_group'] = group
+            darwin_aliases = ((result, peer_capture / 'group-after.stderr.log'),
+                              (capture / 'group-before.stderr.log', peer / 'result.json'))
+            for own, other in darwin_aliases:
+                with self.subTest(own=own.name, other=other.name):
+                    os.link(own, other)
+                    with patch('m3_native_matrix.identity', wraps=identity) as digest:
+                        with self.assertRaisesRegex(ValueError, 'alias'):
+                            readline.verify_case(Originals([]), row, case, directory, case_id, launcher,
+                                                 'darwin-x64', set(), [case_id, peer.name])
+                        digest.assert_not_called()
+                    other.unlink()
+            del cleanup['darwin_group']
+
             result.write_bytes(readline.DEFAULT_LIMITS_RESULT.replace(b'65534', b'65535'))
             row['result'] = identity(result)
             with self.assertRaisesRegex(ValueError, 'capture bytes differ: result'):

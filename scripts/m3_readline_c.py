@@ -10,7 +10,7 @@ import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, bound_leaf, fingerprint,
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from m3_format_c import STREAMS, compile_consumer
 from node_oracle import supervised
 from sdk_node_readline import NAME, PIPE_INPUT
 from startup import check_ci_commit
@@ -98,6 +98,8 @@ def run(output, supply, loader, report, lineage, originals):
         fixture = fixtures[f'{FIXTURES}/{case.fixture}']
         command = supervised(case.arguments(loader, str(artifact), str(fixture)), work, TIMEOUT, os.environ,
                              OUTPUT_LIMIT, stdio=case.stdio, stdin_bytes=case.stdin)
+        # File-only uploads need a retained file in the actual working directory.
+        (work / 'case-cwd.txt').write_bytes(b'Readline C working directory.\n')
         result = work / 'result.json'
         report['cases'][case_id] = dict(artifact=identity(artifact), fixture=identity(fixture), command=command,
                                        result=identity(result) if result.is_file() else None)
@@ -148,8 +150,8 @@ def verify_subjects(originals, row, case, native_build, handoff, artifacts, fixt
 
 
 def verify_case(originals, row, case, directory, case_id, launcher, target, used, case_names):
-    from m3_native_matrix import (check_command, check_invocation, distinct_file_ids, preflight_native_c_cleanup,
-                                  same_actual_leaf)
+    from m3_native_matrix import (TARGETS, check_command, check_invocation, distinct_file_ids,
+                                  preflight_native_c_cleanup, same_actual_leaf)
 
     work = directory / 'cases' / case_id
     local = originals.path(str(directory)) / 'cases' / case_id
@@ -170,7 +172,7 @@ def verify_case(originals, row, case, directory, case_id, launcher, target, used
     expected = {'stdin': case.stdin, 'stdout': b'' if limits else SUCCESS, 'stderr': b''}
     require(set(command['logs']) == {'stdout', 'stderr'}, 'Readline raw stream inventory differs')
     require((row['result'] is not None) is limits, 'Readline default limits result presence differs')
-    filenames = {'stdin': 'stdin.bin', 'stdout': 'stdout.log', 'stderr': 'stderr.log'}
+    filenames = dict(STREAMS)
     if limits:
         raw['result'], expected['result'], filenames['result'] = row['result'], DEFAULT_LIMITS_RESULT, 'result.json'
     paths = {}
@@ -178,7 +180,9 @@ def verify_case(originals, row, case, directory, case_id, launcher, target, used
         name = filenames[stream]
         logical, physical = (work, local) if stream == 'result' else (capture, local_capture)
         recorded = raw[stream]['path']
-        require(record_path(recorded) == logical / name, 'Readline capture path differs: ' + stream)
+        require(record_path(recorded) == logical / name
+                and (stream not in ('stdout', 'stderr') or command[f'{stream}_log'] == recorded),
+                'Readline capture path differs: ' + stream)
         path, info = bound_leaf(originals, recorded, logical / name)
         require(same_actual_leaf(path, physical / name), 'Readline capture was redirected: ' + stream)
         require(fingerprint(raw[stream])['size_bytes'] == info.st_size == len(data),
@@ -186,6 +190,7 @@ def verify_case(originals, row, case, directory, case_id, launcher, target, used
         paths[stream] = path
     cleanup = preflight_native_c_cleanup(originals, command, target, capture, local_capture, paths.values(), case_names)
     physical = distinct_file_ids(paths.values()) | cleanup
+    require_distinct_peer_captures(local, case_names, physical, check_stdio=TARGETS[target][0] != 'Darwin')
     require(used.isdisjoint(physical), 'Readline captures alias another case')
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': case.stdio, 'stdin_bytes': case.stdin}, target, command['cwd'])
@@ -195,3 +200,21 @@ def verify_case(originals, row, case, directory, case_id, launcher, target, used
         require(paths[stream].read_bytes() == data, 'Readline capture bytes differ: ' + stream)
     used.update(physical)
     return raw
+
+
+def require_distinct_peer_captures(local, case_names, physical, *, check_stdio):
+    # The Darwin cleanup preflight already checks peer stdio and group samples.
+    for name in case_names:
+        if name == local.name:
+            continue
+        peer = local.with_name(name)
+        candidates = [peer / 'result.json']
+        if check_stdio:
+            capture = peer.with_name(name + '-capture')
+            candidates.extend(capture / stream for stream in STREAMS.values())
+        for path in candidates:
+            try:
+                info = path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            require((info.st_dev, info.st_ino) not in physical, 'Readline captures alias another case')
