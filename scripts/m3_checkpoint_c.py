@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Build and replay the sealed SDK's external public C checkpoint cases."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import platform
 from pathlib import Path, PurePosixPath
@@ -62,6 +62,7 @@ class PackageBuild:
     fixture_files: tuple
     hosts: dict
     consumers: str
+    compile_defines: dict = field(default_factory=dict)
 
     @property
     def receipt(self):
@@ -92,16 +93,22 @@ def fingerprint(record):
     return {key: record[key] for key in ('sha256', 'size_bytes')}
 
 
-def bound_file(originals, record, expected):
-    fingerprint(record)
-    reason = f'Unexpected checkpoint original path: {record["path"]}'
-    require(isinstance(record['path'], str), reason)
+def bound_leaf(originals, recorded, expected):
+    """Bind a physical regular file without hashing or reading its contents."""
+    reason = f'Unexpected checkpoint original path: {recorded}'
+    require(isinstance(recorded, str), reason)
     leaf = originals.path(str(expected.parent)) / expected.name
     info = leaf.lstat()
     require(stat.S_ISREG(info.st_mode) and
             not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT, reason)
-    resolved = originals.path(record['path'])
+    resolved = originals.path(recorded)
     require(resolved == leaf and resolved.samefile(leaf), reason)
+    return resolved, info
+
+
+def bound_file(originals, record, expected):
+    fingerprint(record)
+    bound_leaf(originals, record['path'], expected)
     return originals.file(record)
 
 
@@ -299,7 +306,8 @@ def verify_artifacts(originals, report, producer, root, external, checkout, spec
         for actual, expected in zip(observed['sidecars'], artifact['headers']['sidecars'], strict=True):
             actual['path'] = expected['path']
         require(observed == artifact['headers'], f'Checkpoint portable headers differ: {name}')
-        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
+        argv_compile = [compiler, '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(name, ()),
+                        '-I' + str(sdk / 'include'), '-c', sdk / source, '-o', obj]
         argv_repack = [helpers['packer']['path'], '-V', '-1', '-l', tree / 'ape-x86_64.elf', '-l',
                        helpers['loader']['path'], '-M', tree / 'ape-m1.c', '-o', ape,
                        ape.with_suffix('.com.dbg'), ape.with_suffix('.aarch64.elf')]

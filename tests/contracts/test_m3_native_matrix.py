@@ -656,6 +656,8 @@ class OracleInvocationContract(unittest.TestCase):
         self.assertEqual(len(active_process_ids), 21)
         hook = "29-guest-promise-constructor-and-file-close"
         exit_finish = "node-oracle-exit-finish-suite-resolved"
+        strong_exit = "node-oracle-strong-exit-suite-resolved"
+        checkpoints = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
@@ -673,7 +675,11 @@ class OracleInvocationContract(unittest.TestCase):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
                     seen[args.suite.stem] = (case_ids, args.product_command[-1])
                     report["cases"] = []
-                    if args.suite.stem == exit_finish:
+                    if args.suite == checkpoints:
+                        self.assertEqual(os.environ["QAPLET_CHECKPOINT_FORBIDDEN"], "checkpoint-forbidden")
+                        self.assertEqual(os.environ["NODE_OPTIONS"], "qaplet-checkpoint-sentinel-NODE_OPTIONS")
+                        self.assertIn("16-validation-mjs", case_ids)
+                    if args.suite.stem in (exit_finish, strong_exit) or args.suite == checkpoints:
                         report["cases"] = [{"id": case_id, "status": "match", "oracle": {}, "product": {}}
                                            for case_id in case_ids]
                     report["status"] = "mismatch" if ("07-identity" in case_ids or
@@ -688,6 +694,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                         patch("m3_native_matrix.validate_loader"), \
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
+                        patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
@@ -698,6 +705,7 @@ class OracleInvocationContract(unittest.TestCase):
                 self.assertEqual(recorded_process, (active_process_ids, "--"))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
                 self.assertIn("20-hooks", seen[exit_finish][0])
+                self.assertIn("19-strong-sync", seen[strong_exit][0])
                 hooks = [value for value in seen.values() if hook in value[0]]
                 self.assertEqual(len(hooks), int(target == "linux-x64"))
                 index = json.loads((args.output_dir / "index.json").read_bytes())
@@ -706,16 +714,24 @@ class OracleInvocationContract(unittest.TestCase):
         self.assertEqual(legacy_suite.read_bytes(), legacy_bytes)
 
     def test_current_ci_replays_only_a_known_frozen_historical_inventory(self):
+        from m3_native_matrix import ROUND_20_CI_SOURCE
+
+        for source, has_exit_finish in (("ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616", False),
+                                        (ROUND_20_CI_SOURCE, True)):
+            with self.subTest(source=source):
+                self.check_frozen_historical_inventory(source, has_exit_finish)
+
+    def check_frozen_historical_inventory(self, source, has_exit_finish):
         from m3_native_matrix import (CI_SUPPLY, DIRECTORY_MUTATIONS, catalog, current_ci_suites,
                                       replay_target_oracle)
-        from m3_exit_finish import SUITE
+        from m3_exit_finish import STRONG_SUITE, SUITE
         from sdk import digest
 
         target = "linux-x64"
         inventory = catalog()
         selected = set(current_ci_suites(target, inventory))
-        historic = selected - {SUITE}
-        source = "ecadcc72496c5a5aacc1b0b60ff8d82c0bf2c616"
+        historic = selected - ({STRONG_SUITE} if has_exit_finish else {SUITE, STRONG_SUITE})
+        pending = "19-strong-exit" if has_exit_finish else "20-hooks"
         recipe_content = {"version": 1, "files": []}
         recipe_hash = digest(recipe_content)
         archive = {"sha256": "archive", "size_bytes": 10}
@@ -742,7 +758,7 @@ class OracleInvocationContract(unittest.TestCase):
                 write_json(index_path, {"target": target, "scope": "current-ci", "host": host,
                                         "handoff": supply_ref, "cli": identity(cli), "loader": None,
                                         "acquisition": acquisition, "suites": dict.fromkeys(suites, {})})
-                row = {"cases": {"pass": [], "nonpassing": {}, "not_run": ["20-hooks"] if include_new_case else []}}
+                row = {"cases": {"pass": [], "nonpassing": {}, "not_run": [pending] if include_new_case else []}}
                 replay_target_oracle(Originals([]), identity(index_path), target, supply_ref,
                                      handoff, inventory, row, acquisition)
                 return row
@@ -755,7 +771,7 @@ class OracleInvocationContract(unittest.TestCase):
                 result = replay(historic)
                 self.assertEqual(result["oracle"]["scope"], "historical-current-ci")
                 self.assertEqual(set(result["oracle"]["replayed_suites"]), historic)
-                self.assertEqual(result["cases"]["not_run"], ["20-hooks"])
+                self.assertEqual(result["cases"]["not_run"], [pending])
                 self.assertEqual(verify_suite.call_count, len(historic))
                 for changed in (historic - {DIRECTORY_MUTATIONS}, selected):
                     with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
@@ -771,6 +787,71 @@ class OracleInvocationContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "current CI Oracle suites"):
                     replay(historic)
                 self.assertEqual(replay(selected, include_new_case=False)["oracle"]["scope"], "current-ci")
+
+    def test_original_checkpoint_suite_requires_a_validated_historical_inventory(self):
+        from m3_native_matrix import (CI_SUPPLY, CHECKPOINTS_ORACLE, PRE_STRONG_EXIT_CI_SUITES, ROUND_20_CI_SOURCE,
+                                      catalog, current_ci_suites, replay_target_oracle)
+        import node_oracle
+        from sdk import digest
+
+        target = "win-x64"
+        host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        inventory = catalog()
+        archive = {"sha256": "archive", "size_bytes": 10}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original_suite, supplier, handoff_path, index, report, cli = (
+                root / name for name in ("original-suite.json", "build.json", "lineage.json", "index.json",
+                                          "checkpoint-receipt.json", "qaplet.com"))
+            write_json(original_suite, {"cases": []})
+            cli.write_bytes(b"supplied CLI")
+            original = identity(original_suite)
+            supervisor = identity(ROOT / "scripts/node_oracle.py")
+            recipe = {"version": 1, "files": [{**original, "path": CHECKPOINTS_ORACLE},
+                                               {**supervisor, "path": "scripts/node_oracle.py"}]}
+            recipe_id = digest(recipe)
+            lock = node_oracle.load(node_oracle.LOCK)
+            acquisition = {"sha256": "acquisition", "size_bytes": 1}
+
+            def replay(source, scope, suites):
+                write_json(supplier, {"status": "pass", "scope": "build", "report_kind": "qaplet-sdk",
+                                      "host": {"os": "Linux"}, "package": archive,
+                                      "sdk_recipe": {**recipe, "git_commit": source, "sha256": recipe_id,
+                                                     "working_tree_dirty": False},
+                                      "sdk": {"sha256": "sdk", "recipe_id": recipe_id}})
+                handoff = {"schema": CI_SUPPLY, "status": "pass", "source": source, "recipe": recipe_id,
+                           "sdk": "sdk", "archive": archive, "supplier": identity(supplier),
+                           "primary_artifacts": [identity(cli)]}
+                write_json(handoff_path, handoff)
+                handoff_ref = identity(handoff_path)
+                write_json(report, {"schema": "qaplet.node-oracle.v1", "action": "run",
+                                    "scope": "public-cli-differential", "target": target, "host": host,
+                                    "product_inputs": handoff_ref, "lock": identity(node_oracle.LOCK),
+                                    "flags": lock["flags"], "profile": lock["profile"],
+                                    "acquisition": {"report": acquisition}, "suite": original,
+                                    "supervisor_inputs": [supervisor, identity(ROOT / "scripts/oracle_windows_process.py"),
+                                                          identity(ROOT / "scripts/svc_job_windows.py")]})
+                write_json(index, {"target": target, "scope": scope, "host": host, "handoff": handoff_ref,
+                                   "cli": identity(cli), "loader": None, "acquisition": acquisition,
+                                   "suites": {**dict.fromkeys(suites, {}), CHECKPOINTS_ORACLE: identity(report)}})
+                row = {"cases": {"pass": [], "nonpassing": {}, "not_run": []}}
+                replay_target_oracle(Originals([]), identity(index), target, handoff_ref,
+                                     handoff, inventory, row, acquisition)
+                return row["oracle"]["errors"][CHECKPOINTS_ORACLE]
+
+            reached = "Historical checkpoint suite reached signed acquisition"
+            with (
+                patch("m3_native_matrix.m3_checkpoint_cli.ORIGINAL_SUITE", original),
+                patch("m3_native_matrix.HISTORICAL_CURRENT_CI_RECIPES", {ROUND_20_CI_SOURCE: recipe_id}),
+                patch("m3_native_matrix.verify_signed_acquisition", side_effect=ValueError(reached)),
+            ):
+                historic = current_ci_suites(target, inventory, PRE_STRONG_EXIT_CI_SUITES)
+                self.assertEqual(replay(ROUND_20_CI_SOURCE, "current-ci", historic), reached)
+                current = current_ci_suites(target, inventory)
+                rejected = "Checkpoint suite differs from the supplied SDK recipe"
+                self.assertEqual(replay("f" * 40, "current-ci", current), rejected)
+                self.assertEqual(replay(ROUND_20_CI_SOURCE, None, [CHECKPOINTS_ORACLE]), rejected)
 
     def test_current_ci_process_replay_rejects_changed_selected_cases(self):
         legacy = json.loads((ROOT / "tests/fixtures/node-oracle/process-suite.json").read_bytes())["cases"]
@@ -978,6 +1059,71 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                                       "win-x64", root, frozen)
 
         return root, row, replay
+
+    def test_checkpoint_replay_requires_real_first_error_and_absent_owned_file(self):
+        suite = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"
+        data = {
+            "oracle": b"file:///fixture/uncaught-tick.mjs:3\n"
+                      b"process.nextTick(() => { throw new TypeError('uncaught checkpoint callback'); });\n"
+                      b"                         ^\n\nTypeError: uncaught checkpoint callback\n"
+                      b"    at file:///fixture/uncaught-tick.mjs:3:117\n\nNode.js v24.21.0\n",
+            "product": b"qaplet: code=7 uncaught checkpoint callback\n",
+        }
+        root, row, replay = self.prepare_raw_replay(suite, "16-uncaught-tick-mjs", {})
+        row.update(api="process.nextTick, queueMicrotask, Promise",
+                   option="Uncaught nextTick stops later jobs and ticks before a file write",
+                   contract={"exit_code": 1, "stdout": "empty", "stderr": "present"})
+        for role in data:
+            row[role]["command"]["exit_code"] = 1
+
+        def stderr(role, content):
+            log = root / (role + "-capture") / "stderr.log"
+            log.write_bytes(content)
+            row[role]["command"]["logs"]["stderr"] = identity(log)
+
+        for role, content in data.items():
+            stderr(role, content)
+        self.assertEqual(replay()["status"], "pass")
+
+        diagnostics = {
+            "oracle": [data["oracle"].replace(b"\nTypeError: uncaught checkpoint callback\n",
+                                             b"\nError: unrelated first cause\n"),
+                       b"TypeError: uncaught checkpoint callback\n",
+                       b"RangeError: earlier error\n" + data["oracle"],
+                       data["oracle"].replace(b"Node.js v24.21.0", b"Node.js v24.21.1")],
+            "product": [b"qaplet: code=6 uncaught checkpoint callback\n",
+                        b"qaplet: code=7 uncaught checkpoint callback\nqaplet: later error\n"],
+        }
+        for role, messages in diagnostics.items():
+            for wrong in messages:
+                with self.subTest(role=role, wrong=wrong):
+                    stderr(role, wrong)
+                    self.assertEqual(replay()["status"], "invalid")
+            stderr(role, data[role])
+
+        cmd = row["product"]["command"]
+        for name, wrong in (("exit_code", True), ("exit_code", 2), ("timed_out", True),
+                            ("timeout_seconds", 31)):
+            with self.subTest(field=name, wrong=wrong):
+                original = cmd[name]
+                cmd[name] = wrong
+                self.assertEqual(replay()["status"], "invalid")
+                cmd[name] = original
+
+        contract = row.pop("contract")
+        self.assertEqual(replay()["status"], "invalid")
+        row["contract"] = contract
+        forbidden, = row["product"]["files"]
+        effect = root / "product" / forbidden
+        effect.mkdir()
+        self.assertEqual(replay()["status"], "invalid")
+        effect.rmdir()
+        effect.write_bytes(b"ran")
+        self.assertEqual(replay()["status"], "invalid")
+        row["product"]["files"][forbidden] = identity(effect)
+        self.assertEqual(replay()["status"], "invalid")
+        row["product"]["files"].clear()
+        self.assertEqual(replay()["status"], "invalid")
 
     def retain_mutation_tree(self, root, row, role):
         (root / (role + "-tree.zip")).unlink(missing_ok=True)

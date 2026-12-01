@@ -243,6 +243,7 @@ RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/
 RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "scripts/sdk_node_execution.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-execution").rglob("*")) if path.is_file())
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
+RECIPE += ("scripts/m3_checkpoint_cli.py",)
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
 RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
 RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",

@@ -10,6 +10,8 @@ from node_finish_acceptance import CASES as FINISH_FIXTURES, EXIT_ERRORS, OBSERV
 
 
 SUITE = "tests/fixtures/node-oracle/exit-finish-suite.json"
+STRONG_SUITE = "tests/fixtures/node-oracle/strong-exit-suite.json"
+NATIVE_SUITES = (SUITE, STRONG_SUITE)
 FIXTURE_ROOT = "tests/fixtures"
 DRIVERS = ("scripts/node_exit_acceptance.py", "scripts/node_finish_acceptance.py")
 LISTENER_CASES = ["19-exit-listeners", "19-listener-order", "19-listener-nested", "19-listener-code"]

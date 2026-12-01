@@ -127,10 +127,11 @@ class BufferCReplay(unittest.TestCase):
         alternate.write_bytes(SUCCESS)
         self.command['stdout_log'] = str(alternate)
         self.execution['raw']['stdout'] = identity(alternate)
+        originals = {Path(ref['path']) for ref in self.execution['raw'].values()}
         original_open = Path.open
 
         def prevent_redirected_read(path, *args, **kwargs):
-            self.assertNotEqual(path, alternate, 'The reader opened the redirected raw output')
+            self.assertNotIn(path, originals, 'The reader opened a raw stream before all paths were bound')
             return original_open(path, *args, **kwargs)
 
         with patch.object(Path, 'open', prevent_redirected_read):

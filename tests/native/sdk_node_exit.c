@@ -33,10 +33,11 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
     if(!strcmp(s->mode,"allocation"))allocator_armed=1;
 #endif
   }else if(argv[0].length==4&&!memcmp(argv[0].data,"exit",4)){
+    ++s->hooks;
     if(argc!=2||argv[1].type!=QAPLET_VALUE_DOUBLE||argv[1].number!=(!strcmp(s->mode,"signed")?-1:31))return QAPLET_HOST_ERROR;
     qaplet_m3_snapshot app=QAPLET_M3_SNAPSHOT_INIT;if(qaplet_get_m3_snapshot(r,&app,NULL))return QAPLET_HOST_ERROR;
     s->root_before=app.root_settled;
-    ++s->hooks;if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;
+    if(qaplet_close(r,NULL)==QAPLET_BUSY)++s->busy;
     qaplet_progress p=QAPLET_PROGRESS_INIT;
     if(qaplet_eval(r,"1",1,&p,NULL)!=QAPLET_BUSY)return QAPLET_HOST_ERROR;
     if(qaplet_eval(s->other,"globalThis.alive=(globalThis.alive||0)+1;alive",sizeof("globalThis.alive=(globalThis.alive||0)+1;alive")-1,&p,NULL))return QAPLET_HOST_ERROR;
@@ -169,7 +170,9 @@ int main(int argc,char **argv){
     CHECK(qaplet_quiesce(r,5,&d,NULL)==QAPLET_OK&&d.reason==QAPLET_DRIVE_WAIT_TIMEOUT);
     pthread_mutex_lock(&g.mutex);g.released=1;pthread_cond_broadcast(&g.condition);pthread_mutex_unlock(&g.mutex);
   }
-  CHECK(!finish(r));if(!strcmp(mode,"held"))CHECK(g.input_ok&&g.executor_returned);
+  CHECK(!finish(r));
+  CHECK(s.hooks==(unsigned)(!fatal&&!closing));
+  if(!strcmp(mode,"held"))CHECK(g.input_ok&&g.executor_returned);
   qaplet_progress survived=QAPLET_PROGRESS_INIT;
   const char *expression="globalThis.alive=(globalThis.alive||0)+1;alive";
   CHECK(qaplet_eval(s.other,expression,strlen(expression),&survived,NULL)==QAPLET_OK);

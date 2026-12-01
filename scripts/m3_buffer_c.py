@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 
 import m3_checkpoint_c as public_c
-from m3_format_c import compile_consumer
+from m3_format_c import STREAMS, compile_consumer
 from startup import check_ci_commit
 from workflow_support import identity
 
@@ -74,6 +74,27 @@ def run(output, supply, loader, report, lineage, originals):
         report['reason'] = 'The aggregate public Buffer C execution failed raw evidence replay'
 
 
+def preflight_captures(originals, row, directory):
+    from m3_native_matrix import distinct_file_ids, same_actual_leaf
+
+    public_c.require(set(row['raw']) == set(STREAMS), 'Incomplete public Buffer C capture inventory')
+    local = originals.path(str(directory.parent.parent)) / directory.parent.name / directory.name
+    public_c.require(same_actual_leaf(originals.path(str(directory)), local),
+                     'Buffer C capture directory was redirected')
+    paths = []
+    for stream, filename in STREAMS.items():
+        ref = row['raw'][stream]
+        expected = directory / filename
+        public_c.require(public_c.record_path(ref['path']) == expected, 'Buffer C raw stream path differs')
+        path, info = public_c.bound_leaf(originals, ref['path'], expected)
+        public_c.require(same_actual_leaf(path, local / filename), 'Buffer C raw stream was redirected')
+        length = len(SUCCESS) if stream == 'stdout' else 0
+        public_c.require(public_c.fingerprint(ref)['size_bytes'] == info.st_size == length,
+                         'Buffer C raw stream length differs from the complete retirement receipt')
+        paths.append(path)
+    distinct_file_ids(paths)
+
+
 def replay(originals, lane, handoff_ref, handoff, target):
     require = public_c.require
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
@@ -99,8 +120,9 @@ def replay(originals, lane, handoff_ref, handoff, target):
             require(artifact == artifacts[HOST] and fixture == fixtures[ENTRY],
                     'Buffer C execution used a different audited image or sealed entry')
             argv = [*launcher, row['artifact']['path'], row['fixture']['path']]
-            captures = public_c.case_captures(originals, row, public_c.ORDINARY,
-                                              directory / 'cases' / EXECUTION, argv, set())
+            case_directory = directory / 'cases' / EXECUTION
+            preflight_captures(originals, row, case_directory)
+            captures = public_c.case_captures(originals, row, public_c.ORDINARY, case_directory, argv, set())
             require(captures['stdout'] == SUCCESS, 'Buffer C stdout differs from the complete retirement receipt')
             outcome.update(status='pass', raw=row['raw'])
         except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
