@@ -125,17 +125,18 @@ def verify_graph(originals, recorded, local, directory, mode, used):
             'The filesystem fixture archive differs from the canonical tree')
     for name, contents in expected.items():
         path = checked_file(originals, recorded['files'][name], directory / name, used)
-        require(path == loose[name] and path.stat().st_size == len(contents) and path.read_bytes() == contents,
+        require(same_actual_leaf(path, loose[name]) and path.stat().st_size == len(contents)
+                and path.read_bytes() == contents,
                 'The filesystem fixture graph contains different file contents')
 
 
 def verify_case(originals, row, mode, directory, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation
+    from m3_native_matrix import check_command, check_invocation, same_actual_leaf
 
     here = directory / 'cases' / mode
     local = originals.path(str(directory)) / 'cases' / mode
     capture = here.with_name(mode + '-capture')
-    require(originals.path(str(here)) == local, 'The filesystem C case directory was redirected')
+    require(same_actual_leaf(originals.path(str(here)), local), 'The filesystem C case directory was redirected')
     command = row['command']
     require(command['argv'] == [*launcher, row['artifact']['path'], mode, row['fixture']['path']]
             and record_path(command['cwd']) == here and type(command['exit_code']) is int and command['exit_code'] == 0

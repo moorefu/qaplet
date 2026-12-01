@@ -31,7 +31,7 @@ SPEC = public_c.PackageBuild(
 )
 DRIVERS = ("scripts/sdk_node_exit.py", "scripts/sdk_node_finish.py")
 REVIEWED_HOSTS = {
-    "sdk_node_exit.c": "3b31ed5e8f8b542ca44a97b0dcdd34ddd673d4f87510df017ca8cd5b6b10777a",
+    "sdk_node_exit.c": "d806cbf737f55233189deda6187f55704b1bea23d721fb19919b6c2d1bc5a279",
     "sdk_node_finish.c": "99e72789f5d7991ebc2a5fbd886b6f20a91c7f09d9df7b5a28b8db8810d75e52",
 }
 STORAGE_FIELD = "engine_bytes_after_drive_minus_pre_exit"
@@ -187,11 +187,11 @@ def exit_stdout(mode, stdout):
 
 
 def verify_case(originals, row, name, case, directory, launcher, target, used):
-    from m3_native_matrix import check_command, check_invocation
+    from m3_native_matrix import check_command, check_invocation, same_actual_leaf
 
     here = directory / "cases" / name
     local = originals.path(str(directory)) / "cases" / name
-    require(originals.path(str(here)) == local, "The exit/finish case directory was redirected")
+    require(same_actual_leaf(originals.path(str(here)), local), "The exit/finish case directory was redirected")
     capture = here.with_name(name + "-capture")
     command = row["command"]
     cwd = (PureWindowsPath if target == "win-x64" else PurePosixPath)(command["cwd"])
@@ -203,6 +203,8 @@ def verify_case(originals, row, name, case, directory, launcher, target, used):
             and type(command["max_output_bytes"]) is int and command["max_output_bytes"] == OUTPUT_LIMIT,
             "The exit/finish Host arguments, timeout, limit or exit differ")
     verify_interval(command)
+    require(sum(originals.path(command[stream + "_log"]).stat().st_size for stream in ("stdout", "stderr"))
+            <= OUTPUT_LIMIT, "The exit/finish Host capture exceeds the combined output budget")
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {"stdio": "regular-files"}, target, command["cwd"])
     require(set(command["logs"]) == {"stdout", "stderr"}, "The exit/finish Host raw stream inventory differs")
@@ -224,7 +226,7 @@ def verify_case(originals, row, name, case, directory, launcher, target, used):
     require(graph["files"].keys() == recorded["files"].keys() and graph["directories"] == recorded["directories"],
             "The exit/finish Host fixture inventory differs")
     for path, ref in recorded["files"].items():
-        require(checked_file(originals, ref, here / path, used) == local / path,
+        require(same_actual_leaf(checked_file(originals, ref, here / path, used), local / path),
                 "The exit/finish fixture was redirected outside the case directory")
     observed = {"directories": graph["directories"],
                 "files": {path: fingerprint(ref) for path, ref in graph["files"].items()}}
@@ -253,7 +255,7 @@ def score_strong_exit(row, contract):
     oracle = {name: suite.get(name, "not_run") for name in route["cases"]}
     public = {name: probes.get(name, {}).get("status", "not_run") for name in contract["c_route"]["modes"]}
     statuses = set(oracle.values()) | set(public.values())
-    if "not_run" in statuses:
+    if "not_run" in statuses and statuses <= {"pass", "not_run"}:
         return
     required["not_run"].remove(case_id)
     if statuses == {"pass"}:
