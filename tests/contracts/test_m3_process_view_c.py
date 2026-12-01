@@ -160,15 +160,20 @@ class ProcessViewCReplayContract(unittest.TestCase):
         self.assertEqual(set(result["pass"]), {BUDGET, ISOLATION})
         self.assertIn("raw stdin, stdout or stderr", result["nonpassing"][WARNING]["reason"])
 
-    def test_raw_captures_cannot_exceed_the_combined_output_budget(self):
+    def test_over_budget_captures_are_rejected_before_any_stream_digest(self):
         command = self.lane["cases"][ISOLATION]["command"]
         for stream in ("stdout", "stderr"):
             capture = Path(command[stream + "_log"])
             capture.write_bytes(b"X" * 32769)
-            command["logs"][stream] = identity(capture)
-        result = self.replay()["cases"]
+            command["logs"][stream] = {**identity(capture), "size_bytes": 1}
+        with patch("m3_native_matrix.identity", wraps=identity) as digest:
+            result = self.replay()["cases"]
         self.assertEqual(result["pass"], [BUDGET])
         self.assertIn("capture budget", result["nonpassing"][ISOLATION]["reason"])
+        hashed = {Path(call.args[0]) for call in digest.call_args_list}
+        self.assertIn(Path(self.lane["cases"][BUDGET]["command"]["stdout_log"]), hashed)
+        rejected_streams = {Path(command["stdin"]["path"]), Path(command["stdout_log"]), Path(command["stderr_log"])}
+        self.assertTrue(hashed.isdisjoint(rejected_streams), hashed & rejected_streams)
 
     def test_all_public_c_cases_apply_to_the_five_native_targets(self):
         inventory = catalog()

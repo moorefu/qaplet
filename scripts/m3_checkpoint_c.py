@@ -92,16 +92,22 @@ def fingerprint(record):
     return {key: record[key] for key in ('sha256', 'size_bytes')}
 
 
-def bound_file(originals, record, expected):
-    fingerprint(record)
-    reason = f'Unexpected checkpoint original path: {record["path"]}'
-    require(isinstance(record['path'], str), reason)
+def bound_leaf(originals, recorded, expected):
+    """Bind a physical regular file without hashing or reading its contents."""
+    reason = f'Unexpected checkpoint original path: {recorded}'
+    require(isinstance(recorded, str), reason)
     leaf = originals.path(str(expected.parent)) / expected.name
     info = leaf.lstat()
     require(stat.S_ISREG(info.st_mode) and
             not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT, reason)
-    resolved = originals.path(record['path'])
+    resolved = originals.path(recorded)
     require(resolved == leaf and resolved.samefile(leaf), reason)
+    return resolved, info
+
+
+def bound_file(originals, record, expected):
+    fingerprint(record)
+    bound_leaf(originals, record['path'], expected)
     return originals.file(record)
 
 

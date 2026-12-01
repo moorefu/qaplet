@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 
 import m3_checkpoint_c as public_c
-from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, host_logs,
-                             native_launcher, record_path, require, selected_file, verify_interval,
-                             verify_receipt_lineage)
+from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, bound_leaf, fingerprint,
+                             host_logs, native_launcher, record_path, require, selected_file,
+                             verify_interval, verify_receipt_lineage)
 from m3_format_c import compile_consumer
 from node_oracle import supervised
 from startup import check_ci_commit
@@ -151,11 +151,18 @@ def verify_case(originals, row, mode, directory, case_id, launcher, target, used
             and command['max_output_bytes'] == OUTPUT_LIMIT, 'Process-view C actual invocation, timeout or exit differs')
     require(set(command['logs']) == {'stdout', 'stderr'}, 'Process-view C raw stream inventory differs')
     raw = {'stdin': command['stdin'], **command['logs']}
-    paths = {key: selected_file(originals, raw[key], capture / name) for key, name in STREAMS.items()}
-    require(all(same_actual_leaf(paths[key], local_capture / name) for key, name in STREAMS.items()),
-            'Process-view C capture is outside its actual case capture directory')
-    require(paths['stdin'].stat().st_size == 0, 'Process-view C stdin must be empty')
-    require(sum(paths[stream].stat().st_size for stream in ('stdout', 'stderr')) <= OUTPUT_LIMIT,
+    paths, sizes = {}, {}
+    for stream, name in STREAMS.items():
+        recorded = raw[stream]['path']
+        fingerprint(raw[stream])
+        expected = capture / name
+        require(record_path(recorded) == expected, 'Process-view C raw stream path differs')
+        path, info = bound_leaf(originals, recorded, expected)
+        require(same_actual_leaf(path, local_capture / name),
+                'Process-view C capture is outside its actual case capture directory')
+        paths[stream], sizes[stream] = path, info.st_size
+    require(sizes['stdin'] == 0, 'Process-view C stdin must be empty')
+    require(sizes['stdout'] + sizes['stderr'] <= OUTPUT_LIMIT,
             'Process-view C stdout and stderr exceed the combined capture budget')
     verify_interval(command)
     check_command(originals, command, passed=True)
