@@ -3,6 +3,7 @@
 """Build and verify ordinary public C module-format cases from the sealed SDK."""
 import os
 from pathlib import Path
+import re
 import stat
 
 import ape_helpers
@@ -28,6 +29,7 @@ SPEC = public_c.PackageBuild(SCOPE, 'sdk/node-format', (), {HOST: (SOURCE, SOURC
                             'node_format_consumers')
 OUTPUT = b'format public C: pass\n'
 OUTPUT_LIMIT = 65536
+TYPELESS_WARNING = re.compile(rb'\[MODULE_TYPELESS_PACKAGE_JSON\] Warning: [^\r\n]+\n')
 STREAMS = {'stdin': 'stdin.bin', 'stdout': 'stdout.log', 'stderr': 'stderr.log'}
 ENVIRONMENT_KEYS = ('QAPLET_FORMAT_HOST', 'QAPLET_FORMAT_ORACLE')
 RESOURCE_FIXTURES = {'entry.mjs', 'large.mjs', 'small.mjs', 'one/a.js', 'one/package.json',
@@ -36,6 +38,7 @@ METADATA_FIXTURES = {'entry.cjs', 'package.json', 'present/one.js', 'present/two
                      'absent/one.js', 'absent/two.js', 'absent/package.json', 'invalid/one.js',
                      'invalid/package.json', 'cache/one.js', 'cache/package.json'}
 LIFETIME_FIXTURES = {'entry.mjs', 'package.json', 'child.js'}
+WARNING_FIXTURES = {'entry.mjs', 'package.json', 'body.js'}
 REVIEWED_HOST_SHA256 = '7514d1a64d96eabef0a3fce20df52c82ca4887627b96910065e9eda82ce8dd2d'
 # Sorted relative paths, sizes and SHA-256 values for the final files the C Host
 # writes, including the callback replacements and the exact space-padded inputs.
@@ -52,6 +55,11 @@ FIXTURE_DIGESTS = {
     'native-byte': 'e3ad5d9f68eb692dd11d0287e6f825f674c62cb9a435cf26022436b1e5831740',
     'pending': '9204c6e5c3b3e2888f2c05d02a15a72fb2ed9d5032eb40203565326bcd23eacd',
     'stop': 'cad6e2427a072e0ac963915bd034154fdb0e8e15ca7a8e72628221f8f518edf4',
+    'entry-url': 'dfed0bcb0f86a3de23344251c90a2812cb76e0ca30ddaacc7e669d8ac42eac6f',
+    'candidate-close': '349b61dce783d31610f96475ba543d42d966fe20def8ad4ce0a66c70e79f6101',
+    'warning-byte': '1208bd45accc26fa4a5860a1812f8ccd9b7b6cb1b755895d4868caa933bffb56',
+    'warning-throw': 'dfc2cbff39bd15d91250861db8de5be04d484f54a5293fec2cb69a8ec5fc246a',
+    'warning-drain': '76f603fbf512ae6a827748cff4a3922afa03c686d2e62197dc03166d72e82eee',
 }
 
 
@@ -166,11 +174,15 @@ def verify_case(originals, row, name, mode, directory, launcher, target, used):
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, command['cwd'])
     refs = {'stdin': command['stdin'], **command['logs']}
     require(set(refs) == set(STREAMS), 'The format Host raw stream inventory differs')
-    require({key: checked_case_file(originals, refs[key], capture / filename, used).read_bytes()
-             for key, filename in STREAMS.items()} == {'stdin': b'', 'stdout': OUTPUT, 'stderr': b''},
-            'The format Host raw streams differ')
+    streams = {key: checked_case_file(originals, refs[key], capture / filename, used).read_bytes()
+               for key, filename in STREAMS.items()}
+    stderr = streams['stderr']
+    stderr_ok = TYPELESS_WARNING.fullmatch(stderr) is not None if mode == 'warning-drain' else stderr == b''
+    require(not streams['stdin'] and streams['stdout'] == OUTPUT and stderr_ok, 'The format Host raw streams differ')
     fixtures = row['fixtures']
-    expected = {'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES}
+    expected = {'metadata': METADATA_FIXTURES, 'pending': LIFETIME_FIXTURES, 'stop': LIFETIME_FIXTURES,
+                'entry-url': LIFETIME_FIXTURES, 'candidate-close': LIFETIME_FIXTURES,
+                'warning-throw': WARNING_FIXTURES, 'warning-drain': WARNING_FIXTURES}
     expected_files = expected.get(mode, RESOURCE_FIXTURES)
     require(isinstance(fixtures, dict) and set(fixtures) == expected_files, 'The format Host fixture inventory differs')
     expected_dirs = {name.rsplit('/', 1)[0] for name in expected_files if '/' in name}
