@@ -26,3 +26,5 @@ a.removeAllListeners();b.removeAllListeners();
 a.on('removeListener', () => { throw new Error('native shutdown invoked JS'); });
 a.on('retained', fn);check(2);
 globalThis.retainedEmitter = a;
+// Keep the entry pending until the public Host closes the live instance.
+await new Promise(() => {});

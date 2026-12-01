@@ -32,6 +32,7 @@ import m3_json_c
 import m3_package_c
 import m3_path_url_c
 import m3_process_diagnostics
+import m3_event_c
 import m3_process_view_c
 import m3_signals_c
 import m3_signals_cli
@@ -70,6 +71,8 @@ CYCLE_TIMEOUT = 300
 PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_process_view_c.SCOPE: m3_process_view_c,
             m3_process_diagnostics.SCOPE: m3_process_diagnostics,
+            m3_event_c.SDK_LISTENERS.scope: m3_event_c.SDK_LISTENERS,
+            m3_event_c.WARNING_RETIREMENT.scope: m3_event_c.WARNING_RETIREMENT,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,

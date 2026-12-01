@@ -5,6 +5,7 @@ if (Object.prototype.toString.call(new EventEmitter()) !== '[object Object]') th
 for (let i = 0; i < 6000; ++i) {
   const e = new EventEmitter();
   e.on('cycle', () => e);
+  if (i === 0) check(1);
   const pressure = new Array(10000).fill(i);
   if (pressure[9999] !== i) throw new Error('pressure result');
 }
