@@ -54,3 +54,5 @@
 2026-11-30，冻结第五轮供件新增 Buffer 实际差分，在 Windows x64 与 Ubuntu WSL x64 各通过 18 项必需目录和 13 项补充夹具。改写固定夹具或原始输出时，读取器拒绝被改写的 `09-construction`。这一分数对应原夹具的断言，`Buffer.allocUnsafe` 的独立存储断言、C 限额与 NaN 表示由各自专项提供。子进程的 25 项 Windows 与 27 项 Ubuntu 原件也已在工作树清理后复核。其它三个原生目标及剩余目录仍待验，执行状态保留为 `in_progress`。[新增验收及原件](../validation-github-ci.md#新增原生用例与-64-kib-验收)
 
 2026-12-01，第七轮原版 Commander 在五个 GitHub 原生目标各通过 12 项，独立读取原件确认 60 项。三平台历史 C9 的 1,000／100 通过。两份同提交 Windows 原件均在 Node 混合的稳定 OPEN 资源断言失败。实际辅助执行者回收修复和 CJS U+0000 修复进入第八轮。第七轮五行严格矩阵仍各有 295–304 个必需项未运行，执行状态为 `in_progress`。[第七轮 GitHub 验收](../validation-github-ci.md#第七轮-github-验收) · [第八轮候选](../validation-github-ci.md#第八轮候选)
+
+2026-12-01，第九轮五端耐久和当前已计分项通过，旧 Oracle 作业失败保留原件。第十轮接入 18 项模块格式和 7 项检查点差分，五端耐久仍通过。Intel Mac 的 12-long-query 触发实际产品活跃期限，四端通过。最新矩阵各有 270–279 项必需合同仍未运行，本票继续为 in_progress。[第九、十轮 GitHub 原件与独立回读](../validation-github-ci.md#第九轮-github-验收)
