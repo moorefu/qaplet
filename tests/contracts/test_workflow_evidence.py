@@ -297,26 +297,68 @@ class EvidenceSelection(unittest.TestCase):
 
 
 class NativeArchiveStaging(unittest.TestCase):
+    def make_selection(self, repo):
+        manifest = repo / "selection.json"
+        lane = "out/m3-ci/results/package-cache-files"
+        artifacts = []
+        for number, name, member, data in (
+            (151, "m3-native", lane + "/lane.json", b"original receipt"),
+            (152, "m3-native-oracle", "package-cache-files/oracle/observe.json", b"original observation"),
+        ):
+            archive = repo / (name + ".zip")
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(member, data)
+            artifacts.append({"id": number, "name": name + "-linux-x64-" + "a" * 40 + "-1",
+                              "archive": {"path": archive.name,
+                                          "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                                          "size_bytes": archive.stat().st_size}})
+        write(manifest, {"schema_version": 1, "artifacts": artifacts})
+        return manifest, lane
+
+    def test_native_staging_rejects_windows_output_and_report_path_aliases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            manifest, lane = self.make_selection(repo)
+            for suffix, label in ((".", "dot"), (" ", "space")):
+                for kind in ("report", "reservation", "report-parent", "report-leaf"):
+                    with self.subTest(suffix=suffix, kind=kind):
+                        parent = repo / "out" / (kind + "-" + label)
+                        report = parent / "receipt.json"
+                        destination = parent / "replay"
+                        if kind == "report":
+                            destination = parent / (report.name + suffix) / "replay"
+                        elif kind == "reservation":
+                            destination = parent / (".receipt.json.m3-native" + suffix) / "replay"
+                        elif kind == "report-parent":
+                            report = parent / ("replay" + suffix) / report.name
+                        else:
+                            report = report.with_name(report.name + suffix)
+                        result = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                                     "--output-dir", destination, "--report", report)
+                        if os.name == "nt":
+                            # The report, reservation and replay must all stay absent.
+                            self.assertFalse(parent.exists(), result.stdout + result.stderr)
+                            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                            terminal = json.loads(result.stdout)
+                            self.assertEqual(terminal["status"], "fail")
+                            self.assertIsNone(terminal["report"])
+                            self.assertIn("path alias", terminal["reason"])
+                            self.assertNotIn("Traceback", result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertEqual(json.loads(report.read_bytes())["status"], "pass")
+                            self.assertEqual((destination / lane / "lane.json").read_bytes(), b"original receipt")
+                            self.assertEqual((destination / lane / "oracle/observe.json").read_bytes(),
+                                             b"original observation")
+
     def test_concurrent_native_staging_preserves_the_successful_report(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp).resolve()
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            manifest, destination = repo / "selection.json", repo / "out/replay"
+            manifest, lane = self.make_selection(repo)
+            destination = repo / "out/replay"
             report = destination.with_suffix(".json")
-            lane = "out/m3-ci/results/package-cache-files"
-            artifacts = []
-            for number, name, member, data in (
-                (151, "m3-native", lane + "/lane.json", b"original receipt"),
-                (152, "m3-native-oracle", "package-cache-files/oracle/observe.json", b"original observation"),
-            ):
-                archive = repo / (name + ".zip")
-                with zipfile.ZipFile(archive, "w") as bundle:
-                    bundle.writestr(member, data)
-                artifacts.append({"id": number, "name": name + "-linux-x64-" + "a" * 40 + "-1",
-                                  "archive": {"path": archive.name,
-                                              "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-                                              "size_bytes": archive.stat().st_size}})
-            write(manifest, {"schema_version": 1, "artifacts": artifacts})
             argv = ["ci_evidence.py", "stage-m3-native", "--repo", str(repo), "--manifest", str(manifest),
                     "--output-dir", str(destination), "--report", str(report)]
 

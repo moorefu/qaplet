@@ -27,6 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def guard_report_target(args):
+    if args.operation == "stage-m3-native" and os.name == "nt":
+        # Win32 can trim these suffixes when creating a missing directory, even after resolve().
+        for path in (args.output_dir, args.report):
+            for part in path.parts:
+                if part not in (path.anchor, "..") and part.endswith((".", " ")):
+                    raise ValueError("Native staging path alias caused by a trailing dot or space: " + repr(part))
     target = args.report.resolve()
     if args.operation in ('status', 'select-artifacts', 'finalize'):
         from ci_observation import guard
