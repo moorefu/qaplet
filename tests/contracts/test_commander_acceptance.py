@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,77 @@ import commander_acceptance as commander
 from m3_native_matrix import Originals
 import npm_inputs
 from workflow_support import identity
+
+
+class CommanderFileFieldsContract(unittest.TestCase):
+    def test_windows_file_rejection_preserves_both_observed_path_spellings(self):
+        captures = (
+            (r'F:\qaplet-m3-build-work-20261201\out\local-useful-cli-bd96f970-46859268583'
+             r'\win-x64\file-fields-raw\missing-file\product',
+             r'F:\qaplet-m3-build-work-20261201\out\local-useful-cli-bd96f970-46859268583'
+             r'\win-x64\file-fields-raw\missing-file\product\missing.txt', 'drive-absolute'),
+            (r'C:\Temp\qaplet-commander-_nf7ija9',
+             r'\Temp\qaplet-commander-_nf7ija9\missing.txt', 'drive-rooted'),
+        )
+        case = next(case for case in commander.file_field_cases() if case.name == 'missing-file')
+        for cwd, path, spelling in captures:
+            with self.subTest(spelling=spelling):
+                command = dict(cwd=cwd, exit_code=0, supervisor_reason=None)
+                fields = dict(errorClass='Error', name='Error', present=['code', 'errno', 'syscall', 'path'],
+                              fields=dict(code='ENOENT', errno=-4058, syscall='open', path=path))
+                with patch.object(commander.os, 'name', 'nt'):
+                    observed = commander.evaluate_output(case, 'product', command, commander.FILE_ERRORS,
+                                                         json.dumps(fields), '', None, True, True)
+                self.assertTrue(all(observed['checks'].values()), observed)
+                self.assertEqual(observed['error_fields'], fields)
+                self.assertEqual(observed['path_spelling'], spelling)
+
+    def test_windows_file_rejection_rejects_wrong_paths_and_fields(self):
+        case = next(case for case in commander.file_field_cases() if case.name == 'missing-file')
+        command = dict(cwd=r'F:\retained\product', exit_code=0, supervisor_reason=None)
+        fields = dict(code='ENOENT', errno=-4058, syscall='open', path=r'F:\retained\product\missing.txt')
+        mutations = (
+            dict(path=r'D:\retained\product\missing.txt'),
+            dict(path=r'F:\retained\oracle\missing.txt'),
+            dict(path=r'\retained\oracle\missing.txt'),
+            dict(path=r'F:\retained\product\other.txt'),
+            dict(path=r'F:\retained\product\.\missing.txt'),
+            dict(path='missing.txt'),
+            dict(path=None),
+            dict(code='ENOTDIR'),
+            dict(errno=-4052),
+            dict(errno=-4058.0),
+            dict(syscall='stat'),
+            dict(dest='unexpected.txt'),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                stdout = json.dumps(dict(errorClass='Error', name='Error', present=list(fields),
+                                         fields=fields | mutation))
+                with patch.object(commander.os, 'name', 'nt'):
+                    observed = commander.evaluate_output(case, 'product', command, commander.FILE_ERRORS,
+                                                         stdout, '', None, True, True)
+                self.assertFalse(observed['checks']['stdout'], observed)
+
+        fields['path'] = r'\retained\product\missing.txt'
+        stdout = json.dumps(dict(errorClass='Error', name='Error', present=list(fields), fields=fields))
+        with patch.object(commander.os, 'name', 'nt'):
+            observed = commander.evaluate_output(case, 'oracle', command, commander.FILE_ERRORS,
+                                                 stdout, '', None, True, True)
+        self.assertFalse(observed['checks']['stdout'], observed)
+
+    def test_windows_file_rejection_retains_failed_completion_checks(self):
+        case = next(case for case in commander.file_field_cases() if case.name == 'missing-file')
+        fields = dict(code='ENOENT', errno=-4058, syscall='open', path=r'F:\retained\product\missing.txt')
+        stdout = json.dumps(dict(errorClass='Error', name='Error', present=list(fields), fields=fields))
+        for exit_code, reason, failed in ((1, None, 'exit_code'), (0, 'timeout', 'supervisor')):
+            with self.subTest(failed=failed):
+                command = dict(cwd=r'F:\retained\product', exit_code=exit_code, supervisor_reason=reason)
+                with patch.object(commander.os, 'name', 'nt'):
+                    observed = commander.evaluate_output(case, 'product', command, commander.FILE_ERRORS,
+                                                         stdout, '', None, True, True)
+                self.assertTrue(observed['checks']['stdout'], observed)
+                self.assertFalse(observed['checks'][failed], observed)
 
 
 class CommanderReplayContract(unittest.TestCase):

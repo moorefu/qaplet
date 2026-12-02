@@ -86,18 +86,22 @@ def file_field_cases():
     return cases
 
 
-def expected_file_fields(case, side, cwd):
+def expected_file_fields(case, side, cwd, observed_path):
     code, operand = case.file_error
     path, path_spelling = operand, 'argument'
     if os.name == 'nt':
         root = PureWindowsPath(cwd)
-        if not root.is_absolute() or not root.drive:
+        if not root.is_absolute() or not re.fullmatch(r'[A-Za-z]:', root.drive):
             raise ValueError('The Windows fixture directory must have a measured drive')
         path = str(root / operand)
-        path_spelling = 'drive-absolute' if side == 'oracle' else 'drive-rooted'
-        if side == 'product':
-            path = path[len(root.drive):]
-        elif case.name == 'nested-regular-file':
+        path_spelling = 'drive-absolute'
+        # Older Qaplet builds reported this exact path without the drive prefix.
+        rooted = path[len(root.drive):]
+        if side == 'product' and observed_path == rooted:
+            path, path_spelling = rooted, 'drive-rooted'
+        if observed_path != path:
+            path_spelling = None
+        if side == 'oracle' and case.name == 'nested-regular-file':
             code = 'ENOENT'
         errno = {'ENOENT': -4058, 'EISDIR': -4068, 'EPERM': -4048, 'ENOTDIR': -4052}[code]
     else:
@@ -150,12 +154,16 @@ def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, 
                   stderr=all(part in stderr for part in case.stderr) if case.stderr else not stderr)
     fields = expected_fields = path_spelling = None
     if fixture == FILE_ERRORS:
-        expected_fields, path_spelling = expected_file_fields(case, side, command['cwd'])
         try:
             fields = json.loads(stdout)
         except ValueError:
             pass
-        checks['stdout'] = fields == expected_fields
+        observed_path = None
+        if isinstance(fields, dict) and isinstance(fields.get('fields'), dict):
+            observed_path = fields['fields'].get('path')
+        expected_fields, path_spelling = expected_file_fields(case, side, command['cwd'], observed_path)
+        checks['stdout'] = (fields == expected_fields and
+                            (os.name != 'nt' or type(fields['fields']['errno']) is int))
     elif case.file_error:
         match = re.fullmatch(r'qaplet-transform: ([A-Z0-9_]+) \(([a-z]+)\) (.+)\n', stderr)
         if match:
@@ -344,12 +352,19 @@ def run(args, raw, report):
         checks_pass = all(left['checks'].values()) and all(right['checks'].values())
         if args.file_error_fields:
             record['operand'] = case.file_error[1]
-            if checks_pass and os.name == 'nt':
-                record['status'] = 'documented_difference'
-                record['differing_fields'] = ['path']
-                if case.name == 'nested-regular-file':
-                    record['differing_fields'].extend(['code', 'errno'])
-            elif checks_pass and left['error_fields'] == right['error_fields']:
+            if not checks_pass:
+                continue
+            if os.name == 'nt':
+                # Each side has a different workspace. Compare path forms only
+                # after both reports establish their exact owned operand path.
+                differences = ['path'] if left['path_spelling'] != right['path_spelling'] else []
+                differences.extend(field for field in ('code', 'errno')
+                                   if left['error_fields']['fields'][field] != right['error_fields']['fields'][field])
+                if differences:
+                    record.update(status='documented_difference', differing_fields=differences)
+                else:
+                    record['status'] = 'match'
+            elif left['error_fields'] == right['error_fields']:
                 record['status'] = 'match'
             continue
         outputs_match = matching_outputs(case, left, right)
