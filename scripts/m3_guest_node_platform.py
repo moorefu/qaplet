@@ -297,18 +297,20 @@ def verify_app_bundle(bundle, sources):
                     'Guest app bundle changed original bytes: ' + member.name)
 
 
-def replay(args, bundle, evidence, report):
+def replay(args, bundle, evidence, report, *, bind_transport=None):
     sources, npm = app_sources(args, evidence)
     verify_app_bundle(bundle, sources)
     files, catalog, producer, lock = selected_inputs(args, bundle, evidence)
     selections = platform_selection(args, producer)
+    if bind_transport:
+        files = bind_transport(args.manifest, files, selections)
     guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, catalog,
                                     selections=selections)
     if args.side == 'sdk':
         observed = {}
         for name in ('general', 'readline'):
             case = cases['m3-sdk-terminal-' + name]
-            body = json.loads(evidence.read(case['stdout_log']))['observation']
+            body = evidence.json(case['stdout_log'])['observation']
             modes = base64.b64decode(body['raw']['tty-sdk-modes.ndjson'], validate=True).splitlines()
             routes = READLINE_ROUTES if name == 'readline' else {'natural', 'exception', 'exit', 'stop', 'failed', 'close', 'stream-close', 'limits'}
             require(body['status'] == 'pass' and all(body['checks'].values()) and
@@ -330,6 +332,8 @@ def replay(args, bundle, evidence, report):
         oracle_bundle = args.oracle_manifest.parent / 'apps.tar.gz'
         verify_app_bundle(oracle_bundle, sources)
         oracle_files, oracle_catalog, _, _ = selected_inputs(other, oracle_bundle, evidence)
+        if bind_transport:
+            oracle_files = bind_transport(args.oracle_manifest, oracle_files, selections)
         oracle_guest, other_cases = replay_transport(evidence, report, args.oracle_guest_report, args.oracle_manifest,
                                                     oracle_files, oracle_catalog, selections=selections)
         cases.update(other_cases)
@@ -338,13 +342,13 @@ def replay(args, bundle, evidence, report):
         for name in names:
             if domain == 'tty' and name in TTY_PRODUCT_ONLY:
                 product = cases[f'm3-{domain}-{name}-product']
-                result = json.loads(evidence.read(product['stdout_log']))['observation']
+                result = evidence.json(product['stdout_log'])['observation']
                 require(result['status'] == 'pass' and all(result['checks'].values()), 'Borrowed terminal output retired early')
                 observations[domain + '-' + name] = {'product': product['stdout_log'],
                     'oracle_scope': 'Qaplet ownership contract. Fixed Node retains the input isRaw property on directional close.'}
                 continue
             records = {side: cases[f'm3-{domain}-{name}-{side}'] for side in ('product', 'oracle')}
-            results = {side: json.loads(evidence.read(record['stdout_log'])) for side, record in records.items()}
+            results = {side: evidence.json(record['stdout_log']) for side, record in records.items()}
             verified_pair(domain, name, results['product'], results['oracle'], guest)
             observations[domain + '-' + name] = {side: record['stdout_log'] for side, record in records.items()}
     report.update(status='pass', evidence_verified=True, product_guest=guest, oracle_guest=oracle_guest, oracle_flags=lock['flags'],
