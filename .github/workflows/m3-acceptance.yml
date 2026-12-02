@@ -148,6 +148,11 @@
           "run": "python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build sealed Path/URL heap pressure and wrapped GC Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C format Host",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -553,6 +558,11 @@
           "name": "Run sealed-package public Path/URL C contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
+        },
+        {
+          "name": "Run sealed Path/URL heap pressure and wrapped GC contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-engine-c"
         },
         {
           "name": "Replay public C exit and finish contracts",

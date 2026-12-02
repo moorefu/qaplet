@@ -109,6 +109,43 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c')
 
+    def test_path_url_engine_c_uses_split_ubuntu_supply_and_archives_all_native_results(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        build, = [step for step in supply if 'build-path-url-engine-c ' in step.get('run', '')]
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply.index(seal), supply.index(build))
+        self.assertLess(supply.index(build), supply.index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-path-url-engine-c '
+                                       '--supply out/m3-ci/supply --commit ${{ github.sha }}')
+        self.assertNotIn('continue-on-error', build)
+
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane path-url-engine-c ' in step.get('run', '')]
+        results, = [step for step in native if step.get('with', {}).get('name', '').startswith('m3-native-')]
+        self.assertLess(native.index(run), native.index(results))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-engine-c '
+                                     '--supply out/m3-ci/supply --commit ${{ github.sha }} '
+                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                     '--output out/m3-ci/results/path-url-engine-c')
+        self.assertNotIn('continue-on-error', run)
+        self.assertTrue(results['uses'].startswith('actions/upload-artifact@'))
+        self.assertEqual(results['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
+        self.assertIs(results['with']['include-hidden-files'], True)
+
+        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include']}
+        self.assertEqual(targets, set(m3_ci.TARGETS))
+        cases = m3_ci.catalog()['cases']
+        for case_id in ('08-c-precheck-heap', '08-c-heap', '08-c-gc'):
+            with self.subTest(case=case_id):
+                self.assertEqual(set(cases[case_id]['applicable']), targets)
+                self.assertEqual(cases[case_id]['c_route']['lane'], 'path_url_engine_c')
+
     def test_stream_c_routes_an_ubuntu_link_to_all_five_native_targets(self):
         for lane in ('stream-c', 'stream-budget-c'):
             with self.subTest(lane=lane):
