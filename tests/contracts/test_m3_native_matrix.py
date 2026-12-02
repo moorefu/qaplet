@@ -1318,6 +1318,83 @@ class ModuleFormatRouteContract(unittest.TestCase):
                         self.assertEqual(outcome['warning']['count'], 1)
                         self.assertEqual(outcome['warning']['code'], 'MODULE_TYPELESS_PACKAGE_JSON' if typeless else None)
 
+    def test_native_module_format_replay_requires_provider_signing_files(self):
+        import m3_module_format_os as module_format
+        from m3_native_matrix import CI_SUPPLY, replay_public_cases
+        from node_oracle import LOCK
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            provider, oracle = root / "provider", root / "oracle"
+            provider.mkdir()
+            oracle.mkdir()
+
+            def signing_original(name, data):
+                source = provider / name
+                source.write_bytes(data)
+                (oracle / name).write_bytes(data)
+                return identity(source)
+
+            lock = signing_original(LOCK.name, LOCK.read_bytes())
+            acquisition = {
+                "ci": None, "lock": lock, "checksums": signing_original("SHASUMS256.txt", b"checksums"),
+                "signature": {
+                    "original": signing_original("SHASUMS256.txt.sig", b"signature"),
+                    "keyring": signing_original("release-key.gpg", b"keyring"),
+                    "command": {"logs": {stream: signing_original(f"signature.{stream}.log", stream.encode())
+                                         for stream in ("stdout", "stderr")}},
+                },
+            }
+            selected, staged = provider / "acquisition.json", oracle / "acquisition.json"
+            write_json(selected, acquisition)
+            staged.write_bytes(selected.read_bytes())
+            cli = root / module_format.CLI
+            cli.parent.mkdir(parents=True)
+            cli.write_bytes(b"product")
+            product = root / "qaplet.com"
+            product.write_bytes(cli.read_bytes())
+            collector = root / Path(module_format.__file__).name
+            collector.write_bytes(Path(module_format.__file__).read_bytes())
+            handoff = {"schema": CI_SUPPLY, "source": "a" * 40, "recipe": "recipe", "sdk": "sdk",
+                       "supplier": {"path": str(root / "sdk/build.json")}, "primary_artifacts": [identity(cli)]}
+            supply_file = root / "lineage.json"
+            write_json(supply_file, handoff)
+            supply = identity(supply_file)
+            lane_file = root / "lane.json"
+            write_json(lane_file, {**handoff, "schema": "qaplet-m3-ci-lane.v1", "scope": module_format.SCOPE,
+                                  "target": "win-x64", "formal_m3": False, "lineage": supply, "ci": None,
+                                  "consumer": {"commit": handoff["source"], "working_tree_dirty": False},
+                                  "collector": identity(collector), "product": identity(product),
+                                  "oracle": {"acquisition": identity(staged), "probe": {}},
+                                  "loader": {"status": "not_applicable", "route": "Windows PE CreateProcess"},
+                                  "evidence_directory": str(root), "workspace": str(root)})
+            producer = {
+                "ci": None, "sdk_recipe": {"files": [{**identity(ROOT / module_format.ORIGINAL),
+                                                      "path": module_format.ORIGINAL}]},
+                "artifacts": [{**identity(cli), "name": "qaplet", "audit": {"status": "pass"}}],
+                "package": {"members": [{**identity(cli), "file": "qaplet.com"}]},
+            }
+
+            def rejection():
+                row = {"cases": {"pass": [], "not_run": list(module_format.CASES), "nonpassing": {}}}
+                replay_public_cases(Originals([]), {"module_format_os": identity(lane_file)}, "win-x64",
+                                    supply, handoff, row, oracle_acquisition=identity(selected))
+                self.assertEqual(row["cases"]["not_run"], list(module_format.CASES))
+                return row["module_format_os"]["error"]
+
+            with (patch.object(module_format, "checked_sdk", return_value=(producer, None)),
+                  patch.object(module_format, "verify_host"),
+                  patch.object(module_format, "preflight_oracle_profile"),
+                  patch("m3_native_matrix.verify_signed_acquisition",
+                        side_effect=ValueError("reached signature verification"))):
+                self.assertEqual(rejection(), "reached signature verification")
+                original = provider / LOCK.name
+                original.unlink()
+                self.assertIn(LOCK.name, rejection())
+                original.hardlink_to(oracle / LOCK.name)
+                self.assertIn("same physical case file", rejection())
+
+
     def test_catalog_routes_only_source_asserted_module_format_contracts(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
