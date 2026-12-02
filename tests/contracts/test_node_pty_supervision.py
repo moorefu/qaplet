@@ -195,6 +195,36 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.directory = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.session = self.directory / 'session.txt'
 
+    def test_readline_waits_for_resize_and_line_before_sending_followup_input(self):
+        payload = node_tty_pty.READLINE_PAYLOAD[:-1]
+        script = fr"""
+import fcntl, os, select, struct, termios, tty
+before = termios.tcgetattr(0)
+tty.setraw(0)
+os.write(1, b'tty:ready\n')
+assert not select.select([0], [], [], .15)[0], 'input preceded the resize result'
+dimensions = fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))
+assert struct.unpack('HHHH', dimensions)[:2] == (33, 100), dimensions
+os.write(1, b'tty:resized 100x33\n')
+received = bytearray()
+while len(received) < {len(payload)}:
+    received.extend(os.read(0, {len(payload)} - len(received)))
+assert received == {payload!r}, received
+assert not select.select([0], [], [], .15)[0], 'interrupt preceded the line result'
+os.write(1, {node_tty_pty.READLINE_OUTPUT!r} + b'\n')
+assert os.read(0, 1) == bytes([3])
+os.write(1, b'readline:raw-ctrl-c\n')
+termios.tcsetattr(0, termios.TCSANOW, before)
+os.write(1, b'readline:restored\n')
+"""
+        log = self.directory / 'terminal.log'
+        fixture = self.directory / 'readline.py'
+        fixture.write_text(script, encoding='utf-8')
+        result = node_tty_pty.run([sys.executable, str(fixture)], log, 'readline', cwd=self.directory)
+        self.assertEqual(result['status'], 'pass', (result, log.read_bytes()))
+        self.assertEqual([action['byte'] for action in result['actions'] if 'byte' in action],
+                         list(node_tty_pty.READLINE_PAYLOAD))
+
     def session_ids(self):
         return tuple(map(int, self.session.read_text(encoding='utf-8').split()))
 

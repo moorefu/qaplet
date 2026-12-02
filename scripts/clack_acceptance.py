@@ -8,6 +8,7 @@ from m3_tty import int_words, posix_mode, raw_posix_mode
 from node_clack import CASES, FIXTURES, SDK_CASES, SDK_COMMON, compare_filesystem_errors
 from node_clack_terminal import TERMINAL_BUDGET, WINDOWS_JOB_BUDGET, outcomes
 from node_oracle import TARGETS as NATIVE_TARGETS, require_native_host
+from node_tty_evidence import posix_status_flags_restored
 from workflow_support import identity
 
 TARGETS = tuple(NATIVE_TARGETS)
@@ -162,7 +163,8 @@ def replay_case(originals, observation, path, raw, case, launch, host, target, c
         raw_ready = before != raw_mode and raw_posix_mode(raw_mode, target)
         require(posix_mode(before, target) and posix_mode(after, target), 'Missing native PTY termios mode')
         flags = cleanup['flags_before_after']
-        restored = before == after and int_words(flags, 2) and flags[0] == flags[1]
+        restored = (before == after and int_words(flags, 2)
+                    and posix_status_flags_restored(*flags, darwin=NATIVE_TARGETS[target][0] == 'Darwin'))
         require('console_job' not in observation, 'PTY capture unexpectedly uses a Console Job')
     require((raw_mode is None) if case == 'eof' else raw_ready, 'Missing raw terminal mode observation')
     require(cleanup['terminal_restored'] is True and cleanup['borrower_usable'] is True,

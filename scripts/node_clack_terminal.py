@@ -14,6 +14,7 @@ import time
 from foundation import host_facts
 from node_tty_pty import (PtySessionChild, capture_pty, drain_pty, kill_pty_group, launch_pty, observe_retired_terminal,
                           terminal_mode, write_pty)
+from node_tty_evidence import posix_status_flags_restored
 from workflow_support import identity, write_json
 
 LABEL = '中e\u0301🙂'
@@ -185,7 +186,9 @@ class PosixTerminal:
         cleanup = {'supervisor_killed': killed, 'forced_group_actions': forced_group_actions,
                    'process_reaped': self.child.returncode is not None,
                    'modes_before_raw_after': [self.before, self.raw, after],
-                   'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
+                   'flags_before_after': [self.flags, flags],
+                   'terminal_restored': self.before == after and
+                   posix_status_flags_restored(self.flags, flags, darwin=sys.platform == 'darwin'),
                    'borrower_usable': usable}
         if error is not None:
             cleanup['error'] = error

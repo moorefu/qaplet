@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from foundation import host_facts
-from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD
+from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, posix_status_flags_restored
 from workflow_support import identity, now, write_json
 
 PTY_WATCHDOG_SECONDS = 10
@@ -444,6 +444,9 @@ def run(command, log, case, cwd=None, *, env=None):
         for accepted in write_pty(master, bytes((byte,)), transcript, deadline):
             actions.append({'operation': 'write PTY master', 'byte': byte, 'written': len(accepted)})
 
+    def observed_line(marker):
+        return marker + b'\n' in transcript or marker + b'\r\n' in transcript
+
     master, slave = pty.openpty()
     error = None
     try:
@@ -457,6 +460,7 @@ def run(command, log, case, cwd=None, *, env=None):
         deadline = time.monotonic() + PTY_WATCHDOG_SECONDS
         raw = None
         ready = False
+        readline_input_sent = readline_ctrl_c_sent = False
         try:
             child.poll()
             while time.monotonic() < deadline:
@@ -487,11 +491,23 @@ def run(command, log, case, cwd=None, *, env=None):
                             actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
                     if case != 'resize':
                         raw = terminal_mode(slave)
-                        payload = {'unicode': UNICODE_PAYLOAD, 'readline': READLINE_PAYLOAD}.get(case, b'\x03')
-                        for byte in payload:
+                        if case != 'readline':
+                            payload = UNICODE_PAYLOAD if case == 'unicode' else b'\x03'
+                            for byte in payload:
+                                write_byte(byte)
+                                if case == 'unicode':
+                                    time.sleep(0.01)
+                elif case == 'readline' and ready:
+                    # Let the application observe resize before editing. If it exits
+                    # before submitting the line, another Ctrl+C could flush its diagnostics.
+                    if not readline_input_sent and observed_line(b'tty:resized 100x33'):
+                        for byte in READLINE_PAYLOAD[:-1]:
                             write_byte(byte)
-                            if case in ('unicode', 'readline'):
-                                time.sleep(0.01)
+                            time.sleep(0.01)
+                        readline_input_sent = True
+                    elif readline_input_sent and not readline_ctrl_c_sent and observed_line(READLINE_OUTPUT):
+                        write_byte(READLINE_PAYLOAD[-1])
+                        readline_ctrl_c_sent = True
                 if child.poll() is not None:
                     break
         except (OSError, RuntimeError) as failure:
@@ -522,7 +538,7 @@ def run(command, log, case, cwd=None, *, env=None):
                           PTY_TRANSCRIPT_LIMIT - len(transcript))
         checks = {
             'mode_restored': before == after,
-            'flags_restored': shared_flags == after_flags,
+            'flags_restored': posix_status_flags_restored(shared_flags, after_flags, darwin=sys.platform == 'darwin'),
             'borrower_usable': usable,
             'process_reaped': child.returncode is not None,
             'exit_ok': child.returncode == (expected_exit if signal_case else 0) and not killed,

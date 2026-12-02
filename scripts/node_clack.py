@@ -22,7 +22,7 @@ CLACK_DRIVERS = ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.
 
 
 def driver_names(target):
-    return CLACK_DRIVERS if target == 'win-x64' else (*CLACK_DRIVERS, 'node_tty_pty.py')
+    return CLACK_DRIVERS if target == 'win-x64' else (*CLACK_DRIVERS, 'node_tty_pty.py', 'node_tty_evidence.py')
 
 
 def inventory(path):

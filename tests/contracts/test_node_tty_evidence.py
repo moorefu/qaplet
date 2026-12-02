@@ -59,7 +59,7 @@ class NativeHandleLimit(unittest.TestCase):
             command = dict(argv=['host.com'], cwd=str(directory), case='host', host=host, inputs=[], actions=[],
                            started_at='2026-12-01T00:00:00+00:00', finished_at='2026-12-01T00:00:01+00:00',
                            terminal_mode_before_raw_after=[terminal, None, terminal], flags_before_after=[2, 2],
-                           checks={'process_reaped': True}, exit_hook=None, busy_gate=None, exit_code=0,
+                           checks={'process_reaped': True, 'flags_restored': True}, exit_hook=None, busy_gate=None, exit_code=0,
                            timed_out_and_killed=False, profile={'term': 'xterm-256color', 'columns': 80, 'rows': 24})
 
             def replay(snapshots):

@@ -14,7 +14,7 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, PackageBuild
                              verify_receipt_lineage)
 from m3_format_c import compile_consumer
 from node_oracle import TARGETS as NATIVE_TARGETS
-from node_tty_evidence import native_handle_limit_proven, restoration_proven
+from node_tty_evidence import native_handle_limit_proven, posix_status_flags_restored, restoration_proven
 from workflow_support import identity, write_json
 
 
@@ -420,9 +420,10 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
     else:
         verify_posix_host(command['host'], lane_host, target)
         before, active, after = command['terminal_mode_before_raw_after']
+        flags = command['flags_before_after']
         require(posix_mode(before, target) and before == after and posix_mode(after, target)
-                and int_words(command['flags_before_after'], 2)
-                and command['flags_before_after'][0] == command['flags_before_after'][1],
+                and int_words(flags, 2) and command['checks']['flags_restored'] is True
+                and posix_status_flags_restored(*flags, darwin=NATIVE_TARGETS[target][0] == 'Darwin'),
                 'Controlling PTY mode or shared flags were not restored')
         if case_id in (RAW, UNICODE):
             require(before != active and raw_posix_mode(active, target), 'Controlling PTY raw mode differs')

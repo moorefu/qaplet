@@ -11,6 +11,13 @@ READLINE_ROUTES = {'natural', 'raw-rollback', 'exception', 'exit', 'stop', 'fail
 READLINE_RECORDS = 'readline:console-records=中e\u0301🙂'.encode()
 
 
+def posix_status_flags_restored(before, after, *, darwin):
+    # XNU exposes FWASWRITTEN in F_GETFL after the first successful write.
+    # F_SETFL cannot clear it. Only its addition is compatible with restoration.
+    return (type(before) is int and before >= 0 and type(after) is int and after >= 0
+            and (after == before or (darwin and after == (before | 0x10000))))
+
+
 def restoration_proven(modes, routes):
     return (len(modes) == len(routes) and {mode['route'] for mode in modes} == routes
             and all(mode['before'] == mode['after'] != mode['raw'] for mode in modes))

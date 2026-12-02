@@ -19,7 +19,7 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, Pac
 from m3_format_c import compile_consumer
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 from node_oracle import supervised
-from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES
+from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES, posix_status_flags_restored
 from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS
 from startup import check_ci_commit
 from workflow_support import identity, write_json
@@ -280,7 +280,8 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
     flags = command['flags_before_after']
     raw_mask = tty.posix_raw_mask(target)
     require(tty.posix_mode(before, target) and tty.posix_mode(after, target) and before == after
-            and before[3] & raw_mask == raw_mask and tty.int_words(flags, 2) and flags[0] == flags[1],
+            and before[3] & raw_mask == raw_mask and tty.int_words(flags, 2)
+            and posix_status_flags_restored(*flags, darwin=target.startswith('darwin-')),
             'Readline PTY complete mode or file status flags were not restored')
     display = paths[tty.PTY_LOG].read_bytes().replace(b'\r\n', b'\n')
     require(display.endswith(b'tty:borrower\n'), 'Readline PTY borrower write did not survive')

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import m3_tty
 from m3_native_matrix import Originals, catalog
 from m3_tty import (CONSOLE_LOGS, PTY_LOG, RAW, RAW_LIMITS, RESIZE, UNICODE, preflight, raw_names, record_path,
                     posix_mode, raw_posix_mode, source_fixture)
@@ -37,6 +38,52 @@ class NativeTtyTests(unittest.TestCase):
             self.assertTrue(raw_posix_mode(linux_raw, target))
             self.assertFalse(raw_posix_mode(linux_cooked, target))
             self.assertFalse(posix_mode(darwin_raw, target))
+
+    def test_pty_replay_checks_all_flags_except_darwin_write_history(self):
+        for target, system, arch in (('darwin-arm64', 'Darwin', 'aarch64'), ('darwin-x64', 'Darwin', 'x86_64'),
+                                      ('linux-arm64', 'Linux', 'aarch64'), ('linux-x64', 'Linux', 'x86_64')):
+            darwin = system == 'Darwin'
+            host = dict(os=system, cpu=arch, execution_arch=arch, execution_mode='native',
+                        kernel='test', page_size=16384 if target == 'darwin-arm64' else 4096)
+            if darwin:
+                host['translation'] = {
+                    'sysctl.proc_translated': dict(errno=0, size_bytes=4, value=0),
+                    'hw.optional.arm64': dict(errno=0, size_bytes=4, value=int(arch == 'aarch64')),
+                }
+            terminal = [0, 0, 0, 0x188 if darwin else 0x0b, 9600, 9600, [0] * (20 if darwin else 32)]
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                log = root / PTY_LOG
+                log.write_bytes(b'tty:resized 100x33\ntty:borrower\n')
+                command = dict(argv=['fixture.com'], cwd=str(root), case='resize', host=host,
+                               inputs=[], actions=[{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows}
+                                                   for columns, rows in ((90, 31), (100, 33))],
+                               started_at='2026-12-01T00:00:00+00:00', finished_at='2026-12-01T00:00:01+00:00',
+                               terminal_mode_before_raw_after=[terminal, None, terminal],
+                               checks={'process_reaped': True, 'flags_restored': True},
+                               exit_hook=None, busy_gate=None, exit_code=0, timed_out_and_killed=False,
+                               profile={'term': 'xterm-256color', 'columns': 80, 'rows': 24})
+
+                def replay(before, after):
+                    m3_tty.verify_terminal(
+                        Originals([]), command | {'flags_before_after': [before, after]}, RESIZE, 'product',
+                        target, host, record_path(root), command['argv'], {PTY_LOG: identity(log)}, {PTY_LOG: log}, None)
+
+                replay(2, 2)
+                replay(65538, 65538)
+                if darwin:
+                    replay(2, 65538)
+                    command['checks']['flags_restored'] = False
+                    with self.assertRaisesRegex(ValueError, 'shared flags'):
+                        replay(2, 65538)
+                    command['checks']['flags_restored'] = True
+                rejected = [(65538, 2), (2, 65536), (2, 65542), (2, 65546), (2, 81922), (2, 327682),
+                            (False, False), (-1, -1), (None, None)]
+                if not darwin:
+                    rejected.append((2, 65538))
+                for before, after in rejected:
+                    with self.subTest(flags=(before, after)), self.assertRaisesRegex(ValueError, 'shared flags'):
+                        replay(before, after)
 
     def test_command_references_are_bound_during_preflight_for_both_sides(self):
         routes = (('linux-x64', RAW, False), ('win-x64', RAW, False), ('win-x64', RESIZE, True))
