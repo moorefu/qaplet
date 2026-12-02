@@ -48,6 +48,7 @@ import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
 import m3_readline_terminal
+import m3_resource_termination_c
 import m3_relocated
 import m3_stdio_c
 import m3_stream_budget_c
@@ -91,6 +92,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_abort_engine_c.SCOPE: m3_abort_engine_c,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_exception_c.SCOPE: m3_exception_c,
+            m3_resource_termination_c.SCOPE: m3_resource_termination_c,
             m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_async_files_c.SCOPE: m3_async_files_c,

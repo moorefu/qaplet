@@ -24,6 +24,8 @@ SOURCE = ROOT / 'tests/native/sdk_node_mixed.c'
 FIXTURE = ROOT / 'tests/fixtures/modules/node-mixed-sdk.mjs'
 MEMBERS = ('sdk/include/qaplet.h', 'sdk/lib/libqaplet.a', 'sdk/lib/.aarch64/libqaplet.a')
 DATA = b'file stream\0bytes\n'
+TIMEOUT = 30
+OUTPUT_LIMIT = 65536
 CASES = ('saturation', 'stop-before-claim', 'stop-after-claim', 'strong-exit', 'core-failure', 'pending-close',
          'shared-operation-limit', 'shared-data-limit')
 
@@ -79,15 +81,19 @@ def compile_host(supply, archive, directory, report, *, name=HOST, source_path=S
     report['fixture'] = require_identity(directory / fixture_path.name, identity(fixture_path))
 
 
+def case_argv(launcher, host, fixture, case, seed, output):
+    return [*map(str, launcher), str(host), f'path={fixture}', f'path={host}', str(launcher[0]) if launcher else '-',
+            case, f'path={seed}', f'path={output}']
+
+
 def replay(directory, host, fixture, loader, case):
     work = directory / case
     work.mkdir()
     seed = work / 'input.bin'
     target = work / 'output.bin'
     seed.write_bytes(DATA)
-    argv = [*([str(loader)] if loader else []), str(host), f'path={fixture}', f'path={host}', str(loader or '-'),
-            case, f'path={seed}', f'path={target}']
-    command = supervised(argv, work, 30, os.environ.copy(), 65536, stdio='regular-files')
+    argv = case_argv([loader] if loader else [], host, fixture, case, seed, target)
+    command = supervised(argv, work, TIMEOUT, os.environ.copy(), OUTPUT_LIMIT, stdio='regular-files')
     stdout = Path(command['stdout_log']).read_bytes()
     stderr = Path(command['stderr_log']).read_bytes()
     trace = work / 'owner.log'

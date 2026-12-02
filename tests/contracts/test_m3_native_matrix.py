@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
-from m3_native_matrix import (Originals, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
+from m3_native_matrix import (Originals, TARGETS, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
                               replay_oracle_case, replay_relocated, retain_mutation_trees,
                               verify_case_files, verify_package_tree,
                               native_host, verify_case_fixture, verify_child, verify_distinct_case_files, verify_profile_probe,
@@ -1918,7 +1918,15 @@ class NativeM3MatrixContract(unittest.TestCase):
             })
         self.assertIsNone(catalog["cases"]["04-rejection"]["route"])
         self.assertIn("43-same-supply-relocated", catalog["cases"])
-        self.assertIn("38-resource-termination", catalog["cases"])
+        combined = catalog["cases"]["38-resource-termination"]
+        self.assertEqual(combined["acceptance"], "AC-M3-08")
+        self.assertEqual(combined["applicable"], list(TARGETS))
+        self.assertIsNone(combined["route"])
+        self.assertEqual(combined["c_route"], {
+            "lane": "resource_termination_c",
+            "modes": ["saturation", "stop-before-claim", "stop-after-claim", "strong-exit", "core-failure",
+                      "pending-close", "shared-operation-limit", "shared-data-limit"],
+        })
         self.assertIn("41-clack-app", catalog["cases"])
 
     def test_evaluate_rejects_an_unreviewed_endurance_driver(self):
