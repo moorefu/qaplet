@@ -6,13 +6,19 @@
 #include <string.h>
 #include <unistd.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"path08 line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-typedef struct {unsigned observed,stops,unsafe,gcs;} observation;
+typedef struct {unsigned observed,stops,unsafe,gcs,prechecks;} observation;
 #ifdef URL_GC_PROBE
 extern void qaplet_test_url_collect(void);
 #endif
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *data){
-  (void)argc;(void)argv;observation *o=data;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;
+  observation *o=data;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;
   if(qaplet_get_snapshot(r,&s,NULL) || s.lifecycle!=QAPLET_OPEN || s.termination_reason)return QAPLET_HOST_ERROR;
+  if(argc){
+    /* The first precheck observation carries the constructed path's UTF-8 byte count. */
+    if(o->observed || argc!=1 || argv[0].type!=QAPLET_VALUE_DOUBLE ||
+       !(argv[0].number>s.limits.engine_heap_bytes-s.engine_current_bytes))return QAPLET_HOST_ERROR;
+    ++o->prechecks;
+  }
   ++o->observed;qaplet_value value=QAPLET_VALUE_INIT;value.type=QAPLET_VALUE_DOUBLE;value.number=s.engine_current_bytes;
   return qaplet_host_set_result(r,call,&value,NULL);
 }
@@ -46,7 +52,8 @@ int main(int argc,char **argv){
   CHECK(argc==3);const char *mode=argv[1],*fixture=argv[2];
   qaplet_m3_config c=QAPLET_M3_CONFIG_INIT;c.stdio[0]=c.stdio[1]=c.stdio[2]=QAPLET_NODE_STDIO_IGNORE;
   if(!strcmp(mode,"--limits"))c.limits.path_bytes=512;
-  if(!strcmp(mode,"--heap") || !strcmp(mode,"--precheck-heap"))c.base.limits.engine_heap_bytes=12*1024*1024;
+  int precheck_heap=!strcmp(mode,"--precheck-heap");
+  if(!strcmp(mode,"--heap") || precheck_heap)c.base.limits.engine_heap_bytes=12*1024*1024;
   char *environment=NULL;qaplet_string env;
   if(!strcmp(mode,"--native")){
     const size_t bytes=524288;environment=malloc(bytes+5);CHECK(environment);
@@ -94,6 +101,7 @@ int main(int argc,char **argv){
     }
   }
   if(!strcmp(mode,"--gc"))CHECK(o.gcs);
+  if(precheck_heap)CHECK(o.prechecks==1 && o.observed==2);
   if(!strcmp(mode,"--native"))CHECK(s.limits.native_storage_bytes-s.native_current_bytes<524288);
   if(isolation){
     CHECK(getcwd(host_after,sizeof(host_after)) && !strcmp(host_cwd,host_after) && !current(r,changed,sizeof(changed)) && strcmp(initial,changed));
