@@ -73,7 +73,7 @@ class NativeTimerRoute(unittest.TestCase):
     def test_collection_bounds_the_timer_supervisor_without_raising_a_stricter_timeout(self):
         host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                 "kernel": "10", "page_size": 4096}
-        other = "tests/fixtures/node-format/oracle-suite.json"
+        other = "tests/fixtures/node-oracle/bootstrap-suite.json"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"

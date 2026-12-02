@@ -148,6 +148,11 @@
           "run": "python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build sealed Path/URL heap pressure and wrapped GC Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C format Host",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -161,6 +166,11 @@
           "name": "Build sealed exit and finish C Hosts",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-exception-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C JSON consumer",
@@ -455,6 +465,11 @@
           "if": "${{ !cancelled() && needs.oracle-inputs.outputs.artifact-id != '' }}"
         },
         {
+          "name": "Run the controlled Path/URL intrinsic hardening fixture",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-intrinsics --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-intrinsics"
+        },
+        {
           "name": "Run oracle",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
@@ -463,6 +478,11 @@
           "name": "Record Buffer NaN representation profile",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
           "run": "python scripts/m3_ci.py run --lane numeric-nan-profile --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/numeric-nan-profile --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run package file mutations, aliases and permissions against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane package-cache-files --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
           "id": "download-npm",
@@ -550,9 +570,19 @@
           "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
         },
         {
+          "name": "Run sealed Path/URL heap pressure and wrapped GC contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-engine-c"
+        },
+        {
           "name": "Replay public C exit and finish contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exit-finish-c"
+        },
+        {
+          "name": "Run the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane exception-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exception-c"
         },
         {
           "name": "Run sealed-package public C JSON contracts",

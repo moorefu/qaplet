@@ -940,12 +940,17 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_directory_os.collect") as collect_directory_os, \
+                        patch("m3_native_matrix.m3_path_url_cli.collect_windows") as collect_windows_path_url, \
+                        patch("m3_native_matrix.m3_module_format_cli.collect") as collect_formats, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
+                self.assertEqual(collect_windows_path_url.call_count, int(target == "win-x64"))
+                collect_formats.assert_called_once()
+                self.assertEqual(collect_formats.call_args.args[4], target)
                 collect_packages.assert_called_once()
                 collect_directory_os.assert_called_once()
                 self.assertEqual(collect_directory_os.call_args.args[4], target)
@@ -1189,15 +1194,23 @@ class ModuleFormatRouteContract(unittest.TestCase):
                     "12-format-warnings", "12-format-warning-order"}
         defaults = {case_id for case_id, case in cases.items()
                     if case["route"] and case["route"]["suite"] == suite}
-        self.assertEqual(defaults, expected)
+        supplemental = {
+            "12-body-boundary": ["12-body-boundary", "12-body-boundary-observed"],
+            "12-unhandled-evaluation": ["12-unhandled-evaluation"],
+            "12-default-format-warnings": ["12-default-format-typeless", "12-default-format-commonjs"],
+            "12-captured-url-service": ["12-captured-url-service"],
+        }
+        self.assertEqual(defaults, expected | supplemental.keys())
+        for name, observations in supplemental.items():
+            self.assertEqual(cases[name]["route"]["cases"], observations)
+        self.assertEqual(set(cases["12-captured-url-service"]["applicable"]), {"linux-x64", "win-x64"})
         inventory = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         for case_id in expected:
             case = cases[case_id]
             self.assertEqual(case["route"]["cases"], [case_id])
             self.assertEqual(case["source"], "tests/fixtures/node-format/" + inventory[case_id]["fixture"])
             self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
-        for case_id in ("12-body-boundary", "12-unhandled-evaluation", "12-default-format-warnings",
-                        "12-captured-url-service", "12-os-alias", "12-os-permission", "12-c-stop"):
+        for case_id in ("12-os-alias", "12-os-permission", "12-c-stop"):
             self.assertIsNone(cases[case_id]["route"])
 
 
@@ -1214,7 +1227,7 @@ class PathURLRouteContract(unittest.TestCase):
                     "08-path-normalize", "08-path-resolution", "08-url-construction", "08-url-errors",
                     "08-url-mutators", "08-url-representative"}
         self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, expected)
+                          if case["route"] and case["route"]["suite"] == suite}, expected | {"08-windows-current"})
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         self.assertEqual(set(entries), expected)
         for case_id in expected:
@@ -1225,8 +1238,14 @@ class PathURLRouteContract(unittest.TestCase):
                 self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
                 self.assertEqual(entry["stdio"], "regular-files")
                 self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
-        self.assertEqual(cases["08-windows-current"]["applicable"], ["win-x64"])
-        for case_id in cases.keys() - expected:
+        windows = cases["08-windows-current"]
+        self.assertEqual(windows["applicable"], ["win-x64"])
+        self.assertEqual(windows["route"], {"suite": suite, "cases": ["08-windows-current"]})
+        intrinsics = cases["08-controlled-intrinsics"]
+        self.assertEqual(intrinsics["applicable"], [row["target"] for row in catalog["native"]])
+        self.assertEqual(intrinsics["native_route"], {"lane": "path_url_intrinsics", "targets": intrinsics["applicable"],
+                                                      "kind": "controlled-public-intrinsic-hardening"})
+        for case_id in cases.keys() - expected - {"08-windows-current"}:
             if case_id.startswith("08-"):
                 self.assertIsNone(cases[case_id]["route"], case_id)
 
@@ -1725,6 +1744,13 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             self.assertEqual(cases[case_id]["route"]["cases"], [case_id])
             self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in inventory["native"]})
         self.assertIsNone(cases["21-exception-public-c"]["route"])
+        public = cases["21-exception-public-c"]
+        self.assertEqual(public["c_route"], {
+            "lane": "exception_c",
+            "modes": ["diagnostic", "getter", "proxy", "rejection-shape", "late",
+                      "budget", "allocation", "stop", "close", "held-close"],
+        })
+        self.assertEqual(set(public["applicable"]), {row["target"] for row in inventory["native"]})
         self.assertIsNone(cases["21-unsupported-exception-modes"]["route"])
 
 
