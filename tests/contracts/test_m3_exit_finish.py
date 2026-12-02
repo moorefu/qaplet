@@ -17,7 +17,7 @@ from workflow_support import identity
 
 
 class ExitFinishCatalogContract(unittest.TestCase):
-    def test_catalog_keeps_seven_original_cli_exit_and_finish_contracts(self):
+    def test_catalog_routes_custom_unsettled_on_declared_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
             subprocess.run([sys.executable, str(RUNNER), "catalog", "--report", str(report)], check=True)
@@ -25,21 +25,22 @@ class ExitFinishCatalogContract(unittest.TestCase):
         suite = "tests/fixtures/node-oracle/exit-finish-suite.json"
         cases = inventory["cases"]
         required = {"19-exit-code", "19-exit-listeners", "20-hooks", "20-unsettled-zero",
-                    "20-unsettled-throw", "20-unsettled-tagged", "20-settled-tagged"}
+                    "20-unsettled-throw", "20-unsettled-tagged", "20-settled-tagged", "20-unsettled-custom"}
         self.assertEqual({case_id for case_id, item in cases.items()
                           if item["route"] and item["route"]["suite"] == suite}, required)
         for case_id in required - {"19-exit-listeners"}:
             self.assertEqual(cases[case_id]["route"]["cases"], [case_id])
         self.assertEqual(cases["19-exit-listeners"]["route"]["cases"],
                          ["19-exit-listeners", "19-listener-order", "19-listener-nested", "19-listener-code"])
-        for case_id in required:
+        for case_id in required - {"20-unsettled-custom"}:
             self.assertEqual(cases[case_id]["applicable"], [row["target"] for row in inventory["native"]])
         strong = cases["19-strong-exit"]
         self.assertEqual(strong["route"]["suite"], m3_exit_finish.STRONG_SUITE)
         self.assertEqual(len(strong["route"]["cases"]), 16)
         self.assertEqual(strong["c_route"]["lane"], "exit_finish_c")
         self.assertIn("exit-sync", strong["c_route"]["modes"])
-        for case_id in ("19-exit-resources", "20-unsettled-custom", "20-c-held"):
+        self.assertEqual(cases["20-unsettled-custom"]["applicable"], ["linux-x64", "win-x64"])
+        for case_id in ("19-exit-resources", "20-c-held"):
             self.assertIsNone(cases[case_id]["route"])
         difference = inventory["declarations"]["20-node-process-unsettled-custom-diagnostic"]["difference"]
         self.assertIn("Qaplet reports UNSETTLED_ENTRY on stderr while fixed Node leaves stderr empty", difference)
@@ -51,7 +52,7 @@ class ExitFinishRawContract(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         template = json.loads((ROOT / m3_exit_finish.SUITE).read_bytes())
-        cases = m3_exit_finish.native_cases(template, target)
+        cases = m3_exit_finish.native_cases(template, target, include_unsettled=True)
         case = next(item for item in cases if item["id"] == case_id)
         sides = {}
         trace_name, = case["files"]
@@ -129,3 +130,20 @@ class ExitFinishRawContract(unittest.TestCase):
         (root / "product/stderr.log").write_bytes(tagged + thrown)
         (root / "oracle/stderr.log").write_bytes(header + header)
         self.assertEqual(compare()["differences"], ["oracle:stderr:exit-diagnostic", "product:stderr:exit-diagnostic"])
+
+    def test_custom_nonzero_exit_requires_the_exact_declared_stderr_difference(self):
+        trace = b"before:-1:-1\nexit:-1:-1\n"
+        warning = b"qaplet: UNSETTLED_ENTRY\n"
+        for target, status in (("linux-x64", 255), ("win-x64", 4294967295)):
+            with self.subTest(target=target):
+                root, _, compare = self.prepare("20-unsettled-custom", target, status, trace,
+                                               product_stderr=warning)
+                result = compare()
+                self.assertEqual(result["status"], "expected_difference")
+                self.assertEqual(result["differences"], ["stderr"])
+                self.assertEqual(result["signed_application_code"], -1)
+                stderr = root / "product/stderr.log"
+                stderr.write_bytes(b"")
+                self.assertEqual(compare()["status"], "mismatch")
+                stderr.write_bytes(warning + b"extra\n")
+                self.assertEqual(compare()["status"], "mismatch")

@@ -43,6 +43,7 @@ import m3_sync_files_c
 import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
+import m3_inherit_pipe
 import m3_json_c
 import m3_module_format_cli
 import m3_numeric_nan_profile
@@ -236,9 +237,7 @@ BACKENDS = {
     "28-unc-metadata-sync": ({"win-x64"}, "Actual Windows localhost UNC file"),
     "35-console-sigint": ({"win-x64"}, "Windows private Console CTRL_C_EVENT"),
     "35-posix-signals": ({"linux-x64"}, "Matrix-declared native Linux PTY and POSIX signals"),
-    "36-spawn-inherit-pipe-lease": (
-        set(TARGETS) - {"win-x64"}, "POSIX inherited pipe status flags",
-    ),
+    m3_inherit_pipe.CASE: (m3_inherit_pipe.TARGETS, "POSIX inherited pipe status flags"),
     **{case_id: ({"linux-x64", "linux-arm64"}, "Actual Linux child ignores SIGTERM")
        for case_id in LINUX_HELD_CASES},
 }
@@ -302,6 +301,13 @@ def catalog():
         "cases": [case["id"] for case in m3_stream_oracle.cases() if case["api"] == "Writable"],
     }
     oracle_cases[m3_path_url_cli.WINDOWS] = {"suite": PATH_URL, "cases": [m3_path_url_cli.WINDOWS]}
+    require(definitions[m3_inherit_pipe.CASE]["source"] == m3_inherit_pipe.SOURCE and
+            definitions[m3_exit_finish.UNSETTLED_CASE]["source"] == m3_exit_finish.UNSETTLED_SOURCE,
+            "Native process observation fixtures differ from the capability catalog")
+    oracle_cases[m3_inherit_pipe.CASE] = {"suite": CHILD_PROCESS, "cases": [m3_inherit_pipe.CASE]}
+    oracle_cases[m3_exit_finish.UNSETTLED_CASE] = {
+        "suite": m3_exit_finish.SUITE, "cases": [m3_exit_finish.UNSETTLED_CASE],
+    }
     oracle_cases["19-exit-listeners"]["cases"] = m3_exit_finish.LISTENER_CASES
     oracle_cases["19-strong-exit"] = {
         "suite": m3_exit_finish.STRONG_SUITE,
@@ -642,7 +648,8 @@ def collect_oracle(args):
             if name == m3_sync_files.SUITE and TARGETS[args.target][0] == "Darwin":
                 suite = m3_sync_files.collect_darwin_suite(ROOT, report)
             if name in m3_exit_finish.NATIVE_SUITES:
-                cases = m3_exit_finish.native_cases(read(suite), args.target)
+                cases = m3_exit_finish.native_cases(read(suite), args.target,
+                                                     include_unsettled=name == m3_exit_finish.SUITE)
                 suite = report.with_name(report.stem + "-resolved.json")
                 write_json(suite, m3_exit_finish.resolved_suite(cases, ROOT))
             if current_ci and name == PROCESS:
@@ -677,6 +684,12 @@ def collect_oracle(args):
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
                 timeout=timeout, max_output_bytes=output_limit,
             ), result)
+            if name == CHILD_PROCESS and args.target in m3_inherit_pipe.TARGETS and result["status"] in ("pass", "mismatch"):
+                directory = report.with_name(report.stem + "-inherit-pipe")
+                supplement = m3_inherit_pipe.collect(directory, product_command[:-1], loader["path"], child["path"])
+                result["inherit_pipe"] = supplement
+                if supplement["command"]["exit_code"] != 0 or supplement["command"]["supervisor_reason"]:
+                    result["status"] = "mismatch"
             if name == DIRECTORY_MUTATIONS:
                 retain_mutation_trees(result)
             if name == m3_stream_oracle.SUITE:
@@ -711,8 +724,10 @@ def collect_oracle(args):
                     if row["status"] in ("match", "mismatch"):
                         row.update(m3_exit_finish.comparison(case, row["oracle"], row["product"], args.target,
                                                              originals.file))
-                if result["status"] == "pass" and any(row["status"] == "mismatch" for row in result["cases"]):
-                    result["status"] = "mismatch"
+                if result["status"] in ("pass", "mismatch"):
+                    states = {row["status"] for row in result["cases"]}
+                    result["status"] = next((state for state in ("run_failed", "mismatch", "not_run") if state in states),
+                                            "pass")
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
             result.update(status="run_failed", error=str(error))
         result["finished_at"] = node_oracle.now()
@@ -1306,7 +1321,10 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
     require(receipt["suite"]["path"] == str(suite) and
             same_actual_leaf(originals.file(receipt["suite"]), local_suite), "Wrong resolved exit/finish suite")
     checkout = path_kind(receipt["supervisor_inputs"][0]["path"]).parent.parent
-    cases = m3_exit_finish.native_cases(read(ROOT / suite_name), target)
+    template = read(ROOT / suite_name)
+    includes_unsettled = any(row["id"] == m3_exit_finish.UNSETTLED_CASE for row in receipt["cases"])
+    require(not includes_unsettled or suite_name == m3_exit_finish.SUITE, "Wrong custom unsettled suite")
+    cases = m3_exit_finish.native_cases(template, target, include_unsettled=includes_unsettled)
     expected = m3_exit_finish.resolved_suite(cases, checkout)
     require(originals.read(receipt["suite"]) == expected, "Exit/finish suite differs from the fixed native cases")
     sources = set(m3_exit_finish.DRIVERS)
@@ -1314,6 +1332,8 @@ def replay_exit_finish_suite(originals, report_record, receipt, target, frozen_f
         fixture = PurePosixPath(m3_exit_finish.FIXTURE_ROOT) / case["fixture"]
         sources.add(fixture.as_posix())
         sources.update((fixture.parent / name).as_posix() for name in case.get("inputs", []))
+    if includes_unsettled:
+        sources.add(MATRIX.relative_to(ROOT).as_posix())
     for source in sources:
         frozen = frozen_files.get(source)
         require(frozen and same(identity(ROOT / source), frozen),
@@ -1561,6 +1581,21 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             if historical_builtin and suite_name == m3_builtin_capabilities.SUITE:
                 outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
+    if is_child and "inherit_pipe" in receipt:
+        try:
+            checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+            directory = report_path.with_name(report_path.stem + "-inherit-pipe")
+            require(same_actual_leaf(originals.file(index["handoff"]), originals.file(handoff_ref)),
+                    "Inherited pipe used a different selected supply")
+            cli = m3_checkpoint_c.selected_file(
+                originals, index["cli"], recorded_path(index["handoff"]["path"]).parent / "sdk/artifacts/qaplet.com")
+            require(cli.samefile(originals.file(handoff["primary_artifacts"][0])),
+                    "Inherited pipe used a different sealed product")
+            outcomes[m3_inherit_pipe.CASE] = m3_inherit_pipe.replay(
+                originals, receipt["inherit_pipe"], directory, target, checkout, frozen_files,
+                route, index["loader"]["path"], index["child"]["path"], [oracle["probe"], *commands])
+        except CASE_REPLAY_ERRORS as error:
+            outcomes[m3_inherit_pipe.CASE] = {"status": "invalid", "reason": str(error)}
     if suite_name == PATH_URL and "path_url_windows" in receipt:
         directory = report_path.with_name(report_path.stem + "-windows")
         try:
@@ -1746,9 +1781,10 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         exit_finish = suite.relative_to(ROOT).as_posix() in m3_exit_finish.NATIVE_SUITES
         stream_contract = suite == ROOT / m3_stream_oracle.SUITE
         checkpoint_cli = suite == ROOT / CHECKPOINTS_ORACLE and m3_checkpoint_cli.extended_case(case)
-        if checkpoint_cli:
+        custom_unsettled = exit_finish and case["id"] == m3_exit_finish.UNSETTLED_CASE
+        if custom_unsettled or checkpoint_cli:
             require(all(row[key] == case[key] for key in ("api", "option", "contract")),
-                    "Checkpoint CLI receipt differs from the fixed case contract")
+                    "CLI receipt differs from the fixed case contract")
         if derived_fixture is not None:
             path = originals.path(derived_fixture["path"])
             frozen = None
@@ -1847,6 +1883,14 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         require(row.get("console_pipe_orders") == result.get("console_pipe_orders"),
                 "Reported Console pipe orders differ from verified observations")
         result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
+        if custom_unsettled:
+            require(row.get("signed_application_code") == result.get("signed_application_code")
+                    and row.get("parity") is result.get("parity"),
+                    "Observed custom unsettled signed code differs")
+            result["raw"] = {role: {"exit_code": row[role]["command"]["exit_code"],
+                                    "trace": row[role]["files"][case["files"][0]],
+                                    **row[role]["command"]["logs"]}
+                             for role in ("oracle", "product")}
         if strict_builtin:
             result["raw"] = {role: {"stdin": row[role]["command"]["stdin"], **row[role]["command"]["logs"]}
                              for role in ("oracle", "product")}
@@ -2413,6 +2457,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                 or contract.get("native_route") and not historical_discovery):
             continue
         cases = suites[route["suite"]]
+        if case_id in (m3_exit_finish.UNSETTLED_CASE, m3_inherit_pipe.CASE) and case_id not in cases:
+            # Archived suites precede the two targeted native observations.
+            continue
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
@@ -2437,6 +2484,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     row["oracle"]["extra_cases"] = {name: {key: value for key, value in item.items() if key != "historical_builtin"}
                                     for cases in suites.values() for name, item in cases.items()
                                     if name not in mapped or (name == m3_builtin_capabilities.MISSING and item.get("historical_builtin"))}
+    inherited_pipe = suites.get(CHILD_PROCESS, {}).get(m3_inherit_pipe.CASE)
+    if inherited_pipe:
+        row["oracle"]["inherit_pipe"] = inherited_pipe
     package_warnings = {name: item["warning"] for name, item in suites.get(PACKAGE_RESOLUTION, {}).items()
                         if "warning" in item}
     if package_warnings:

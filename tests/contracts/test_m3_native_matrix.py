@@ -956,6 +956,8 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.m3_path_url_cli.collect_windows") as collect_windows_path_url, \
                         patch("m3_native_matrix.m3_module_format_cli.collect") as collect_formats, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
+                        patch("m3_native_matrix.m3_inherit_pipe.collect",
+                              return_value={"command": {"exit_code": 0, "supervisor_reason": None}}) as collect_pipe, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
@@ -965,6 +967,7 @@ class OracleInvocationContract(unittest.TestCase):
                 collect_formats.assert_called_once()
                 self.assertEqual(collect_formats.call_args.args[4:], (target, 30, 1024 * 1024))
                 collect_packages.assert_called_once()
+                self.assertEqual(collect_pipe.call_count, int(target == "linux-x64"))
                 collect_directory_os.assert_called_once()
                 self.assertEqual(collect_directory_os.call_args.args[4], target)
 
@@ -972,6 +975,7 @@ class OracleInvocationContract(unittest.TestCase):
                 self.assertEqual(recorded_process, (active_process_ids, "--", 30))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
                 self.assertIn("20-hooks", seen[exit_finish][0])
+                self.assertIn("20-unsettled-custom", seen[exit_finish][0])
                 self.assertIn("19-strong-sync", seen[strong_exit][0])
                 hooks = [value for value in seen.values() if hook in value[0]]
                 self.assertEqual(len(hooks), int(target == "linux-x64"))
@@ -2275,12 +2279,16 @@ class NativeM3MatrixContract(unittest.TestCase):
         for target in ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64"):
             mapped = {case_id for case_id, case in cases.items()
                       if target in case["applicable"] and case["route"] and case["route"]["suite"] == child_suite}
-            self.assertEqual(len(mapped), 27 if target.startswith("linux-") else 25, target)
+            ordinary = 27 if target.startswith("linux-") else 25
+            self.assertEqual(len(mapped), ordinary + (target != "win-x64"), target)
             self.assertTrue({"36-spawn-context", "36-spawn-inherit", "36-spawn-signal",
                              "37-execfile-throwing-callback", "37-execfile-stderr"} <= mapped)
             self.assertEqual("37-execfile-timeout-abort" in mapped, target.startswith("linux-"))
             self.assertEqual("37-execfile-overflow-abort" in mapped, target.startswith("linux-"))
-        for case_id in ("36-spawn-inherit-pipe-lease", "37-execfile-sdk-limits", "37-execfile-sdk-held",
+        pipe = cases["36-spawn-inherit-pipe-lease"]
+        self.assertEqual(set(pipe["applicable"]), {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"})
+        self.assertEqual(pipe["route"], {"suite": child_suite, "cases": ["36-spawn-inherit-pipe-lease"]})
+        for case_id in ("37-execfile-sdk-limits", "37-execfile-sdk-held",
                         "37-execfile-sdk-retirement"):
             self.assertIsNone(cases[case_id]["route"])
 
