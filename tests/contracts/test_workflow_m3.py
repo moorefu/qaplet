@@ -37,6 +37,11 @@ class M3WorkflowContract(unittest.TestCase):
         case = m3_ci.catalog()['cases']['13-cache-files']
         self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
 
+    def test_package_alias_and_permission_contract_has_the_same_signed_native_lane(self):
+        case = m3_ci.catalog()['cases']['13-os-packages']
+        self.assertIsNone(case['route'])
+        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
+
     def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_x64(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
