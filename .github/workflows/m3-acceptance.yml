@@ -465,6 +465,11 @@
           "run": "python scripts/m3_ci.py run --lane numeric-nan-profile --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/numeric-nan-profile --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
+          "name": "Run package file mutations, aliases and permissions against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane package-cache-files --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
           "id": "download-npm",
           "uses": "actions/download-artifact@v8",
           "if": "${{ !cancelled() && needs.oracle-inputs.outputs.npm-artifact-id != '' }}",

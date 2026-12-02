@@ -40,10 +40,11 @@ import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
+import m3_module_format_cli
 import m3_numeric_nan_profile
 import m3_package_c
+import m3_package_cache_files
 import m3_package_cli
-import m3_module_format_cli
 import m3_path_url_c
 import m3_path_url_engine_c
 import m3_process_diagnostics
@@ -349,6 +350,9 @@ def catalog():
     require(profile["route"] is None and profile["source"] == m3_numeric_nan_profile.SOURCE,
             "Wrong or overlapping numeric NaN profile evidence route")
     profile["native_route"] = {"lane": "numeric_nan_profile", "targets": list(m3_numeric_nan_profile.TARGETS)}
+    for case_id in m3_package_cache_files.CASES:
+        require(cases[case_id]["route"] is None, f"Overlapping package file evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "package_cache_files", "targets": list(TARGETS)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -2093,6 +2097,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("abort_engine_c", m3_abort_engine_c),
                           ("package_c", m3_package_c),
+                          ("package_cache_files", m3_package_cache_files),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
                           ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
@@ -2121,7 +2126,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 lane = consumer.read_lane(originals, receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
             else:
-                lane = (consumer.read_lane(originals, receipt) if consumer is m3_builtin_capabilities
+                lane = (consumer.read_lane(originals, receipt)
+                        if consumer in (m3_builtin_capabilities, m3_package_cache_files)
                         else originals.read(receipt))
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
