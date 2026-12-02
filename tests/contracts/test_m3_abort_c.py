@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Replay ordinary Abort/EventTarget C evidence through the native matrix."""
+"""Replay separate ordinary and engine Abort C evidence through the native matrix."""
 import json
 from pathlib import Path
 import sys
@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from m3_native_matrix import evaluate
+from m3_native_matrix import TARGETS, catalog, evaluate
 from workflow_support import identity, write_json
 
 
@@ -30,6 +30,7 @@ class AbortCReplayContract(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         supply = self.root / "supply"
         build = supply / "abort-c/build.json"
+        self.build = build
         self.host = build.parent / "artifacts/qaplet-node-abort.com"
         self.host.parent.mkdir(parents=True)
         self.host.write_bytes(b"audited host")
@@ -52,28 +53,45 @@ class AbortCReplayContract(unittest.TestCase):
                          host=dict(os="Windows", cpu="x86_64", execution_arch="x86_64", execution_mode="native",
                                    kernel="10", page_size=4096),
                          loader={"status": "not_applicable", "route": "Windows PE CreateProcess"})
+        self.artifacts = {"qaplet-node-abort": self.host}
         self.fixtures = {}
-        for name, fixture_name, mode in ((BUDGET, "listener-budget.mjs", []), (STOP, "stop-host.mjs", ["stop"])):
-            key = f"sdk/node-abort/{fixture_name}"
-            fixture = build.parent / "inputs" / key
-            fixture.parent.mkdir(parents=True, exist_ok=True)
-            fixture.write_bytes(f"sealed {fixture_name}".encode())
-            self.fixtures[key] = fixture
-            case_dir = self.output / "cases" / name
-            case_dir.mkdir(parents=True)
-            captures = {}
-            for stream, filename, contents in (("stdin", "stdin.bin", b""), ("stdout", "stdout.log", MARKER),
-                                               ("stderr", "stderr.log", b"")):
-                capture = case_dir / filename
-                capture.write_bytes(contents)
-                captures[stream] = identity(capture)
-            command = dict(argv=[str(self.host), str(fixture), *mode], cwd=str(case_dir),
-                           stdio="actual regular files", timeout_seconds=30, exit_code=0, timed_out=False,
-                           started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
-                           stdin=captures["stdin"], stdout_log=captures["stdout"]["path"],
-                           stderr_log=captures["stderr"]["path"])
-            self.lane["cases"][name] = dict(kind="ordinary", artifact=identity(self.host), fixture=identity(fixture),
-                                            command=command, raw=captures)
+        self.add_case(BUDGET, "listener-budget.mjs", [])
+        self.add_case(STOP, "stop-host.mjs", ["stop"])
+
+    def add_case(self, name, fixture_name, mode, kind="ordinary", host=None):
+        host = host or self.host
+        key = f"sdk/node-abort/{fixture_name}"
+        fixture = self.build.parent / "inputs" / key
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_bytes(f"sealed {fixture_name}".encode())
+        self.fixtures[key] = fixture
+        case_dir = self.output / "cases" / name
+        case_dir.mkdir(parents=True)
+        captures = {}
+        for stream, filename, contents in (("stdin", "stdin.bin", b""), ("stdout", "stdout.log", MARKER),
+                                           ("stderr", "stderr.log", b"")):
+            capture = case_dir / filename
+            capture.write_bytes(contents)
+            captures[stream] = identity(capture)
+        command = dict(argv=[str(host), str(fixture), *mode], cwd=str(case_dir),
+                       stdio="actual regular files", timeout_seconds=30, exit_code=0, timed_out=False,
+                       started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
+                       stdin=captures["stdin"], stdout_log=captures["stdout"]["path"],
+                       stderr_log=captures["stderr"]["path"])
+        self.lane["cases"][name] = dict(kind=kind, artifact=identity(host), fixture=identity(fixture),
+                                        command=command, raw=captures)
+
+    def select_engine_lane(self):
+        self.build = self.handoff.parent / "abort-engine-c/build.json"
+        self.host = self.build.parent / "artifacts/qaplet-node-abort.com"
+        self.host.parent.mkdir(parents=True)
+        self.host.write_bytes(b"audited standalone public Host")
+        write_json(self.build, {})
+        self.gc_host = self.host.with_name("qaplet-node-abort-gc.com")
+        self.gc_host.write_bytes(b"audited wrapped GC Host")
+        self.artifacts = {"qaplet-node-abort": self.host, "qaplet-node-abort-gc": self.gc_host}
+        self.fixtures.clear()
+        self.lane.update(scope="abort-engine-c", build=identity(self.build), cases={})
 
     def replay(self, verify=True):
         lane = self.output / "lane.json"
@@ -81,11 +99,11 @@ class AbortCReplayContract(unittest.TestCase):
         report = self.root / f"matrix-{len(list(self.root.glob('matrix-*.json')))}.json"
         write_json(lane, self.lane)
         write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(self.handoff),
-                                   native={"win-x64": {"abort_c": identity(lane)}}))
+                                   native={"win-x64": {self.lane["scope"].replace("-", "_"): identity(lane)}}))
         options = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
-        build = ({"ci": None}, {"qaplet-node-abort": self.host}, self.fixtures)
+        build = ({"ci": None}, self.artifacts, self.fixtures)
         if verify:
-            with patch("m3_abort_c.verify_build", return_value=build):
+            with patch("m3_" + self.lane["scope"].replace("-", "_") + ".verify_build", return_value=build):
                 self.assertEqual(evaluate(options), 1)
         else:
             self.assertEqual(evaluate(options), 1)
@@ -125,24 +143,59 @@ class AbortCReplayContract(unittest.TestCase):
         self.assertIn(MEMORY, row["cases"]["not_run"])
         self.assertIn("Unknown ordinary", row["abort_c"]["error"])
 
+    def test_actual_engine_memory_pressure_has_a_distinct_scope(self):
+        self.select_engine_lane()
+        self.add_case(MEMORY, "failed-host.mjs", ["failed"], "controlled-engine-memory")
+        row = self.replay()
+        self.assertEqual(row["cases"]["pass"], [MEMORY])
+        self.assertEqual(row["abort_engine_c"]["controlled"][MEMORY]["kind"], "controlled-engine-memory")
+        self.assertIn(RETENTION, row["cases"]["not_run"])
+        self.lane["cases"][MEMORY]["kind"] = "ordinary"
+        row = self.replay()
+        self.assertIn("scope", row["cases"]["nonpassing"][MEMORY]["reason"])
+
+    def test_gc_retention_requires_the_separately_wrapped_image(self):
+        self.select_engine_lane()
+        self.add_case(RETENTION, "retention-probe.mjs", ["retention"], "controlled-engine-gc", self.gc_host)
+        row = self.replay()
+        self.assertEqual(row["cases"]["pass"], [RETENTION])
+        self.assertIn(MEMORY, row["cases"]["not_run"])
+        self.assertEqual(row["abort_engine_c"]["controlled"][RETENTION]["kind"], "controlled-engine-gc")
+        case = self.lane["cases"][RETENTION]
+        case["artifact"] = identity(self.host)
+        case["command"]["argv"][0] = str(self.host)
+        row = self.replay()
+        self.assertIn("Unexpected checkpoint original path", row["cases"]["nonpassing"][RETENTION]["reason"])
+
+    def test_engine_contracts_have_explicit_native_applicability(self):
+        cases = catalog()["cases"]
+        for name, mode, kind in ((MEMORY, "failed", "controlled-engine-memory"),
+                                  (RETENTION, "retention", "controlled-engine-gc")):
+            with self.subTest(name=name):
+                self.assertEqual(set(cases[name]["applicable"]), set(TARGETS))
+                self.assertIsNone(cases[name]["route"])
+                self.assertEqual(cases[name]["c_route"], {"lane": "abort_engine_c", "modes": [mode], "kind": kind})
+
     def test_workflow_builds_on_ubuntu_and_runs_every_native_target(self):
         jobs = json.loads((ROOT / ".github/workflows/m3-acceptance.yml").read_bytes())["jobs"]
         supplier = jobs["supply"]
         steps = supplier["steps"]
-        build, = [step for step in steps if " build-abort-c " in step.get("run", "")]
-        self.assertEqual(supplier["runs-on"], "ubuntu-24.04")
-        seal = next(step for step in steps if step.get("id") == "seal")
-        upload = next(step for step in steps if step.get("id") == "upload-supply")
-        self.assertLess(steps.index(seal), steps.index(build))
-        self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build["if"], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
-        self.assertEqual(build["run"], "python scripts/m3_ci.py build-abort-c "
-                         "--supply out/m3-ci/supply --commit ${{ github.sha }}")
-        run, = [step for step in jobs["native"]["steps"] if " --lane abort-c " in step.get("run", "")]
-        self.assertEqual(run["if"], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(run["run"], "python scripts/m3_ci.py run --lane abort-c "
-                         "--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} "
-                         "--runner ${{ matrix.runner }} --output out/m3-ci/results/abort-c")
+        for lane in ("abort-c", "abort-engine-c"):
+            with self.subTest(lane=lane):
+                build, = [step for step in steps if f" build-{lane} " in step.get("run", "")]
+                self.assertEqual(supplier["runs-on"], "ubuntu-24.04")
+                seal = next(step for step in steps if step.get("id") == "seal")
+                upload = next(step for step in steps if step.get("id") == "upload-supply")
+                self.assertLess(steps.index(seal), steps.index(build))
+                self.assertLess(steps.index(build), steps.index(upload))
+                self.assertEqual(build["if"], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(build["run"], f"python scripts/m3_ci.py build-{lane} "
+                                 "--supply out/m3-ci/supply --commit ${{ github.sha }}")
+                run, = [step for step in jobs["native"]["steps"] if f" --lane {lane} " in step.get("run", "")]
+                self.assertEqual(run["if"], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+                self.assertEqual(run["run"], f"python scripts/m3_ci.py run --lane {lane} "
+                                 "--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} "
+                                 "--runner ${{ matrix.runner }} --output out/m3-ci/results/" + lane)
 
 
 if __name__ == "__main__":

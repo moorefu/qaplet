@@ -21,6 +21,7 @@ from build_ape import BuildError
 from core_gate import interval
 import node_oracle
 import m3_abort_c
+import m3_abort_engine_c
 import m3_buffer_c
 import m3_builtin_capabilities
 import m3_application_evidence
@@ -310,6 +311,9 @@ def catalog():
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
+    for case_id, (_, _, mode, kind) in m3_abort_engine_c.CASES.items():
+        require(cases[case_id]["route"] is None, f"Overlapping Abort engine evidence route: {case_id}")
+        cases[case_id]["c_route"] = {"lane": "abort_engine_c", "modes": list(mode), "kind": kind}
     cases[m3_builtin_capabilities.DISCOVERY]["native_route"] = {
         "lane": "builtin_capabilities", "modes": list(m3_builtin_capabilities.DISCOVERY_CASES),
     }
@@ -2058,6 +2062,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
+                          ("abort_engine_c", m3_abort_engine_c),
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
@@ -2101,7 +2106,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal, m3_execution_c,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
-                         else "controlled" if consumer is m3_format_faults_c else "ordinary")
+                         else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c) else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
