@@ -95,7 +95,7 @@ def read_capture(command):
 
 
 def native_name(path, target):
-    return str(PureWindowsPath(path)) if target == 'win-x64' else str(path)
+    return str(PureWindowsPath(str(path))) if target == 'win-x64' else str(path)
 
 
 def fixtures(target):
@@ -569,9 +569,15 @@ def replay_case(originals, lane, root, target, flags, product, loader, *, fixtur
     local_root = originals.path(str(root))
     local_directory = owned_directory(originals, root, local_root, directory)
     files = set()
+    payloads = {side: dict(fixtures_by_name or {}) for side in SIDES}
+    payloads['product']['qaplet.com'] = product
+    if loader is not None:
+        payloads['product']['ape'] = loader
+    if 'oracle' in rows:
+        payloads['oracle']['node.exe' if target == 'win-x64' else 'node'] = lane['oracle']['executable']
     if record['status'] != 'pass':
         return replay_nonpassing(originals, lane, root, directory, local_directory, target, flags,
-                                 record, files, legacy_darwin)
+                                 record, payloads, files, legacy_darwin)
     require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
     tool_commands, modes, alias_ids, provisioning = [], {}, set(), None
     if target != 'win-x64':
@@ -582,37 +588,37 @@ def replay_case(originals, lane, root, target, flags, product, loader, *, fixtur
     for side, row in rows.items():
         cwd = directory / side
         local = owned_directory(originals, root, local_root, cwd)
-        expected = dict(fixtures_by_name)
-        if side == 'product':
-            expected['qaplet.com'] = product
-            if loader is not None:
-                expected['ape'] = loader
-        else:
-            expected['node.exe' if target == 'win-x64' else 'node'] = lane['oracle']['executable']
+        expected = payloads[side]
         replay_payload(originals, cwd, local, row, expected, detail['runtime'] if
                        side == 'oracle' and target.startswith('linux-') else {}, files)
         if target == 'win-x64':
             tool_commands.extend(replay_windows(originals, root, directory, target, cwd, row, expected, files, alias_ids))
         argv = root_command(side, target, cwd, flags, drive=row.get('drive'), privilege=detail.get('privilege'))
         command = row['command']
-        output = replay_command(originals, command, root, cwd, target, argv, files)
-        require(output == (b'', b''), 'The original root metadata assertions must finish silently')
-        modes[side] = {'status': 'pass', 'exit_code': command['exit_code'], 'logs': command['logs']}
+        modes[side] = replay_assertions(originals, command, root, cwd, target, argv, files)
         require(interval(lane['oracle']['probe'])[1] <= interval(command)[0],
                 'Root fixture executed before signed Node profile verification')
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *tool_commands,
                                                 *(row['command'] for row in rows.values())])
     route = 'owned drive aliases' if target == 'win-x64' else detail['privilege']['mode']
     result = {'status': 'pass', 'route': route, 'modes': modes}
+    if failed := [side for side, mode in modes.items() if mode['status'] == 'fail']:
+        result.update(status='fail', reason='Owned-root assertions failed: ' + ', '.join(failed))
     if provisioning is not None:
         result['provisioning'] = provisioning
-        if provisioning['missing']:
+        if provisioning['missing'] and result['status'] == 'pass':
             result.update(status='fail', reason='Missing independently retained Darwin bootstrap inputs')
     return result
 
 
-def replay_nonpassing(originals, lane, root, directory, local, target, flags, record, files, legacy_darwin):
-    from m3_native_matrix import verify_suite_capture_uniqueness
+def replay_assertions(originals, command, root, cwd, target, argv, files):
+    output = replay_command(originals, command, root, cwd, target, argv, files, require_zero=False)
+    status = 'pass' if command['exit_code'] == 0 and output == (b'', b'') else 'fail'
+    return {'status': status, 'exit_code': command['exit_code'], 'logs': command['logs']}
+
+
+def replay_nonpassing(originals, lane, root, directory, local, target, flags, record, payloads, files, legacy_darwin):
+    from m3_native_matrix import owned_directory, verify_suite_capture_uniqueness
 
     detail, controls, rows = record['details'], record['commands'], record['sides']
     failure = detail['failure']
@@ -622,6 +628,7 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     result = {'status': record['status'], 'reason': failure}
     commands, expected, diagnostics = [], {}, {}
     probe = controls.get('root-probe')
+    reconcile_nonpassing_captures(local, target, detail, controls, rows)
     if target.startswith('linux-'):
         expected['namespace'] = [*USER_NAMESPACE, '/usr/bin/true']
         if 'dependencies' in detail:
@@ -636,19 +643,21 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
             expected.update(diagnostics)
     if target.startswith('darwin-'):
         runtime = detail.get('runtime', {})
-        retained = detail.get('retained_runtime', {})
-        require(sum(fingerprint(ref)['size_bytes'] for ref in retained.values()) <= DARWIN_CUSTODY_LIMIT,
-                'Darwin retained runtime exceeds its byte limit')
-        for name, ref in retained.items():
-            path = PurePosixPath(name)
-            require(name == str(path) and (name == DYLD or
-                    str(path.parent) == CACHE_DIRECTORY and darwin_cache_name(path.name, target)) and
-                    fingerprint(ref) == fingerprint(runtime[name]['source']), 'Darwin retained input identity differs')
-            leaf = path.relative_to('/')
-            work = directory / DARWIN_INPUTS / leaf
-            read_leaf(originals, ref, work, local / DARWIN_INPUTS / leaf, files, DARWIN_CUSTODY_LIMIT)
-        if DARWIN_HASH in controls:
-            expected[DARWIN_HASH] = darwin_hash_argv(runtime, darwin_custody_names(runtime))
+        if probe is not None:
+            _, hashes = verify_darwin_runtime(originals, root, directory, target, detail, controls, files, retired=False)
+            if hashes is not None:
+                require(interval(hashes)[1] <= interval(probe)[0], 'Darwin source hashes must precede the provisioning probe')
+                commands.append(hashes)
+                controls = {name: value for name, value in controls.items() if name != DARWIN_HASH}
+        else:
+            retained = detail.get('retained_runtime', {})
+            names = darwin_custody_names(runtime)
+            require(retained.keys() <= set(names), 'Darwin retained runtime source inventory differs')
+            if retained:
+                retained_root = owned_directory(originals, root, originals.path(str(root)), directory / DARWIN_INPUTS)
+                replay_retained_darwin_inputs(originals, directory, retained_root, target, runtime, retained, files)
+            if DARWIN_HASH in controls:
+                expected[DARWIN_HASH] = darwin_hash_argv(runtime, names)
         if DARWIN_OWNER in controls:
             expected[DARWIN_OWNER] = darwin_owner_argv(directory / 'product', runtime.keys() - {DYLD})
         if probe is not None and (not legacy_darwin or DARWIN_OWNER in controls or 'cache_ownership' in detail):
@@ -662,6 +671,10 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         commands.append(command)
     for side, row in rows.items():
         cwd = directory / side
+        side_root = owned_directory(originals, root, originals.path(str(root)), cwd)
+        replay_payload_files(originals, cwd, side_root, row, payloads[side], files)
+        if side == 'oracle' and target.startswith('linux-'):
+            replay_linux_payload(originals, cwd, side_root, detail.get('runtime', {}), files)
         if target == 'win-x64':
             for action in ('map', 'revoke'):
                 if action in row:
@@ -676,7 +689,10 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         if 'command' in row:
             command = row['command']
             argv = root_command(side, target, cwd, flags, drive=row.get('drive'), privilege=detail.get('privilege'))
-            replay_observed_command(originals, command, root, cwd, target, argv, files)
+            if command['supervisor_reason'] is None:
+                replay_assertions(originals, command, root, cwd, target, argv, files)
+            else:
+                replay_observed_command(originals, command, root, cwd, target, argv, files)
             commands.append(command)
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *commands] if 'oracle' in lane else commands)
     if probe is not None:
@@ -685,6 +701,32 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         result['diagnostics'] = {name: {key: controls[name][key] for key in ('exit_code', 'logs')}
                                  for name in diagnostics if name in observed}
     return result
+
+
+def reconcile_nonpassing_captures(local, target, detail, controls, rows):
+    from m3_native_matrix import mutation_tree_entries
+
+    if target == 'win-x64':
+        recorded = {side + '-' + action: action in rows.get(side, {})
+                    for side in SIDES for action in ('map', 'revoke')}
+    else:
+        names = ('root-probe',)
+        if target.startswith('linux-'):
+            names += ('namespace',)
+        else:
+            names += (DARWIN_HASH, DARWIN_OWNER, 'root-node-version', 'host-node-version', 'root-probe-system-log')
+        recorded = {name: name in controls for name in names}
+        if target.startswith('linux-'):
+            recorded['dependencies'] = 'dependencies' in detail
+
+    captures = {name + '-capture': present for name, present in recorded.items()}
+    captures.update({side + '-capture': 'command' in rows.get(side, {}) for side in SIDES})
+    for child in local.iterdir():
+        name = child.name.casefold()
+        if name in recorded and not recorded[name]:
+            require(not mutation_tree_entries(child), 'Unrecorded owned-root capture: ' + name)
+        if name in captures:
+            require(captures[name], 'Unrecorded owned-root capture: ' + name)
 
 
 def replay_observed_command(originals, command, root, cwd, target, argv, files, *, control=False):
@@ -714,20 +756,31 @@ def replay_observed_command(originals, command, root, cwd, target, argv, files, 
 def replay_payload(originals, cwd, local, row, expected, runtime, files):
     from m3_native_matrix import mutation_tree_entries
 
-    require(row['before'].keys() == row['after'].keys() == expected.keys(), 'Owned root payload inventory changed')
     occupied = set(expected) | {name.lstrip('/') for name in runtime}
     parents = {parent.as_posix() + '/' for name in occupied for parent in PurePosixPath(name).parents if parent.parts}
     require(mutation_tree_entries(local).keys() == occupied | parents, 'Unexpected retained owned root member')
+    replay_payload_files(originals, cwd, local, row, expected, files)
+    replay_linux_payload(originals, cwd, local, runtime, files, retired=True)
+
+
+def replay_payload_files(originals, cwd, local, row, expected, files):
+    require(row['before'].keys() == row['after'].keys() == expected.keys(), 'Owned root payload inventory changed')
     for name, ref in expected.items():
         before, after = row['before'][name], row['after'][name]
         require(before == after and fingerprint(after) == fingerprint(ref), 'Owned root payload bytes differ: ' + name)
         read_leaf(originals, after, cwd / name, local / name, files, ref['size_bytes'])
+
+
+def replay_linux_payload(originals, cwd, local, runtime, files, *, retired=False):
     for name, member in runtime.items():
-        before, after = member['before'], member['after']
-        require(before == after and fingerprint(after) == fingerprint(member['source']),
-                'ELF host runtime identities differ: ' + name)
+        require(name == str(PurePosixPath(name)) and name.startswith(('/lib/', '/lib64/', '/lib32/', '/libx32/'))
+                and '..' not in PurePosixPath(name).parts, 'Invalid ELF runtime destination: ' + name)
+        before = member['before']
+        require(fingerprint(before) == fingerprint(member['source']), 'ELF host runtime source differs: ' + name)
+        if retired or 'after' in member:
+            require(member['after'] == before, 'ELF host runtime identities differ: ' + name)
         path = name.lstrip('/')
-        read_leaf(originals, after, cwd / path, local / path, files, 32 << 20)
+        read_leaf(originals, before, cwd / path, local / path, files, 32 << 20)
 
 
 def replay_windows(originals, root, directory, target, cwd, row, expected, files, alias_ids):
@@ -848,7 +901,7 @@ def replay_darwin_ownership(originals, root, directory, target, detail, controls
     return command
 
 
-def verify_darwin_runtime(originals, root, directory, target, detail, controls, files):
+def verify_darwin_runtime(originals, root, directory, target, detail, controls, files, *, retired=True):
     from m3_native_matrix import mutation_tree_entries, owned_directory
 
     source_directory = detail['cache_source_directory']
@@ -869,11 +922,12 @@ def verify_darwin_runtime(originals, root, directory, target, detail, controls, 
         require(re.fullmatch('[0-9a-f]{64}', ref['sha256']) and ref['size_bytes'] > 0,
                 'Darwin runtime source identity must include size and SHA-256')
         sizes.append(ref['size_bytes'])
-        require(row['before'].keys() == row['after'].keys() == set(SIDES), 'Missing Darwin runtime copy identities')
-        for side in SIDES:
-            before, after = row['before'][side], row['after'][side]
-            require(before == after and fingerprint(before) == ref and
-                    record_path(after['path']) == directory / side / name.lstrip('/'),
+        before = row['before']
+        require(before.keys() == set(SIDES), 'Missing Darwin runtime copy identities')
+        if retired or 'after' in row:
+            require(row['after'] == before, 'Darwin runtime staging identities differ')
+        for side, copied in before.items():
+            require(fingerprint(copied) == ref and record_path(copied['path']) == directory / side / name.lstrip('/'),
                     'Darwin runtime staging identities differ')
     require(0 < sum(sizes) <= DARWIN_CACHE_LIMIT and
             any('.' not in PurePosixPath(name).name for name in runtime if name != DYLD),
@@ -882,23 +936,23 @@ def verify_darwin_runtime(originals, root, directory, target, detail, controls, 
     command = controls.get(DARWIN_HASH)
     observed = {'retained': retained, 'missing': sorted(runtime.keys() - retained.keys())}
     if 'retained_runtime' not in detail:
-        require(command is None, 'Darwin source hashes do not bind retained runtime bytes')
+        require(retired and command is None, 'Darwin source hashes do not bind retained runtime bytes')
         return observed, None
     names = darwin_custody_names(runtime)
     require(retained.keys() == set(names) and (command is not None) == bool(names),
             'Darwin retained runtime source inventory differs')
-    if not names:
-        return observed, None
     raw = directory / DARWIN_INPUTS
-    local = owned_directory(originals, root, originals.path(str(root)), raw)
+    local_root = originals.path(str(root))
+    if not names and not any(path.name.casefold() == DARWIN_INPUTS
+                             for path in owned_directory(originals, root, local_root, directory).iterdir()):
+        return observed, None
+    local = owned_directory(originals, root, local_root, raw)
     occupied = {name.lstrip('/') for name in names}
     parents = {parent.as_posix() + '/' for name in occupied for parent in PurePosixPath(name).parents if parent.parts}
     require(mutation_tree_entries(local).keys() == occupied | parents, 'Unexpected retained Darwin runtime member')
-    for name in names:
-        retained_ref, source_ref = retained[name], runtime[name]['source']
-        require(fingerprint(retained_ref) == fingerprint(source_ref), 'Darwin retained input identity differs: ' + name)
-        leaf = name.lstrip('/')
-        read_leaf(originals, retained_ref, raw / leaf, local / leaf, files, DARWIN_CUSTODY_LIMIT)
+    if not names:
+        return observed, None
+    replay_retained_darwin_inputs(originals, directory, local, target, runtime, retained, files)
     argv = darwin_hash_argv(runtime, names)
     output, stderr = replay_control(originals, command, root, directory / DARWIN_HASH, target, argv, files)
     expected = ''.join(f"{runtime[name]['source']['sha256']}  {runtime[name]['source']['path']}\n"
@@ -906,3 +960,13 @@ def verify_darwin_runtime(originals, root, directory, target, detail, controls, 
     require(output == expected and not stderr, 'Darwin system source hash observation differs')
     observed['source_hashes'] = command['logs']
     return observed, command
+
+
+def replay_retained_darwin_inputs(originals, directory, local, target, runtime, retained, files):
+    for name, ref in retained.items():
+        path = PurePosixPath(name)
+        require(name == str(path) and (name == DYLD or
+                str(path.parent) == CACHE_DIRECTORY and darwin_cache_name(path.name, target)) and
+                fingerprint(ref) == fingerprint(runtime[name]['source']), 'Darwin retained input identity differs')
+        leaf = path.relative_to('/')
+        read_leaf(originals, ref, directory / DARWIN_INPUTS / leaf, local / leaf, files, DARWIN_CUSTODY_LIMIT)

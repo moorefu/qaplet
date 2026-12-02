@@ -50,18 +50,29 @@ class NativeCjsRootMetadata(unittest.TestCase):
                        'timeout_seconds': root_metadata.TIMEOUT, 'max_output_bytes': root_metadata.LIMIT,
                        'product_cleanup_claimed': False}
             receipt = str(directory / 'root-observations.json')
+            supplied = original(root / 'supply/qaplet.com', b'product')
+            staged = original(directory / 'product/qaplet.com', b'product')
+            product = {'qaplet.com': staged}
             record = {'status': 'not_run', 'details': {'privilege': privilege, 'failure': 'root probe failed'},
-                      'commands': {'root-probe': command}, 'sides': {}}
+                      'commands': {'root-probe': command}, 'sides': {'product': {'before': product, 'after': product}}}
 
             def replay(current):
                 ref = original(PurePosixPath(receipt), json.dumps(current).encode())
                 originals = Originals([f'{root}={base}'])
                 return root_metadata.replay_case(originals, {'root_observations': ref}, root, 'linux-x64',
-                                                 [], None, None)
+                                                 [], supplied, None)
 
             result = replay(record)
             self.assertEqual((result['status'], result['reason']), ('not_run', 'root probe failed'))
             self.assertEqual(result['probe']['logs'], logs)
+            executable = base / directory.relative_to(root) / 'product/qaplet.com'
+            executable.write_bytes(b'forgery')
+            with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+                replay(record)
+            executable.unlink()
+            with self.assertRaises(FileNotFoundError):
+                replay(record)
+            executable.write_bytes(b'product')
             command['logs'] = {**logs, 'stderr': logs['stdout']}
             command['stderr_log'] = logs['stdout']['path']
             with self.assertRaisesRegex(ValueError, 'Unexpected original path'):
@@ -77,6 +88,12 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 replay(record)
             record['commands'] = {}
             record['details'] = {'failure': 'could not provision the owned root'}
+            with self.assertRaisesRegex(ValueError, 'Unrecorded owned-root capture'):
+                replay(record)
+            for path in (base / captures.relative_to(root)).iterdir():
+                path.unlink()
+            (base / captures.relative_to(root)).rmdir()
+            (base / work.relative_to(root) / root_metadata.CONTROL_MARKER).unlink()
             self.assertEqual(replay(record), {'status': 'not_run', 'reason': 'could not provision the owned root'})
 
     def test_darwin_failed_root_probe_retains_both_copied_node_launches(self):

@@ -147,20 +147,25 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(report["historical_m2"]["status"], "not_evaluated")
         self.assertFalse(report["release_ready"])
 
-    def test_provider_supplies_cannot_merge_case_aliased_directories(self):
+    def test_provider_supplies_cannot_merge_portably_aliased_directories(self):
         self.fixture()
-        for index, lane in ((0, "Execution-C"), (2, "execution-c")):
-            artifact = self.artifacts[index]
-            archive = Path(artifact["archive"]["path"])
-            with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.writestr(f"{lane}/original.log", lane)
-            artifact["archive"] = archive_identity(archive)
-            self.rows[index].update(size_in_bytes=artifact["archive"]["size_bytes"],
-                                    digest="sha256:" + artifact["archive"]["sha256"])
-        report = self.replay_failure("case-alias")
-        self.assertEqual(report["provider"]["status"], "verified")
-        self.assertIn("Ubuntu C supply overlaps the original Ubuntu supply: execution-c",
-                      report["native_evidence"]["reason"])
+        variants = [("case", "Execution-C", "Ubuntu C supply overlaps the original Ubuntu supply: execution-c")]
+        if sys.platform == "linux":
+            variants.extend([("dot", "execution-c.", "trailing dot or space"),
+                             ("space", "execution-c ", "trailing dot or space")])
+        for tag, primary, reason in variants:
+            with self.subTest(alias=tag):
+                for index, lane in ((0, primary), (2, "execution-c")):
+                    artifact = self.artifacts[index]
+                    archive = Path(artifact["archive"]["path"])
+                    with zipfile.ZipFile(archive, "w") as bundle:
+                        bundle.writestr(f"{lane}/original.log", lane)
+                    artifact["archive"] = archive_identity(archive)
+                    self.rows[index].update(size_in_bytes=artifact["archive"]["size_bytes"],
+                                            digest="sha256:" + artifact["archive"]["sha256"])
+                report = self.replay_failure(tag + "-alias")
+                self.assertEqual(report["provider"]["status"], "verified")
+                self.assertIn(reason, report["native_evidence"]["reason"])
 
     def test_supplement_original_directories_cannot_receive_replay_output(self):
         self.fixture()
@@ -201,6 +206,28 @@ class NativeProviderSelection(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("Output may not replace selected immutable inputs", result.stderr)
                     self.assertFalse(output.exists())
+
+    def test_ambiguous_supplement_mappings_refuse_all_output_before_mkdir(self):
+        self.fixture()
+        self.assertEqual(self.verify().returncode, 0)
+        selected = self.repo / "out/mapped/local-run"
+        selected.mkdir(parents=True)
+        raw = selected / "report.json"
+        write(raw, {})
+        manifest = self.root / "ambiguous-full.json"
+        write(manifest, {"schema_version": 1,
+                         "runs": [{**archive_identity(raw), "path": "/runner/local-run/report.json"}],
+                         "path_mappings": [{"source": "/runner", "root": str(selected.parent)},
+                                           {"source": "/runner", "root": str(self.root / "other")}]})
+        output = selected / "replay"
+        result = subprocess.run([
+            sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"),
+            "--repo", str(self.repo), "--manifest", str(self.manifest), "--source-commit", self.commit,
+            "--local-full-manifest", str(manifest), "--output-dir", str(output),
+        ], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Ambiguous source-root mappings", result.stderr)
+        self.assertFalse(output.exists())
 
     def rejects(self, phrase, *, source=None):
         process = self.verify(source)

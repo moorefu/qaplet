@@ -60,7 +60,8 @@ def stage_supplies(provider, output):
         root = roots[role] = (roots["m3-ubuntu-supply"] / "sdk" if role == "m3-ubuntu-sdk"
                               else output / role)
         archive = artifact["archive"]
-        files = ci_evidence.unpack(Path(archive["path"]), root, LIMIT)
+        files = ci_evidence.unpack(Path(archive["path"]), root, LIMIT,
+                                   portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
         require(files and ci_evidence.matches(Path(archive["path"]), archive),
                 "Shared provider original is empty or changed during staging: " + role)
     supply = roots["m3-ubuntu-supply"]
@@ -372,39 +373,33 @@ def guard_replay_output(args, output):
                              (args.actual_64k_manifest, {"lanes"})):
         if manifest is None:
             continue
-        try:
-            selection, base = supplement_manifest(manifest, fields)
-            paths = EvidencePaths(selection, base)
-        except RAW_ERRORS:
-            continue  # The independent supplement replay reports invalid selections.
-        if "runs" in fields and isinstance(selection["runs"], list):
+        selection, base = supplement_manifest(manifest, fields)
+        paths = EvidencePaths(selection, base)
+        if "runs" in fields:
+            require(isinstance(selection["path_mappings"], list) and isinstance(selection["runs"], list),
+                    "Expected lists of local Full runs and path mappings")
             for reference in selection["runs"]:
-                try:
-                    run = paths.resolve(reference["path"])
-                    files.append(run)
-                    roots.append(run.parent)
-                    if not run.is_file():
-                        continue
-                    receipt = read_json(run)
-                    for raw in receipt.get("raw", {}).values():
-                        if raw is not None:
-                            path = paths.resolve(raw["path"])
-                            files.append(path)
-                            roots.append(path.parent)
-                    for key in ("input", "driver_snapshot"):
-                        if reference := receipt.get(key):
-                            files.append(paths.resolve(reference["path"]))
-                except RAW_ERRORS:
+                run = paths.resolve(reference["path"])
+                files.append(run)
+                roots.append(run.parent)
+                if not run.is_file():
                     continue
-        if "lanes" in fields and isinstance(selection["lanes"], dict):
-            for pair in selection["lanes"].values():
-                for key in ("manifest", "guest_report"):
-                    try:
-                        path = paths.local(pair[key]["path"])
+                receipt = read_json(run)
+                for raw in receipt.get("raw", {}).values():
+                    if raw is not None:
+                        path = paths.resolve(raw["path"])
                         files.append(path)
                         roots.append(path.parent)
-                    except RAW_ERRORS:
-                        continue
+                for key in ("input", "driver_snapshot"):
+                    if reference := receipt.get(key):
+                        files.append(paths.resolve(reference["path"]))
+        else:
+            require(isinstance(selection["lanes"], dict), "Expected a mapping of actual 64 KiB supplement lanes")
+            for pair in selection["lanes"].values():
+                for key in ("manifest", "guest_report"):
+                    path = paths.local(pair[key]["path"])
+                    files.append(path)
+                    roots.append(path.parent)
     guard_evidence_outputs(
         [output], [args.manifest, args.local_full_manifest, args.actual_64k_manifest],
         roots=roots, files=[args.toolchain_archive, *files],

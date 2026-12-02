@@ -240,7 +240,7 @@ def acquire(item, cache, manifest, allow_fetch, attempts=None, deadline=None):
         temporary.unlink(missing_ok=True)
 
 
-def members(bundle, maximum):
+def members(bundle, maximum, *, portable_names=False):
     seen, total = set(), 0
     items = bundle.infolist()
     if len(items) > 100000:
@@ -251,6 +251,8 @@ def members(bundle, maximum):
         if (not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name or
                 "\x00" in name or path.as_posix().casefold() in seen):
             raise ValueError("Unsafe or duplicate archive member: " + repr(name))
+        if portable_names and any(part.endswith(('.', ' ')) for part in path.parts):
+            raise ValueError('Archive member has a trailing dot or space: ' + repr(name))
         kind = stat.S_IFMT(item.external_attr >> 16)
         if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
             raise ValueError("Archive symlink or special member rejected")
@@ -274,7 +276,7 @@ def extracted_files(root):
     return files
 
 
-def unpack(archive, destination, maximum):
+def unpack(archive, destination, maximum, *, portable_names=False):
     if destination.is_symlink():
         raise ValueError("Extraction target is an alias")
     existing = destination.exists()
@@ -283,7 +285,7 @@ def unpack(archive, destination, maximum):
     records = []
     try:
         with zipfile.ZipFile(archive) as bundle:
-            items = members(bundle, maximum)
+            items = members(bundle, maximum, portable_names=portable_names)
             if not existing:
                 root.mkdir(parents=True)
             for item in items:

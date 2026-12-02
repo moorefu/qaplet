@@ -321,7 +321,7 @@ def replay_case(originals, row, root, side, target, launcher, files):
     verify_mutations(events, command)
 
 
-def replay_command(originals, command, root, cwd, target, argv, files):
+def replay_command(originals, command, root, cwd, target, argv, files, *, require_zero=True):
     from m3_native_matrix import (check_command, check_invocation, observed_leader_running_time,
                                   owned_directory, preflight_complete_capture)
 
@@ -337,7 +337,7 @@ def replay_command(originals, command, root, cwd, target, argv, files):
     require(command['timeout_seconds'] == TIMEOUT and command['max_output_bytes'] == LIMIT and
             type(command['pid']) is int and command['pid'] > 0 and
             command['product_cleanup_claimed'] is False and
-            type(command['exit_code']) is int and command['exit_code'] == 0,
+            type(command['exit_code']) is int and (not require_zero or command['exit_code'] == 0),
             'Package file command did not exit successfully')
     require(observed_leader_running_time(command) <= TIMEOUT and
             command['leader_observation']['exited_by_seconds'] > 0,
