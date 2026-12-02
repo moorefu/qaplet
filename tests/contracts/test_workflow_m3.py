@@ -214,7 +214,7 @@ class M3WorkflowContract(unittest.TestCase):
         upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
         for lane in ('sync-files-c', 'execution-c', 'builtin-capabilities', 'signals-c', 'relocated', 'stdio-c',
                      'event-listeners-c', 'event-warning-retirement', 'cjs-interop-c', 'cjs-controlled-c',
-                     'exception-c', 'resource-termination-c'):
+                     'exception-c', 'resource-termination-c', 'package-controlled-c'):
             with self.subTest(lane=lane):
                 build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
                 self.assertLess(seal, steps.index(build))

@@ -39,6 +39,7 @@ import m3_format_faults_c
 import m3_json_c
 import m3_numeric_nan_profile
 import m3_package_c
+import m3_package_controlled_c
 import m3_package_cache_files
 import m3_module_format_os
 import m3_path_url_c
@@ -100,6 +101,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_exception_c.SCOPE: m3_exception_c,
             m3_resource_termination_c.SCOPE: m3_resource_termination_c,
             m3_package_c.SCOPE: m3_package_c,
+            m3_package_controlled_c.SCOPE: m3_package_controlled_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_async_files_c.SCOPE: m3_async_files_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_readline_terminal.SCOPE: m3_readline_terminal,

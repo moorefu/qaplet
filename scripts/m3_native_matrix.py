@@ -48,6 +48,7 @@ import m3_json_c
 import m3_module_format_cli
 import m3_numeric_nan_profile
 import m3_package_c
+import m3_package_controlled_c
 import m3_package_cache_files
 import m3_module_format_os
 import m3_package_cli
@@ -405,6 +406,13 @@ def catalog():
     require(profile["route"] is None and profile["source"] == m3_numeric_nan_profile.SOURCE,
             "Wrong or overlapping numeric NaN profile evidence route")
     profile["native_route"] = {"lane": "numeric_nan_profile", "targets": list(m3_numeric_nan_profile.TARGETS)}
+    package_fault = cases[m3_package_controlled_c.CASE]
+    require(package_fault["route"] is None
+            and package_fault["source"] == "tests/native/" + m3_package_c.SOURCE_REPO
+            and package_fault["applicable"] == list(TARGETS),
+            "Wrong or overlapping controlled package evidence route")
+    package_fault["native_route"] = {"lane": "package_controlled_c", "targets": list(TARGETS),
+                                     "kind": m3_package_controlled_c.KIND}
     for case_id in m3_package_cache_files.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping package file evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "package_cache_files", "targets": list(TARGETS)}
@@ -2268,6 +2276,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("abort_engine_c", m3_abort_engine_c),
                           ("package_c", m3_package_c),
+                          ("package_controlled_c", m3_package_controlled_c),
                           ("package_cache_files", m3_package_cache_files),
                           ("module_format_os", m3_module_format_os),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
@@ -2333,7 +2342,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
                                                            m3_path_url_engine_c, m3_path_url_cli,
-                                                           m3_cjs_controlled_c) else "ordinary")
+                                                           m3_cjs_controlled_c, m3_package_controlled_c)
+                         else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():

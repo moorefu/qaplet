@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_package_c as package
 from m3_checkpoint_c import record_path
-from m3_native_matrix import Originals
+from m3_native_matrix import Originals, catalog
 from sdk import digest
 from workflow_support import identity
 
@@ -42,6 +42,13 @@ class PackageCWorkflow(unittest.TestCase):
         self.assertEqual(native['run'], 'python scripts/m3_ci.py run --lane package-c '
                          '--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} '
                          '--runner ${{ matrix.runner }} --output out/m3-ci/results/package-c')
+
+
+    def test_controlled_fault_has_its_own_required_native_route(self):
+        case = catalog()['cases']['13-c-fault']
+        self.assertEqual(case['native_route'], {'lane': 'package_controlled_c', 'targets': case['applicable'],
+                                                'kind': 'controlled-native-allocation'})
+        self.assertNotIn('13-c-fault', package.CASES)
 
 
 class PackageCReplay(unittest.TestCase):
