@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""Check the observed watchdog bound in native EventEmitter replay."""
+"""Check EventEmitter watchdog and controlled Host evidence contracts."""
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 
+from build_ape import BuildError, identity
 from m3_event_c import WARNING_RETIREMENT
+from sdk_node_events import GC_HOST, run_supplied
 from m3_native_matrix import Originals, recorded_path
 
 
@@ -31,7 +34,7 @@ class EventReplayContract(unittest.TestCase):
                         cases={name: dict(kind=case.kind, artifact={'path': str(artifact)},
                                           fixture={'path': str(root / 'fixture.mjs')},
                                           companions=[], command=command)})
-            supply = ({'ci': None}, {event.host: artifact}, {case.members[0]: artifact})
+            supply = ({'ci': None}, {case.host: artifact}, {case.members[0]: artifact})
             streams = {'stdin': b'', 'stdout': case.stdout[0],
                        'stderr': b'MaxListenersExceededWarning: test\n'}
             with (patch('m3_event_c.EventLane.verify_build', return_value=supply),
@@ -46,3 +49,14 @@ class EventReplayContract(unittest.TestCase):
         result = over['contracts'][event.contract]
         self.assertEqual(result['status'], 'fail')
         self.assertIn('watchdog bound', result['observations'][name]['reason'])
+
+    def test_sdk_runner_rejects_a_missing_or_mismatched_gc_audit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image = root / (GC_HOST + '.com')
+            image.write_bytes(b'controlled GC image')
+            good_audit = dict(identity(image), name=GC_HOST, audit={'status': 'pass'})
+            for artifacts in ([], [dict(good_audit, sha256='0' * 64)],
+                              [dict(good_audit, audit={'status': 'fail'})]):
+                with self.subTest(artifacts=artifacts), self.assertRaisesRegex(BuildError, 'matching audited'):
+                    run_supplied(SimpleNamespace(), {'artifacts': artifacts}, root, root, [], root, root)

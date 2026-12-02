@@ -1,18 +1,36 @@
 import EventEmitter from 'node:events';
-import {check} from 'host:ee';
-check(0);
+import {baseline, check, collect} from 'host:ee';
+
 if (Object.prototype.toString.call(new EventEmitter()) !== '[object Object]') throw new Error('emitter object brand');
-// Let ordinary guest allocations overlap before dropping the batch.
-const batch = [];
-for (let i = 0; i < 6000; ++i) {
-  const e = new EventEmitter();
-  e.on('cycle', () => e);
-  if (i === 0) check(1);
-  const pressure = new Array(10000).fill(i);
-  if (pressure[9999] !== i) throw new Error('pressure result');
-  batch.push(pressure);
-  if (batch.length === 16) batch.length = 0;
+const capacity = 4096 - baseline;
+check(0);
+for (let round = 0; round < 2; ++round) {
+  let reachable = makeBatch();
+  check(capacity);
+  try {
+    new EventEmitter().on('overflow', () => {});
+    throw new Error('default listener quota bypassed');
+  } catch (error) {
+    if (!(error instanceof RangeError) || error.code !== 'ERR_QAPLET_LIMIT') throw error;
+  }
+  collect(capacity);
+  if (reachable[capacity - 1].listeners('cycle')[0]() !== reachable[capacity - 1]) {
+    throw new Error('reachable listener cycle');
+  }
+  reachable = null;
+  collect(0);
 }
 const retained = new EventEmitter();
 retained.on('one', () => 1).on('two', () => 2);
+check(2);
 globalThis.retainedEmitter = retained;
+// End the creation frame before testing retirement of the batch.
+function makeBatch() {
+  const reachable = [];
+  for (let i = 0; i < capacity; ++i) {
+    const emitter = new EventEmitter();
+    emitter.on('cycle', () => emitter);
+    reachable.push(emitter);
+  }
+  return reachable;
+}
