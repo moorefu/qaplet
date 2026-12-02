@@ -730,9 +730,21 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/",
+            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/\n!out/m3-ci/results/package-cache-files/oracle/**\n!out/m3-ci/results/module-format-os/oracle/**",
             "include-hidden-files": true,
             "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
+          "name": "Upload native lane Node originals",
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-native-oracle-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/package-cache-files/oracle/\nout/m3-ci/results/module-format-os/oracle/",
+            "include-hidden-files": true,
+            "if-no-files-found": "warn",
             "retention-days": 7
           }
         }
