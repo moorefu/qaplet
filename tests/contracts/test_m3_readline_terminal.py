@@ -30,7 +30,7 @@ class ReadlineTerminalCatalog(unittest.TestCase):
                 'lane': 'readline_terminal', 'targets': list(TARGETS),
             })
 
-    def replay_pty(self, display, actions, driver, *, target='linux-x64', **profile_fields):
+    def replay_pty(self, display, actions, driver, *, target='linux-x64', cleanup_fields=None, **profile_fields):
         with tempfile.TemporaryDirectory() as temporary:
             raw_dir = Path(temporary).resolve()
             paths = {name: raw_dir / name for name in (terminal.tty.PTY_LOG, terminal.PTY_OBSERVATION)}
@@ -59,6 +59,7 @@ class ReadlineTerminalCatalog(unittest.TestCase):
                 flags_before_after=[0, 0],
                 actions=[{'operation': 'TIOCSWINSZ', 'columns': cols, 'rows': rows}
                          for cols, rows in ((90, 31), (100, 33))] + actions)
+            command.update(cleanup_fields or {})
             output.write_bytes(display)
             command['transcript'] = identity(output)
             write_json(paths[terminal.PTY_OBSERVATION], command)
@@ -76,13 +77,38 @@ class ReadlineTerminalCatalog(unittest.TestCase):
             'sha256': 'c4e61e2a10bb4cc28e4c4275cb2d50aeeb303e3325d36f7cd44b7bdfa0213022',
             'size_bytes': 27370,
         }
-        self.replay_pty(ready + resize + edited + tail, actions, r55_driver, target='darwin-arm64')
+        cleanup = {'forced_group_actions': []}
+        self.replay_pty(ready + resize + edited + tail, actions, r55_driver, target='darwin-arm64', cleanup_fields=cleanup)
         with self.assertRaisesRegex(ValueError, 'resize transcript order'):
-            self.replay_pty(ready + edited + resize + tail, actions, r55_driver, target='darwin-arm64')
+            self.replay_pty(ready + edited + resize + tail, actions, r55_driver, target='darwin-arm64',
+                            cleanup_fields=cleanup)
         self.replay_pty(ready + edited + resize + tail, actions, {
             'sha256': 'b5f34dda44bccccbd94a3fe7bbc218beb3afb5ae48b6ac7406722b71279be6ce',
             'size_bytes': 26349,
-        }, target='darwin-arm64')
+        }, target='darwin-arm64', cleanup_fields=cleanup)
+
+    def test_archived_pty_drivers_before_group_action_reporting(self):
+        display = (b'tty:ready\n' + terminal.READLINE_OUTPUT + b'\ntty:resized 100x33\n'
+                   b'readline:raw-ctrl-c\nreadline:restored\ntty:borrower\n')
+        actions = [{'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD]
+        for digest, size in (
+            ('672f116160ea6d247d2c4a7605ebd45a71944aab1efa094ba1eaf6e6c35bbd4a', 9228),
+            ('dd134895e46bac505e17414bb9e996613d78030186e8466992cbb4e24883fa54', 9863),
+            ('d4e511f18510659b55641136aef8c4f58792c70b6c428afa46862ab9809f851a', 12907),
+        ):
+            with self.subTest(driver=digest):
+                driver = {'sha256': digest, 'size_bytes': size}
+                self.replay_pty(display, actions, driver)
+                with self.assertRaisesRegex(ValueError, 'forced group actions differ'):
+                    self.replay_pty(display, actions, driver, cleanup_fields={'forced_group_actions': [{'result': 0}]})
+
+    def test_pty_replay_rejects_the_superseded_escape_driver(self):
+        display = (b'tty:ready\ntty:resized 100x33\n' + terminal.READLINE_OUTPUT + b'\n'
+                   b'readline:raw-ctrl-c\nreadline:restored\ntty:borrower\n')
+        actions = [{'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD]
+        driver = {'sha256': '3d820716545289847567a26f1a6a0d96bf066023de61e51625e72c9225d3593d', 'size_bytes': 28350}
+        with self.assertRaisesRegex(ValueError, 'PTY driver is unrecognized'):
+            self.replay_pty(display, actions, driver, cleanup_fields={'forced_group_actions': []})
 
     def test_darwin_pty_replay_requires_the_original_escape_token_boundaries(self):
         edited = terminal.READLINE_OUTPUT + b'\n'
@@ -102,9 +128,11 @@ class ReadlineTerminalCatalog(unittest.TestCase):
             {'operation': 'write PTY master', 'byte': 3, 'written': 1},
         ]
         driver = identity(ROOT / 'scripts' / 'node_tty_pty.py')
+        cleanup = {'forced_group_actions': []}
         for target in ('darwin-x64', 'darwin-arm64'):
             with self.subTest(target=target):
-                self.replay_pty(display, actions, driver, target=target, readline_input='whole-escape-tokens')
+                self.replay_pty(display, actions, driver, target=target, cleanup_fields=cleanup,
+                                readline_input='whole-escape-tokens')
                 paste = actions.index(paste_start)
                 split_paste = [
                     {'operation': 'write PTY master', 'bytes': '1b5b', 'written': 2},
@@ -113,9 +141,9 @@ class ReadlineTerminalCatalog(unittest.TestCase):
                 # Its flattened bytes are unchanged, but the master write boundary differs.
                 with self.assertRaisesRegex(ValueError, 'actions differ'):
                     self.replay_pty(display, actions[:paste] + split_paste + actions[paste + 1:], driver,
-                                    target=target, readline_input='whole-escape-tokens')
+                                    target=target, cleanup_fields=cleanup, readline_input='whole-escape-tokens')
                 with self.assertRaisesRegex(ValueError, 'profile or exit differs'):
-                    self.replay_pty(display, actions, driver, target=target)
+                    self.replay_pty(display, actions, driver, target=target, cleanup_fields=cleanup)
 
 
 @unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'A real POSIX controlling PTY is required')
@@ -147,6 +175,11 @@ class ReadlinePtyReplay(unittest.TestCase):
             write_json(observation_path, observation)
             display, _, _ = replay(observation)
             self.assertEqual(display, b'tty:borrower\n')
+            without_actions = {key: value for key, value in observation.items() if key != 'forced_group_actions'}
+            write_json(observation_path, without_actions)
+            with self.assertRaisesRegex(ValueError, 'forced group actions differ'):
+                replay(without_actions)
+            write_json(observation_path, observation)
             wrong_target = 'linux-x64' if host['os'] == 'Darwin' else 'darwin-x64'
             with self.assertRaisesRegex(ValueError, 'does not match execution host'):
                 replay(observation, wrong_target)
@@ -166,6 +199,11 @@ class ReadlinePtyReplay(unittest.TestCase):
             for label, field, value, reason in (
                 ('status', 'status', 'fail', 'nonpassing observation'),
                 ('cleanup', 'checks', dict(observation['checks'], mode_restored=False), 'nonpassing observation'),
+                ('observer error', 'error', 'PTY cleanup failed', 'reported an error'),
+                ('empty observer error', 'error', None, 'reported an error'),
+                ('forced retirement', 'forced_group_actions', [{'result': 0}], 'forced group actions differ'),
+                ('failed forced retirement', 'forced_group_actions', [{'result': -1}], 'forced group actions differ'),
+                ('malformed retirement', 'forced_group_actions', {}, 'forced group actions differ'),
                 ('wall clock', 'finished_at', (stamp(observation['started_at']) + timedelta(minutes=30)).isoformat(),
                  'wall interval exceeded'),
                 ('monotonic clock', 'watchdog', dict(observation['watchdog'], finished_monotonic_ns=

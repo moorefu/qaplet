@@ -44,17 +44,20 @@ REVIEWED = {
     LIMITS_FIXTURE: 'eefef75fc67ff81730b70bfa4c27171c478d9440645f131d77f967843ba73298',
     HELD_FIXTURE: 'b6aa4afc3dd4a22436f87c1e3084455f6ddedcf9dc9cdd7ebe0f55caad8ac789',
 }
-RECIPE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_evidence.py', readline.DRIVER, 'scripts/sdk_node_tty.py')
+PTY_DRIVER = 'scripts/node_tty_pty.py'
+RECIPE_DRIVERS = (PTY_DRIVER, 'scripts/node_tty_evidence.py', readline.DRIVER, 'scripts/sdk_node_tty.py')
 WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
 POSIX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
 PTY_COMMON_CHECKS = {'mode_restored', 'flags_restored', 'borrower_usable', 'process_reaped', 'exit_ok'}
 PTY_INTERACTIVE_CHECKS = {'resize_observed', 'raw_observed', 'terminal_payload_observed', 'raw_ctrl_c', 'readline_closed'}
-# Archived drivers originally wrote every byte separately, including the escape tokens.
-# R55 added the resize-before-edit gate and still used that transport.
-UNSEQUENCED_PTY_DRIVERS = {
+# The three earliest archived drivers omitted the forced group action receipt.
+# R54 adds the receipt and R55 adds the resize-before-edit gate. All five use per-byte writes.
+PTY_DRIVERS_WITHOUT_GROUP_ACTIONS = {
     '672f116160ea6d247d2c4a7605ebd45a71944aab1efa094ba1eaf6e6c35bbd4a',
     'dd134895e46bac505e17414bb9e996613d78030186e8466992cbb4e24883fa54',
     'd4e511f18510659b55641136aef8c4f58792c70b6c428afa46862ab9809f851a',
+}
+UNSEQUENCED_PTY_DRIVERS = PTY_DRIVERS_WITHOUT_GROUP_ACTIONS | {
     'b5f34dda44bccccbd94a3fe7bbc218beb3afb5ae48b6ac7406722b71279be6ce',
 }
 PER_BYTE_PTY_DRIVERS = UNSEQUENCED_PTY_DRIVERS | {
@@ -263,6 +266,7 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
     expected_checks = PTY_COMMON_CHECKS if side == console.SDK else PTY_COMMON_CHECKS | PTY_INTERACTIVE_CHECKS
     require(command['status'] == 'pass' and isinstance(checks, dict) and set(checks) == expected_checks
             and all(value is True for value in checks.values()), 'Readline PTY driver reported a nonpassing observation')
+    require('error' not in command, 'Readline PTY driver reported an error on a passing observation')
     start, finish = interval(command)
     require((finish - start).total_seconds() <= PTY_INTERVAL_SECONDS,
             'Readline PTY wall interval exceeded the watchdog allowance')
@@ -275,9 +279,15 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
             'Readline PTY monotonic interval or watchdog differs')
     require(classic.same_typed(command['environment'], pty_environment_profile()),
             'Readline PTY environment profile differs')
-    driver_digest = fingerprint(driver)['sha256']
-    whole_escape_tokens = (side != console.SDK and target.startswith('darwin-')
-                           and driver_digest not in PER_BYTE_PTY_DRIVERS)
+    driver_identity = fingerprint(driver)
+    driver_digest = driver_identity['sha256']
+    current_driver = driver_identity == fingerprint(identity(ROOT / PTY_DRIVER))
+    require(current_driver or driver_digest in PER_BYTE_PTY_DRIVERS, 'Readline PTY driver is unrecognized')
+    if driver_digest in PTY_DRIVERS_WITHOUT_GROUP_ACTIONS:
+        require('forced_group_actions' not in command, 'Readline PTY forced group actions differ')
+    else:
+        require(command.get('forced_group_actions') == [], 'Readline PTY forced group actions differ')
+    whole_escape_tokens = current_driver and side != console.SDK and target.startswith('darwin-')
     profile = {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
     if whole_escape_tokens:
         profile['readline_input'] = READLINE_DARWIN_INPUT
@@ -406,7 +416,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
                     else:
                         terminal_result = verify_pty(originals, row['command'], argv, here, lane['host'],
                                                      row['raw'], paths, side, target,
-                                                     driver=lane['drivers']['scripts/node_tty_pty.py']['executed'])
+                                                     driver=lane['drivers'][PTY_DRIVER]['executed'])
                     if case_id == RESTORATION:
                         verify_restoration(paths[tty.MODE_LOG], target, terminal_result)
                     raw[side] = row['raw']
