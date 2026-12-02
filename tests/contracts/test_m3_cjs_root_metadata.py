@@ -1,22 +1,73 @@
 # SPDX-License-Identifier: MIT
 """Guard native CommonJS root metadata coverage."""
+from contextlib import nullcontext
 import json
 import platform
 from pathlib import Path, PurePosixPath
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+import m3_cjs_root_metadata as root_metadata
 from m3_cjs_root_metadata import capture, replay_control, verify_darwin_runtime
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 
 
 class NativeCjsRootMetadata(unittest.TestCase):
+    def test_darwin_failed_root_probe_retains_both_copied_node_launches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary).resolve()
+            directory = parent / '11-root-metadata'
+            product, loader, node = (parent / name for name in ('qaplet.com', 'ape', 'node'))
+            for path in (product, loader, node):
+                path.write_bytes(path.name.encode('ascii'))
+            prefix = ['/usr/bin/sudo', '-n', '--', '/usr/sbin/chroot', '-u', '501', '-g', '20', '-G', '20']
+            rooted_node = [*prefix, str(directory / 'oracle'), '/node']
+            calls = []
+
+            def capture_native(work, argv, *, cwd=None):
+                calls.append(argv)
+                work.mkdir(exist_ok=True)
+                stderr = work / 'stderr.log'
+                stdout = work / 'stdout.log'
+                stderr.write_bytes(b'')
+                stdout.write_bytes(b'v24.21.0\n' if work.name == 'host-node-version' else b'')
+                return {'argv': argv, 'exit_code': -9 if argv[:1] == prefix[:1] else 0,
+                        'stderr_log': str(stderr), 'stdout_log': str(stdout), 'timed_out': False,
+                        'pid': 41043, 'started_at': '2026-12-02T07:11:20.745056+00:00',
+                        'finished_at': '2026-12-02T07:11:21.291251+00:00'}
+
+            with (patch.object(root_metadata, 'darwin_runtime', return_value=nullcontext()),
+                  patch.object(root_metadata, 'select_privilege',
+                               return_value={'mode': 'sudo-drop', 'uid': 501, 'gid': 20}),
+                  patch.object(root_metadata, 'capture', side_effect=capture_native)):
+                result = root_metadata.collect(directory, 'darwin-arm64', product, [str(loader)], node, [])
+
+            original = json.loads(Path(result['path']).read_bytes())
+            self.assertEqual(original['status'], 'not_run')
+            self.assertEqual(original['commands']['root-probe']['exit_code'], -9)
+            copied_node = str(directory / 'oracle' / 'node')
+            self.assertEqual(calls[:3], [[*rooted_node, '-p', root_metadata.PROBE],
+                                         [*rooted_node, '--version'], [copied_node, '--version']])
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(calls[3][:-1], [
+                '/usr/bin/log', 'show', '--no-pager', '--style', 'ndjson', '--info', '--debug',
+                '--start', '2026-12-02 07:11:19+0000', '--end', '2026-12-02 07:11:23+0000', '--predicate',
+            ])
+            self.assertIn(json.dumps(copied_node), calls[3][-1])
+            self.assertIn('[41043(node)]', calls[3][-1])
+            self.assertEqual(original['commands']['root-probe-system-log']['argv'], calls[3])
+            self.assertEqual(original['commands']['root-node-version']['exit_code'], -9)
+            self.assertEqual(original['commands']['host-node-version']['exit_code'], 0)
+            self.assertEqual(Path(original['commands']['host-node-version']['stdout_log']).read_bytes(), b'v24.21.0\n')
+            self.assertTrue(all('command' not in row for row in original['sides'].values()))
+
     def test_real_root_case_is_required_on_each_native_runner(self):
         case = catalog()['cases']['11-root-metadata']
         self.assertIsNone(case['route'])
@@ -48,6 +99,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
         self.assertEqual(observed['retained'], {})
         self.assertEqual(set(observed['missing']), {dyld, cache})
         self.assertIsNone(command)
+        detail['privilege'] = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+        with self.assertRaisesRegex(ValueError, 'Missing Darwin cache ownership observations'):
+            root_metadata.replay_posix(originals, directory.parent, directory, 'darwin-arm64',
+                                       detail, {}, {}, [], set())
         runtime[dyld]['source']['path'] = '/tmp/dyld'
         with self.assertRaisesRegex(ValueError, 'Darwin dyld source differs'):
             verify_darwin_runtime(originals, directory.parent, directory, 'darwin-arm64', detail, {}, set())

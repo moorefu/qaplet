@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 """Run and replay the CommonJS metadata contract at an owned native root."""
+import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import stat
 from contextlib import contextmanager
+from datetime import timedelta, timezone
 
 from core_gate import interval
 from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
@@ -42,6 +44,7 @@ DARWIN_CACHE_LIMIT = 6 << 30
 DARWIN_CUSTODY_LIMIT = 64 << 20
 DARWIN_INPUTS = 'system-runtime'
 DARWIN_HASH = 'system-runtime-source-hashes'
+DARWIN_OWNER = 'system-cache-ownership'
 SHASUM = '/usr/bin/shasum'
 ENVIRONMENT = {'cleared': list(NODE_ENVIRONMENT_VARIABLES), 'cleared_prefixes': ['LD_', 'DYLD_'],
                'overrides': {'LC_ALL': 'C', 'LANG': 'C'}}
@@ -237,6 +240,43 @@ def retain_darwin_inputs(directory, runtime, row, controls):
         controls[DARWIN_HASH] = capture(directory / DARWIN_HASH, darwin_hash_argv(runtime, names))
 
 
+def darwin_owner_argv(root, names):
+    return ['/usr/bin/sudo', '-n', '--', '/usr/sbin/chown', '-h', '0',
+            *(str(root / name.lstrip('/')) for name in sorted(names))]
+
+
+def darwin_cache_copy(root, name):
+    path = root / name.lstrip('/')
+    info = path.lstat()
+    require(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode) and info.st_nlink == len(SIDES),
+            'Darwin shared-cache destination is not an owned regular file')
+    return {'uid': info.st_uid, 'flags': info.st_flags, 'device': info.st_dev, 'inode': info.st_ino}
+
+
+def set_darwin_cache_ownership(directory, roots, names, row, controls):
+    # Ordinary XNU shared-cache mappings require UID 0. SIP protection is
+    # checked separately by the kernel. Only the copies' owner changes here.
+    members = row['cache_ownership'] = {}
+    runner = row['privilege']['uid']
+    require(runner > 0, 'Darwin cache setup must be supervised by an unprivileged runner')
+    for name in names:
+        copies = {side: darwin_cache_copy(root, name) for side, root in roots.items()}
+        require(copies['oracle'] == copies['product'] and copies['product']['uid'] == runner,
+                'Darwin cache copies must be linked within the two owned roots')
+        members[name] = {'before': copies['product']}
+    argv = darwin_owner_argv(roots['product'], names)
+    command = controls[DARWIN_OWNER] = capture(directory / DARWIN_OWNER, argv)
+    output, errors = read_capture(command)
+    require(not output and not errors and command['supervisor_reason'] is None
+            and command['supervisor_cleanup']['complete'] is True,
+            'Darwin cache ownership setup did not complete silently')
+    for name, member in members.items():
+        copies = {side: darwin_cache_copy(root, name) for side, root in roots.items()}
+        member['after'] = copies['product']
+        require(copies['oracle'] == copies['product'] == {**member['before'], 'uid': 0},
+                'Darwin shared-cache copy owner must be UID 0')
+
+
 @contextmanager
 def darwin_runtime(directory, roots, target, row, controls):
     # Bootstrap copies leave the chroots after execution. Small inputs also
@@ -253,7 +293,9 @@ def darwin_runtime(directory, roots, target, row, controls):
     try:
         for name, path in sources.items():
             source = path.resolve(strict=True)
-            require(stat.S_ISREG(source.stat().st_mode), 'Darwin system runtime must be a regular file')
+            info = source.stat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0,
+                    'Darwin system runtime must be a root-owned regular file')
             if name == DYLD:
                 require(str(source) in DARWIN_DYLD_SOURCES, 'Darwin dyld source differs from the system loader')
             else:
@@ -263,20 +305,28 @@ def darwin_runtime(directory, roots, target, row, controls):
             for root in roots.values():
                 dest = root / name.lstrip('/')
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                created.append(dest)
                 if not before:
-                    shutil.copyfile(source, dest)
+                    with source.open('rb') as incoming, dest.open('xb') as output:
+                        created.append(dest)
+                        shutil.copyfileobj(incoming, output, length=1 << 20)
                     dest.chmod(0o755)
+                    physical_file(dest, root)
                     first = dest
                 else:
-                    os.link(first, dest)
+                    os.link(first, dest, follow_symlinks=False)
+                    created.append(dest)
                 before[root.name] = identity(dest)
                 require(fingerprint(before[root.name]) == fingerprint(original), 'Darwin host runtime copy changed')
-            runtime[name] = {'source': original, 'before': before}
+            runtime[name] = {'source': original, 'before': before,
+                             'source_ownership': {'uid': info.st_uid, 'flags': info.st_flags}}
         retain_darwin_inputs(directory, runtime, row, controls)
+        set_darwin_cache_ownership(directory, roots, sources.keys() - {DYLD}, row, controls)
         yield
         for name, member in runtime.items():
             member['after'] = {side: identity(root / name.lstrip('/')) for side, root in roots.items()}
+            if name != DYLD:
+                require(all(darwin_cache_copy(root, name) == row['cache_ownership'][name]['after']
+                            for root in roots.values()), 'Darwin shared-cache copy ownership changed during execution')
     finally:
         for path in reversed(created):
             path.unlink(missing_ok=True)
@@ -289,6 +339,31 @@ def darwin_runtime(directory, roots, target, row, controls):
 
 def root_probe(directory, root, target, privilege, flags):
     return capture(directory / 'root-probe', [*chroot_prefix(target, privilege), str(root), '/node', *flags, '-p', PROBE])
+
+
+def darwin_probe_diagnostics(directory, root, target, privilege, commands):
+    probe = commands['root-probe']
+    node = str(root / 'node')
+    versions = {
+        'root-node-version': [*chroot_prefix(target, privilege), str(root), '/node', '--version'],
+        'host-node-version': [node, '--version'],
+    }
+    # Query the probe's window after both controls so logs have time to
+    # arrive. Match the owned Node path even when sudo has a separate PID.
+    for name, argv in versions.items():
+        commands[name] = capture(directory / name, argv)
+    if 'pid' in probe:
+        start, end = interval(probe)
+        first = (start - timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S%z')
+        last = (end + timedelta(seconds=2)).astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S%z')
+        path = json.dumps(node, ensure_ascii=False)
+        predicate = (f'processImagePath == {path} OR eventMessage CONTAINS {path}'
+                     f' OR (process == "kernel" AND eventMessage CONTAINS "[{probe["pid"]}(node)]")')
+        name = 'root-probe-system-log'
+        commands[name] = capture(directory / name, [
+            '/usr/bin/log', 'show', '--no-pager', '--style', 'ndjson', '--info', '--debug',
+            '--start', first, '--end', last, '--predicate', predicate,
+        ])
 
 
 def stat_identity(path):
@@ -338,7 +413,7 @@ def windows_case(directory, row, root, names, flags, used):
 
 
 def collect(directory, target, product, loader, oracle, flags):
-    directory.mkdir()
+    directory.mkdir(mode=0o700 if target.startswith('darwin-') else 0o777)
     rows = {}
     detail = {}
     commands = {}
@@ -356,12 +431,12 @@ def collect(directory, target, product, loader, oracle, flags):
             node = roots['oracle'] / 'node'
             if target.startswith('linux-'):
                 provision_linux(directory, roots['oracle'], node, detail)
-                collect_posix(directory, target, roots, rows, flags, privilege, commands)
+                collect_posix(directory, target, roots, rows, flags, privilege, commands, detail)
                 for name, member in detail['runtime'].items():
                     member['after'] = identity(roots['oracle'] / name.lstrip('/'))
             else:
                 with darwin_runtime(directory, roots, target, detail, commands):
-                    collect_posix(directory, target, roots, rows, flags, privilege, commands)
+                    collect_posix(directory, target, roots, rows, flags, privilege, commands, detail)
     except (OSError, ValueError) as error:
         detail['failure'] = str(error)
         status = 'not_run' if not any('command' in row for row in rows.values()) else 'fail'
@@ -373,11 +448,19 @@ def collect(directory, target, product, loader, oracle, flags):
     return identity(path)
 
 
-def collect_posix(directory, target, roots, rows, flags, privilege, commands):
+def collect_posix(directory, target, roots, rows, flags, privilege, commands, detail):
     probe = commands['root-probe'] = root_probe(directory, roots['oracle'], target, privilege, flags)
-    output, errors = read_capture(probe)
-    require(not errors and strict_json(output) == probe_result(privilege),
-            'Native owned-root capability probe did not establish root paths and execution identity')
+    try:
+        output, errors = read_capture(probe)
+        require(not errors and strict_json(output) == probe_result(privilege),
+                'Native owned-root capability probe did not establish root paths and execution identity')
+    except (OSError, ValueError):
+        if target.startswith('darwin-'):
+            try:
+                darwin_probe_diagnostics(directory, roots['oracle'], target, privilege, commands)
+            except (OSError, ValueError) as error:
+                detail['diagnostic_failure'] = str(error)
+        raise
     for side, root in roots.items():
         rows[side]['command'] = capture(root, root_command(side, target, root, flags, privilege=privilege), cwd=root)
 
@@ -582,6 +665,8 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
         provisioning, hashes = verify_darwin_runtime(originals, root, directory, target, detail, controls, files)
         if hashes is not None:
             commands.append(hashes)
+        ownership = replay_darwin_ownership(originals, root, directory, target, detail, controls, files)
+        commands.append(ownership)
     probe = controls['root-probe']
     commands.append(probe)
     argv = [*chroot_prefix(target, privilege), str(directory / 'oracle'), '/node', *flags, '-p', PROBE]
@@ -592,6 +677,8 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
     if provisioning is not None:
         require(hashes is None or interval(hashes)[1] <= interval(probe)[0],
                 'Darwin source hashes must precede the provisioning probe')
+        require(interval(ownership)[1] <= interval(probe)[0], 'Darwin cache ownership must precede the provisioning probe')
+        provisioning['cache_ownership'] = ownership['logs']
         provisioning['root_probe'] = probe['logs']
     return commands, provisioning
 
@@ -623,6 +710,31 @@ def verify_linux_runtime(originals, root, directory, target, detail, commands, f
         require(source.is_absolute() and source.parts[1] in ('lib', 'lib64', 'usr') and
                 (source.parts[1] != 'usr' or len(source.parts) > 3 and source.parts[2] in ('lib', 'lib64')),
                 'ELF dependency source is not a system library: ' + name)
+
+
+def replay_darwin_ownership(originals, root, directory, target, detail, controls, files):
+    runtime = detail['runtime']
+    names = runtime.keys() - {DYLD}
+    members = detail.get('cache_ownership', {})
+    require(members.keys() == names, 'Missing Darwin cache ownership observations')
+    for member in runtime.values():
+        source = member['source_ownership']
+        require(source['uid'] == 0 and type(source['flags']) is int and source['flags'] >= 0,
+                'Darwin runtime source ownership differs')
+    inodes = set()
+    for member in members.values():
+        before, after = member['before'], member['after']
+        require(before.keys() == {'uid', 'flags', 'device', 'inode'} and
+                all(type(value) is int and value >= 0 for value in before.values()) and
+                before['uid'] == detail['privilege']['uid'] and after == {**before, 'uid': 0},
+                'Darwin cache ownership transfer differs')
+        inodes.add((before['device'], before['inode']))
+    require(len(inodes) == len(names), 'Darwin cache inputs must have distinct copied inodes')
+    command = controls[DARWIN_OWNER]
+    argv = darwin_owner_argv(directory / 'product', names)
+    observed = replay_control(originals, command, root, directory / DARWIN_OWNER, target, argv, files)
+    require(observed == (b'', b''), 'Darwin cache ownership setup must finish silently')
+    return command
 
 
 def verify_darwin_runtime(originals, root, directory, target, detail, controls, files):
