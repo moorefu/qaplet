@@ -72,6 +72,25 @@ def await_ready(path, stop):
     raise ValueError('Child did not publish bootstrap marker: ' + path.name)
 
 
+def publish_completion(history, cwd, name):
+    source, target = history / (name + '.pending'), cwd / name
+    publish(source, b'done')
+    require(not os.path.lexists(target), 'Unexpected completion marker: ' + name)
+    source.rename(target)
+
+
+def settled_identity(path):
+    deadline = time.monotonic() + 1
+    while True:
+        try:
+            return identity(path)
+        except PermissionError:
+            if os.name != 'nt' or time.monotonic() >= deadline:
+                raise
+            # A Windows reader can briefly retain a share-denying file handle.
+            time.sleep(.005)
+
+
 def capture_case(root, side, launcher, driver):
     cwd, history = root / side, root / (side + '-history')
     graph = {**INITIAL, ENTRY: driver}
@@ -102,7 +121,7 @@ def capture_case(root, side, launcher, driver):
                 event.update(done=done, publishing_at=now())
                 # Record the completed mutations before allowing the child to continue.
                 events.append(event)
-                publish(cwd / done, b'done')
+                publish_completion(history, cwd, done)
         except (OSError, ValueError) as error:
             errors.append(str(error))
 
@@ -118,7 +137,7 @@ def capture_case(root, side, launcher, driver):
     publish(journal, (json.dumps(events, indent=2) + '\n').encode())
     return {'command': cmd, 'mutations': identity(journal), 'observer_errors': errors,
             'before': {name: identity(history / 'before' / name) for name in graph},
-            'after': {name: identity(cwd / name) for name in final_graph(graph) if (cwd / name).is_file()}}
+            'after': {name: settled_identity(cwd / name) for name in final_graph(graph) if (cwd / name).is_file()}}
 
 
 def final_graph(initial):
