@@ -889,8 +889,17 @@ class OracleInvocationContract(unittest.TestCase):
                     collect_oracle(args)
             self.assertFalse(args.output_dir.exists())
 
+    def test_current_ci_rejects_a_custom_invocation_budget(self):
+        for timeout, output_limit in ((3600, 1024 * 1024), (30, 16 * 1024)):
+            with self.subTest(timeout=timeout, output_limit=output_limit):
+                args = SimpleNamespace(target="linux-x64", current_ci=True, suite=None,
+                                       timeout=timeout, max_output_bytes=output_limit)
+                with (patch("m3_native_matrix.catalog", side_effect=AssertionError("Unexpected collection")),
+                      self.assertRaisesRegex(ValueError, "Current CI uses the fixed Oracle invocation budgets")):
+                    collect_oracle(args)
+
     def test_current_ci_runs_the_current_process_cases_and_applicable_promise_hook(self):
-        from types import SimpleNamespace
+        from m3_native_matrix import ROOT_WAIT
 
         fixtures = ROOT / "tests/fixtures/node-oracle"
         legacy_suite = fixtures / "process-suite.json"
@@ -917,7 +926,11 @@ class OracleInvocationContract(unittest.TestCase):
                 seen = {}
                 def observe(args, report):
                     case_ids = [case["id"] for case in json.loads(args.suite.read_bytes())["cases"]]
-                    seen[args.suite.stem] = (case_ids, args.product_command[-1])
+                    seen[args.suite.stem] = (case_ids, args.product_command[-1], args.timeout)
+                    if args.suite == ROOT / TIMERS:
+                        self.assertEqual(args.timeout, 10)
+                    if args.suite == ROOT / ROOT_WAIT:
+                        self.assertEqual(args.timeout, 60)
                     report.update(cases=[], oracle={"executable": {"path": "test-node"}}, flags=[])
                     if args.suite == checkpoints:
                         self.assertEqual(os.environ["QAPLET_CHECKPOINT_FORBIDDEN"], "checkpoint-forbidden")
@@ -933,7 +946,7 @@ class OracleInvocationContract(unittest.TestCase):
                         "kernel": "test", "page_size": 4096}
                 args = SimpleNamespace(target=target, handoff=handoff, cli=cli, loader=loader, loader_manifest=None,
                                        output_dir=root / target, suite=None, current_ci=True,
-                                       acquisition=None, cache=None, timeout=1, max_output_bytes=1)
+                                       acquisition=None, cache=None, timeout=30, max_output_bytes=1024 * 1024)
                 with self.subTest(target=target), \
                         patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                         patch("m3_native_matrix.validate_loader"), \
@@ -950,13 +963,13 @@ class OracleInvocationContract(unittest.TestCase):
                         self.assertEqual(collect_oracle(args), 0)
                 self.assertEqual(collect_windows_path_url.call_count, int(target == "win-x64"))
                 collect_formats.assert_called_once()
-                self.assertEqual(collect_formats.call_args.args[4], target)
+                self.assertEqual(collect_formats.call_args.args[4:], (target, 30, 1024 * 1024))
                 collect_packages.assert_called_once()
                 collect_directory_os.assert_called_once()
                 self.assertEqual(collect_directory_os.call_args.args[4], target)
 
                 recorded_process, = (value for value in seen.values() if "07-argv" in value[0])
-                self.assertEqual(recorded_process, (active_process_ids, "--"))
+                self.assertEqual(recorded_process, (active_process_ids, "--", 30))
                 self.assertEqual(seen["current-process-suite"][0], ["07-identity-current"])
                 self.assertIn("20-hooks", seen[exit_finish][0])
                 self.assertIn("19-strong-sync", seen[strong_exit][0])
@@ -1180,6 +1193,71 @@ class OracleInvocationContract(unittest.TestCase):
 
 
 class ModuleFormatRouteContract(unittest.TestCase):
+    def test_current_ci_rejects_a_coordinated_rehashed_module_format_schedule(self):
+        from m3_native_matrix import MODULE_FORMAT, oracle_suite
+        from m3_module_format_cli import BODY, LIMIT
+        import node_oracle
+
+        target = "linux-x64"
+        host = {"os": "Linux", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
+                "kernel": "test", "page_size": 4096}
+        suite = ROOT / MODULE_FORMAT
+        cases = json.loads(suite.read_bytes())["cases"]
+        supervisor = ROOT / "scripts/node_oracle.py"
+        sources = {suite, supervisor}
+        for case in cases:
+            fixture = suite.parent / case["fixture"]
+            sources.add(fixture)
+            sources.update(fixture.parent / name for name in case.get("inputs", []))
+        recipe = [{**identity(path), "path": path.relative_to(ROOT).as_posix()} for path in sources]
+        lock = node_oracle.load(node_oracle.LOCK)
+        acquisition = {"sha256": "acquisition", "size_bytes": 1}
+        archive = {"sha256": "archive", "size_bytes": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            report, producer, supply, cli = (root / name for name in ("run.json", "build.json", "supply.json", "qaplet.com"))
+            cli.touch()
+            write_json(producer, {"sdk_recipe": {"files": recipe}})
+            write_json(supply, {})
+            handoff_ref = identity(supply)
+            handoff = {"supplier": identity(producer), "source": "test"}
+            index = {"host": host, "cli": identity(cli), "loader": None, "scope": "current-ci"}
+            receipt = {"schema": "qaplet.node-oracle.v1", "action": "run", "scope": "public-cli-differential",
+                       "target": target, "host": host, "product_inputs": handoff_ref, "lock": identity(node_oracle.LOCK),
+                       "flags": lock["flags"], "profile": lock["profile"], "acquisition": {"report": acquisition},
+                       "supervisor_inputs": [identity(supervisor)], "suite": identity(suite),
+                       "oracle": {"archive": archive, "executable": {"path": "node"}, "probe": {}},
+                       "product_launcher": index["cli"], "product_command": [str(cli), "run", "--compat=node", "{fixture}"]}
+
+            def side(timeout, budget, running=0, exited=1):
+                return {"command": {"timeout_seconds": timeout, "max_output_bytes": budget,
+                                    "leader_observation": {"running_at_seconds": running, "exited_by_seconds": exited}}}
+
+            def replay(timeout, running, exited):
+                receipt["cases"] = [{"id": row["id"], "oracle": side(timeout, 1024 * 1024),
+                                     "product": side(timeout, 1024 * 1024)} for row in cases]
+                receipt["module_format_cli"] = {"cases": [{"id": BODY, "oracle": side(timeout, LIMIT),
+                                                           "product": side(timeout, LIMIT, running, exited)}]}
+                write_json(report, receipt)
+                return oracle_suite(Originals([]), identity(report), MODULE_FORMAT, target,
+                                    handoff_ref, handoff, index, acquisition)
+
+            with (
+                patch("m3_native_matrix.verify_signed_acquisition", return_value=archive),
+                patch.object(Originals, "oracle_executable"),
+                patch("m3_native_matrix.verify_suite_capture_uniqueness"),
+                patch("m3_native_matrix.verify_profile_probe"),
+                patch("m3_native_matrix.replay_oracle_case", return_value={"status": "pass"}),
+                patch("m3_native_matrix.m3_module_format_cli.replay", return_value={BODY: {"status": "pass"}}) as supplement,
+            ):
+                self.assertEqual(replay(30, 0, 1)[BODY]["status"], "pass")
+                supplement.reset_mock()
+                with self.assertRaisesRegex(ValueError, "Current CI Oracle command budgets differ from the scheduled invocation"):
+                    replay(3600, 35, 36)
+                supplement.assert_not_called()
+                index.pop("scope")
+                self.assertEqual(replay(3600, 35, 36)[BODY]["status"], "pass")
+
     def test_default_warnings_score_structure_and_exit_with_alternate_product_text(self):
         from m3_module_format_cli import COMMONJS_WARNING, TYPELESS_WARNING, comparison
         import node_oracle

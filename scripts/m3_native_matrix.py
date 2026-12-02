@@ -161,6 +161,8 @@ PROCESS = "tests/fixtures/node-oracle/process-suite.json"
 ARGUMENT_SEPARATOR_SUITES = (PROCESS, CHILD_PROCESS, EXCEPTION_EVENTS, m3_stream_oracle.SUITE)
 CURRENT_PROCESS = "tests/fixtures/node-oracle/current-process-suite.json"
 PROMISE_HOOKS = "tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json"
+ORACLE_TIMEOUT = 30
+ORACLE_OUTPUT_LIMIT = 1024 * 1024
 CURRENT_CI_SCOPE = "current-ci"
 HISTORICAL_CURRENT_CI_SCOPE = "historical-current-ci"
 ROUND_14_CI_SOURCE = "0d8794b9b3910229064a96e6effdc0557d52c69a"
@@ -560,9 +562,23 @@ def retain_mutation_trees(report):
                 report["status"] = "run_failed"
 
 
+def oracle_suite_schedule(suite, timeout, output_limit):
+    if suite == TIMERS:
+        timeout = min(timeout, TIMER_TIMEOUT)
+    elif suite == ROOT_WAIT:
+        timeout = max(timeout, ROOT_WAIT_TIMEOUT)
+    elif suite == CHECKPOINTS_ORACLE:
+        timeout = min(timeout, m3_checkpoint_cli.TIMEOUT)
+    if suite == m3_stream_oracle.SUITE:
+        output_limit = min(output_limit, m3_stream_oracle.LIMIT)
+    return timeout, output_limit
+
+
 def collect_oracle(args):
     current_ci = getattr(args, "current_ci", False)
     require(not current_ci or not args.suite, "Current CI selects the complete applicable suite inventory")
+    require(not current_ci or (args.timeout, args.max_output_bytes) == (ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT),
+            "Current CI uses the fixed Oracle invocation budgets")
     selected = current_ci_suites(args.target, catalog()) if current_ci else args.suite or SUITES
     handoff = load_supply(args.handoff, args.cli)
     host = node_oracle.measured_host()
@@ -619,18 +635,8 @@ def collect_oracle(args):
                                               loader["path"] if loader else None, context, missing))
             if name == DIRECTORY_MUTATIONS:
                 guard_mutation_targets(report, suite)
-            timeout = args.timeout
-            if name == TIMERS:
-                timeout = min(timeout, TIMER_TIMEOUT)
-            elif name == ROOT_WAIT:
-                timeout = max(timeout, ROOT_WAIT_TIMEOUT)
-            differential = node_oracle.differential
-            if name == CHECKPOINTS_ORACLE:
-                timeout = min(timeout, m3_checkpoint_cli.TIMEOUT)
-                differential = m3_checkpoint_cli.differential
-            output_limit = args.max_output_bytes
-            if name == m3_stream_oracle.SUITE:
-                output_limit = min(output_limit, m3_stream_oracle.LIMIT)
+            timeout, output_limit = oracle_suite_schedule(name, args.timeout, args.max_output_bytes)
+            differential = m3_checkpoint_cli.differential if name == CHECKPOINTS_ORACLE else node_oracle.differential
             differential(SimpleNamespace(
                 controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
@@ -1430,6 +1436,17 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
     raw = report_path.with_name(report_path.stem + "-raw")
     rows = receipt["cases"]
+    if index.get("scope") == CURRENT_CI_SCOPE and not historical_current_ci:
+        # The workflow supplies the default budgets. Check them before supplements read their neighbors.
+        timeout, output_limit = oracle_suite_schedule(suite_name, ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT)
+        for row in rows:
+            for side in ("oracle", "product"):
+                if "command" in row[side]:
+                    command = row[side]["command"]
+                    seconds, limit = command["timeout_seconds"], command["max_output_bytes"]
+                    require(type(seconds) in (int, float) and seconds == timeout
+                            and type(limit) is int and limit == output_limit,
+                            f"Current CI Oracle command budgets differ from the scheduled invocation for {row['id']}/{side}")
     expected_cases = {case["id"]: case for case in declared_cases}
     errors, outcomes = {}, {}
     historical_builtin = historical or historical_current_ci
@@ -2389,8 +2406,8 @@ def main():
     oracle.add_argument("--loader-manifest", type=Path)
     oracle.add_argument("--suite", action="append", choices=SUITES)
     oracle.add_argument("--current-ci", action="store_true", help="Run the complete current native CI selection")
-    oracle.add_argument("--timeout", type=float, default=30)
-    oracle.add_argument("--max-output-bytes", type=int, default=1024 * 1024)
+    oracle.add_argument("--timeout", type=float, default=ORACLE_TIMEOUT)
+    oracle.add_argument("--max-output-bytes", type=int, default=ORACLE_OUTPUT_LIMIT)
     replay = sub.add_parser("evaluate")
     replay.add_argument("--selection", required=True, type=Path,
                         help="Native receipt selection. Commander and Clack require their lane.json plus "

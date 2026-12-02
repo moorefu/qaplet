@@ -63,7 +63,8 @@ CASES = {
     '18-c-shared-dispatch': Case(ACTIVE, 'shared-dispatch', 'shared-dispatch.mjs'),
     '18-c-owner-js': Case(ACTIVE, 'owner-js', 'owner-js.cjs'),
     '18-c-held-deadline': Case(ACTIVE, 'held-deadline', 'pending.mjs', HELD),
-    '18-c-legacy-m1': Case(ACTIVE, 'legacy-m1', timeout=45, minimum_running=30.8),
+    # The fixture checks the 30 s deadline after a completed 31 s sleep before printing its marker.
+    '18-c-legacy-m1': Case(ACTIVE, 'legacy-m1', timeout=45, minimum_running=30),
     '18-c-legacy-m2': Case(ACTIVE, 'legacy-m2', timeout=45, minimum_running=29.8),
     **{f'18-c-probe-{mode}': Case(PROBES, mode, fixture, CONTROLLED) for mode, fixture in (
         ('reference', 'gc-job.mjs'), ('gc', 'gc-job.mjs'), ('clock', 'gc-job.mjs'), ('creation-clock', ''),
