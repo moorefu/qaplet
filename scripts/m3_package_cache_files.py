@@ -15,7 +15,7 @@ from foundation import now
 from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
                              selected_file, verify_host, verify_receipt_lineage)
 from m3_package_cli import preflight_capture
-from m3_signals_cli import stage_oracle, verify_oracle
+from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 import node_oracle
 import m3_package_os
@@ -34,9 +34,11 @@ ENTRY = 'entry.cjs'
 TIMEOUT = 30
 LIMIT = 65536
 STDIO = {'stdio': 'regular-files'}
-# The previous collector emitted the same native receipt fields.
-PREVIOUS_COLLECTOR = {'sha256': '6f78b734b4e426f5aaed835cb5c94c63f706fdbcb3fc59baf629e43628282b3a',
-                      'size_bytes': 17179}
+# The previous collectors emitted the same native receipt fields.
+PREVIOUS_COLLECTORS = (
+    {'sha256': '6f78b734b4e426f5aaed835cb5c94c63f706fdbcb3fc59baf629e43628282b3a', 'size_bytes': 17179},
+    {'sha256': '517a85f25a568fcb6ce4da452bfa9896fa435dee4b45da00109554ecc17bb0dd', 'size_bytes': 18462},
+)
 INITIAL = {
     'package.json': b'{}',
     'node_modules/cached/package.json': b'{"exports":"./a.cjs"}',
@@ -171,6 +173,7 @@ def run(args, output, supply, loader, report, lineage, originals):
     for side in SIDES:
         report['cases'][side] = capture_case(output / CASE, side, launch[side], driver)
     report['os_cases'] = m3_package_os.collect(output / m3_package_os.CASE, launch)
+    map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
     results = replay(originals, report, report['lineage'], lineage, report['target'],
                      acquisition=identity(args.oracle_receipt))
     passed = all(outcome['status'] == 'pass' for outcome in results['ordinary'].values())
@@ -225,7 +228,7 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         selected_file(originals, collector, root / Path(source).name)
         accepted = [fingerprint(identity(source))]
         if key == 'collector':
-            accepted.append(PREVIOUS_COLLECTOR)
+            accepted.extend(PREVIOUS_COLLECTORS)
         require(fingerprint(collector) in accepted, 'Package file collector differs: ' + key)
     audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']
     member, = [row for row in producer['package']['members'] if row['file'] == 'qaplet.com']
@@ -247,7 +250,8 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
     for name in (ORIGINAL, FIXTURE, m3_package_os.ORIGINAL):
         require(recipe[name] == fingerprint(identity(ROOT / name)), 'Original package file input changed: ' + name)
-    oracle = verify_oracle(originals, lane['oracle'], root / 'oracle', target)
+    preflight_oracle_profile(originals, lane['oracle'], root, target)
+    oracle = verify_oracle(originals, lane['oracle'], root / 'oracle', target, independent_acquisition=acquisition)
     launchers = {'product': [*launch, product['path'], 'run', '--compat=node'], 'oracle': oracle}
     require(lane['environment'] == {'profile': 'node-sanitized', 'cleared': list(NODE_ENVIRONMENT_VARIABLES)},
             'Package cache Node environment profile differs')

@@ -852,6 +852,21 @@ def preflight_complete_capture(command):
             "Completed capture counters differ from the retained stdout, stderr or budget")
 
 
+def preflight_regular_capture(originals, directory, local, cwd, command, target, limit):
+    capture = cwd.with_name(cwd.name + "-capture")
+    physical_capture = owned_directory(originals, directory, local, capture)
+    require(set(command["logs"]) == {"stdout", "stderr"}, "Expected exactly stdout and stderr captures")
+    paths = [case_file(originals, command["stdin"], capture / "stdin.bin", physical_capture / "stdin.bin",
+                       limit=0, single_link=True)]
+    for stream, ref in command["logs"].items():
+        filename = stream + ".log"
+        require(command[stream + "_log"] == ref["path"], "Raw capture path differs")
+        paths.append(case_file(originals, ref, capture / filename, physical_capture / filename,
+                               limit=limit, single_link=True))
+    preflight_case_cleanup(originals, command, target, capture, physical_capture, single_link=True)
+    return paths
+
+
 def preflight_successful_capture(command):
     if (command["exit_code"] == 0 and command["timed_out"] is False
             and command["supervisor_reason"] is None and command["capture"]["truncated"] is False):
@@ -1602,6 +1617,17 @@ def observed_leader_running_time(command):
     require(type(running) in (int, float) and type(exited) in (int, float) and
             0 <= running <= exited < math.inf, "Malformed monotonic leader observations")
     return running
+
+
+def verify_bounded_leader_exit(command, subject="Command leader"):
+    limit = command.get("timeout_seconds")
+    # The first exit poll can be late if the supervisor was descheduled.
+    require(type(limit) in (int, float) and 0 < limit < math.inf
+            and observed_leader_running_time(command) <= limit
+            and command["leader_observation"]["exited_by_seconds"] > 0,
+            f"{subject} ran outside the watchdog bound or lacks a positive exit observation")
+    require(command.get("product_cleanup_claimed") is False,
+            "Supervisor cleanup cannot establish product cleanup")
 
 
 def verify_timer_wait(command):

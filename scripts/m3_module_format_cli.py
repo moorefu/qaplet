@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Collect and replay the original rejecting, warning and owned URL CLI fixtures."""
+import math
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import node_oracle
@@ -11,9 +12,11 @@ from workflow_support import identity
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "tests/fixtures/node-format"
 ORIGINAL_RUNNER = "scripts/node_format_acceptance.py"
-# The previous collector retained the same raw diagnostics and command records.
-PREVIOUS_DRIVER = {"sha256": "1ae0cda9ba6f2a9c69248f5156983f4fc9ccc178640b15a2ae4dce9f4f4676ff",
-                   "size_bytes": 11796}
+# The previous collectors retained the same raw diagnostics and command records.
+PREVIOUS_DRIVERS = (
+    {"sha256": "1ae0cda9ba6f2a9c69248f5156983f4fc9ccc178640b15a2ae4dce9f4f4676ff", "size_bytes": 11796},
+    {"sha256": "859088cc2cdf09ae873c8a8eaeee8a6ea52419efaea655e260d0d5f5e6d8d4a7", "size_bytes": 12182},
+)
 LIMIT = 16 * 1024
 CONTROLLED_TARGETS = ("linux-x64", "win-x64")
 BODY = "12-body-boundary"
@@ -155,16 +158,16 @@ def collect(report, raw, oracle, product, target, timeout, max_output):
 
 
 def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary_commands):
-    from m3_native_matrix import (CASE_REPLAY_ERRORS, case_file, owned_directory, preflight_case_cleanup,
-                                  preflight_complete_capture, raw_side, recorded_path, require, same,
-                                  verify_differential_execution, verify_distinct_case_files, verify_package_tree,
+    from m3_native_matrix import (CASE_REPLAY_ERRORS, owned_directory, preflight_complete_capture,
+                                  preflight_regular_capture, raw_side, recorded_path, require, same,
+                                  verify_bounded_leader_exit, verify_distinct_case_files, verify_package_tree,
                                   verify_suite_capture_uniqueness)
 
     extra = receipt["module_format_cli"]
     checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
     driver = Path(__file__).resolve()
     require(recorded_path(extra["driver"]["path"]) == checkout / driver.relative_to(ROOT).as_posix()
-            and any(same(extra["driver"], expected) for expected in (identity(driver), PREVIOUS_DRIVER)),
+            and any(same(extra["driver"], expected) for expected in (identity(driver), *PREVIOUS_DRIVERS)),
             "Module format CLI driver differs from the reviewed source")
     originals.file(extra["driver"])
     required = {ORIGINAL_RUNNER}
@@ -184,6 +187,14 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
             "Complete unique module format CLI observations required")
     commands = [row[role]["command"] for row in rows for role in ("oracle", "product")]
     verify_suite_capture_uniqueness(originals, [*ordinary_commands, *commands])
+    # The supplement shares the main suite's invocation schedule, with a smaller capture cap.
+    scheduled = [(row[role]["command"]["timeout_seconds"], row[role]["command"]["max_output_bytes"])
+                 for row in receipt["cases"] for role in ("oracle", "product") if "command" in row[role]]
+    require(scheduled and all(type(seconds) in (int, float) and 0 < seconds < math.inf
+                              and type(limit) is int and limit > 0 for seconds, limit in scheduled)
+            and len(set(scheduled)) == 1, "Module format suite lacks a common finite invocation schedule")
+    timeout, budget = scheduled[0]
+    capture_limit = min(budget, LIMIT)
     directory = recorded_path(directory)
     parent = owned_directory(originals, directory.parent, originals.path(str(directory.parent)), directory)
     outcomes = {}
@@ -201,18 +212,15 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
             for role, argv in (("oracle", oracle), ("product", product)):
                 side = row[role]
                 command = side["command"]
+                require(type(command["timeout_seconds"]) in (int, float) and command["timeout_seconds"] == timeout
+                        and type(command["max_output_bytes"]) is int and command["max_output_bytes"] == capture_limit,
+                        "Module format command budgets differ from the scheduled invocation")
+                verify_bounded_leader_exit(command)
                 cwd = root / role
-                capture = root / (role + "-capture")
-                local = owned_directory(originals, directory, parent, capture)
-                for stream, filename in (("stdin", "stdin.bin"), ("stdout", "stdout.log"), ("stderr", "stderr.log")):
-                    ref = command["stdin"] if stream == "stdin" else command["logs"][stream]
-                    case_file(originals, ref, capture / filename, local / filename,
-                              limit=0 if stream == "stdin" else LIMIT, single_link=True)
-                preflight_case_cleanup(originals, command, target, capture, local, single_link=True)
+                preflight_regular_capture(originals, directory, parent, cwd, command, target, capture_limit)
                 preflight_complete_capture(command)
                 owned_directory(originals, directory, parent, cwd)
                 raw_side(originals, side, {**case, **STDIO}, expected, row["fixture"], argv, [], target, cwd)
-                verify_differential_execution(command)
                 require(all(same(item["source"], item["after"]) for item in side["inputs"].values()),
                         "Module format CLI companion changed during execution")
                 verify_package_tree(originals, str(cwd), source.name, case.get("inputs", []))

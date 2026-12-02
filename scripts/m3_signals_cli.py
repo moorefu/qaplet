@@ -22,6 +22,9 @@ PROCESS = 'process.json'
 CLI = 'sdk/artifacts/qaplet.com'
 LIMIT = 65536
 TIMEOUT = 35
+# These budgets are fixed by node_oracle.configured_oracle().
+ORACLE_PROBE_TIMEOUT = 30
+ORACLE_PROBE_LIMIT = 8 * 1024 * 1024
 LINUX = {'signal-int': ('listen', 'SIGINT'), 'signal-term': ('listen', 'SIGTERM'),
          'signal-default': ('default', 'SIGTERM'), 'signal-default-raw': ('default-raw', 'SIGINT'),
          'signal-busy-default': ('busy-default', 'SIGTERM'), 'signal-busy-listener': ('busy-listener', 'SIGTERM'),
@@ -42,17 +45,34 @@ def signed_originals(acquisition):
             **{f'signature.{stream}.log': ref for stream, ref in signature['command']['logs'].items()}}
 
 
+def signed_original_locations(source, cache):
+    return {'node-oracle.lock.json': node_oracle.LOCK, 'SHASUMS256.txt': cache / 'SHASUMS256.txt',
+            'SHASUMS256.txt.sig': cache / 'SHASUMS256.txt.sig',
+            'release-key.gpg': source.parent / 'release-key.gpg',
+            **{f'signature.{stream}.log': source.parent / 'acquisition-raw' / f'signature.{stream}.log'
+               for stream in ('stdout', 'stderr')}}
+
+
+def map_signed_originals(originals, source, cache):
+    # Native CI consumers download the provider files into their own checkout.
+    refs = signed_originals(node_oracle.load(source))
+    locations = signed_original_locations(source, cache)
+    parents = {}
+    for name, ref in refs.items():
+        recorded = str(record_path(ref['path']).parent)
+        actual = locations[name].parent.as_posix()
+        require(parents.setdefault(recorded, actual) == actual, 'Ambiguous signed Oracle original directory')
+    originals.maps.extend(parents.items())
+    originals.maps.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+
 def stage_oracle(args, directory, target, host):
     source = args.oracle_receipt.resolve()
     cache = args.oracle_cache.resolve()
     acquisition = node_oracle.load(source)
     directory.mkdir()
     (directory / 'cache').mkdir()
-    locations = {'node-oracle.lock.json': node_oracle.LOCK, 'SHASUMS256.txt': cache / 'SHASUMS256.txt',
-                 'SHASUMS256.txt.sig': cache / 'SHASUMS256.txt.sig',
-                 'release-key.gpg': source.parent / 'release-key.gpg',
-                 **{f'signature.{stream}.log': source.parent / 'acquisition-raw' / f'signature.{stream}.log'
-                    for stream in ('stdout', 'stderr')}}
+    locations = signed_original_locations(source, cache)
     for name, ref in signed_originals(acquisition).items():
         path = directory / name
         shutil.copyfile(locations[name], path)
@@ -67,21 +87,55 @@ def stage_oracle(args, directory, target, host):
     return oracle
 
 
-def verify_oracle(originals, oracle, directory, target):
-    from m3_native_matrix import Originals, verify_profile_probe, verify_signed_acquisition
+def preflight_oracle_profile(originals, oracle, directory, target):
+    from m3_native_matrix import (case_file, distinct_file_ids, owned_directory, preflight_complete_capture,
+                                  preflight_regular_capture, verify_bounded_leader_exit)
+
+    limit = ORACLE_PROBE_LIMIT
+    probe = oracle['probe']
+    require(type(probe['pid']) is int and probe['pid'] > 0
+            and type(probe['timeout_seconds']) is int and probe['timeout_seconds'] == ORACLE_PROBE_TIMEOUT
+            and type(probe['max_output_bytes']) is int and probe['max_output_bytes'] == limit,
+            'Oracle profile probe PID or finite budget differs')
+    verify_bounded_leader_exit(probe, 'Oracle profile probe')
+    preflight_complete_capture(probe)
+    local = originals.path(str(directory))
+    cwd = directory / 'oracle/profile'
+    paths = preflight_regular_capture(originals, directory, local, cwd, probe, target, limit)
+    package = cwd / 'node_modules/qaplet-oracle-profile'
+    physical_package = owned_directory(originals, directory, local, package)
+    for ref in oracle['profile_inputs']:
+        name = record_path(ref['path']).name
+        paths.append(case_file(originals, ref, package / name, physical_package / name,
+                               limit=limit, single_link=True))
+    distinct_file_ids(paths)
+
+
+def verify_oracle(originals, oracle, directory, target, *, independent_acquisition=None):
+    from m3_native_matrix import Originals, distinct_file_ids, verify_profile_probe, verify_signed_acquisition
 
     ref = oracle['acquisition']
     acquisition_path = selected_file(originals, ref, directory / 'acquisition.json')
     acquisition = originals.read(ref)
     local = originals.path(str(directory))
-    source = Originals([f"{item['path']}={local / name}" for name, item in signed_originals(acquisition).items()])
+    refs = signed_originals(acquisition)
+    if independent_acquisition is None:
+        source = Originals([f"{item['path']}={local / name}" for name, item in refs.items()])
+        selected = {**ref, 'path': str(acquisition_path)}
+    else:
+        paths = [originals.file(independent_acquisition), acquisition_path]
+        for name, original in refs.items():
+            paths.append(selected_file(originals, original, record_path(original['path'])))
+            staged = directory / name
+            paths.append(selected_file(originals, {**original, 'path': str(staged)}, staged))
+        distinct_file_ids(paths)
+        source, selected = originals, independent_acquisition
     lock = node_oracle.load(node_oracle.LOCK)
     lock_ref = identity(node_oracle.LOCK)
     require(fingerprint(identity(local / node_oracle.LOCK.name)) == fingerprint(lock_ref),
             'Signal Oracle lock differs from the pinned release')
-    chosen = verify_signed_acquisition(source, {**ref, 'path': str(acquisition_path)},
-                                       {'lock': lock_ref, 'acquisition': {'signature': acquisition['signature']}},
-                                       lock, target, historical=False)
+    signed = {'lock': lock_ref, 'acquisition': {'signature': acquisition['signature']}}
+    chosen = verify_signed_acquisition(source, selected, signed, lock, target, historical=False)
     entry = lock['targets'][target]
     archive, executable = oracle['archive'], oracle['executable']
     selected_file(originals, archive, directory / 'cache' / entry['archive'])

@@ -7,7 +7,7 @@ import re
 
 import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, host_logs, native_launcher,
-                             record_path, require, selected_file, verify_interval, verify_receipt_lineage)
+                             record_path, require, selected_file, verify_receipt_lineage)
 from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
 from node_oracle import supervised
 from sdk_node_exception_acceptance import CASES
@@ -103,7 +103,7 @@ def run(output, supply, loader, report, lineage, originals):
 
 def preflight_case(originals, row, launcher, mode, directory, local, target):
     from m3_native_matrix import (case_file, owned_directory, preflight_case_cleanup,
-                                  preflight_complete_capture)
+                                  preflight_complete_capture, verify_bounded_leader_exit)
 
     here = directory / 'cases' / mode
     capture = here.with_name(mode + '-capture')
@@ -116,7 +116,7 @@ def preflight_case(originals, row, launcher, mode, directory, local, target):
             type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT and
             type(command['max_output_bytes']) is int and command['max_output_bytes'] == OUTPUT_LIMIT,
             'Public exception C command, mode, watchdog or exit differs')
-    verify_interval(command)
+    verify_bounded_leader_exit(command)
     require(set(command['logs']) == {'stdout', 'stderr'}, 'Public exception C raw stream inventory differs')
     preflight_complete_capture(command)
     streams = {'stdin': command['stdin'], **command['logs']}

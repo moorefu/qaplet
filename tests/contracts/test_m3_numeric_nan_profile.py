@@ -16,8 +16,8 @@ CASE = '10-numeric-nan-profile'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from m3_native_matrix import CI_SUPPLY, Originals, replay_public_cases
-from m3_numeric_nan_profile import (CLI, FIXTURE, LIMIT, MEMBER, ORACLE_PROBE_LIMIT, ORACLE_PROBE_TIMEOUT,
-                                    SOURCE, TIMEOUT)
+from m3_numeric_nan_profile import CLI, FIXTURE, LIMIT, MEMBER, SOURCE, TIMEOUT
+from m3_signals_cli import ORACLE_PROBE_LIMIT, ORACLE_PROBE_TIMEOUT
 from workflow_support import identity, write_json
 
 
@@ -99,6 +99,7 @@ class NaNProfileReplay(unittest.TestCase):
                          oracle={'acquisition': identity(self.staged)})
         self.probe = self.lane['oracle']['probe'] = {
             'started_at': time, 'finished_at': time, 'pid': 3, 'exit_code': 0,
+            'product_cleanup_claimed': False,
             'timed_out': False, 'supervisor_reason': None, 'timeout_seconds': ORACLE_PROBE_TIMEOUT,
             'max_output_bytes': ORACLE_PROBE_LIMIT,
             'leader_observation': {'running_at_seconds': 0.01, 'exited_by_seconds': 0.02},
