@@ -35,7 +35,9 @@ import m3_format_faults_c
 import m3_json_c
 import m3_numeric_nan_profile
 import m3_package_c
+import m3_package_cache_files
 import m3_path_url_c
+import m3_path_url_engine_c
 import m3_process_diagnostics
 import m3_event_c
 import m3_process_view_c
@@ -82,6 +84,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_event_c.WARNING_RETIREMENT.scope: m3_event_c.WARNING_RETIREMENT,
             m3_cjs_interop_c.SCOPE: m3_cjs_interop_c,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
+            m3_path_url_engine_c.SCOPE: m3_path_url_engine_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
             m3_abort_engine_c.SCOPE: m3_abort_engine_c,
@@ -95,7 +98,8 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
             m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c,
             m3_relocated.SCOPE: m3_relocated, m3_child_sdk_c.SCOPE: m3_child_sdk_c}
-NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli}
+NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli,
+                       m3_package_cache_files.SCOPE: m3_package_cache_files}
 
 
 def require(condition, text):
@@ -469,7 +473,7 @@ def run(args):
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
-            if args.lane in (m3_tty.SCOPE, m3_readline_terminal.SCOPE):
+            if args.lane in (m3_tty.SCOPE, m3_readline_terminal.SCOPE, m3_package_cache_files.SCOPE):
                 NATIVE_PUBLIC_CASES[args.lane].run(args, output, supply, loader, report, lineage, originals)
             elif args.lane in oracle_public:
                 oracle_public[args.lane].run(args, output, supply, loader, report, lineage, originals)
@@ -778,7 +782,8 @@ def main():
     args = parser.parse_args()
     if args.operation == 'run':
         if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE,
-                         m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE) and not (
+                         m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE,
+                         m3_package_cache_files.SCOPE) and not (
                 args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
         if args.lane == m3_readline_terminal.SCOPE and args.target not in m3_readline_terminal.TARGETS:

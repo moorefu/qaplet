@@ -51,36 +51,43 @@ class PathUrlCReplayContract(unittest.TestCase):
                          loader={"status": "not_applicable", "route": "Windows PE CreateProcess"}, cases={})
         self.fixtures = {}
         for mode in ("limits", "stop"):
-            member = f"sdk/node-path-url/host-{mode}.mjs"
-            fixture = build_dir / "inputs" / member
-            fixture.parent.mkdir(parents=True, exist_ok=True)
-            fixture.write_bytes(f"sealed {mode} fixture".encode())
-            self.fixtures[member] = fixture
-            case_dir = self.output / "cases" / ("08-c-" + mode)
-            case_dir.mkdir(parents=True)
-            raw = {}
-            for stream, name, content in (("stdin", "stdin.bin", b""), ("stderr", "stderr.log", b""),
-                                          ("stdout", "stdout.log", SNAPSHOT + RETIREMENT)):
-                capture = case_dir / name
-                capture.write_bytes(content)
-                raw[stream] = identity(capture)
-            command = dict(argv=[str(self.artifact), "--" + mode, str(fixture)], cwd=str(case_dir),
-                           stdio="actual regular files", timeout_seconds=30, exit_code=0, timed_out=False,
-                           started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
-                           stdin=raw["stdin"], stdout_log=raw["stdout"]["path"], stderr_log=raw["stderr"]["path"])
-            self.lane["cases"][case_dir.name] = dict(kind="ordinary", command=command, raw=raw,
-                                                     artifact=identity(self.artifact), fixture=identity(fixture))
+            self.add_case(mode, self.artifact, "ordinary", b"67108864")
 
-    def replay(self):
+    def add_case(self, mode, artifact, kind, heap_limit):
+        member = f"sdk/node-path-url/host-{mode}.mjs"
+        fixture = self.artifact.parent.parent / "inputs" / member
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_bytes(f"sealed {mode} fixture".encode())
+        self.fixtures[member] = fixture
+        directory = self.output / "cases" / f"08-c-{mode}"
+        directory.mkdir(parents=True)
+        raw = {}
+        stdout = SNAPSHOT.replace(b"67108864", heap_limit) + RETIREMENT
+        for stream, name, content in (("stdin", "stdin.bin", b""), ("stdout", "stdout.log", stdout),
+                                      ("stderr", "stderr.log", b"")):
+            capture = directory / name
+            capture.write_bytes(content)
+            raw[stream] = identity(capture)
+        command = dict(argv=[str(artifact), "--" + mode, str(fixture)], cwd=str(directory),
+                       stdio="actual regular files", timeout_seconds=30, exit_code=0, timed_out=False,
+                       started_at="2026-01-01T00:00:00+00:00", finished_at="2026-01-01T00:00:01+00:00",
+                       stdin=raw["stdin"], stdout_log=raw["stdout"]["path"], stderr_log=raw["stderr"]["path"])
+        self.lane["cases"][directory.name] = dict(kind=kind, command=command, raw=raw,
+                                                  artifact=identity(artifact), fixture=identity(fixture))
+
+    def replay(self, *, key="path_url_c", verifier="m3_path_url_c.verify_build", gc_artifact=None):
         lane = self.output / "lane.json"
         selection = self.root / "selection.json"
         write_json(lane, self.lane)
         write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(self.handoff),
-                                   native={"win-x64": {"path_url_c": identity(lane)}}))
+                                   native={"win-x64": {key: identity(lane)}}))
         report = self.root / f"matrix-{len(list(self.root.glob('matrix-*.json')))}.json"
-        build = ({"ci": None}, {"qaplet-node-path-url": self.artifact}, self.fixtures)
+        artifacts = {"qaplet-node-path-url": self.artifact}
+        if gc_artifact is not None:
+            artifacts["qaplet-node-path-url-gc"] = gc_artifact
+        build = ({"ci": None}, artifacts, self.fixtures)
         options = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
-        with patch("m3_path_url_c.verify_build", return_value=build):
+        with patch(verifier, return_value=build):
             self.assertEqual(evaluate(options), 1)
         matrix = json.loads(report.read_bytes())
         return next(row for row in matrix["native"] if row["target"] == "win-x64")
@@ -120,3 +127,36 @@ class PathUrlCReplayContract(unittest.TestCase):
         self.assertEqual(row["cases"]["pass"], [])
         self.assertIn("Unknown ordinary", row["path_url_c"]["error"])
         self.assertIn("08-c-heap", row["cases"]["not_run"])
+
+
+    def test_heap_and_gc_require_exact_distinct_engine_routes(self):
+        gc_artifact = self.artifact.with_name("qaplet-node-path-url-gc.com")
+        gc_artifact.write_bytes(b"audited wrapped host")
+        self.lane["scope"] = "path-url-engine-c"
+        self.lane["cases"] = {}
+        for mode, artifact, kind, heap_limit in (
+            ("precheck-heap", self.artifact, "controlled-engine-pressure", b"12582912"),
+            ("heap", self.artifact, "controlled-engine-pressure", b"12582912"),
+            ("gc", gc_artifact, "controlled-engine-gc", b"67108864"),
+        ):
+            self.add_case(mode, artifact, kind, heap_limit)
+
+        def replay_engine():
+            return self.replay(key="path_url_engine_c", verifier="m3_checkpoint_c.verify_build",
+                               gc_artifact=gc_artifact)["cases"]
+
+        self.assertCountEqual(replay_engine()["pass"], ["08-c-precheck-heap", "08-c-heap", "08-c-gc"])
+        precheck = self.lane["cases"]["08-c-precheck-heap"]
+        precheck["kind"] = "ordinary"
+        heap = self.lane["cases"]["08-c-heap"]
+        stdout = Path(heap["raw"]["stdout"]["path"])
+        stdout.write_bytes(SNAPSHOT + RETIREMENT)
+        heap["raw"]["stdout"] = identity(stdout)
+        gc = self.lane["cases"]["08-c-gc"]
+        gc["artifact"] = identity(self.artifact)
+        gc["command"]["argv"][0] = str(self.artifact)
+        cases = replay_engine()
+        self.assertEqual(cases["pass"], [])
+        for case_id, reason in (("08-c-precheck-heap", "scope"), ("08-c-heap", "heap budget"),
+                                ("08-c-gc", "original path")):
+            self.assertIn(reason, cases["nonpassing"][case_id]["reason"])

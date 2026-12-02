@@ -40,10 +40,13 @@ import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
+import m3_module_format_cli
 import m3_numeric_nan_profile
 import m3_package_c
+import m3_package_cache_files
 import m3_package_cli
 import m3_path_url_c
+import m3_path_url_engine_c
 import m3_process_diagnostics
 import m3_event_c
 import m3_process_view_c
@@ -259,6 +262,10 @@ def catalog():
         for case in definitions_for_suite:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for case_id, observations in m3_module_format_cli.ROUTES.items():
+        require(case_id not in oracle_cases and case_id in definitions,
+                f"Unknown or duplicate supplemental module format CLI route: {case_id}")
+        oracle_cases[case_id] = {"suite": MODULE_FORMAT, "cases": observations}
     for case_id, case in m3_package_cli.CASES.items():
         require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
                 f"Wrong or duplicate supplemental package CLI route: {case_id}")
@@ -315,6 +322,9 @@ def catalog():
     for case_id, (_, _, mode, kind) in m3_abort_engine_c.CASES.items():
         require(cases[case_id]["route"] is None, f"Overlapping Abort engine evidence route: {case_id}")
         cases[case_id]["c_route"] = {"lane": "abort_engine_c", "modes": list(mode), "kind": kind}
+    for case_id, (mode, _, _, kind, _) in m3_path_url_engine_c.MODES.items():
+        require(cases[case_id]["route"] is None, f"Overlapping Path/URL engine evidence route: {case_id}")
+        cases[case_id]["c_route"] = {"lane": "path_url_engine_c", "modes": [mode], "kind": kind}
     cases[m3_builtin_capabilities.DISCOVERY]["native_route"] = {
         "lane": "builtin_capabilities", "modes": list(m3_builtin_capabilities.DISCOVERY_CASES),
     }
@@ -340,6 +350,9 @@ def catalog():
     require(profile["route"] is None and profile["source"] == m3_numeric_nan_profile.SOURCE,
             "Wrong or overlapping numeric NaN profile evidence route")
     profile["native_route"] = {"lane": "numeric_nan_profile", "targets": list(m3_numeric_nan_profile.TARGETS)}
+    for case_id in m3_package_cache_files.CASES:
+        require(cases[case_id]["route"] is None, f"Overlapping package file evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "package_cache_files", "targets": list(TARGETS)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -619,6 +632,11 @@ def collect_oracle(args):
                 m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
                                         [executable, *result["flags"]], command[:-1], args.target,
                                         timeout, args.max_output_bytes)
+            if name == MODULE_FORMAT and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_module_format_cli.collect(result, report.with_name(report.stem + "-module-format-cli"),
+                                             [executable, *result["flags"]], command[:-1], args.target,
+                                             timeout, args.max_output_bytes)
             if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
@@ -1453,6 +1471,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             if historical_builtin and suite_name == m3_builtin_capabilities.SUITE:
                 outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
+    if suite_name == MODULE_FORMAT and "module_format_cli" in receipt:
+        directory = report_path.with_name(report_path.stem + "-module-format-cli")
+        try:
+            supplement = m3_module_format_cli.replay(originals, receipt, frozen_files, directory, target,
+                                                     oracle_route, route, [oracle["probe"], *commands])
+        except CASE_REPLAY_ERRORS as error:
+            supplement = {name: {"status": "invalid", "reason": str(error)}
+                          for name in m3_module_format_cli.applicable(target)}
+        outcomes.update(supplement)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
         try:
@@ -2065,10 +2092,12 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("event_listeners_c", m3_event_c.SDK_LISTENERS),
                           ("event_warning_retirement", m3_event_c.WARNING_RETIREMENT),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+                          ("path_url_engine_c", m3_path_url_engine_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("abort_engine_c", m3_abort_engine_c),
                           ("package_c", m3_package_c),
+                          ("package_cache_files", m3_package_cache_files),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
                           ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
@@ -2097,7 +2126,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 lane = consumer.read_lane(originals, receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
             else:
-                lane = (consumer.read_lane(originals, receipt) if consumer is m3_builtin_capabilities
+                lane = (consumer.read_lane(originals, receipt)
+                        if consumer in (m3_builtin_capabilities, m3_package_cache_files)
                         else originals.read(receipt))
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
@@ -2115,7 +2145,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal, m3_execution_c,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
-                         else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c) else "ordinary")
+                         else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
+                                                           m3_path_url_engine_c) else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
@@ -2249,6 +2280,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES) and case_id not in cases:
             # Historical or partial receipts can lack these supplemental executions.
             continue
+        if case_id in m3_module_format_cli.ROUTES and all(name not in cases for name in route["cases"]):
+            # Historical receipts attest their original module format cases.
+            continue
         results = {name: cases[name] for name in route["cases"]}
         statuses = {item["status"] for item in results.values()}
         if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES) and (
@@ -2267,6 +2301,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                         if "warning" in item}
     if package_warnings:
         row["oracle"]["package_warnings"] = package_warnings
+    format_warnings = {name: item["warning"] for name, item in suites.get(MODULE_FORMAT, {}).items()
+                       if "warning" in item}
+    if format_warnings:
+        row["oracle"]["module_format_warnings"] = format_warnings
     expected_differences = {name: item for cases in suites.values() for name, item in cases.items()
                             if item.get("comparison_status") == "expected_difference"}
     if expected_differences:
