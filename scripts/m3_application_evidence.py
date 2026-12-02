@@ -29,6 +29,11 @@ CLACK_PRE_PTY_DRIVER = {
     "sha256": "0e9483e37675a41953064dc1de928a388547f28f49afed5e268e892ac5ae8de7",
     "size_bytes": 11885,
 }
+# The R54 POSIX producer had a PTY driver but no separate evidence helper.
+CLACK_PTY_DRIVER = {
+    "sha256": "f7d689e10f7eafb683ce2ab7336f31aced18ba02eebc0fc347e46de0f9af0c4c",
+    "size_bytes": 12044,
+}
 NPM_CACHE = ".cache/npm-m3-02"
 REPLAY_ERRORS = (AttributeError, BuildError, EOFError, IndexError, KeyError, OSError, RuntimeError,
                  TypeError, ValueError, npm_inputs.InputError, tarfile.TarError, zipfile.BadZipFile)
@@ -214,7 +219,6 @@ def replay(originals, reference, lane_name, target, selection, supply, producer,
                                                    node, product, npm_lock)
     else:
         import clack_acceptance
-        from node_clack import CLACK_DRIVERS, driver_names
 
         work = result.parent
         require((receipt["cli"], receipt["sdk_zip"], receipt["sdk_report"], receipt["source_commit"], receipt["sdk_recipe"])
@@ -223,12 +227,8 @@ def replay(originals, reference, lane_name, target, selection, supply, producer,
         require((oracle["acquisition"], oracle["target"], oracle["flags"], oracle["profile"])
                 == (acquisition, target, oracle_lock["flags"], oracle_lock["profile"]) and same(oracle["lock"], lock_ref),
                 "Clack used a different signed Node input")
-        selected_driver = identity(originals.product_checkout / "scripts/node_clack.py")
-        old_receipt = any(same(selected_driver, old) for old in
-                          (CLACK_PRE_PTY_DRIVER, CLACK_X64_DRIVERS["node_clack.py"]))
-        drivers = CLACK_DRIVERS if old_receipt else driver_names(target)
-        verify_source_files(originals, workspace, receipt["drivers"], [ROOT / "scripts" / name for name in drivers],
-                            historical=CLACK_X64_DRIVERS if target in ("linux-x64", "win-x64") else None)
+        verify_clack_drivers(originals, workspace, receipt["drivers"], target,
+                             historical=CLACK_X64_DRIVERS if target in ("linux-x64", "win-x64") else None)
         expected = ["--ci-supply", "--supply", str(recorded_path(lane["lineage"]["path"]).parent),
                     "--work", str(work), "--npm-cache", NPM_CACHE, "--oracle-cache", oracle_cache,
                     "--oracle-acquisition", str(recorded_path(acquisition["path"]))]
@@ -245,6 +245,24 @@ def replay(originals, reference, lane_name, target, selection, supply, producer,
         cases = clack_acceptance.replay_cases(originals, receipt, actual_work, target, node, product, lane["host"], ROOT)
     require(cases == lane["verified_cases"], "Application case summaries differ from raw replay")
     return {"status": "pass", "result": lane["result"], "host": lane["host"], "verified_cases": cases}
+
+
+def verify_clack_drivers(originals, workspace, references, target, *, historical=None, product_source=None):
+    from m3_native_matrix import require, same
+    from node_clack import CLACK_DRIVERS, driver_names
+
+    require(bool(references), "Missing Clack driver inventory")
+    selected = references[0]
+    if any(same(selected, old) for old in (CLACK_X64_DRIVERS["node_clack.py"], CLACK_PRE_PTY_DRIVER)):
+        names = CLACK_DRIVERS
+    elif same(selected, CLACK_PTY_DRIVER):
+        names = CLACK_DRIVERS if target == "win-x64" else (*CLACK_DRIVERS, "node_tty_pty.py")
+    else:
+        require(same(selected, identity(ROOT / "scripts/node_clack.py")), "Unsupported Clack driver identity")
+        names = driver_names(target)
+    require(len(references) == len(names), "Clack driver inventory differs")
+    verify_source_files(originals, workspace, references, [ROOT / "scripts" / name for name in names],
+                        historical=historical, product_source=product_source)
 
 
 def verify_source_files(originals, workspace, references, expected, *, historical=None, product_source=None):

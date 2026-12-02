@@ -120,7 +120,8 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
   Node 签名与原 npm 包及离线树，回放两端的 Commander 管道及普通文件重定向、Linux Clack PTY、
   Windows Clack 经典 Console。可用 `--gpgv` 指定已安装的签名验证程序。
   可在 `file_error_observations` 另选 `windows_observer_mismatch` 与 `windows_supervisor_timeouts`，
-  分别保留原 `file-fields.json` 的 mismatch 与 timeout。结果保存在 `local_useful_cli`，
+  分别保留原 `file-fields.json` 的 mismatch 与 timeout。逐案结果根据原命令、工作目录、退出状态和
+  捕获字节重算。历史超时原件用离线 npm 物化回执和逐案保留的目录树证明输入。结果保存在 `local_useful_cli`，
   其 `pass` 仅覆盖这两款原 npm 应用的直接 CLI。
   加 `--local-useful-cli-only` 可单独回读。此时 provider 清单可用完整矩阵选择或仅选择四个原件
   `m3-ubuntu-supply`、`m3-ubuntu-sdk`、`m3-oracle-inputs`、`m3-npm-inputs`，只读取这四个 ZIP。

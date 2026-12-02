@@ -48,6 +48,11 @@ WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
 POSIX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
 PTY_COMMON_CHECKS = {'mode_restored', 'flags_restored', 'borrower_usable', 'process_reaped', 'exit_ok'}
 PTY_INTERACTIVE_CHECKS = {'resize_observed', 'raw_observed', 'terminal_payload_observed', 'raw_ctrl_c', 'readline_closed'}
+# This frozen driver first waits for the resize line before sending edit input.
+SEQUENCED_PTY_DRIVER = {
+    'sha256': 'c4e61e2a10bb4cc28e4c4275cb2d50aeeb303e3325d36f7cd44b7bdfa0213022',
+    'size_bytes': 27370,
+}
 # The outer measurement includes PTY setup, capture polling and evidence writes.
 PTY_INTERVAL_SECONDS = PTY_WATCHDOG_SECONDS + PTY_REAP_SECONDS + 1
 PTY_OBSERVATION = 'pty-observation.json'
@@ -244,7 +249,8 @@ def preflight(originals, directory, cases, windows):
     return case_preflights(terminal_cases, inventory, check)
 
 
-def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, target):
+def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, target, *,
+               driver=SEQUENCED_PTY_DRIVER):
     command = read_json(paths[PTY_OBSERVATION])
     require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
     checks = command['checks']
@@ -292,12 +298,16 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
     actions = [{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows} for columns, rows in classic.DIMENSIONS[1:]]
     actions.extend({'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD)
     require(classic.same_typed(command['actions'], actions), 'Readline PTY split UTF-8, key or resize actions differ')
-    require(display.count(b'tty:ready\n') == 1 and display.count(b'tty:resized 100x33\n') == 1,
+    ready, resized = b'tty:ready\n', b'tty:resized 100x33\n'
+    require(display.count(ready) == 1 and display.count(resized) == 1,
             'Readline PTY readiness or resize observation differs')
     markers = (READLINE_OUTPUT + b'\n', b'readline:raw-ctrl-c\n', b'readline:restored\n', b'tty:borrower\n')
     require(all(display.count(marker) == 1 for marker in markers)
             and list(map(display.index, markers)) == sorted(map(display.index, markers)),
             'Readline PTY edited Unicode line, raw Ctrl+C or restored output differs')
+    if fingerprint(driver) == SEQUENCED_PTY_DRIVER:
+        require(display.index(ready) < display.index(resized) < display.index(markers[0]),
+                'Readline PTY resize transcript order differs')
 
 
 def verify_restoration(path, target, terminal_result):
@@ -382,7 +392,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
                         terminal_result = console.verify_capture(row['command'], argv, here, bridge, paths, side)
                     else:
                         terminal_result = verify_pty(originals, row['command'], argv, here, lane['host'],
-                                                     row['raw'], paths, side, target)
+                                                     row['raw'], paths, side, target,
+                                                     driver=lane['drivers']['scripts/node_tty_pty.py']['executed'])
                     if case_id == RESTORATION:
                         verify_restoration(paths[tty.MODE_LOG], target, terminal_result)
                     raw[side] = row['raw']

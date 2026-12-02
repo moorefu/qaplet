@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Read original local Commander and Clack CLI observations against Ubuntu supplies."""
 
+import errno
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -13,13 +14,25 @@ from evidence_m3_native_provider import selected_file
 import m3_application_evidence as application
 import m3_native_matrix as matrix
 import node_oracle
-from node_clack import CLACK_DRIVERS, driver_names
 import npm_inputs
-from workflow_support import EvidencePaths, identity, normalized_evidence_path, parse_evidence_json
+from workflow_support import guard_evidence_outputs, identity, normalized_evidence_path, parse_evidence_json
 
 
 TARGETS = ("linux-x64", "win-x64")
 SUPPLEMENTS = ("windows_observer_mismatch", "windows_supervisor_timeouts")
+
+
+def mapping_paths(mapping, parent):
+    matrix.require(isinstance(mapping, dict) and set(mapping) == {"source", "root"},
+                   "Invalid local CLI path mapping")
+    original = normalized_evidence_path(mapping["source"])
+    local = normalized_evidence_path(mapping["root"])
+    root = Path(local)
+    matrix.require(not original.startswith("//") and re.fullmatch(r"(?:[A-Za-z]:)?/[^/]+(?:/[^/]+)*", original)
+                   and "." not in original.split("/") and not local.startswith("//")
+                   and (root.is_absolute() or not root.drive),
+                   "Invalid local CLI path mapping: " + original)
+    return original, parent / root
 
 
 def selection(path):
@@ -42,16 +55,8 @@ def selection(path):
     matrix.require(isinstance(manifest["path_mappings"], list), "Select explicit local CLI path mappings")
     maps = {}
     for mapping in manifest["path_mappings"]:
-        matrix.require(isinstance(mapping, dict) and set(mapping) == {"source", "root"},
-                       "Invalid local CLI path mapping")
-        original = normalized_evidence_path(mapping["source"])
-        local = normalized_evidence_path(mapping["root"])
-        root = Path(local)
-        matrix.require(not original.startswith("//") and re.fullmatch(r"(?:[A-Za-z]:)?/[^/]+(?:/[^/]+)*", original)
-                       and "." not in original.split("/") and original not in maps
-                       and not local.startswith("//") and (root.is_absolute() or not root.drive),
-                       "Invalid local CLI path mapping: " + original)
-        candidate = path.parent / root
+        original, candidate = mapping_paths(mapping, path.parent)
+        matrix.require(original not in maps, "Invalid local CLI path mapping: " + original)
         physical = candidate.resolve(strict=True)
         matrix.require(candidate.absolute().parts == physical.parts and physical.is_dir(),
                        "Aliased local CLI path mapping: " + original)
@@ -63,24 +68,64 @@ def guard_outputs(path, output):
     if path is None:
         return
     path = selected_file(str(path), Path.cwd(), allow_missing=True)
-    matrix.require(not path.is_relative_to(output), "Output may not overlap the local CLI selection")
+    manifest = guard_report(path)
+    files, roots, mappings = {path}, set(), {}
+    for mapping in manifest.get("path_mappings", []) if isinstance(manifest.get("path_mappings"), list) else []:
+        try:
+            prefix, root = mapping_paths(mapping, path.parent)
+            mappings.setdefault(prefix, set()).add(root.resolve())
+        except (OSError, RuntimeError, ValueError):
+            continue
+
+    def protect(reference):
+        try:
+            original = normalized_evidence_path(as_object(reference).get("path"))
+            if original.startswith("//"):
+                return ()
+            prefix = max((prefix for prefix in mappings if original == prefix or original.startswith(prefix + "/")),
+                         key=len, default=None)
+            if prefix is None:
+                local = Path(original)
+                resolved = [local.resolve()] if local.is_absolute() else []
+            else:
+                resolved = [(root / original[len(prefix):].lstrip("/")).resolve() for root in mappings[prefix]]
+        except (OSError, RuntimeError, ValueError):
+            return ()
+        files.update(resolved)
+        return resolved
+
+    targets = as_object(manifest.get("targets"))
+    selections = [(lane, ref) for row in targets.values()
+                  for lane, ref in as_object(row).items() if lane in ("commander", "clack")]
+    selections.extend(("file-fields", ref) for ref in as_object(manifest.get("file_error_observations")).values())
+    for lane, reference in selections:
+        for report_path in protect(reference):
+            roots.add(report_path.parent if lane == "clack" else report_path.parent / (lane + "-raw"))
+            report = guard_report(report_path)
+            for field in ("product", "product_inputs", "acquisition", "loader", "cli", "sdk_report", "sdk_zip"):
+                for selected in protect(report.get(field)):
+                    if field in ("product_inputs", "sdk_report") and selected.name == "build.json":
+                        roots.add(selected.parent)
+            oracle = as_object(report.get("oracle"))
+            for field in ("archive", "executable", "lock", "acquisition"):
+                protect(oracle.get(field))
+            for field in ("fixtures", "drivers"):
+                if isinstance(report.get(field), list):
+                    for item in report[field]:
+                        protect(item)
+            protect(as_object(report.get("npm")).get("lock"))
+    guard_evidence_outputs([output], [], roots=roots, files=files)
+
+
+def as_object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def guard_report(path):
     try:
-        manifest = parse_evidence_json(path.read_bytes())
+        return as_object(parse_evidence_json(path.read_bytes())) if path.is_file() else {}
     except (OSError, ValueError):
-        return
-    # Guard even a selection with incomplete target inventory.
-    if isinstance(manifest, dict) and isinstance(manifest.get("path_mappings"), list):
-        paths = EvidencePaths({}, path.parent)
-        for mapping in manifest["path_mappings"]:
-            if isinstance(mapping, dict) and isinstance(mapping.get("root"), str):
-                if mapping["root"].replace("\\", "/").startswith("//"):
-                    continue
-                try:
-                    root = paths.local(mapping["root"])
-                except (OSError, ValueError):
-                    continue
-                matrix.require(not (output.is_relative_to(root) or root.is_relative_to(output)),
-                               "Output may not overlap local CLI originals")
+        return {}
 
 
 def verify_signature(originals, acquisition, gpgv):
@@ -132,7 +177,8 @@ def launch_commands(originals, report, work, target, lane, selected, handoff, in
         expected, = [row for row in bundle["helpers"] if (row["os"], row["arch"]) == matrix.TARGETS[target]]
         match_file(originals, loader, expected, "Ubuntu APE loader")
     matrix.validate_loader(originals, target, report["host"], handoff, loader, handoff["loaders"] if loader else None)
-    archive = acquired["targets"][target]
+    signed = {"lock": lock_ref, "acquisition": {"signature": acquired["signature"]}}
+    archive = matrix.verify_signed_acquisition(originals, acquisition, signed, oracle_lock, target, historical=False)
     match_file(originals, oracle["archive"], archive, "signed Node target archive")
     originals.oracle_executable(oracle["archive"], oracle["executable"], oracle_lock["targets"][target])
     profile = matrix.recorded_path(oracle["probe"]["cwd"])
@@ -166,6 +212,24 @@ def verify_npm(originals, records, work, handoff, inputs, case_files=None):
                                    case_files=case_files or {})
 
 
+def verify_commander_npm(originals, report, raw, source, handoff, inputs, *, timeout=False):
+    npm = report["npm"]
+    matrix.require(type(npm["exit_code"]) is int and npm["exit_code"] == 0
+                   and (raw / "npm-materialize.stderr.log").read_bytes() == b"", "Commander npm materialization failed")
+    match_file(originals, npm["lock"], identity(source / "toolchains/npm-m3.lock.json"), "npm lock")
+    reference = npm["receipt"]
+    if timeout:
+        # The historical D: staging tree cannot be reopened in the reader's
+        # execution context. Replay the receipt and each retained case tree.
+        recorded = matrix.recorded_path(reference["path"])
+        matrix.require(matrix.same_actual_leaf(originals.file(reference), raw / "npm-materialize.json"),
+                       "Timeout npm receipt differs from its original workspace")
+        application.verify_offline_npm(originals, reference, recorded, recorded.parent / "package-inputs",
+                                       handoff["source"], "materialize", inputs[4])
+    else:
+        verify_npm(originals, [(reference, "npm-materialize.json", "materialize", "package-inputs")], raw, handoff, inputs)
+
+
 def replay_target(originals, references, target, source, selected, handoff, inputs):
     commander_path, commander = read_report(originals, references["commander"], "commander.json")
     clack_path, clack = read_report(originals, references["clack"], "clack.json")
@@ -177,19 +241,11 @@ def replay_target(originals, references, target, source, selected, handoff, inpu
     workspace = matrix.recorded_path(commander["fixtures"][0]["path"]).parent.parent
     application.verify_source_files(originals, workspace, commander["fixtures"], names, product_source=source)
     clack_workspace = matrix.recorded_path(clack["drivers"][0]["path"]).parent.parent
-    frozen_driver = identity(source / "scripts/node_clack.py")
-    old_drivers = (application.CLACK_PRE_PTY_DRIVER, application.CLACK_X64_DRIVERS["node_clack.py"])
-    drivers = CLACK_DRIVERS if any(matrix.same(driver, frozen_driver) for driver in old_drivers) else driver_names(target)
-    application.verify_source_files(originals, clack_workspace, clack["drivers"],
-                                    [application.ROOT / "scripts" / name for name in drivers], product_source=source)
+    application.verify_clack_drivers(originals, clack_workspace, clack["drivers"], target, product_source=source)
 
     raw = commander_path.parent / "commander-raw"
     commands = launch_commands(originals, commander, raw, target, "commander", selected, handoff, inputs)
-    npm = commander["npm"]
-    matrix.require(type(npm["exit_code"]) is int and npm["exit_code"] == 0
-                   and (raw / "npm-materialize.stderr.log").read_bytes() == b"", "Commander npm materialization failed")
-    match_file(originals, npm["lock"], identity(source / "toolchains/npm-m3.lock.json"), "npm lock")
-    verify_npm(originals, [(npm["receipt"], "npm-materialize.json", "materialize", "package-inputs")], raw, handoff, inputs)
+    verify_commander_npm(originals, commander, raw, source, handoff, inputs)
     # The Commander replay checks the retained fixture reference against its original checkout.
     originals.product_checkout = originals.path(str(workspace))
     commander_cases = commander_acceptance.replay_cases(originals, commander, raw, target, *commands, inputs[3])
@@ -211,40 +267,114 @@ def replay_target(originals, references, target, source, selected, handoff, inpu
                       "sigterm": clack["differential"]["sigterm"]["status"]}}
 
 
-def read_supplement(originals, reference, name, handoff):
-    path, report = read_report(originals, reference, "file-fields.json")
-    matrix.require((report["schema"], report["target"], report["scope"], report["status"])
-                   == ("qaplet.commander-acceptance.v1", "win-x64", "public-file-error-differential", "mismatch"),
-                   "Expected the original supplemental Windows file-error mismatch")
-    node_oracle.require_native_host(report["host"], "win-x64")
-    match_file(originals, report["product"], handoff["primary_artifacts"][0], "supplemental Ubuntu APE")
-    match_file(originals, report["product_inputs"], handoff["supplier"], "supplemental Ubuntu SDK producer")
-    expected = [case.name for case in commander_acceptance.selected_cases("win-x64") if case.file_error]
-    expected += ["nested-regular-file"]
-    matrix.require([(row["variant"], row["status"]) for row in report["cases"]] == [(case, "fail") for case in expected],
+def replay_file_fields(originals, report, raw, fixture, commands, lock, *, timeout):
+    commander = commander_acceptance
+    target = "win-x64"
+    expected = commander.file_field_cases(target)
+    rows = report["cases"]
+    matrix.require([(row["case_id"], row["variant"], row["operand"], row["status"]) for row in rows]
+                   == [(case.case_id, case.name, case.file_error[1], "fail") for case in expected],
                    "Unexpected supplemental Windows file-error case inventory")
-    timeout = name == "windows_supervisor_timeouts"
-    captures = []
-    for row in report["cases"]:
-        for side in ("oracle", "product"):
-            command = row[side]["command"]
-            cwd = matrix.recorded_path(command["cwd"])
-            local = path.parent / "file-fields-raw" / row["variant"] / side
-            matrix.require(matrix.same_actual_leaf(originals.path(str(cwd)), local),
-                           "Supplemental file-error command is outside its original workspace")
-            matrix.verify_capture_paths(originals, command, cwd)
+    lock_sha = identity(commander.NPM_LOCK)["sha256"]
+    captures = [report["oracle"]["probe"]]
+    results = {}
+    for case, row in zip(expected, rows, strict=True):
+        case_files = {fixture.name: identity(fixture), commander.SOURCE: {
+            "sha256": sha256(commander.SOURCE_BYTES).hexdigest(), "size_bytes": len(commander.SOURCE_BYTES)}}
+        if case.destination is not None:
+            case_files[commander.DESTINATION] = {
+                "sha256": sha256(case.destination).hexdigest(), "size_bytes": len(case.destination)}
+        sides = {}
+        for side, launcher in zip(("oracle", "product"), commands, strict=True):
+            observed = row[side]
+            command = observed["command"]
+            captures.append(command)
+            cwd = PureWindowsPath(command["cwd"])
+            local = raw / case.name / side
+            matrix.require(cwd.is_absolute() and matrix.same_actual_leaf(originals.path(str(cwd)), local)
+                           and matrix.same_actual_leaf(originals.file(observed["fixture"]), fixture),
+                           "Supplemental file-error workspace or fixture differs")
+            suffix = ["--"] if side == "product" else []
+            matrix.require(command["argv"] == [*launcher, str(cwd / fixture.name), *suffix, *case.arguments],
+                           "Supplemental file-error command arguments differ")
+            matrix.require(type(command["pid"]) is int and command["pid"] > 0
+                           and type(command["timeout_seconds"]) is int and command["timeout_seconds"] == 30
+                           and type(command["max_output_bytes"]) is int and command["max_output_bytes"] == 1024 * 1024
+                           and command["product_cleanup_claimed"] is False,
+                           "Supplemental file-error supervisor profile differs")
             timed_out = timeout and side == "product"
             matrix.check_command(originals, command, passed=not timed_out)
-            matrix.require(type(command["exit_code"]) is int and
-                           ((command["exit_code"] != 0) if timed_out else command["exit_code"] == 0),
-                           "Unexpected supplemental file-error command exit")
             if timed_out:
-                matrix.require(command["timed_out"] is True and command["supervisor_reason"] == "timeout"
-                               and command["product_cleanup_claimed"] is False
-                               and all(originals.file(command["logs"][stream]).stat().st_size == 0
-                                       for stream in ("stdout", "stderr")),
-                               "Supplemental supervisor timeout differs from the original")
-            captures.append(command)
+                verify_file_timeout(originals, command, cwd, case.stdio)
+            else:
+                matrix.check_invocation(originals, command, {"stdio": case.stdio}, target, cwd)
+            npm_inputs.verify_materialized(local, lock, lock_sha, case_files=case_files)
+            destination = observed["destination"]
+            output = local / commander.DESTINATION
+            matrix.require(destination is None if case.destination is None else
+                           matrix.same_actual_leaf(originals.file(destination), output),
+                           "Supplemental file-error destination differs")
+            denied = errno.EACCES if case.denied else None
+            matrix.require(observed["permission_rejected_by_host"] == denied,
+                           "Supplemental file-error host permission check differs")
+            stdout, stderr = (originals.file(command["logs"][stream]).read_bytes().decode("utf-8")
+                              for stream in ("stdout", "stderr"))
+            result = commander.evaluate_output(case, side, command, commander.FILE_ERRORS, stdout, stderr,
+                                               output.read_bytes() if destination is not None else None, True, True,
+                                               target=target)
+            matrix.require(all(result[field] == observed[field] for field in ("stdout", "stderr", "error_fields")),
+                           "Supplemental file-error saved output differs from raw captures")
+            matrix.require(not (stdout or stderr) if timed_out else all(result["checks"].values()),
+                           "Supplemental file-error raw outcome differs")
+            sides[side] = result
+        if timeout:
+            results[case.name] = {"status": "timeout"}
+        else:
+            differences = commander.windows_file_field_differences(sides["oracle"], sides["product"])
+            expected_difference = ["code", "errno"] if case.name == "nested-regular-file" else []
+            matrix.require(differences == expected_difference, "Supplemental file-error difference differs from the original")
+            results[case.name] = {"status": "mismatch" if differences else "match", "differing_fields": differences}
     matrix.verify_suite_capture_uniqueness(originals, captures)
+    return results
+
+
+def verify_file_timeout(originals, command, cwd, stdio):
+    from core_gate import interval
+
+    stdin = matrix.verify_capture_paths(originals, command, cwd)
+    stream_kind = "regular file" if stdio == "regular-files" else "pipe"
+    expected_stdio = {"stdin": "empty regular file", "stdout": stream_kind, "stderr": stream_kind}
+    cleanup = command["supervisor_cleanup"]
+    start, finish = interval(command)
+    matrix.require(type(command["exit_code"]) is int and command["exit_code"] != 0
+                   and command["timed_out"] is True and command["supervisor_reason"] == "timeout"
+                   and (finish - start).total_seconds() >= command["timeout_seconds"]
+                   and command["stdio"] == expected_stdio and originals.file(stdin).read_bytes() == b""
+                   and command["capture"]["truncated"] is False
+                   and cleanup["scope"] == "owned non-breakaway Job" and cleanup["created_suspended"] is True
+                   and cleanup["assigned_before_resume"] is True and cleanup["terminate_owned_job"] is True
+                   and cleanup["complete"] is True and type(cleanup["active_processes"]) is int
+                   and cleanup["active_processes"] == 0,
+                   "Supplemental supervisor timeout differs from the original")
+
+
+def read_supplement(originals, reference, name, handoff, selected, inputs):
+    path, report = read_report(originals, reference, "file-fields.json")
+    matrix.require((report["schema"], report["target"], report["scope"], report["status"])
+                   == ("qaplet.commander-acceptance.v1", "win-x64", "public-file-error-differential", "mismatch")
+                   and report["retained_case_workspaces"] is True and report["product_path"] == "empty",
+                   "Expected the original supplemental Windows file-error mismatch")
+    node_oracle.require_native_host(report["host"], "win-x64")
+    workspace = matrix.recorded_path(report["fixtures"][0]["path"]).parent.parent
+    fixture = commander_acceptance.FILE_ERRORS
+    application.verify_source_files(originals, workspace, report["fixtures"],
+                                    (Path(commander_acceptance.__file__), fixture))
+    fixture = originals.file(report["fixtures"][1])
+    raw = path.parent / "file-fields-raw"
+    commands = launch_commands(originals, report, raw, "win-x64", "commander", selected, handoff, inputs)
+    timeout = name == "windows_supervisor_timeouts"
+    verify_commander_npm(originals, report, raw, originals.product_checkout, handoff, inputs, timeout=timeout)
+    outcomes = replay_file_fields(originals, report, raw, fixture, commands, inputs[3], timeout=timeout)
     return {"report": reference, "status": "timeout" if timeout else "mismatch",
-            "recorded_status": report["status"], "cases": expected}
+            "recorded_status": report["status"], "cases": list(outcomes), "outcomes": outcomes,
+            "npm_materialization": "receipt-and-case-trees" if timeout else "receipt-and-all-retained-trees"}

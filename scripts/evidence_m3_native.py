@@ -610,7 +610,7 @@ def replay_local_useful_cli(args, selection, roots, source, oracle_lock, supply,
     rows = {target: local_cli.replay_target(StagedOriginals(maps, source), targets[target], target, source,
                                             supply, handoff, inputs)
             for target in local_cli.TARGETS}
-    observations = {name: local_cli.read_supplement(StagedOriginals(maps, source), reference, name, handoff)
+    observations = {name: local_cli.read_supplement(StagedOriginals(maps, source), reference, name, handoff, supply, inputs)
                     for name, reference in supplemental.items()}
     return {"status": "pass", "scope": "original-npm-application-cli", "source": handoff["source"],
             "recipe": handoff["recipe"], "sdk": handoff["sdk"], "oracle_signers": signers,

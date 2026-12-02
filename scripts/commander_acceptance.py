@@ -74,9 +74,9 @@ def selected_cases(target=None):
     )
 
 
-def file_field_cases():
+def file_field_cases(target=None):
     cases = []
-    for case in selected_cases():
+    for case in selected_cases(target):
         if case.file_error:
             operation = 'read' if case.name == 'missing-file' else 'write'
             cases.append(replace(case, arguments=(operation, case.file_error[1]), exit_code=0))
@@ -86,10 +86,10 @@ def file_field_cases():
     return cases
 
 
-def expected_file_fields(case, side, cwd, observed_path):
+def expected_file_fields(case, side, cwd, observed_path, *, windows):
     code, operand = case.file_error
     path, path_spelling = operand, 'argument'
-    if os.name == 'nt':
+    if windows:
         root = PureWindowsPath(cwd)
         if not root.is_absolute() or not re.fullmatch(r'[A-Za-z]:', root.drive):
             raise ValueError('The Windows fixture directory must have a measured drive')
@@ -144,7 +144,7 @@ def import_observation(stdout, side):
     return providers | actual
 
 
-def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, preserved, contents):
+def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, preserved, contents, *, target=None):
     exit_code = command['exit_code']
     checks = dict(exit_code=type(exit_code) is int and exit_code == case.exit_code,
                   supervisor=command['supervisor_reason'] is None,
@@ -154,6 +154,7 @@ def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, 
                   stderr=all(part in stderr for part in case.stderr) if case.stderr else not stderr)
     fields = expected_fields = path_spelling = None
     if fixture == FILE_ERRORS:
+        windows = target == 'win-x64' if target else os.name == 'nt'
         try:
             fields = parse_evidence_json(stdout)
         except ValueError:
@@ -161,9 +162,9 @@ def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, 
         observed_path = None
         if isinstance(fields, dict) and isinstance(fields.get('fields'), dict):
             observed_path = fields['fields'].get('path')
-        expected_fields, path_spelling = expected_file_fields(case, side, command['cwd'], observed_path)
+        expected_fields, path_spelling = expected_file_fields(case, side, command['cwd'], observed_path, windows=windows)
         checks['stdout'] = (fields == expected_fields and
-                            (os.name != 'nt' or type(fields['fields']['errno']) is int))
+                            (not windows or type(fields['fields']['errno']) is int))
     elif case.file_error:
         match = re.fullmatch(r'qaplet-transform: ([A-Z0-9_]+) \(([a-z]+)\) (.+)\n', stderr)
         if match:
@@ -242,6 +243,14 @@ def matching_outputs(case, left, right):
     # have their own token and exit-code checks on both sides.
     return (left['error_fields'] == right['error_fields'] and
             (case.name == 'original-imports' or left['stdout'] == right['stdout']))
+
+
+def windows_file_field_differences(left, right):
+    # Paths are in different workspaces and must already be checked on each side.
+    differences = ['path'] if left['path_spelling'] != right['path_spelling'] else []
+    differences.extend(field for field in ('code', 'errno')
+                       if left['error_fields']['fields'][field] != right['error_fields']['fields'][field])
+    return differences
 
 
 def replay_cases(originals, report, raw, target, oracle_command, product_command, lock):
@@ -355,11 +364,7 @@ def run(args, raw, report):
             if not checks_pass:
                 continue
             if os.name == 'nt':
-                # Each side has a different workspace. Compare path forms only
-                # after both reports establish their exact owned operand path.
-                differences = ['path'] if left['path_spelling'] != right['path_spelling'] else []
-                differences.extend(field for field in ('code', 'errno')
-                                   if left['error_fields']['fields'][field] != right['error_fields']['fields'][field])
+                differences = windows_file_field_differences(left, right)
                 if differences:
                     record.update(status='documented_difference', differing_fields=differences)
                 else:

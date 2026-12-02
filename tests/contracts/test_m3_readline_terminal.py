@@ -2,7 +2,7 @@
 """Keep the formally required terminal contracts visible on every declared target."""
 from datetime import timedelta
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tempfile
 import unittest
@@ -26,6 +26,50 @@ class ReadlineTerminalCatalog(unittest.TestCase):
             self.assertIsNone(case['route'])
             self.assertEqual(case['native_route'], {
                 'lane': 'readline_terminal', 'targets': list(TARGETS),
+            })
+
+    def test_pty_resize_precedes_the_edited_line_for_the_sequenced_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            raw_dir = Path(temporary).resolve()
+            paths = {name: raw_dir / name for name in (terminal.tty.PTY_LOG, terminal.PTY_OBSERVATION)}
+            output = paths[terminal.tty.PTY_LOG]
+            here = PurePosixPath('/original/readline')
+            host = dict(os='Linux', cpu='x86_64', execution_arch='x86_64', kernel='test',
+                        page_size=4096, execution_mode='native')
+            before = [0, 0, 0, terminal.tty.posix_raw_mask('linux-x64'), 0, 0, [0] * 32]
+            command = dict(
+                status='pass', checks=dict.fromkeys(terminal.PTY_COMMON_CHECKS | terminal.PTY_INTERACTIVE_CHECKS, True),
+                started_at='2026-01-01T00:00:00+00:00', finished_at='2026-01-01T00:00:01+00:00',
+                watchdog=dict(timeout_seconds=terminal.PTY_WATCHDOG_SECONDS,
+                              reap_timeout_seconds=terminal.PTY_REAP_SECONDS,
+                              started_monotonic_ns=1, finished_monotonic_ns=10),
+                argv=['qaplet'], cwd=str(here), case='readline', environment=terminal.pty_environment_profile(),
+                profile=dict(term='xterm-256color', columns=80, rows=24), timed_out_and_killed=False,
+                exit_code=0, exit_hook=None, busy_gate=None, host=host, inputs=[],
+                terminal_mode_before_raw_after=[before, [0, 0, 0, 0, 0, 0, [0] * 32], before],
+                flags_before_after=[0, 0],
+                actions=[{'operation': 'TIOCSWINSZ', 'columns': cols, 'rows': rows}
+                         for cols, rows in terminal.classic.DIMENSIONS[1:]] + [
+                             {'operation': 'write PTY master', 'byte': byte, 'written': 1}
+                             for byte in terminal.READLINE_PAYLOAD])
+            ready, resize = b'tty:ready\n', b'tty:resized 100x33\n'
+            edited = terminal.READLINE_OUTPUT + b'\n'
+            tail = b'readline:raw-ctrl-c\nreadline:restored\ntty:borrower\n'
+
+            def replay(display, **kwargs):
+                output.write_bytes(display)
+                command['transcript'] = identity(output)
+                write_json(paths[terminal.PTY_OBSERVATION], command)
+                raw = {name: identity(path) for name, path in paths.items()}
+                return terminal.verify_pty(Originals([]), command, command['argv'], here, host,
+                                           raw, paths, terminal.console.PRODUCT, 'linux-x64', **kwargs)
+
+            replay(ready + resize + edited + tail)
+            with self.assertRaisesRegex(ValueError, 'resize transcript order'):
+                replay(ready + edited + resize + tail)
+            replay(ready + edited + resize + tail, driver={
+                'sha256': 'b5f34dda44bccccbd94a3fe7bbc218beb3afb5ae48b6ac7406722b71279be6ce',
+                'size_bytes': 26349,
             })
 
 
