@@ -139,6 +139,16 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(process.returncode, 1, process.stderr)
         return json.loads((directory / "native-evidence.json").read_bytes())
 
+    def test_provider_catalogue_rejects_non_json_numeric_constants(self):
+        self.fixture()
+        for spelling in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(spelling=spelling):
+                self.rows[0]["provider_metadata"] = float(spelling)
+                result = self.verify()
+                self.assertIn(spelling.encode("ascii"), self.catalogue.read_bytes())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid JSON constant: " + spelling, result.stdout)
+
     def test_verified_catalogue_does_not_establish_native_execution(self):
         self.fixture()
         report = self.replay_failure("replay")
@@ -463,10 +473,27 @@ class NativeProviderSelection(unittest.TestCase):
         public = pair(self.root / "public", shared_id, "public")
         platform = pair(self.root / "platform", str(uuid4()), "platform")
         for mode in ("identical", "distinct", "conflict", "malformed-sibling", "duplicate-sibling",
+                     "missing-peer-manifest", "bad-peer-manifest-checksum", "malformed-peer-manifest",
+                     "bad-peer-manifest-shape", "missing-peer-manifest-ref", "bad-peer-guest-checksum",
                      "endurance-conflict", "endurance-malformed-sibling"):
             with self.subTest(mode=mode):
                 differential = pair(self.root / "differential", str(uuid4()) if mode == "distinct" else shared_id,
                                     "public" if mode == "identical" else "different")
+                peer_manifest = Path(differential["manifest"]["path"])
+                peer_guest = Path(differential["guest_report"]["path"])
+                if mode == "missing-peer-manifest":
+                    peer_manifest.unlink()
+                elif mode == "bad-peer-manifest-checksum":
+                    peer_manifest.write_bytes(peer_manifest.read_bytes().replace(b"different", b"incorrect"))
+                elif mode == "malformed-peer-manifest":
+                    peer_manifest.write_bytes(b"{")
+                    differential["manifest"] = archive_identity(peer_manifest)
+                elif mode == "bad-peer-manifest-shape":
+                    differential["manifest"] = None
+                elif mode == "missing-peer-manifest-ref":
+                    del differential["manifest"]
+                elif mode == "bad-peer-guest-checksum":
+                    peer_guest.write_bytes(peer_guest.read_bytes().replace(b"different", b"incorrect"))
                 lanes = {"public": differential}
                 if mode == "malformed-sibling":
                     lanes["sibling"] = {"manifest": {}}
@@ -488,11 +515,12 @@ class NativeProviderSelection(unittest.TestCase):
                         args, report, self.root, roots, {}, {}, {"provider": {}}, None)
                 self.assertEqual(report["actual_64k_platform"]["status"], "pass")
                 conflicting = set()
-                if mode not in ("identical", "distinct"):
+                if mode not in ("identical", "distinct", "bad-peer-guest-checksum"):
                     contested = "actual_64k_endurance" if mode.startswith("endurance-") else "actual_64k_differential"
                     conflicting = {"actual_64k_public", contested}
                 for scope in ("actual_64k_public", "actual_64k_differential", "actual_64k_endurance"):
-                    self.assertEqual(report[scope]["status"], "invalid" if scope in conflicting else "pass")
+                    invalid_guest = mode == "bad-peer-guest-checksum" and scope == "actual_64k_differential"
+                    self.assertEqual(report[scope]["status"], "invalid" if scope in conflicting or invalid_guest else "pass")
                     if scope in conflicting:
                         self.assertIn(shared_id, report[scope]["reason"])
 

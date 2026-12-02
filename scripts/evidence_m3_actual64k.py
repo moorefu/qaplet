@@ -40,18 +40,21 @@ def read_lanes(selection, base, lanes, description, *, selected_reports=None):
             continue
         try:
             pair = selection[lane]
-            require(isinstance(pair, dict) and set(pair) == {"manifest", "guest_report"},
+            require(isinstance(pair, dict) and "guest_report" in pair,
                     "Select a manifest and guest report for " + lane)
-            manifest_path = selected_file(pair["manifest"]["path"], base, basename="manifest.json")
             guest_path = selected_file(pair["guest_report"]["path"], base, basename="guest.json")
-            require(manifest_path.parent == guest_path.parent, "Select each guest and manifest from one original lane")
-            directories.append(manifest_path.parent)
+            try:
+                guest, guest_body = selected_json(guest_path, pair["guest_report"])
+                report_id = guest_body["report_id"]
+                require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
+                if selected_reports is not None:
+                    selected_reports.setdefault(report_id, set()).add((guest["sha256"], guest["size_bytes"]))
+            finally:
+                require(set(pair) == {"manifest", "guest_report"}, "Select a manifest and guest report for " + lane)
+                manifest_path = selected_file(pair["manifest"]["path"], base, basename="manifest.json")
+                require(manifest_path.parent == guest_path.parent, "Select each guest and manifest from one original lane")
+                directories.append(manifest_path.parent)
             manifest, manifest_body = selected_json(manifest_path, pair["manifest"])
-            guest, guest_body = selected_json(guest_path, pair["guest_report"])
-            report_id = guest_body["report_id"]
-            require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
-            if selected_reports is not None:
-                selected_reports.setdefault(report_id, set()).add((guest["sha256"], guest["size_bytes"]))
             originals[lane] = (manifest, guest, manifest_body, guest_body)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as failure:
             error = error or failure

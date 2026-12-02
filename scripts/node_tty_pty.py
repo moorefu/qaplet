@@ -27,6 +27,7 @@ SESSION_PID = b'P'
 SESSION_EXIT = b'X'
 SESSION_SIGNAL = b'S'
 SESSION_RETIRE = b'R'
+SESSION_WATCHDOG = b'W'
 SESSION_SETUP = {b'T': 'acquire controlling terminal', b'G': 'set foreground process group',
                  b'E': 'exec application'}
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
@@ -112,15 +113,20 @@ class PtySessionChild:
 
     def receive(self, timeout):
         try:
-            return read_session_message(self.channel, self.incoming, timeout)
+            message = read_session_message(self.channel, self.incoming, timeout)
         except (EOFError, ConnectionError) as failure:
             raise RuntimeError('PTY session holder closed before reporting application status or retirement') from failure
+        if message is not None and message[0] == SESSION_WATCHDOG:
+            self.kill_unreaped_group()
+            if message[1] == errno.ETIMEDOUT:
+                raise RuntimeError('PTY session holder timed out reaping the application')
+            raise RuntimeError('PTY session holder watchdog expired')
+        return message
 
     def request(self, kind, value):
-        try:
+        # A closed peer may have queued the application's status before it died.
+        with suppress(ConnectionError):
             self.channel.sendall(SESSION_MESSAGE.pack(kind, value))
-        except ConnectionError as failure:
-            raise RuntimeError('PTY session holder closed before accepting the request') from failure
         deadline = time.monotonic() + PTY_REAP_SECONDS
         while True:
             message = self.receive(max(0, deadline - time.monotonic()))
@@ -238,7 +244,7 @@ def hold_pty_session(fd, budget, command):
                 reply(stage, getattr(failure, 'errno', None) or errno.EINVAL)
                 return 1
 
-            forced = reported = retiring = False
+            forced = reported = retiring = can_report = False
             try:
                 reply(SESSION_PID, child.pid)
                 while time.monotonic() < deadline:
@@ -267,25 +273,32 @@ def hold_pty_session(fd, budget, command):
                             error = 0
                     forced |= error == 0 and signum == signal.SIGKILL
                     reply(SESSION_SIGNAL, error)
+                can_report = True
             finally:
+                clean_retirement = False
                 try:
-                    forced = retire(child) or forced
+                    reap_error = 0
+                    try:
+                        forced = retire(child) or forced
+                    except subprocess.TimeoutExpired:
+                        reap_error = errno.ETIMEDOUT
+                    if can_report:
+                        if not reported and child.returncode is not None:
+                            reply(SESSION_EXIT, child.returncode)
+                        if not retiring or reap_error:
+                            reply(SESSION_WATCHDOG, reap_error)
+                        else:
+                            reply(SESSION_RETIRE, int(forced))
+                            clean_retirement = not forced
+                        if not clean_retirement:
+                            # Keep the group anchored until the observer acts or disconnects.
+                            handoff_deadline = time.monotonic() + PTY_REAP_SECONDS
+                            while (remaining := handoff_deadline - time.monotonic()) > 0:
+                                if read_session_message(channel, pending, remaining) is None:
+                                    break
                 finally:
-                    if not retiring:
-                        # The observer is gone or the holder's watchdog expired.
-                        # Give waitpid its bounded chance before killing our group.
+                    if not clean_retirement:
                         os.killpg(os.getpgrp(), signal.SIGKILL)
-            try:
-                if not reported:
-                    reply(SESSION_EXIT, child.returncode)
-                reply(SESSION_RETIRE, int(forced))
-                if forced:
-                    # Keep the group anchored while the observer performs its cleanup.
-                    read_session_message(channel, pending, PTY_REAP_SECONDS)
-            finally:
-                if forced:
-                    # If the channel disappears first, retire the group here.
-                    os.killpg(os.getpgrp(), signal.SIGKILL)
             return 0
         except (EOFError, BrokenPipeError, ConnectionResetError):
             return 0

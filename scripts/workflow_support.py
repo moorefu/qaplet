@@ -19,7 +19,11 @@ def parse_evidence_json(raw):
             result[key] = value
         return result
 
-    return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw, object_pairs_hook=unique_keys)
+    def reject_constant(value):
+        raise ValueError("Invalid JSON constant: " + value)
+
+    return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw,
+                      object_pairs_hook=unique_keys, parse_constant=reject_constant)
 
 
 def now():

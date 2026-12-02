@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -325,33 +326,61 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.assert_retired(pid, sid)
 
 
+    def test_holder_deadline_reports_the_direct_wait_status_and_group_action(self):
+        program = (SESSION_PROBE + 'import signal; print("waiting", flush=True); signal.pause()')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True), \
+                patch.object(node_tty_pty, 'PTY_REAP_SECONDS', .5):
+            terminal = node_clack_terminal.PosixTerminal([sys.executable, '-c', program], self.directory, False,
+                                                       budget=.5)
+        try:
+            node_clack_terminal.wait_for(terminal, b'waiting', time.monotonic() + 3)
+            self.assertEqual(terminal.child.wait(timeout=3), -signal.SIGKILL)
+        finally:
+            cleanup = terminal.finish()
+        pid, sid, _, _ = self.session_ids()
+        self.assertTrue(cleanup['process_reaped'])
+        self.assertTrue(cleanup['supervisor_killed'])
+        self.assertIn('holder watchdog expired', cleanup['error'])
+        self.assertEqual(cleanup['forced_group_actions'],
+                         [{'operation': 'killpg', 'pgid': sid, 'signal': 'SIGKILL', 'result': 0}])
+        self.assert_retired(pid, sid)
+
     @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'requires a Linux pidfd for stable orphan observation')
     def test_watchdog_retires_same_group_descendant_ignoring_hangup(self):
         log = self.directory / 'terminal.log'
-        program = (SESSION_PROBE + 'import signal\n'
+        program = (SESSION_PROBE + 'import signal, socket\n'
                    'if os.fork() == 0:\n'
                    '    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
-                   '    Path("descendant.pending").write_text(str(os.getpid()), encoding="utf-8")\n'
-                   '    os.replace("descendant.pending", "descendant.txt")\n'
+                   '    with socket.socket(socket.AF_UNIX) as peer:\n'
+                   '        peer.connect("descendant.sock")\n'
+                   '        endpoint = os.pidfd_open(os.getpid())\n'
+                   '        socket.send_fds(peer, [b"ready"], [endpoint])\n'
+                   '        os.close(endpoint)\n'
                    '    signal.pause()\n'
                    'signal.pause()\n')
-        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True), \
-                patch.object(node_tty_pty, 'PTY_WATCHDOG_SECONDS', .75):
-            result = node_tty_pty.run([sys.executable, '-c', program], log, 'host', cwd=self.directory)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.directory / 'descendant.sock'))
+            listener.listen()
+            listener.settimeout(3)
+            with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True), \
+                    patch.object(node_tty_pty, 'PTY_WATCHDOG_SECONDS', .75):
+                result = node_tty_pty.run([sys.executable, '-c', program], log, 'host', cwd=self.directory)
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(3)
+                ready, endpoints, _, _ = socket.recv_fds(peer, 5, 1)
+            with ExitStack() as resources:
+                for endpoint in endpoints:
+                    resources.callback(os.close, endpoint)
+                self.assertEqual(ready, b'ready')
+                endpoint, = endpoints
+                try:
+                    self.assertTrue(select.select([endpoint], [], [], 2)[0], 'same-group descendant survived watchdog')
+                finally:
+                    if not select.select([endpoint], [], [], 0)[0]:
+                        signal.pidfd_send_signal(endpoint, signal.SIGKILL)
 
         pid, sid, _, _ = self.session_ids()
-        descendant = int((self.directory / 'descendant.txt').read_text(encoding='utf-8'))
-        try:
-            endpoint = os.pidfd_open(descendant)
-        except ProcessLookupError:
-            pass
-        else:
-            try:
-                self.assertTrue(select.select([endpoint], [], [], 2)[0], 'same-group descendant survived watchdog')
-            finally:
-                if not select.select([endpoint], [], [], 0)[0]:
-                    signal.pidfd_send_signal(endpoint, signal.SIGKILL)
-                os.close(endpoint)
         self.assertTrue(result['checks']['process_reaped'])
         self.assertEqual(result['exit_code'], -signal.SIGKILL)
         self.assertEqual(result['forced_group_actions'],
