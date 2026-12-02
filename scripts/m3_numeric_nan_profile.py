@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: MIT
+"""Verify the original Buffer NaN representation profile against same-target Node."""
+from pathlib import Path
+from zipfile import ZipFile
+
+import node_oracle
+from core_gate import interval
+from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, record_path, require, selected_file,
+                             verify_host, verify_receipt_lineage)
+from m3_signals_cli import stage_oracle, verify_oracle
+from node_buffer_acceptance import node_environment
+from startup import check_ci_commit
+from workflow_support import identity
+
+
+SCOPE = 'numeric-nan-profile'
+CASE = '10-numeric-nan-profile'
+TARGETS = ('linux-x64', 'win-x64')
+CLI = 'sdk/artifacts/qaplet.com'
+MEMBER = 'sdk/node-buffer/numeric-nan-profile.mjs'
+SOURCE = 'tests/fixtures/node-buffer/numeric-nan-profile.mjs'
+FIXTURE = {'sha256': '51a1bd850823ad72fa9b8a26891092cc572b3f636674faa41bbf415acaeaa59d', 'size_bytes': 1248}
+STDIO = {'stdio': 'regular-files'}
+TIMEOUT = 30
+LIMIT = 4096
+SIDES = ('product', 'oracle')
+# The fixture checks both Number.isNaN and these literal output encodings.
+PROFILES = (
+    ('FloatLE', '0100c07f', '0000c07f'),
+    ('FloatLE', '0100c0ff', '0000c07f'),
+    ('FloatBE', '7fc00001', '7fc00000'),
+    ('FloatBE', 'ffc00001', '7fc00000'),
+    ('DoubleLE', '010000000000f87f', '000000000000f87f'),
+    ('DoubleLE', '010000000000f8ff', '000000000000f87f'),
+    ('DoubleBE', '7ff8000000000001', '7ff8000000000000'),
+    ('DoubleBE', 'fff8000000000001', '7ff8000000000000'),
+)
+
+
+def verified_supply(originals, lane, handoff):
+    producer, archive = checked_sdk(originals, handoff)
+    recipe = {entry['path']: fingerprint(entry) for entry in producer['sdk_recipe']['files']}
+    require(recipe[SOURCE] == FIXTURE and fingerprint(identity(ROOT / SOURCE)) == FIXTURE,
+            'NaN profile fixture differs from the reviewed SDK recipe')
+    require(recipe['scripts/node_oracle.py'] == fingerprint(identity(node_oracle.__file__)),
+            'NaN profile supervisor differs from the reviewed SDK recipe')
+    member, = (entry for entry in producer['package']['members'] if entry['file'] == MEMBER)
+    with ZipFile(archive) as package:
+        require(fingerprint(member) == FIXTURE and blob(package.read(MEMBER)) == FIXTURE,
+                'NaN profile fixture differs from the sealed SDK ZIP')
+    supply = record_path(lane['lineage']['path']).parent
+    actual_cli = selected_file(originals, lane['product'], supply / CLI)
+    audited, = (entry for entry in producer['artifacts'] if entry['name'] == 'qaplet')
+    primary, = handoff['primary_artifacts']
+    require(audited['audit']['status'] == 'pass' and
+            fingerprint(lane['product']) == fingerprint(audited) == fingerprint(primary) and
+            actual_cli.samefile(originals.file(primary)),
+            'NaN profile product differs from the audited Ubuntu CLI')
+    check_ci_commit(producer, lane)
+    return supply, archive.parent / MEMBER
+
+
+def run(args, output, supply, loader, report, lineage, originals):
+    from m3_native_matrix import verify_profile_probe
+
+    cli = supply / CLI
+    report.update(evidence_directory=str(output), product=identity(cli), host_logs={}, cases={})
+    _, fixture = verified_supply(originals, report, lineage)
+    if loader:
+        cli.chmod(cli.stat().st_mode | 0o111)
+    report['oracle'] = stage_oracle(args, output / 'oracle', report['target'], report['host'])
+    oracle = verify_oracle(originals, report['oracle'], record_path(output / 'oracle'), report['target'])
+    verify_profile_probe(originals, report['oracle'], node_oracle.load(node_oracle.LOCK),
+                         report['target'], output / 'oracle/profile')
+    launch = {'product': [*loader, str(cli), 'run', '--compat=node'], 'oracle': oracle}
+    (output / 'cases').mkdir()
+    for side in SIDES:
+        report['cases'][side] = node_oracle.observe(
+            [*launch[side], '{fixture}'], fixture, STDIO, output / 'cases' / side, TIMEOUT, node_environment(), LIMIT)
+    report.update(status='pass', replay=replay(originals, report, report['lineage'], lineage, report['target']))
+
+
+def preflight(originals, directory, cases):
+    from m3_native_matrix import case_file, distinct_file_ids, owned_directory
+
+    local = originals.path(str(directory))
+    require(set(cases) == set(SIDES), 'NaN profile requires both product and Oracle executions')
+    paths = []
+    for side in SIDES:
+        row = cases[side]
+        cwd = directory / 'cases' / side
+        capture = cwd.with_name(side + '-capture')
+        physical_cwd = owned_directory(originals, directory, local, cwd)
+        physical_capture = owned_directory(originals, directory, local, capture)
+        command = row['command']
+        fixture = cwd / Path(MEMBER).name
+        require(row['fixture'] == row['fixture_after'] and fingerprint(row['fixture']) == FIXTURE and
+                row['inputs'] == row['files'] == {}, 'NaN profile fixture or companions differ')
+        paths.append(case_file(originals, row['fixture'], fixture, physical_cwd / fixture.name,
+                               limit=FIXTURE['size_bytes'], single_link=True))
+        require(set(command['logs']) == {'stdout', 'stderr'}, 'NaN profile requires exact capture streams')
+        for stream in ('stdin', 'stdout', 'stderr'):
+            filename = 'stdin.bin' if stream == 'stdin' else stream + '.log'
+            ref = command['stdin'] if stream == 'stdin' else command['logs'][stream]
+            require(stream == 'stdin' or command[stream + '_log'] == ref['path'], 'NaN profile capture path differs')
+            paths.append(case_file(originals, ref, capture / filename, physical_capture / filename,
+                                   limit=LIMIT, single_link=True))
+    distinct_file_ids(paths)
+
+
+def replay(originals, lane, handoff_ref, handoff, target):
+    from m3_native_matrix import check_command, check_invocation, validate_loader, verify_profile_probe
+
+    require(target in TARGETS and (lane['schema'], lane['scope'], lane['target'], lane['formal_m3']) ==
+            ('qaplet-m3-ci-lane.v1', SCOPE, target, False), 'Wrong native NaN profile receipt')
+    verify_receipt_lineage(lane, handoff_ref, handoff)
+    directory = record_path(lane['evidence_directory'])
+    verify_host(originals, lane, directory, record_path(lane['workspace']), target)
+    cases = lane['cases']
+    preflight(originals, directory, cases)
+    supply, _ = verified_supply(originals, lane, handoff)
+    loader = lane['loader']
+    manifest = lane.get('loader_manifest')
+    if target == 'win-x64':
+        require(loader == {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'},
+                'NaN profile Windows execution requires direct PE')
+        validate_loader(originals, target, lane['host'], handoff, None, manifest)
+        loader_prefix = []
+    else:
+        selected_file(originals, manifest, supply / 'loaders/helpers.json')
+        selected_file(originals, loader, supply / 'loaders/ape-x86_64.elf')
+        validate_loader(originals, target, lane['host'], handoff, loader, manifest)
+        loader_prefix = [loader['path']]
+    oracle = verify_oracle(originals, lane['oracle'], directory / 'oracle', target)
+    verify_profile_probe(originals, lane['oracle'], node_oracle.load(node_oracle.LOCK), target,
+                         directory / 'oracle/profile')
+    launch = {'product': [*loader_prefix, lane['product']['path'], 'run', '--compat=node'], 'oracle': oracle}
+    _, previous_end = interval(lane['oracle']['probe'])
+    for side in SIDES:
+        row, cwd = cases[side], directory / 'cases' / side
+        command = row['command']
+        fixture = row['fixture']
+        originals.file(fixture)
+        require(row['status'] == 'executed' and row['pid'] == command['pid'] and
+                command['argv'] == [*launch[side], fixture['path']] and record_path(command['cwd']) == cwd and
+                type(command['exit_code']) is int and command['exit_code'] == 0 and
+                type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT and
+                type(command['max_output_bytes']) is int and command['max_output_bytes'] == LIMIT,
+                f'NaN profile {side} command, exit or finite budget differs')
+        start, end = interval(command)
+        require(previous_end <= start, f'NaN profile {side} invocation chronology differs')
+        previous_end = end
+        check_command(originals, command, passed=True)
+        check_invocation(originals, command, STDIO, target, cwd)
+        for stream in ('stdout', 'stderr'):
+            ref = command['logs'][stream]
+            require(originals.file(ref).read_bytes() == b'', f'NaN profile {side} {stream} is not empty')
+    result = dict(status='pass', comparison_status='expected_difference', parity=False,
+                  profiles=[{'method': method, 'input': source, 'oracle': source, 'product': product}
+                            for method, source, product in PROFILES])
+    return {'ordinary': {CASE: result}}

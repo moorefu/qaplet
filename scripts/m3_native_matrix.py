@@ -40,6 +40,7 @@ import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
 import m3_json_c
+import m3_numeric_nan_profile
 import m3_package_c
 import m3_package_cli
 import m3_path_url_c
@@ -335,6 +336,10 @@ def catalog():
     for case_id in m3_readline_terminal.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping Readline terminal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "readline_terminal", "targets": list(m3_readline_terminal.TARGETS)}
+    profile = cases[m3_numeric_nan_profile.CASE]
+    require(profile["route"] is None and profile["source"] == m3_numeric_nan_profile.SOURCE,
+            "Wrong or overlapping numeric NaN profile evidence route")
+    profile["native_route"] = {"lane": "numeric_nan_profile", "targets": list(m3_numeric_nan_profile.TARGETS)}
     for case_id, route in m3_application_evidence.routes(TARGETS).items():
         require(cases[case_id]["route"] is None, f"Overlapping application evidence route: {case_id}")
         cases[case_id]["application_route"] = route
@@ -2066,7 +2071,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
-                          ("buffer_c", m3_buffer_c),
+                          ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
                           ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
                           ("product_cli", m3_product_cli),
                           ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
