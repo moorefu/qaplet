@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
@@ -125,7 +126,8 @@ class M3WorkflowContract(unittest.TestCase):
 
         native = jobs['native']['steps']
         run, = [step for step in native if '--lane path-url-engine-c ' in step.get('run', '')]
-        results, = [step for step in native if step.get('with', {}).get('name', '').startswith('m3-native-')]
+        results, = (step for step in native
+                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
         self.assertLess(native.index(run), native.index(results))
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-engine-c '
@@ -150,7 +152,8 @@ class M3WorkflowContract(unittest.TestCase):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
         native = workflow['jobs']['native']['steps']
         run, = [step for step in native if '--lane path-url-intrinsics ' in step.get('run', '')]
-        results, = [step for step in native if step.get('with', {}).get('name', '').startswith('m3-native-')]
+        results, = (step for step in native
+                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
         self.assertLess(native.index(run), native.index(results))
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-intrinsics '
@@ -516,6 +519,39 @@ class M3WorkflowContract(unittest.TestCase):
                         self.assertLess(steps.index(rest), steps.index(step))
                         self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
 
+    def test_native_uploads_keep_lane_node_originals_in_a_disjoint_archive(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        steps = jobs['native']['steps']
+        native, oracle = (step for step in steps
+                          if step.get('uses', '').startswith('actions/upload-artifact@'))
+        root = 'out/m3-ci/results'
+        lanes = ('package-cache-files', 'module-format-os')
+        oracle_roots = [f'{root}/{lane}/oracle/' for lane in lanes]
+        native_paths = [root + '/', '.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/',
+                        *(f'!{path}**' for path in oracle_roots)]
+        for upload, artifact, paths, missing in (
+            (oracle, 'm3-native-oracle', oracle_roots, 'warn'),
+            (native, 'm3-native', native_paths, 'error'),
+        ):
+            with self.subTest(artifact=artifact):
+                self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
+                self.assertEqual(upload['if'], '${{ always() }}')
+                self.assertEqual(upload['with'], {
+                    'name': artifact + NATIVE_ARTIFACT_SUFFIX,
+                    'path': '\n'.join(paths),
+                    'include-hidden-files': True,
+                    'if-no-files-found': missing,
+                    'retention-days': 7,
+                })
+        for lane in lanes:
+            route, = (step for step in steps if f' --lane {lane} ' in step.get('run', ''))
+            self.assertLess(steps.index(route), steps.index(oracle))
+            self.assertLess(steps.index(route), steps.index(native))
+            self.assertEqual(route['if'],
+                             "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                             "steps.download-oracle.outcome == 'success' }}")
+            self.assertIn(f' --output {root}/{lane} ', route['run'])
+
     def test_five_native_targets_consume_exact_ubuntu_supply(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
         self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance'])
@@ -527,8 +563,6 @@ class M3WorkflowContract(unittest.TestCase):
                             if step.get('with', {}).get('name', '').startswith('m3-ubuntu-failed-')]
         self.assertEqual(failure_upload['if'], '${{ failure() }}')
         native = jobs['native']
-        self.assertIn('/executables/${{ matrix.target }}/', native['steps'][-1]['with']['path'])
-        self.assertIs(native['steps'][-1]['with']['include-hidden-files'], True)
         inventory = m3_ci.catalog()
         self.assertIn(PROMISE_HOOKS, m3_ci.current_ci_suites('linux-x64', inventory))
         for target in ('win-x64', 'darwin-x64', 'darwin-arm64', 'linux-arm64'):
