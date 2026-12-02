@@ -247,14 +247,15 @@ def replay(originals, reference, lane_name, target, selection, supply, producer,
     return {"status": "pass", "result": lane["result"], "host": lane["host"], "verified_cases": cases}
 
 
-def verify_source_files(originals, workspace, references, expected, *, historical=None):
+def verify_source_files(originals, workspace, references, expected, *, historical=None, product_source=None):
     from m3_native_matrix import require, same
 
+    source = product_source if product_source is not None else originals.product_checkout
     for reference, local in zip(references, expected, strict=True):
         relative = local.relative_to(ROOT)
         selected_file(originals, reference, workspace / relative.as_posix())
         archived = (historical or {}).get(local.name)
-        require(same(reference, identity(originals.product_checkout / relative))
+        require(same(reference, identity(source / relative))
                 or (archived is not None and same(reference, archived)),
                 f"Application fixture or driver differs from fixed source: {local.name}")
 

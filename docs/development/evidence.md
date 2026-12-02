@@ -113,6 +113,18 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
 可显式选择独立的补充原件。选项的相对路径以调用目录为基准，文件内的相对路径以该选择文件
 所在目录为基准。每个原件引用包含 `{path, sha256, size_bytes}`。
 
+- `--local-useful-cli-manifest FILE` 使用 `{schema_version: 1, targets: {...}, path_mappings: [...]}`。
+  `targets` 恰好包含 `linux-x64` 和 `win-x64`，每项选择直接运行的 `commander.json` 和
+  `clack.json`，分别放在 `commander` 和 `clack` 字段。路径映射 `{source, root}` 定位
+  记录中的绝对路径，按最长匹配前缀定位原件。读取器核对同源 Ubuntu SDK、APE、Linux loader、
+  Node 签名与原 npm 包及离线树，回放两端的 Commander 管道及普通文件重定向、Linux Clack PTY、
+  Windows Clack 经典 Console。可用 `--gpgv` 指定已安装的签名验证程序。
+  可在 `file_error_observations` 另选 `windows_observer_mismatch` 与 `windows_supervisor_timeouts`，
+  分别保留原 `file-fields.json` 的 mismatch 与 timeout。结果保存在 `local_useful_cli`，
+  其 `pass` 仅覆盖这两款原 npm 应用的直接 CLI。
+  加 `--local-useful-cli-only` 可单独回读。此时 provider 清单可用完整矩阵选择或仅选择四个原件
+  `m3-ubuntu-supply`、`m3-ubuntu-sdk`、`m3-oracle-inputs`、`m3-npm-inputs`，只读取这四个 ZIP。
+  五原生验收在该模式为 `not_evaluated`，正式 M3 继续为 `incomplete`。
 - `--local-full-manifest FILE` 使用 `{schema_version: 1, runs: [...], path_mappings: [...]}`。
   `runs` 恰好选 Linux x64 与 Windows x64 各一份本地 mixed 和单应用 OPEN（soak）报告。
   `path_mappings` 使用 `{source, root}` 显式定位原路径，以最长前缀为准。回放对照已验 Ubuntu

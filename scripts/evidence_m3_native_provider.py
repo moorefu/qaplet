@@ -26,6 +26,7 @@ NATIVE = "m3-native-${{ matrix.target }}"
 ORACLE = "m3-native-oracle-${{ matrix.target }}"
 SUPPLIES = ("m3-ubuntu-supply", "m3-ubuntu-sdk", "m3-ubuntu-c-supply")
 INPUTS = ("m3-oracle-inputs", "m3-npm-inputs")
+LOCAL_CLI_SUPPLIES = SUPPLIES[:2] + INPUTS
 TYPESCRIPT = "m3-typescript-inputs"
 ORACLE_LOCK = "toolchains/node-oracle.lock.json"
 
@@ -145,7 +146,7 @@ def catalogue_rows(reference, base, *, allow_repeated_names=False):
     return ids, original
 
 
-def verify_native_provider(manifest, repo, source_commit):
+def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False):
     """Bind originals and return stageable partition selections for semantic replay."""
     manifest = selected_file(str(manifest), Path.cwd())
     selection_identity = identity(manifest)
@@ -166,8 +167,15 @@ def verify_native_provider(manifest, repo, source_commit):
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}
     supply_names = tuple(role + suffix for role in supplies)
     names = {name for pair in pairs.values() for name in pair} | set(supply_names)
-    require({item["name"] for item in artifacts} == names,
-            "Native provider selection differs from the complete reviewed workflow artifact set")
+    selected_names = {item["name"] for item in artifacts}
+    if local_useful_cli_only:
+        supply_names = tuple(role + suffix for role in LOCAL_CLI_SUPPLIES)
+        require(selected_names in (names, set(supply_names)),
+                "Local CLI provider selection requires all four reviewed Ubuntu and application input uploads")
+        artifacts = [item for item in artifacts if item["name"] in supply_names]
+        pairs = {}
+    else:
+        require(selected_names == names, "Native provider selection differs from the complete reviewed workflow artifact set")
 
     catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent)
     run_id = provider["run_id"]
@@ -207,7 +215,8 @@ def verify_native_provider(manifest, repo, source_commit):
                 require(size == entry.file_size, "Provider ZIP member size mismatch: " + entry.filename)
         require(metadata(path) == before, "Provider archive changed during verification: " + path.name)
         verified[artifact["name"]] = {**artifact, "archive": measured}
-    return {"schema_version": 1, "scope": "m3-native-provider-originals", "status": "verified",
+    scope = "m3-local-useful-cli-provider-supplies" if local_useful_cli_only else "m3-native-provider-originals"
+    return {"schema_version": 1, "scope": scope, "status": "verified",
             "provider": provider, "provider_catalog": catalog_identity, "selection": selection_identity,
             "workflow": {"path": WORKFLOW, "sha256": workflow_sha, "oracle_lock_uploaded": lock_uploaded},
             "artifact_count": len(verified),

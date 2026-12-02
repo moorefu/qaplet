@@ -20,6 +20,7 @@ from evidence_m3_actual64k_platform import CACHES as PLATFORM_CACHES, REPORTS as
 from evidence_m3_actual64k_public import verify_public_contracts
 from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
+import evidence_m3_local_useful_cli as local_cli
 from evidence_m3_m0_continuity import verify_m0_continuity
 from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, verify_native_provider
 from input_lock import InputLock, check_loader_bundle
@@ -69,6 +70,8 @@ def stage_supplies(provider, output):
                                    portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
         require(files and ci_evidence.matches(Path(archive["path"]), archive),
                 "Shared provider original is empty or changed during staging: " + role)
+    if "m3-ubuntu-c-supply" not in roots:
+        return roots
     supply = roots["m3-ubuntu-supply"]
     occupied = {child.name.casefold() for child in supply.iterdir()}
     lanes = list(roots["m3-ubuntu-c-supply"].iterdir())
@@ -518,6 +521,7 @@ def guard_replay_output(args, output):
         roots=roots, files=[args.toolchain_archive, *files],
     )
     guard_case_and_continuity_inputs(args, output)
+    local_cli.guard_outputs(args.local_useful_cli_manifest, output)
 
 
 def replay_local_full(args, report, source, supply_root, supply, handoff):
@@ -595,8 +599,45 @@ def replay_case_and_continuity_supplements(args, report, source, roots, supply, 
             report["m0_full_continuity"] = {"status": "invalid", "reason": str(error)}
 
 
+def replay_local_useful_cli(args, selection, roots, source, oracle_lock, supply, handoff):
+    targets, supplemental, mappings = selection
+    provider_originals = mounts(roots, source, handoff["workspace"], oracle_lock)
+    producer = provider_originals.read(handoff["supplier"])
+    inputs = m3_application_evidence.read_inputs(provider_originals, supply, handoff, producer)
+    signers = local_cli.verify_signature(provider_originals, inputs[0], args.gpgv)
+    maps = dict(mappings)
+    maps.update(provider_originals.maps)
+    rows = {target: local_cli.replay_target(StagedOriginals(maps, source), targets[target], target, source,
+                                            supply, handoff, inputs)
+            for target in local_cli.TARGETS}
+    observations = {name: local_cli.read_supplement(StagedOriginals(maps, source), reference, name, handoff)
+                    for name, reference in supplemental.items()}
+    return {"status": "pass", "scope": "original-npm-application-cli", "source": handoff["source"],
+            "recipe": handoff["recipe"], "sdk": handoff["sdk"], "oracle_signers": signers,
+            "reader": identity(local_cli.__file__),
+            "npm_packages": {row["name"]: {"version": row["version"], "archive_sha256": row["archive_sha256"]}
+                             for row in inputs[4]["packages"]},
+            "targets": rows, "file_error_observations": observations}
+
+
 def evaluate(args, output, report):
-    provider = verify_native_provider(args.manifest, args.repo, args.source_commit)
+    local_path = getattr(args, "local_useful_cli_manifest", None)
+    local_only = getattr(args, "local_useful_cli_only", False)
+    if local_only:
+        report["native_evidence"]["status"] = "not_evaluated"
+        report["native_acceptance"]["status"] = "not_evaluated"
+    local_selection = None
+    if local_path is not None:
+        try:
+            local_selection = local_cli.selection(local_path)
+        except RAW_ERRORS as error:
+            report["local_useful_cli"] = {"status": "invalid", "reason": str(error)}
+            if local_only:
+                return
+    if local_only:
+        provider = verify_native_provider(args.manifest, args.repo, args.source_commit, local_useful_cli_only=True)
+    else:
+        provider = verify_native_provider(args.manifest, args.repo, args.source_commit)
     report["provider"] = provider
     roots = stage_supplies(provider, output)
     source = freeze_source(args.repo, args.source_commit, output)
@@ -604,6 +645,17 @@ def evaluate(args, output, report):
     supply, handoff, compiler, product = supply_selection(args, provider, roots, source, oracle_lock)
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
                          "shared_selection": supply, "oracle_lock": identity(oracle_lock), **product}
+    if local_selection is not None:
+        try:
+            report["local_useful_cli"] = replay_local_useful_cli(
+                args, local_selection, roots, source, oracle_lock, supply, handoff,
+            )
+        except RAW_ERRORS as error:
+            report["local_useful_cli"] = {"status": "invalid", "reason": str(error)}
+    if local_only:
+        if report["local_useful_cli"]["status"] == "pass":
+            report["status"] = "pass"
+        return
     replay_local_full(args, report, source, roots["m3-ubuntu-supply"], supply, handoff)
     replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler)
     rows = report["native_evidence"]["targets"]
@@ -629,7 +681,7 @@ def evaluate(args, output, report):
             (args.local_full_manifest, "linux_windows_full"),
             (args.actual_64k_manifest, "actual_64k_endurance"),
         )) and all(report.get(scope, {}).get("status", "not_evaluated") in ("pass", "not_evaluated")
-                   for scope in (*ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity")):
+                   for scope in (*ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity", "local_useful_cli")):
             report["status"] = "pass"
 
 
@@ -644,12 +696,25 @@ def main():
     parser.add_argument("--actual-64k-cases-manifest", type=Path,
                         help="Explicit actual ARM64 64 KiB public, platform, and/or differential selection")
     parser.add_argument("--m0-continuity-manifest", type=Path, help="Explicit same-source M0 Full Core originals")
+    parser.add_argument("--local-useful-cli-manifest", type=Path,
+                        help="Explicit local Linux and Windows Commander and Clack originals")
+    parser.add_argument("--local-useful-cli-only", action="store_true",
+                        help="Verify only Ubuntu application supplies and the selected local CLI observations")
+    parser.add_argument("--gpgv", type=Path, help="Installed executable for independent Node signature verification")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
+    if args.local_useful_cli_only and (args.local_useful_cli_manifest is None or any((
+        args.local_full_manifest, args.actual_64k_manifest, args.actual_64k_cases_manifest, args.m0_continuity_manifest,
+    ))):
+        parser.error("--local-useful-cli-only requires --local-useful-cli-manifest as the only supplement")
+    if args.gpgv is not None and args.local_useful_cli_manifest is None:
+        parser.error("--gpgv requires --local-useful-cli-manifest")
     report = {"schema": "qaplet-m3-strict-native-evidence.v1", "status": "incomplete",
               "native_evidence": {"status": "invalid", "targets": []}, "native_acceptance": {"status": "incomplete"},
               "linux_windows_full": {"status": "not_evaluated"}, "actual_64k_endurance": {"status": "not_evaluated"},
-              "local_useful_cli": {"status": "not_evaluated"}, "formal_m3": {"status": "incomplete"},
+              "local_useful_cli": ({"status": "not_evaluated"} if args.local_useful_cli_manifest is None else
+                                   {"status": "invalid", "reason": "Selected Ubuntu supply was not verified"}),
+              "formal_m3": {"status": "incomplete"},
               "historical_m2": HISTORICAL_M2, "release_ready": False,
               "legacy_continuity": {"status": "not_evaluated"},
               "reader": identity(__file__),
@@ -668,7 +733,8 @@ def main():
     try:
         evaluate(args, output, report)
     except RAW_ERRORS as error:
-        report["native_evidence"]["reason"] = str(error)
+        scope = "local_useful_cli" if args.local_useful_cli_only else "native_evidence"
+        report[scope]["reason"] = str(error)
     path = output / "native-evidence.json"
     write_json(path, report, exclusive=True)
     print(f"{report['status']}: {path}")

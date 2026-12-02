@@ -160,6 +160,40 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(report["historical_m2"]["evidence"], "not_evaluated")
         self.assertFalse(report["release_ready"])
 
+    def replay_local_cli(self, targets, tag):
+        local = self.root / f"{tag}.json"
+        write(local, {"schema_version": 1, "targets": targets, "path_mappings": []})
+        output = self.repo / "out" / tag
+        result = subprocess.run([
+            sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"),
+            "--repo", str(self.repo), "--manifest", str(self.manifest), "--source-commit", self.commit,
+            "--local-useful-cli-manifest", str(local), "--local-useful-cli-only", "--output-dir", str(output),
+        ], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        return json.loads((output / "native-evidence.json").read_bytes())
+
+    def test_local_useful_cli_rejects_a_missing_target(self):
+        self.fixture()
+        self.assertEqual(self.verify().returncode, 0)
+        report = self.replay_local_cli({"linux-x64": {}}, "missing-target")
+        self.assertEqual(report["local_useful_cli"]["status"], "invalid")
+        self.assertIn("Select Linux x64 and Windows x64", report["local_useful_cli"]["reason"])
+        self.assertEqual(report["native_evidence"]["status"], "not_evaluated")
+        self.assertEqual(report["formal_m3"]["status"], "incomplete")
+        self.assertFalse(report["release_ready"])
+
+    def test_local_useful_cli_reads_only_the_four_shared_provider_archives(self):
+        self.fixture()
+        self.assertEqual(self.verify().returncode, 0)
+        for artifact in self.artifacts:
+            if artifact["name"].startswith(("m3-native-", "m3-ubuntu-c-supply-")):
+                Path(artifact["archive"]["path"]).unlink()
+        targets = dict.fromkeys(("linux-x64", "win-x64"), {"commander": {}, "clack": {}})
+        report = self.replay_local_cli(targets, "local-supplies")
+        self.assertEqual(report["provider"]["artifact_count"], 4)
+        self.assertEqual(report["provider"]["native"], {})
+        self.assertEqual(report["local_useful_cli"]["status"], "invalid")
+
     def test_provider_supplies_cannot_merge_portably_aliased_directories(self):
         self.fixture()
         variants = [("case", "Execution-C", "Ubuntu C supply overlaps the original Ubuntu supply: execution-c")]
