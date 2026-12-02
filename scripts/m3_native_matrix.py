@@ -792,7 +792,8 @@ def collect_oracle(args):
 
 
 class Originals:
-    def __init__(self, maps):
+    def __init__(self, maps, *, product_checkout=ROOT):
+        self.product_checkout = product_checkout
         self.maps = []
         for mapping in maps:
             source, separator, destination = mapping.partition("=")
@@ -2173,7 +2174,7 @@ def replay_relocation_cases(originals, record, report, target, handoff, supplier
     return cases
 
 
-def evaluate(args):
+def evaluate(args, *, originals=None):
     require(not args.report.exists(), "Refusing to overwrite an existing report")
     local_driver = identity(sdk_node_endurance.__file__)
     driver = identity(args.endurance_driver.resolve(strict=True)) if args.endurance_driver else local_driver
@@ -2181,7 +2182,8 @@ def evaluate(args):
     selection = read(args.selection)
     require(selection["schema"] == "qaplet-m3-native-selection.v1", "Unknown native selection schema")
     require(set(selection["native"]) <= TARGETS.keys(), "Unknown mandatory native target")
-    originals = Originals(args.path_map)
+    if originals is None:
+        originals = Originals(args.path_map)
     inventory = catalog()
     supply_ref = selection.get("handoff")
     producer_ref = selection.get("endurance_producer")
@@ -2332,38 +2334,43 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
             row[lane] = {"receipt": reference, "status": "invalid", "reason": str(error)}
 
 
+NATIVE_PUBLIC_CASES = (
+    ("builtin_capabilities", m3_builtin_capabilities),
+    ("typed_capabilities", m3_typed_capabilities),
+    ("process_view_c", m3_process_view_c),
+    ("process_diagnostics", m3_process_diagnostics),
+    ("event_listeners_c", m3_event_c.SDK_LISTENERS),
+    ("event_warning_retirement", m3_event_c.WARNING_RETIREMENT),
+    ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+    ("path_url_engine_c", m3_path_url_engine_c),
+    ("path_url_intrinsics", m3_path_url_cli),
+    ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
+    ("resource_termination_c", m3_resource_termination_c),
+    ("format_c", m3_format_c),
+    ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
+    ("abort_engine_c", m3_abort_engine_c),
+    ("package_c", m3_package_c),
+    ("package_controlled_c", m3_package_controlled_c),
+    ("package_cache_files", m3_package_cache_files),
+    ("module_format_os", m3_module_format_os),
+    ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
+    ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
+    ("cjs_controlled_c", m3_cjs_controlled_c), ("cjs_root_metadata", m3_cjs_root_metadata),
+    ("commander_host", m3_commander_host),
+    ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
+    ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
+    ("product_cli", m3_product_cli),
+    ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
+    ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
+    ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
+    ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli),
+    ("child_sdk_c", m3_child_sdk_c),
+)
+
+
 def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *,
                         oracle_acquisition=None, typescript_inputs=None):
-    for key, consumer in (("builtin_capabilities", m3_builtin_capabilities),
-                          ("typed_capabilities", m3_typed_capabilities),
-                          ("process_view_c", m3_process_view_c),
-                          ("process_diagnostics", m3_process_diagnostics),
-                          ("event_listeners_c", m3_event_c.SDK_LISTENERS),
-                          ("event_warning_retirement", m3_event_c.WARNING_RETIREMENT),
-                          ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("path_url_engine_c", m3_path_url_engine_c),
-                          ("path_url_intrinsics", m3_path_url_cli),
-                          ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
-                          ("resource_termination_c", m3_resource_termination_c),
-                          ("format_c", m3_format_c),
-                          ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
-                          ("abort_engine_c", m3_abort_engine_c),
-                          ("package_c", m3_package_c),
-                          ("package_controlled_c", m3_package_controlled_c),
-                          ("package_cache_files", m3_package_cache_files),
-                          ("module_format_os", m3_module_format_os),
-                          ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
-                          ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
-                          ("cjs_controlled_c", m3_cjs_controlled_c), ("cjs_root_metadata", m3_cjs_root_metadata),
-                          ("commander_host", m3_commander_host),
-                          ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
-                          ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
-                          ("product_cli", m3_product_cli),
-                          ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
-                          ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
-                          ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
-                          ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli),
-                          ("child_sdk_c", m3_child_sdk_c)):
+    for key, consumer in NATIVE_PUBLIC_CASES:
         receipt = provided.get(key)
         if not receipt and not (consumer in (m3_builtin_capabilities, m3_typed_capabilities) and key in provided):
             continue

@@ -290,10 +290,10 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
     for name, source in sources.items():
         if name in spec.reviewed_inputs:
             continue
-        require(fingerprint(identity(ROOT / source)) == fingerprint(recipe[source]) == fingerprint(members[name]),
+        require(fingerprint(identity(originals.product_checkout / source)) == fingerprint(recipe[source]) == fingerprint(members[name]),
                 f'Checkpoint input differs from the reviewed source recipe: {source}')
     if driver:
-        require(fingerprint(identity(ROOT / driver)) == fingerprint(recipe[driver]),
+        require(fingerprint(identity(originals.product_checkout / driver)) == fingerprint(recipe[driver]),
                 'Public C build driver differs from the reviewed source recipe')
     artifacts = verify_artifacts(originals, report, producer, root, external, checkout, spec)
     fixture_members = (str(PurePosixPath(spec.fixtures) / name) for name in spec.fixture_files)

@@ -84,6 +84,24 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 可作为 `ci_evidence.py stage-m3-native` 的选择输入。原生用例、生命周期和原始日志
 仍由对应原件读取器重放并判定。
 
+### 严格重放五个原生目标
+
+```sh
+python3 scripts/evidence_m3_native.py --manifest SELECTION --source-commit REVIEWED_SHA \
+  --toolchain-archive ORIGINAL_COSMOCC_ZIP --output-dir out/m3-native-REVIEWED_RUN
+```
+
+同一选择文件作为输入。原件只读，输出目录必须是当前 checkout 的全新 `out/` 子目录。
+入口从本地 Git 提取该产品提交，重读 Ubuntu SDK 配方、包内外文件、APE、loader、签名 Node 和 npm
+输入。外部选择的原 Cosmopolitan ZIP 必须同时匹配锁、Ubuntu lineage 与 SDK producer。
+每平台使用该目标的两个原 ZIP，按报告记录的宿主路径映射到新解包树后重读 raw case、实际命令、
+生命周期和混合资源证据。独立矩阵报告、原件身份和每目标结果保存在输出目录，作业摘要不能计分。
+
+`native_evidence.status` 记录回读完整性，`native_acceptance.status` 记录五目标验收。
+缺原件、回读无效、必需合同待运行或未通过时返回非零。`20-unsettled-custom` 的精确差异原件保留
+`parity: false`、`execution: fail` 与非通过用例。Useful CLI 本地、正式 M3、历史 M2
+和发布门禁各有独立字段，第 44–46 票和第 48 票需要各自的验收原件。
+
 ## BOOT-08 断网重构
 
 先在联网环境显式填齐锁定 QuickJS、原 Nightly/派生 Linux 工具视图、APE helper 源码及单独启动 helper 所用 Zig 缓存，再在 Ubuntu 执行：

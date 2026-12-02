@@ -108,6 +108,24 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(before, {path.name: archive_identity(path) for path in self.root.glob("*.zip")})
 
 
+    def test_verified_catalogue_does_not_establish_native_execution(self):
+        self.fixture()
+        self.assertEqual(self.verify().returncode, 0)
+        directory = self.repo / "out/replay"
+        process = subprocess.run([
+            sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"),
+            "--repo", str(self.repo), "--manifest", str(self.manifest),
+            "--source-commit", self.commit, "--output-dir", str(directory),
+        ], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(process.returncode, 1, process.stderr)
+        report = json.loads((directory / "native-evidence.json").read_bytes())
+        self.assertEqual(report["provider"]["artifact_count"], 15)
+        self.assertEqual(report["native_evidence"]["status"], "invalid")
+        self.assertEqual(report["formal_m3"]["status"], "incomplete")
+        self.assertEqual(report["local_useful_cli"]["status"], "not_evaluated")
+        self.assertEqual(report["historical_m2"]["status"], "not_evaluated")
+        self.assertFalse(report["release_ready"])
+
     def rejects(self, phrase, *, source=None):
         process = self.verify(source)
         self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
