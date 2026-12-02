@@ -263,7 +263,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
                 'Signal PTY loader path differs')
         loader = [route['path']]
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
-    require(recipe[driver] == fingerprint(lane['driver']) == fingerprint(identity(ROOT / driver))
+    require(recipe[driver] == fingerprint(lane['driver']) == fingerprint(identity(originals.product_checkout / driver))
             and record_path(lane['driver']['path']) == workspace / driver
             and recipe[FIXTURE] == fingerprint(identity(ROOT / FIXTURE)), 'Signal driver or fixture differs from locked recipe')
     observer = lane.get('observer')

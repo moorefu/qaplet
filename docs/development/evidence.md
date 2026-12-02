@@ -78,7 +78,7 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 `ref`（完整分支 ref）、`source_commit` 和 `provider_catalog: {path, sha256, size_bytes}`。
 `provider_catalog` 指向已保存的 GitHub artifact API 响应；相对路径以选择文件为基准。
 读取器核对原目录的 run、ref、source、artifact ID、名称、采集时的 expiry 标志、SHA-256 和长度，
-并重新测量本地 ZIP 字节。原件与目录必须是物理本地文件。
+并重新测量本地 ZIP 字节。逐个读取普通成员以核对 CRC 和解包长度。原件与目录必须是物理本地文件。
 
 入口只读，在 stdout 输出 `m3-native-provider-originals` 验证结果。每个 `native` 成员
 可作为 `ci_evidence.py stage-m3-native` 的选择输入。原生用例、生命周期和原始日志
@@ -93,9 +93,13 @@ python3 scripts/evidence_m3_native.py --manifest SELECTION --source-commit REVIE
 
 同一选择文件作为输入。原件只读，输出目录必须是当前 checkout 的全新 `out/` 子目录。
 入口从本地 Git 提取该产品提交，重读 Ubuntu SDK 配方、包内外文件、APE、loader、签名 Node 和 npm
-输入。外部选择的原 Cosmopolitan ZIP 必须同时匹配锁、Ubuntu lineage 与 SDK producer。
+输入。源夹具及其父目录以该冻结提交为准。外部选择的原 Cosmopolitan ZIP 必须同时匹配锁、
+Ubuntu lineage 与 SDK producer。工作流声明上传 Oracle 锁时，必须从原 ZIP 读取物理文件并同时匹配
+签名采集回执及冻结 Git。此前的工作流仅在无上传声明且原 ZIP 不含 Oracle 锁时使用 Git 内相同字节。
+Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持的锁。
 每平台使用该目标的两个原 ZIP，按报告记录的宿主路径映射到新解包树后重读 raw case、实际命令、
-生命周期和混合资源证据。独立矩阵报告、原件身份和每目标结果保存在输出目录，作业摘要不能计分。
+生命周期和混合资源证据。生命周期及混合路线的原始 lane 与复核报告必须指向同次供应及实际执行原件。
+独立矩阵报告、原件身份和每目标结果保存在输出目录，作业摘要不能计分。
 
 `native_evidence.status` 记录回读完整性，`native_acceptance.status` 记录五目标验收。
 缺原件、回读无效、必需合同待运行或未通过时返回非零。`20-unsettled-custom` 的精确差异原件保留

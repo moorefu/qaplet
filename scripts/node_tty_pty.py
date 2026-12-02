@@ -32,6 +32,71 @@ SIGNAL_CASES = {
 }
 
 
+def read_pty(master, output, limit):
+    try:
+        block = os.read(master, min(limit, 4096))
+    except BlockingIOError:
+        return False
+    output.extend(block)
+    return bool(block)
+
+
+def capture_pty(master, output, timeout, limit):
+    return bool(limit > 0 and select.select([master], [], [], timeout)[0]
+                and read_pty(master, output, limit))
+
+
+def drain_pty(master, output, deadline, limit):
+    end = len(output) + limit
+    while len(output) < end and time.monotonic() < deadline:
+        if not capture_pty(master, output, 0, end - len(output)):
+            return True
+    return False
+
+
+def borrower_usable(master, slave, output, line, deadline, flags):
+    import fcntl
+
+    os.set_blocking(slave, False)
+    try:
+        if os.write(slave, line) != len(line):
+            return False
+    except BlockingIOError:
+        return False
+    finally:
+        fcntl.fcntl(slave, fcntl.F_SETFL, flags)
+    offset = len(output)
+    # The PTY may apply ONLCR. Read the whole marker line across short reads.
+    markers = (line, line.replace(b'\n', b'\r\n'))
+    end = offset + max(map(len, markers))
+    while len(output) < end and time.monotonic() < deadline:
+        wait = min(.05, max(0, deadline - time.monotonic()))
+        capture_pty(master, output, wait, end - len(output))
+        if output[offset:] in markers:
+            return True
+    return False
+
+
+def write_pty(master, data, output, deadline):
+    remaining = data
+    while remaining:
+        if time.monotonic() >= deadline:
+            raise RuntimeError('PTY input deadline expired')
+        try:
+            written = os.write(master, remaining)
+        except BlockingIOError:
+            capacity = PTY_TRANSCRIPT_LIMIT - len(output)
+            wait = min(.05, max(0, deadline - time.monotonic()))
+            readable, _, _ = select.select([master] if capacity else [], [master], [], wait)
+            if readable:
+                read_pty(master, output, capacity)
+            continue
+        if written == 0:
+            raise RuntimeError('PTY master write made no progress')
+        yield remaining[:written]
+        remaining = remaining[written:]
+
+
 def run(command, log, case, cwd=None, *, env=None):
     import fcntl
     import pty
@@ -40,7 +105,6 @@ def run(command, log, case, cwd=None, *, env=None):
     started_ns = time.monotonic_ns() if env is not None else None
     started = now()
     inputs = [identity(arg) for arg in command if Path(arg).is_file()]
-    master, slave = pty.openpty()
     child = None
     transcript = bytearray()
     actions = []
@@ -65,16 +129,12 @@ def run(command, log, case, cwd=None, *, env=None):
         os.setsid()
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-    def capture(timeout=0.05):
-        if not select.select([master], [], [], timeout)[0]:
-            return False
-        try:
-            output = os.read(master, 4096)
-        except BlockingIOError:
-            return False
-        transcript.extend(output)
-        return bool(output)
+    def write_byte(byte):
+        for accepted in write_pty(master, bytes((byte,)), transcript, deadline):
+            actions.append({'operation': 'write PTY master', 'byte': byte, 'written': len(accepted)})
 
+    master, slave = pty.openpty()
+    error = None
     try:
         os.set_blocking(master, False)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
@@ -86,72 +146,63 @@ def run(command, log, case, cwd=None, *, env=None):
         deadline = time.monotonic() + PTY_WATCHDOG_SECONDS
         raw = None
         ready = False
-        while time.monotonic() < deadline:
-            capture()
-            if signal_case:
-                if (not ready and b'signals:ready' in transcript and
-                        (not route.startswith('busy-') or busy_gate.is_file())):
-                    ready = True
-                    if route in ('raw', 'default-raw'):
-                        raw = termios.tcgetattr(slave)
-                    if route == 'raw':
-                        written = os.write(master, b'\x03')
-                        actions.append({'operation': 'write PTY master', 'byte': 3, 'written': written})
-                    elif signum:
+        try:
+            while time.monotonic() < deadline:
+                remaining = PTY_TRANSCRIPT_LIMIT - len(transcript)
+                if remaining == 0:
+                    raise RuntimeError('PTY output exceeded the interaction budget')
+                capture_pty(master, transcript, min(.05, max(0, deadline - time.monotonic())), remaining)
+                if signal_case:
+                    if (not ready and b'signals:ready' in transcript and
+                            (not route.startswith('busy-') or busy_gate.is_file())):
+                        ready = True
+                        if route in ('raw', 'default-raw'):
+                            raw = termios.tcgetattr(slave)
+                        if route == 'raw':
+                            write_byte(3)
+                        elif signum:
+                            send()
+                            sent += 1
+                    if (route == 'raw' and not sent and b'signals:raw 03' in transcript or
+                            route == 'once' and sent == 1 and marker in transcript):
                         send()
                         sent += 1
-                if (route == 'raw' and not sent and b'signals:raw 03' in transcript or
-                        route == 'once' and sent == 1 and marker in transcript):
-                    send()
-                    sent += 1
-            elif not ready and b'tty:ready' in transcript:
-                ready = True
-                if case in ('resize', 'readline'):
-                    for columns, rows in ((90, 31), (100, 33)):
-                        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
-                        actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
-                if case != 'resize':
-                    raw = termios.tcgetattr(slave)
-                    payload = {'unicode': UNICODE_PAYLOAD, 'readline': READLINE_PAYLOAD}.get(case, b'\x03')
-                    for byte in payload:
-                        written = os.write(master, bytes([byte]))
-                        actions.append({'operation': 'write PTY master', 'byte': byte, 'written': written})
-                        if case in ('unicode', 'readline'):
-                            time.sleep(0.01)
-            if child.poll() is not None:
-                break
+                elif not ready and b'tty:ready' in transcript:
+                    ready = True
+                    if case in ('resize', 'readline'):
+                        for columns, rows in ((90, 31), (100, 33)):
+                            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+                            actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
+                    if case != 'resize':
+                        raw = termios.tcgetattr(slave)
+                        payload = {'unicode': UNICODE_PAYLOAD, 'readline': READLINE_PAYLOAD}.get(case, b'\x03')
+                        for byte in payload:
+                            write_byte(byte)
+                            if case in ('unicode', 'readline'):
+                                time.sleep(0.01)
+                if child.poll() is not None:
+                    break
+        except (OSError, RuntimeError) as failure:
+            error = str(failure)
         killed = child.poll() is None
-        if killed:
-            child.kill()
-        child.wait(timeout=PTY_REAP_SECONDS)
-        after = termios.tcgetattr(slave)
-        after_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
-        # A readable master may return EOF or remain busy after the leader exits.
-        # Finish capturing under the terminal watchdog's existing cleanup allowance.
-        cleanup_deadline = deadline + PTY_REAP_SECONDS
-        drain_complete = False
-        while len(transcript) <= PTY_TRANSCRIPT_LIMIT and time.monotonic() < cleanup_deadline:
-            if not capture(0):
-                drain_complete = True
-                break
-
-        borrower = b'tty:borrower\n'
-        borrower_offset = len(transcript)
-        written = 0
-        if drain_complete:
-            os.set_blocking(slave, False)
-            try:
-                written = os.write(slave, borrower)
-            except BlockingIOError:
-                pass
-            finally:
-                fcntl.fcntl(slave, fcntl.F_SETFL, after_flags)
-            if written == len(borrower):
-                capture(min(0.05, max(0, cleanup_deadline - time.monotonic())))
+        cleanup_deadline = time.monotonic() + PTY_REAP_SECONDS
+        after = after_flags = None
+        usable = False
+        try:
+            if killed:
+                child.kill()
+            child.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
+            after = termios.tcgetattr(slave)
+            after_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+            available = drain_pty(master, transcript, cleanup_deadline, PTY_TRANSCRIPT_LIMIT)
+            usable = available and borrower_usable(master, slave, transcript, b'tty:borrower\n',
+                                                  cleanup_deadline, after_flags)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
+            error = error or str(failure)
         checks = {
             'mode_restored': before == after,
             'flags_restored': shared_flags == after_flags,
-            'borrower_usable': written == len(borrower) and b'tty:borrower' in transcript[borrower_offset:],
+            'borrower_usable': usable,
             'process_reaped': child.returncode is not None,
             'exit_ok': child.returncode == (expected_exit if signal_case else 0) and not killed,
         }
@@ -194,7 +245,9 @@ def run(command, log, case, cwd=None, *, env=None):
                 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
-                'transcript': identity(log), 'status': 'pass' if all(checks.values()) else 'fail'}
+                'transcript': identity(log), 'status': 'pass' if error is None and all(checks.values()) else 'fail'}
+        if error is not None:
+            result['error'] = error
         if started_ns is not None:
             result['watchdog'] = {'timeout_seconds': PTY_WATCHDOG_SECONDS, 'reap_timeout_seconds': PTY_REAP_SECONDS,
                                   'started_monotonic_ns': started_ns, 'finished_monotonic_ns': finished_ns}

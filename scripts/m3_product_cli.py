@@ -123,8 +123,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
         require(producer['ci'] is not None and producer['ci']['run_id'] == lane['ci']['run_id'],
                 'Product CLI used a different workflow supply')
     frozen = {entry['path']: entry for entry in producer['sdk_recipe']['files']}
-    declaration = Path(__file__).resolve()
-    require(same(frozen[declaration.relative_to(ROOT).as_posix()], identity(declaration)),
+    declaration = Path(__file__).resolve().relative_to(ROOT)
+    require(same(frozen[declaration.as_posix()], identity(originals.product_checkout / declaration)),
             'Product CLI catalog differs from the supplied SDK recipe')
     rows = lane['cases']
     selected = selected_cases(target)
@@ -137,9 +137,9 @@ def replay(originals, lane, handoff_ref, handoff, target):
         try:
             row = rows[case_id]
             require('observation' in row, row.get('reason', 'Missing product command'))
-            fixture = ROOT / case.source
+            fixture = originals.product_checkout / case.source
             for required in (fixture, *(fixture.parent / name for name in case.companions)):
-                reference = frozen.get(required.relative_to(ROOT).as_posix())
+                reference = frozen.get(required.relative_to(originals.product_checkout).as_posix())
                 require(reference and same(reference, identity(required)), 'Product fixture differs from the supplied SDK recipe')
             source = row['source']
             require(same_actual_leaf(originals.file(source), fixture), 'Product case references a different fixture')

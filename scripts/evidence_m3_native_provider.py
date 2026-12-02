@@ -5,12 +5,14 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
 import zipfile
+import zlib
 
 from ci_evidence import members, selection
 from evidence_store import metadata, physical
@@ -25,6 +27,7 @@ ORACLE = "m3-native-oracle-${{ matrix.target }}"
 SUPPLIES = ("m3-ubuntu-supply", "m3-ubuntu-sdk", "m3-ubuntu-c-supply")
 INPUTS = ("m3-oracle-inputs", "m3-npm-inputs")
 TYPESCRIPT = "m3-typescript-inputs"
+ORACLE_LOCK = "toolchains/node-oracle.lock.json"
 
 
 def require(condition, message):
@@ -63,7 +66,11 @@ def workflow_roles(repository, commit):
     targets = jobs["native"]["strategy"]["matrix"]["include"]
     require(Counter(row["target"] for row in targets) == Counter(TARGETS.keys()),
             "Reviewed M3 workflow must declare exactly the five native targets")
-    return SUPPLIES + required_inputs, hashlib.sha256(result.stdout).hexdigest()
+    oracle_upload, = (step["with"] for step in jobs["oracle-inputs"]["steps"]
+                      if step.get("uses", "").startswith("actions/upload-artifact@")
+                      and step["with"]["name"] == INPUTS[0] + TAIL)
+    lock_uploaded = any(path.strip() == ORACLE_LOCK for path in oracle_upload.get("path", "").splitlines())
+    return SUPPLIES + required_inputs, hashlib.sha256(result.stdout).hexdigest(), lock_uploaded
 
 
 def selected_file(value, base, *, basename=None):
@@ -130,7 +137,7 @@ def verify_native_provider(manifest, repo, source_commit):
             and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", provider["repository"])
             and all(positive(provider[key]) for key in ("repository_id", "run_id", "attempt")),
             "Expected an explicit GitHub branch ref, repository, run ID and attempt")
-    supplies, workflow_sha = workflow_roles(repo, source_commit)
+    supplies, workflow_sha, lock_uploaded = workflow_roles(repo, source_commit)
     suffix = f"-{source_commit}-{provider['attempt']}"
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}
     supply_names = tuple(role + suffix for role in supplies)
@@ -165,13 +172,21 @@ def verify_native_provider(manifest, repo, source_commit):
         before = metadata(path)
         measured = checked_identity(path, artifact["archive"])
         with zipfile.ZipFile(path) as bundle:
-            files = members(bundle, 8 * 1024**3)
-            require(any(not entry.is_dir() for entry in files), "Provider archive is empty: " + path.name)
+            files = [entry for entry in members(bundle, 8 * 1024**3) if not entry.is_dir()]
+            require(files, "Provider archive is empty: " + path.name)
+            for entry in files:
+                try:
+                    with bundle.open(entry) as stream:
+                        size = sum(len(block) for block in iter(lambda: stream.read(1024 * 1024), b""))
+                except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error, lzma.LZMAError) as error:
+                    raise ValueError(f"Provider ZIP member {entry.filename}: {error}") from error
+                require(size == entry.file_size, "Provider ZIP member size mismatch: " + entry.filename)
         require(metadata(path) == before, "Provider archive changed during verification: " + path.name)
         verified[artifact["name"]] = {**artifact, "archive": measured}
     return {"schema_version": 1, "scope": "m3-native-provider-originals", "status": "verified",
             "provider": provider, "provider_catalog": catalog_identity, "selection": selection_identity,
-            "workflow": {"path": WORKFLOW, "sha256": workflow_sha}, "artifact_count": len(verified),
+            "workflow": {"path": WORKFLOW, "sha256": workflow_sha, "oracle_lock_uploaded": lock_uploaded},
+            "artifact_count": len(verified),
             "supplies": [verified[name] for name in supply_names],
             "native": {target: {"schema_version": 1, "artifacts": [verified[name] for name in pair]}
                        for target, pair in pairs.items()}}

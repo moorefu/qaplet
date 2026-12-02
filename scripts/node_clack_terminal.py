@@ -11,6 +11,7 @@ from tempfile import TemporaryFile
 import time
 
 from foundation import host_facts
+from node_tty_pty import borrower_usable, capture_pty, drain_pty, write_pty
 from workflow_support import identity, write_json
 
 LABEL = '中e\u0301🙂'
@@ -103,16 +104,10 @@ class PosixTerminal:
             self.actions.append({'operation': 'stdin redirected to zero-byte file'})
 
     def capture(self, timeout=.025):
-        import select
-
-        if not select.select([self.master], [], [], timeout)[0]:
-            return False
-        try:
-            output = os.read(self.master, 65536)
-        except BlockingIOError:
-            return False
-        self.output.extend(output)
-        return bool(output)
+        remaining = PTY_DRAIN_LIMIT - len(self.output)
+        if not remaining:
+            raise RuntimeError('PTY output exceeded the interaction budget')
+        return capture_pty(self.master, self.output, timeout, remaining)
 
     def mode(self):
         import termios
@@ -136,11 +131,12 @@ class PosixTerminal:
             raise RuntimeError('Input has not entered raw mode')
 
     def send(self, chunk):
-        for byte in chunk.encode():
-            if os.write(self.master, bytes([byte])) != 1:
-                raise RuntimeError('PTY write was short')
-            self.actions.append({'operation': 'write PTY', 'byte': byte})
-            time.sleep(.008)
+        deadline = time.monotonic() + PTY_REAP_SECONDS
+        # Keep authored escape sequences and UTF-8 code points together when
+        # the PTY can accept the whole chunk. Record only accepted bytes.
+        for accepted in write_pty(self.master, chunk.encode(), self.output, deadline):
+            self.actions.extend({'operation': 'write PTY', 'byte': byte} for byte in accepted)
+        time.sleep(.008)
 
     def signal(self, case):
         import signal
@@ -161,29 +157,12 @@ class PosixTerminal:
             self.child.wait(timeout=PTY_REAP_SECONDS)
             after = self.mode()
             flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
-            offset = len(self.output)
-            drain_complete = False
-            while len(self.output) - offset <= PTY_DRAIN_LIMIT and time.monotonic() < deadline:
-                if not self.capture(0):
-                    drain_complete = True
-                    break
-
-            borrower = b'CLACK-BORROWER\n'
-            borrower_offset = len(self.output)
-            written = 0
-            if drain_complete:
-                os.set_blocking(self.slave, False)
-                try:
-                    written = os.write(self.slave, borrower)
-                except BlockingIOError:
-                    pass
-                finally:
-                    fcntl.fcntl(self.slave, fcntl.F_SETFL, flags)
-                if written == len(borrower):
-                    self.capture(min(.025, max(0, deadline - time.monotonic())))
+            available = drain_pty(self.master, self.output, deadline, PTY_DRAIN_LIMIT)
+            usable = available and borrower_usable(self.master, self.slave, self.output, b'CLACK-BORROWER\n',
+                                                  deadline, flags)
             return {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
                     'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
-                    'borrower_usable': written == len(borrower) and b'CLACK-BORROWER' in self.output[borrower_offset:]}
+                    'borrower_usable': usable}
         finally:
             os.close(self.master)
             os.close(self.slave)

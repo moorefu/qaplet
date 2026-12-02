@@ -13,14 +13,12 @@ import zipfile
 
 from build_ape import BuildError
 import ci_evidence
-import commander_acceptance
 from evidence import read_json
-from evidence_m3_native_provider import selected_file, verify_native_provider
+from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
 from input_lock import InputLock, check_loader_bundle, consume_identity
 import m3_application_evidence
 import m3_native_matrix as matrix
 from m3_native_matrix import require
-import m3_product_cli
 import m3_typed_capabilities
 import node_oracle
 import npm_inputs
@@ -30,7 +28,6 @@ from workflow_support import identity, normalized_evidence_path, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 8 * 1024**3
-ORACLE_CACHE = ".cache/node-oracle/" + read_json(node_oracle.LOCK)["version"]
 CI = "out/m3-ci"
 RESULTS = f"{CI}/results"
 SUPPLY = f"{CI}/supply"
@@ -89,10 +86,9 @@ def workspace(path):
 class StagedOriginals(matrix.Originals):
     """Resolve recorded paths using only the selected source and archive mounts."""
 
-    def __init__(self, staged, source, reader_directories):
+    def __init__(self, staged, source):
         super().__init__([], product_checkout=source)
         self.maps = sorted(staged.items(), key=lambda pair: len(pair[0]), reverse=True)
-        self.reader_directories = reader_directories
 
     def path(self, original):
         normalized = normalized_evidence_path(str(original))
@@ -104,54 +100,53 @@ class StagedOriginals(matrix.Originals):
                 path = candidate.resolve(strict=True)
                 require(path.parts == candidate.absolute().parts and
                         (path == root or path.is_relative_to(root)), "Original path alias: " + normalized)
-                if root in self.reader_directories:
-                    frozen = self.product_checkout / path.relative_to(ROOT)
-                    if path.is_file() and frozen.is_file() and matrix.same(identity(path), identity(frozen)):
-                        return path
-                    if path.is_dir() and frozen.is_dir():
-                        return path
-                    return frozen.resolve(strict=True)
                 return path
         raise ValueError("Original path is outside selected evidence: " + normalized)
 
 
-def mounts(roots, source, producer, native=None, native_workspace=None, compiler=None, compiler_original=None):
+def bind_oracle_lock(roots, source, upload_declared):
+    frozen = selected_file(str(source / ORACLE_LOCK), source)
+    archived = roots["m3-oracle-inputs"] / ORACLE_LOCK
+    if archived.exists():
+        lock = selected_file(str(archived), archived.parent)
+        require(matrix.same(identity(lock), identity(frozen)), "The uploaded Oracle lock differs from exact Git")
+    else:
+        # Workflows before the separate lock upload retain the same pinned bytes
+        # in Git and still bind them through the original signed acquisition.
+        require(not upload_declared, "The provider archive is missing uploaded Oracle lock")
+        lock = frozen
+    acquired = read_json(roots["m3-oracle-inputs"] / CI / "oracle/acquisition.json")
+    require(matrix.same(identity(lock), acquired["lock"]), "The Oracle lock differs from the signed acquisition")
+    # Several existing semantic readers enforce their pinned Oracle profile.
+    require(matrix.same(identity(frozen), identity(node_oracle.LOCK)),
+            "The frozen Node Oracle lock is unsupported by this semantic reader")
+    return lock
+
+
+def mounts(roots, source, producer, oracle_lock, native=None, native_workspace=None,
+           compiler=None, compiler_original=None):
+    oracle_cache = ".cache/node-oracle/" + read_json(oracle_lock)["version"]
     prefixes = {producer} if native_workspace is None else {producer, native_workspace}
     staged = {}
     for prefix in prefixes:
         staged[prefix] = source
+        staged[reported_path(prefix, ORACLE_LOCK)] = oracle_lock
         staged[reported_path(prefix, SUPPLY)] = roots["m3-ubuntu-supply"]
         for role, paths in (
-            ("m3-oracle-inputs", (f"{CI}/oracle", ORACLE_CACHE)),
+            ("m3-oracle-inputs", (f"{CI}/oracle", oracle_cache)),
             ("m3-npm-inputs", (f"{CI}/npm", ".cache/npm-m3-02")),
             ("m3-typescript-inputs", (f"{CI}/typescript", ".cache/typescript-m3")),
         ):
             if role in roots:
                 for path in paths:
                     staged[reported_path(prefix, path)] = roots[role] / path
-    # Product CLI pins fixture leaves. Commander pins both the physical
-    # parent and its leaf. Limit the shared directories to the Commander route.
-    for path in sorted({case.source for case in m3_product_cli.CASES.values()}):
-        reader = ROOT / path
-        if (source / path).is_file() and matrix.same(identity(source / path), identity(reader)):
-            for prefix in prefixes:
-                staged[reported_path(prefix, path)] = reader
-    directories = {path.parent.relative_to(ROOT) for path in
-                   (commander_acceptance.APP, commander_acceptance.IMPORTS)}
-    reader_directories = set()
-    for path in sorted(directories, key=str):
-        reader = ROOT / path
-        if reader.is_dir() and (source / path).is_dir():
-            reader_directories.add(reader)
-            for prefix in prefixes:
-                staged[reported_path(prefix, path.as_posix())] = reader
     if native is not None:
         staged[reported_path(native_workspace, RESULTS)] = native / RESULTS
-        staged[reported_path(native_workspace, ORACLE_CACHE + "/executables")] = (
-            native / (ORACLE_CACHE + "/executables"))
+        staged[reported_path(native_workspace, oracle_cache + "/executables")] = (
+            native / (oracle_cache + "/executables"))
     if compiler is not None:
         staged[normalized_evidence_path(compiler_original)] = compiler
-    return StagedOriginals(staged, source, reader_directories)
+    return StagedOriginals(staged, source)
 
 
 def reference(originals, path):
@@ -171,7 +166,7 @@ def require_provider_run(report, provider, subject):
             subject + " came from another provider run or attempt")
 
 
-def supply_selection(args, provider, roots, source):
+def supply_selection(args, provider, roots, source, oracle_lock):
     lineage_path = roots["m3-ubuntu-supply"] / "lineage.json"
     handoff = read_json(lineage_path)
     prefix = handoff["workspace"]
@@ -180,7 +175,8 @@ def supply_selection(args, provider, roots, source):
     require((handoff["schema"], handoff["status"], handoff["source"]) ==
             (matrix.CI_SUPPLY, "pass", args.source_commit), "Ubuntu lineage differs from the selected source")
     compiler = selected_file(str(args.toolchain_archive), Path.cwd()) if args.toolchain_archive else None
-    originals = mounts(roots, source, prefix, compiler=compiler, compiler_original=handoff["provider_zip"]["path"])
+    originals = mounts(roots, source, prefix, oracle_lock,
+                       compiler=compiler, compiler_original=handoff["provider_zip"]["path"])
     producer_path = original_at(originals, handoff["supplier"], reported_path(prefix, f"{SUPPLY}/sdk/build.json"))
     producer = read_json(producer_path)
     recipe = producer["sdk_recipe"]
@@ -234,6 +230,7 @@ def supply_selection(args, provider, roots, source):
                  "npm_acquisition": reference(originals, reported_path(prefix, f"{CI}/npm/acquisition.json"))}
     acquired, lock, _, _, _ = m3_application_evidence.read_inputs(originals, selection, handoff, producer)
     require_provider_run(acquired, provider["provider"], "Signed Node acquisition")
+    original_at(originals, acquired["lock"], reported_path(prefix, ORACLE_LOCK))
     for target in matrix.TARGETS:
         archive = matrix.verify_signed_acquisition(originals, selection["oracle_acquisition"],
                                                    {"lock": acquired["lock"], "acquisition": acquired},
@@ -250,12 +247,43 @@ def supply_selection(args, provider, roots, source):
                                          "toolchain_archive": toolchain, "input_lock": identity(lock_path)}
 
 
-def target_selection(originals, native, prefix):
+def workload_selection(originals, prefix, path, mode, target, provider, handoff):
+    directory = reported_path(prefix, path)
+    lane = read_json(originals.path(directory + "/lane.json"))
+    require((lane["schema"], lane["scope"], lane["target"], lane["status"])
+            == ("qaplet-m3-ci-lane.v1", mode, target, "pass")
+            and lane["formal_m3"] is False and type(lane["exit_code"]) is int and lane["exit_code"] == 0,
+            f"Contradictory native workload lane: {mode}")
+    require_provider_run(lane, provider, f"Native {mode} workload lane")
+    original_at(originals, lane["lineage"], reported_path(prefix, f"{SUPPLY}/lineage.json"))
+    subjects = ("source", "recipe", "sdk")
+    require(all(lane[key] == handoff[key] for key in subjects), "Native workload lane differs from Ubuntu lineage")
+    invocations = lane["invocations"]
+    require(len(invocations) == 2 and
+            all(type(item["exit_code"]) is int and item["exit_code"] == 0 for item in invocations),
+            "Native workload execution or readback failed")
+
+    verified = read_json(original_at(originals, lane["result"], directory + "/verified.json"))
+    observed = original_at(originals, verified["run"], directory + "/run/report.json")
+    raw = read_json(observed)
+    matrix.native_host(lane["host"], target)
+    require(all(lane["host"][key] == raw["host"][key] for key in ("os", "cpu", "execution_arch", "kernel", "page_size")),
+            "Native workload lane and raw report differ on the measured host")
+    require((verified["scope"], verified["mode"], verified["status"]) == ("platform", mode, "pass")
+            and type(verified["count"]) is int and verified["count"] == raw["requested"]
+            and verified["host"] == raw["host"]
+            and all(verified[key] == lane[key] for key in subjects),
+            "Native workload readback contradicts the lane or raw observations")
+    return {**identity(observed), "path": directory + "/run/report.json"}
+
+
+def target_selection(originals, native, prefix, target, provider, handoff):
     selected = {"workloads": {}}
     for mode in matrix.WORKLOADS:
-        path = f"{RESULTS}/{mode}/run/report.json"
-        if (native / path).is_file():
-            selected["workloads"][mode] = reference(originals, reported_path(prefix, path))
+        directory = f"{RESULTS}/{mode}"
+        if any((native / directory / name).is_file() for name in ("lane.json", "run/report.json")):
+            selected["workloads"][mode] = workload_selection(
+                originals, prefix, directory, mode, target, provider, handoff)
     index = f"{RESULTS}/oracle/oracle/index.json"
     if (native / index).is_file():
         selected["oracle"] = reference(originals, reported_path(prefix, index))
@@ -273,7 +301,7 @@ def invalid_case(outcome):
     return any(invalid_case(value) for value in outcome.values() if isinstance(value, dict))
 
 
-def replay_target(args, output, roots, source, supply, handoff, compiler, target, partitions):
+def replay_target(args, output, roots, source, oracle_lock, supply, handoff, compiler, target, partitions, provider):
     partition_path = output / f"{target}-partitions.json"
     write_json(partition_path, partitions, exclusive=True)
     native = output / target
@@ -285,10 +313,12 @@ def replay_target(args, output, roots, source, supply, handoff, compiler, target
     # independently verifies the host, loader, actual commands and workload bytes.
     lane = read_json(native / RESULTS / "lifecycle/lane.json")
     prefix = workspace(lane["lineage"]["path"])
-    originals = mounts(roots, source, handoff["workspace"], native, prefix, compiler, handoff["provider_zip"]["path"])
+    originals = mounts(roots, source, handoff["workspace"], oracle_lock, native, prefix,
+                       compiler, handoff["provider_zip"]["path"])
     selection = output / f"{target}-selection.json"
     report = output / f"{target}-replay.json"
-    write_json(selection, {**supply, "native": {target: target_selection(originals, native, prefix)}}, exclusive=True)
+    selected = target_selection(originals, native, prefix, target, provider, handoff)
+    write_json(selection, {**supply, "native": {target: selected}}, exclusive=True)
     matrix.evaluate(SimpleNamespace(selection=selection, report=report, endurance_driver=None), originals=originals)
     replay = read_json(report)
     row, = [row for row in replay["native"] if row["target"] == target]
@@ -320,13 +350,15 @@ def evaluate(args, output, report):
     report["provider"] = provider
     roots = stage_supplies(provider, output)
     source = freeze_source(args.repo, args.source_commit, output)
-    supply, handoff, compiler, product = supply_selection(args, provider, roots, source)
+    oracle_lock = bind_oracle_lock(roots, source, provider["workflow"]["oracle_lock_uploaded"])
+    supply, handoff, compiler, product = supply_selection(args, provider, roots, source, oracle_lock)
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
-                         "shared_selection": supply, **product}
+                         "shared_selection": supply, "oracle_lock": identity(oracle_lock), **product}
     rows = report["native_evidence"]["targets"]
     for target, partitions in provider["native"].items():
         try:
-            rows.append(replay_target(args, output, roots, source, supply, handoff, compiler, target, partitions))
+            rows.append(replay_target(args, output, roots, source, oracle_lock, supply, handoff, compiler,
+                                      target, partitions, provider["provider"]))
         except RAW_ERRORS as error:
             rows.append({"target": target, "status": "invalid", "reason": str(error)})
     invalid = any(row["status"] == "invalid" or row["replay_errors"] for row in rows)

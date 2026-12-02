@@ -99,7 +99,7 @@ def check_drivers(originals, directory, lane, producer):
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
     require(set(lane['drivers']) == set(driver_names(lane['target'])), 'Readline terminal driver inventory differs')
     for name, record in lane['drivers'].items():
-        expected = fingerprint(identity(ROOT / name))
+        expected = fingerprint(identity(originals.product_checkout / name))
         taken, saved = record['executed'], record['retained']
         require(record_path(taken['path']) == workspace / name and fingerprint(taken) == fingerprint(saved) == expected,
                 'Readline terminal driver differs: ' + name)

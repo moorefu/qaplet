@@ -11,6 +11,9 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import evidence_m3_native
+
 PLATFORMS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
 SUPPLIES = ("ubuntu-supply", "ubuntu-sdk", "ubuntu-c-supply", "oracle-inputs", "npm-inputs")
 REPO = "moorefu/qaplet"
@@ -43,11 +46,13 @@ class NativeProviderSelection(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
                               text=True, encoding="utf-8").stdout.strip()
 
-    def fixture(self, *, typescript=False):
+    def fixture(self, *, typescript=False, lock_upload=False, lock_bytes=None):
         suffix = "-${{ github.sha }}-${{ github.run_attempt }}"
 
         def upload(name):
-            return {"uses": "actions/upload-artifact@v7", "with": {"name": "m3-" + name + suffix}}
+            paths = {"path": "out/m3-ci/oracle/\ntoolchains/node-oracle.lock.json"} if (
+                name == "oracle-inputs" and lock_upload) else {}
+            return {"uses": "actions/upload-artifact@v7", "with": {"name": "m3-" + name + suffix, **paths}}
 
         oracle = ["oracle-inputs", "npm-inputs"]
         if typescript:
@@ -59,7 +64,11 @@ class NativeProviderSelection(unittest.TestCase):
                        "steps": [upload("native-${{ matrix.target }}"),
                                  upload("native-oracle-${{ matrix.target }}")]},
         }})
-        self.git("add", "--", ".github/workflows/m3-acceptance.yml")
+        if lock_upload:
+            lock = self.repo / "toolchains/node-oracle.lock.json"
+            lock.parent.mkdir()
+            lock.write_bytes((ROOT / "toolchains/node-oracle.lock.json").read_bytes())
+        self.git("add", "--", ".")
         self.git("-c", "user.name=Evidence Fixture", "-c", "user.email=fixture@example.test",
                  "commit", "-qm", "Reviewed source workflow")
         self.commit = self.git("rev-parse", "HEAD")
@@ -71,6 +80,13 @@ class NativeProviderSelection(unittest.TestCase):
             path = self.root / f"{number}-{name}.zip"
             with zipfile.ZipFile(path, "w") as bundle:
                 bundle.writestr(f"{role}/original.log", role)
+                if role == "oracle-inputs" and lock_upload:
+                    workspace = "/home/runner/work/qaplet/qaplet"
+                    bundle.writestr("out/m3-ci/oracle/acquisition.json", json.dumps(
+                        {"lock": {**archive_identity(lock),
+                                  "path": workspace + "/toolchains/node-oracle.lock.json"}}))
+                    if lock_bytes is not None:
+                        bundle.writestr("toolchains/node-oracle.lock.json", lock_bytes)
             archive = archive_identity(path)
             endpoint = f"https://api.github.com/repos/{REPO}/actions/artifacts/{number}"
             self.rows.append({"id": number, "name": name, "size_in_bytes": archive["size_bytes"],
@@ -108,17 +124,20 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(before, {path.name: archive_identity(path) for path in self.root.glob("*.zip")})
 
 
-    def test_verified_catalogue_does_not_establish_native_execution(self):
-        self.fixture()
+    def replay_failure(self, tag):
         self.assertEqual(self.verify().returncode, 0)
-        directory = self.repo / "out/replay"
+        directory = self.repo / "out" / tag
         process = subprocess.run([
             sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"),
             "--repo", str(self.repo), "--manifest", str(self.manifest),
             "--source-commit", self.commit, "--output-dir", str(directory),
         ], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(process.returncode, 1, process.stderr)
-        report = json.loads((directory / "native-evidence.json").read_bytes())
+        return json.loads((directory / "native-evidence.json").read_bytes())
+
+    def test_verified_catalogue_does_not_establish_native_execution(self):
+        self.fixture()
+        report = self.replay_failure("replay")
         self.assertEqual(report["provider"]["artifact_count"], 15)
         self.assertEqual(report["native_evidence"]["status"], "invalid")
         self.assertEqual(report["formal_m3"]["status"], "incomplete")
@@ -140,6 +159,46 @@ class NativeProviderSelection(unittest.TestCase):
         del self.artifacts[5]
         del self.rows[5]
         self.rejects("complete reviewed workflow artifact set")
+
+    def test_declared_oracle_lock_must_exist_in_the_provider_archive(self):
+        self.fixture(lock_upload=True)
+        report = self.replay_failure("missing-lock")
+        self.assertIn("missing uploaded Oracle lock", report["native_evidence"]["reason"])
+
+    def test_uploaded_oracle_lock_must_match_frozen_git_and_signed_acquisition(self):
+        self.fixture(lock_upload=True, lock_bytes=b'{"version":"v0.0.0"}')
+        report = self.replay_failure("changed-lock")
+        self.assertIn("uploaded Oracle lock differs from exact Git", report["native_evidence"]["reason"])
+
+    def test_historical_fixture_and_parent_resolve_from_frozen_product(self):
+        source = self.root / "frozen"
+        fixture = source / "examples/commander-transform.mjs"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"historical Commander fixture")
+        historical_leaf = fixture.with_name("historical-commander-input.mjs")
+        historical_leaf.write_bytes(b"historical-only fixture")
+        workspace = "/home/runner/work/qaplet/qaplet"
+        originals = evidence_m3_native.mounts(
+            {"m3-ubuntu-supply": self.root / "supply"}, source, workspace, ROOT / "toolchains/node-oracle.lock.json")
+        self.assertEqual(originals.path(workspace + "/examples"), fixture.parent)
+        self.assertEqual(originals.path(workspace + "/examples/" + fixture.name), fixture)
+        self.assertEqual(originals.path(workspace + "/examples/" + historical_leaf.name), historical_leaf)
+
+    def test_contradictory_outer_workload_lane_rejects_observed_run(self):
+        source = self.root / "frozen"
+        source.mkdir()
+        native = self.root / "native"
+        lifecycle = native / "out/m3-ci/results/lifecycle"
+        (lifecycle / "run").mkdir(parents=True)
+        write(lifecycle / "run/report.json", {"status": "observed"})
+        write(lifecycle / "lane.json", {"status": "fail", "scope": "lifecycle", "target": "linux-x64",
+                                        "schema": "qaplet-m3-ci-lane.v1", "formal_m3": False, "exit_code": 1})
+        workspace = "/home/runner/work/qaplet/qaplet"
+        originals = evidence_m3_native.mounts(
+            {"m3-ubuntu-supply": self.root / "supply"}, source, workspace,
+            ROOT / "toolchains/node-oracle.lock.json", native, workspace)
+        with self.assertRaisesRegex(ValueError, "Contradictory native workload lane"):
+            evidence_m3_native.target_selection(originals, native, workspace, "linux-x64", {}, {})
 
     def test_provider_metadata_cannot_substitute_a_different_run_or_original(self):
         self.fixture()
@@ -168,6 +227,22 @@ class NativeProviderSelection(unittest.TestCase):
         self.rejects("reviewed source commit", source="4" * 40)
         self.selection["attempt"] = 3
         self.rejects("complete reviewed workflow artifact set")
+
+    def test_matching_catalogue_digest_does_not_hide_corrupt_zip_member(self):
+        self.fixture()
+        archive = self.artifacts[0]["archive"]
+        original = Path(archive["path"])
+        data = original.read_bytes()
+        payload = SUPPLIES[0].encode()
+        self.assertEqual(data.count(payload), 3)
+        # Preserve both ZIP headers and their original CRC. Refresh the outer
+        # identities so only reading the regular member can find the damage.
+        first = data.index(payload)
+        start = data.index(payload, first + len(payload))
+        original.write_bytes(data[:start] + b"X" + data[start + 1:])
+        archive.update(archive_identity(original))
+        self.rows[0]["digest"] = "sha256:" + archive["sha256"]
+        self.rejects("Bad CRC")
 
     def test_explicit_paths_must_identify_the_original_without_aliases(self):
         self.fixture()

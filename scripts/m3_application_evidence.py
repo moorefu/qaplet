@@ -244,9 +244,11 @@ def verify_source_files(originals, workspace, references, expected, *, historica
     from m3_native_matrix import require, same
 
     for reference, local in zip(references, expected, strict=True):
-        selected_file(originals, reference, workspace / local.relative_to(ROOT).as_posix())
+        relative = local.relative_to(ROOT)
+        selected_file(originals, reference, workspace / relative.as_posix())
         archived = (historical or {}).get(local.name)
-        require(same(reference, identity(local)) or (archived is not None and same(reference, archived)),
+        require(same(reference, identity(originals.product_checkout / relative))
+                or (archived is not None and same(reference, archived)),
                 f"Application fixture or driver differs from fixed source: {local.name}")
 
 

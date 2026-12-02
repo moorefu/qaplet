@@ -491,7 +491,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
     require(set(lane['tty_drivers']) == set(ORACLE_DRIVERS), 'Terminal driver inventory differs')
     for name, ref in lane['tty_drivers'].items():
-        require(fingerprint(identity(ROOT / name)) == fingerprint(ref) == recipe[name],
+        require(fingerprint(identity(originals.product_checkout / name)) == fingerprint(ref) == recipe[name],
                 'Terminal driver differs from the sealed SDK recipe: ' + name)
     bridge = lane.get('bridge')
     if target != 'win-x64':

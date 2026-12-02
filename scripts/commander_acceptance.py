@@ -252,7 +252,8 @@ def replay_cases(originals, report, raw, target, oracle_command, product_command
     path_type = PureWindowsPath if target == 'win-x64' else PurePosixPath
     commands = [report['oracle']['probe']]
     for case, row in zip(expected, rows):
-        fixture = IMPORTS if case.name == 'original-imports' else APP
+        catalog_fixture = IMPORTS if case.name == 'original-imports' else APP
+        fixture = originals.product_checkout / catalog_fixture.relative_to(ROOT)
         case_files = {fixture.name: identity(fixture),
                       SOURCE: {'size_bytes': len(SOURCE_BYTES), 'sha256': npm_inputs.digest(SOURCE_BYTES)}}
         if case.destination is not None:
@@ -284,7 +285,7 @@ def replay_cases(originals, report, raw, target, oracle_command, product_command
             require(observed['permission_rejected_by_host'] == denied, f'{case.name}/{side} did not prove host write denial')
             stdout, stderr = (originals.file(command['logs'][stream]).read_bytes().decode('utf-8')
                               for stream in ('stdout', 'stderr'))
-            result = sides[side] = evaluate_output(case, side, command, fixture, stdout, stderr,
+            result = sides[side] = evaluate_output(case, side, command, catalog_fixture, stdout, stderr,
                                                    output.read_bytes() if output.is_file() else None, True, True)
             saved = {field: observed[field] for field in result if field in observed}
             # Text diagnostics use tuples in memory and arrays in the JSON receipt.
