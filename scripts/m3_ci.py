@@ -231,10 +231,17 @@ def build_public_c(args):
     return PUBLIC_C[args.operation.removeprefix('build-')].build(args, producer, identity(supply / LINEAGE), handoff)
 
 
-def verify_cycle_supply(supply, lineage, evidence):
-    producer_id = identity(supply / PRODUCER)
+def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, original_supply=None):
+    def original(name):
+        path = supply / name
+        record = identity(path)
+        if original_supply is not None:
+            record['path'] = str(original_supply / name)
+        return record
+
+    producer_id = original(PRODUCER)
     producer = evidence.json(producer_id)
-    fixture_id = identity(supply / CYCLE_BUILD)
+    fixture_id = original(CYCLE_BUILD)
     fixture = evidence.report(fixture_id, 'qaplet-m2-cycles', {'build'})
     require(fixture['host']['os'] == 'Linux' and fixture['controlled_probe'] is False and
             fixture['producer_report'] == lineage['supplier'] and same(fixture['producer_report'], producer_id) and
@@ -246,7 +253,9 @@ def verify_cycle_supply(supply, lineage, evidence):
     built, = fixture['artifacts']
     require(built['name'] == 'qaplet-m2-cycles' and built['audit']['status'] == 'pass' and
             evidence.resolve(built['path']) == artifact, 'The audited historical C9 APE is required')
-    artifact_id = require_identity(artifact, built)
+    artifact_id = original(CYCLE_ARTIFACT)
+    require(same(artifact_id, built), 'C9 APE SHA-256 or size differs')
+    evidence.read(artifact_id)
     packing, = fixture['packing']
     require(same(packing['repacked_output'], artifact_id), 'The C9 repack output differs from the audited APE')
     evidence.read(packing['original_packer_output'])
@@ -259,7 +268,7 @@ def verify_cycle_supply(supply, lineage, evidence):
 
     external = PurePosixPath(fixture['external_directory'])
     expected = {row['file']: row for row in producer['sdk']['components']}
-    expected['sdk/cycles.c'] = identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+    expected['sdk/cycles.c'] = identity(product_checkout / 'tests/native/sdk_m2_cycles.c')
     retained = set()
     for row in fixture['compiler_inputs']:
         name = PurePosixPath(row['original']['path']).relative_to(external).as_posix()
@@ -286,18 +295,20 @@ def verify_cycle_supply(supply, lineage, evidence):
 
 
 def read_cycle_original(evidence, reference, path):
-    require(reference['path'] == str(path) and path.resolve() == path and
+    require(reference['path'] == str(path) and (not isinstance(path, Path) or path.resolve() == path) and
             re.fullmatch('[0-9a-f]{64}', reference['sha256']) and type(reference['size_bytes']) is int,
             'Unbound C9 original: ' + path.name)
     return evidence.read(reference)
 
 
-def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence):
+def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence, *, supervisor_prefix=None):
     argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
     native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
     stdout, stderr = raw / 'console-supervisor.stdout.log', raw / 'console-supervisor.stderr.log'
     input_file = work / 'input.bin'
-    supervisor = [sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py'), 'console-child',
+    if supervisor_prefix is None:
+        supervisor_prefix = [sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py')]
+    supervisor = [*supervisor_prefix, 'console-child',
                   '--argv-file', str(argv_file), '--work', str(work), '--native-report', str(native_file),
                   '--timeout', str(CYCLE_TIMEOUT)]
     require(recorded['argv'] == supervisor and recorded['cwd'] == str(work) and
@@ -375,6 +386,28 @@ def verify_windows_cycle_observer(samples, mode):
                     'C9 Windows mixed outcome counts differ from the fixture sequence')
 
 
+def verify_cycle_samples(progress, mode, count, *, windows):
+    # Lifecycle and mixed emit after teardown every 100 cycles and at completion,
+    # with additional time-based samples possible between those milestones.
+    missing_milestones = set(range(100, count + 1, 100)) | {count}
+    samples = [json.loads(line) for line in progress.splitlines()]
+    for sample in samples:
+        if sample['type'] != 'progress':
+            continue
+        completed = sample.get('completed')
+        version = sample.get('fixture_protocol_version')
+        counters = (sample.get(key) for key in ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed'))
+        failed = sample.get('failed')
+        require(type(version) is int and version == 9 and type(completed) is int and 0 < completed <= count and
+                all(type(value) is int and value == completed for value in counters) and
+                sample.get('native_cleanup_complete') is True and type(failed) is int and failed == 0,
+                'C9 progress cleanup protocol, barriers or failure count differ')
+        missing_milestones.discard(completed)
+    require(not missing_milestones, f'C9 progress milestones missing: {sorted(missing_milestones)}')
+    if windows:
+        verify_windows_cycle_observer(samples, mode)
+
+
 def run_legacy_cycles(args, report, output, supply, lineage, loader):
     original = PurePosixPath(lineage['supplier']['path']).parent.parent.as_posix()
     evidence = Evidence({'path_mappings': [{'source': original, 'root': supply}]}, output)
@@ -441,25 +474,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
-                # Lifecycle and mixed emit after teardown every 100 cycles and at completion,
-                # with additional time-based samples possible between those milestones.
-                missing_milestones = set(range(100, count + 1, 100)) | {count}
-                samples = [json.loads(line) for line in progress.splitlines()]
-                for sample in samples:
-                    if sample['type'] != 'progress':
-                        continue
-                    completed = sample.get('completed')
-                    version = sample.get('fixture_protocol_version')
-                    counters = (sample.get(key) for key in ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed'))
-                    failed = sample.get('failed')
-                    require(type(version) is int and version == 9 and type(completed) is int and 0 < completed <= count and
-                            all(type(value) is int and value == completed for value in counters) and
-                            sample.get('native_cleanup_complete') is True and type(failed) is int and failed == 0,
-                            'C9 progress cleanup protocol, barriers or failure count differ')
-                    missing_milestones.discard(completed)
-                require(not missing_milestones, f'C9 progress milestones missing: {sorted(missing_milestones)}')
-                if system == 'Windows':
-                    verify_windows_cycle_observer(samples, mode)
+                verify_cycle_samples(progress, mode, count, windows=system == 'Windows')
                 child_start, child_end = interval(child)
                 command_start, command_end = interval(recorded)
                 require(child_start <= command_start <= command_end <= child_end,
