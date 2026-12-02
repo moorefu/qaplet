@@ -9,9 +9,9 @@ import shutil
 import subprocess
 import sys
 
-from foundation import ROOT, host_facts
+from foundation import ROOT
 from node_clack_terminal import CASES, SDK_CASES, environment
-from node_oracle import LOCK, configured_oracle, load
+from node_oracle import LOCK, TARGETS, configured_oracle, load, measured_host, require_native_host
 from sdk_node_clack import CONSUMER_SOURCE, locked_loader, matches, pinned_toolchain
 from workflow_support import identity, write_json
 
@@ -102,7 +102,7 @@ def compare(executor, work, case, oracle, product):
             'status': 'pass' if passed else 'fail'}
 
 
-def verified_product(args, report):
+def verified_product(args, report, host):
     build = args.supply / ('sdk/build.json' if args.ci_supply else 'sdk-build.json')
     artifacts = build.parent / 'artifacts'
     producer = load(build)
@@ -118,7 +118,12 @@ def verified_product(args, report):
     loader = []
     if os.name != 'nt':
         if args.ci_supply:
-            loader = [args.supply / 'loaders/ape-x86_64.elf']
+            arch = host['execution_arch']
+            linux = host['os'] == 'Linux'
+            official_arm = linux and arch == 'aarch64' and host['page_size'] != 65536
+            directory = 'official-arm64' if official_arm else 'loaders'
+            extension = 'elf' if linux else 'macho'
+            loader = [args.supply / directory / f'ape-{arch}.{extension}']
         elif args.toolchain_cache is None:
             raise ValueError('Linux replay requires --toolchain-cache')
         else:
@@ -141,7 +146,7 @@ def main():
         parser.error('CI mode runs every applicable CLI case with its own sealed supply')
     work = args.work
     work.mkdir(parents=True, exist_ok=False)
-    host = host_facts()
+    host = measured_host()
     applicable = tuple(case for case in CASES if os.name != 'nt' or case != 'sigterm')
     cases = tuple(case for case in dict.fromkeys(args.case or applicable) if case in applicable)
     report = {'status': 'fail', 'host': host,
@@ -159,7 +164,10 @@ def main():
         if not cases and not args.consumer:
             report['status'] = 'not_run'
             return 1
-        target = {'Linux': 'linux-x64', 'Windows': 'win-x64'}[host['os']]
+        target = next((name for name, pair in TARGETS.items() if pair == (host['os'], host['execution_arch'])), None)
+        if target is None:
+            raise ValueError('No supported native Clack terminal matches this OS and architecture')
+        require_native_host(host, target)
         lock = load(LOCK)
         acquisition = load(args.oracle_acquisition)
         if acquisition['status'] != 'pass' or acquisition['lock']['sha256'] != identity(LOCK)['sha256']:
@@ -167,11 +175,11 @@ def main():
         report['oracle'].update(lock=identity(LOCK), flags=lock['flags'], profile=lock['profile'], target=target,
                                 acquisition=identity(args.oracle_acquisition), signature=acquisition['signature'])
         try:
-            oracle = configured_oracle(args.oracle_cache, target, lock, work / 'oracle-profile', environment(), report['oracle'])
+            oracle = configured_oracle(args.oracle_cache, target, lock, work / 'oracle-profile', environment(), report['oracle'], host=host)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             report['status'] = 'blocked'
             raise
-        loader, product = verified_product(args, report)
+        loader, product = verified_product(args, report, host)
         if args.consumer:
             path = args.consumer.parent / 'consumer.json'
             producer = load(path)

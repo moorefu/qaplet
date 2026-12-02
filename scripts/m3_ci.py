@@ -478,8 +478,6 @@ def run(args):
     try:
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
-        require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
-                'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
         oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile,
                          m3_typed_capabilities.SCOPE: m3_typed_capabilities}

@@ -4,11 +4,13 @@ import json
 
 from core_gate import require
 from m3_native_matrix import distinct_file_ids, recorded_path, same_actual_leaf
+from m3_tty import int_words, posix_mode, raw_posix_mode
 from node_clack import CASES, FIXTURES, SDK_CASES, SDK_COMMON, compare_filesystem_errors
 from node_clack_terminal import TERMINAL_BUDGET, WINDOWS_JOB_BUDGET, outcomes
+from node_oracle import TARGETS as NATIVE_TARGETS, require_native_host
 from workflow_support import identity
 
-TARGETS = ('linux-x64', 'win-x64')
+TARGETS = tuple(NATIVE_TARGETS)
 HOST_FACTS = ('os', 'cpu', 'execution_arch', 'kernel', 'page_size', 'execution_mode', 'measurement')
 
 
@@ -112,7 +114,9 @@ def replay_file_error(originals, result, path, config_operand, windows):
             'Clack filesystem error receipt differs from its raw original')
 
 
-def replay_case(originals, observation, path, raw, case, launch, host, windows, captures):
+def replay_case(originals, observation, path, raw, case, launch, host, target, captures):
+    windows = target == 'win-x64'
+
     def capture(reference, name):
         original = original_file(originals, reference, path / name)
         captures.append(original)
@@ -155,11 +159,10 @@ def replay_case(originals, observation, path, raw, case, launch, host, windows, 
                 and job['active_processes'] == 0 and job['retained_processes_before_cleanup'] == 0
                 and job['complete'] is True, 'Private Console Job did not retire naturally')
     else:
-        # Linux termios: ICANON | ISIG | ECHO.
-        raw_ready = isinstance(raw_mode, list) and len(raw_mode) == 7 and not raw_mode[3] & 11
-        require(isinstance(before, list) and len(before) == 7, 'Missing native PTY termios mode')
-        first, last = cleanup['flags_before_after']
-        restored = before == after and first == last
+        raw_ready = before != raw_mode and raw_posix_mode(raw_mode, target)
+        require(posix_mode(before, target) and posix_mode(after, target), 'Missing native PTY termios mode')
+        flags = cleanup['flags_before_after']
+        restored = before == after and int_words(flags, 2) and flags[0] == flags[1]
         require('console_job' not in observation, 'PTY capture unexpectedly uses a Console Job')
     require((raw_mode is None) if case == 'eof' else raw_ready, 'Missing raw terminal mode observation')
     require(cleanup['terminal_restored'] is True and cleanup['borrower_usable'] is True,
@@ -186,11 +189,10 @@ def replay_cases(originals, report, work, target, oracle, product, host, source)
     windows = target == 'win-x64'
     require(target in TARGETS and report['scope'] == 'ci-cli-only' and report['status'] == 'pass',
             'No successful supported Clack CLI terminal result')
-    require(report['host'] == {key: host[key] for key in HOST_FACTS} and bool(host['kernel'])
-            and type(host['page_size']) is int and host['page_size'] > 0
-            and host['os'] == ('Windows' if windows else 'Linux')
-            and host['execution_arch'] == host['cpu'] == 'x86_64' and host['execution_mode'] == 'native',
-            'Clack scope requires its actual native x64 terminal host')
+    measured = report['host']
+    require_native_host(measured, target)
+    require(all(measured[key] == host[key] for key in HOST_FACTS),
+            'Clack driver ran on a different native terminal host')
     cases = report['differential']
     require(set(cases) == set(CASES) and report['sdk'] == dict.fromkeys((*SDK_COMMON, *SDK_CASES), {'status': 'not_run'}),
             'Clack CLI replay requires the full applicable differential inventory')
@@ -217,7 +219,7 @@ def replay_cases(originals, report, work, target, oracle, product, host, source)
             record = row[side]
             path = work / case / side
             raw = recorded_path(record['report']['path']).parent
-            replay_case(originals, record, path, raw, case, launch, host, windows, captures)
+            replay_case(originals, record, path, raw, case, launch, host, target, captures)
         allowed = []
         if case == 'save-error':
             mismatches, allowed = compare_filesystem_errors(row['oracle'], row['cli'])

@@ -21,7 +21,7 @@ CLACK = ["success", "long-wait", "decline", "escape", "raw-ctrl-c", "eof", "sigi
 
 
 class OriginalApplicationCatalogContract(unittest.TestCase):
-    def test_catalog_keeps_original_app_scope_and_uncollected_backends(self):
+    def test_catalog_routes_original_apps_to_all_native_backends(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
             subprocess.run([sys.executable, "-B", str(RUNNER), "catalog", "--report", str(report)], check=True)
@@ -32,7 +32,8 @@ class OriginalApplicationCatalogContract(unittest.TestCase):
                              {"lane": "commander", "cases": dict.fromkeys(targets, variants)})
         self.assertEqual(catalog["cases"]["41-clack-app"]["application_route"], {
             "lane": "clack",
-            "cases": {"linux-x64": CLACK, "win-x64": [case for case in CLACK if case != "sigterm"]},
+            "cases": {target: [case for case in CLACK if target != "win-x64" or case != "sigterm"]
+                      for target in targets},
         })
         self.assertEqual(catalog["cases"]["41-clack-app"]["applicable"], targets)
         host, heap, legacy = (catalog["cases"][case_id] for case_id in
@@ -82,7 +83,7 @@ class OriginalApplicationCatalogContract(unittest.TestCase):
             self.assertIn("independent signed Oracle and npm acquisition originals", linux[app]["reason"])
         self.assertTrue({*COMMANDER, "41-clack-app", "40-commander-host"} <= set(linux["cases"]["not_run"]))
         self.assertEqual(rows["linux-arm64"]["clack"]["status"], "invalid")
-        self.assertIn("No collected clack application backend", rows["linux-arm64"]["clack"]["reason"])
+        self.assertIn("independent signed Oracle and npm acquisition originals", rows["linux-arm64"]["clack"]["reason"])
         self.assertIn("41-clack-app", rows["linux-arm64"]["cases"]["not_run"])
 
 

@@ -671,8 +671,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(len(routes), 1)
         route, = routes
         self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
-                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && "
-                         "(matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}")
         self.assertIn('--target ${{ matrix.target }}', route['run'])
         self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
         self.assertIn('--output out/m3-ci/results/clack', route['run'])
