@@ -378,6 +378,26 @@ class NativeArchiveStaging(unittest.TestCase):
                 return process, destination, report
 
             select()
+            out = repo / "out"
+            report = out / "receipt.json"
+            reserved_report = out / "reserved.json"
+            claim = out / ".reserved.json.m3-native"
+            for destination, receipt, reservation in (
+                (report / "replay", report, out / ".receipt.json.m3-native"),
+                (claim / "replay", reserved_report, claim),
+                (out / "nested", out / "nested/receipt.json", out / "nested/.receipt.json.m3-native"),
+            ):
+                with self.subTest(destination=destination):
+                    invalid = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                                  "--output-dir", destination, "--report", receipt)
+                    self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
+                    self.assertFalse(destination.exists())
+                    self.assertFalse(receipt.exists())
+                    self.assertFalse(reservation.exists())
+                    self.assertEqual(json.loads(invalid.stdout)["status"], "fail")
+                    self.assertNotIn("Traceback", invalid.stderr)
+            self.assertFalse(out.exists())
+
             result, destination, report = stage("replay")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((destination / original_path / "lane.json").read_bytes(), b"original receipt")

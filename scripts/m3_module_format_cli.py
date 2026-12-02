@@ -16,6 +16,7 @@ ORIGINAL_RUNNER = "scripts/node_format_acceptance.py"
 PREVIOUS_DRIVERS = (
     {"sha256": "1ae0cda9ba6f2a9c69248f5156983f4fc9ccc178640b15a2ae4dce9f4f4676ff", "size_bytes": 11796},
     {"sha256": "859088cc2cdf09ae873c8a8eaeee8a6ea52419efaea655e260d0d5f5e6d8d4a7", "size_bytes": 12182},
+    {"sha256": "51bc5a2c716f5012e71fb4b2d7834541c7e63c7f6e0460ae417908f9915aff9d", "size_bytes": 12768},
 )
 LIMIT = 16 * 1024
 CONTROLLED_TARGETS = ("linux-x64", "win-x64")
@@ -157,19 +158,42 @@ def collect(report, raw, oracle, product, target, timeout, max_output):
         report["status"] = result["status"]
 
 
+def execution_source_ids(originals, rows):
+    for row in rows:
+        for role in ("oracle", "product"):
+            side = row[role]
+            copies = [side.get("fixture", {}), *(item["after"] for item in side.get("inputs", {}).values())]
+            for record in copies:
+                if "path" in record:
+                    try:
+                        info = originals.path(record["path"]).stat()
+                    except OSError:
+                        # The row replay separately diagnoses missing retained files.
+                        continue
+                    yield info.st_dev, info.st_ino
+
+
 def replay(originals, receipt, frozen, directory, target, oracle, product, ordinary_commands):
-    from m3_native_matrix import (CASE_REPLAY_ERRORS, owned_directory, preflight_complete_capture,
+    from m3_native_matrix import (CASE_REPLAY_ERRORS, case_file, owned_directory, preflight_complete_capture,
                                   preflight_regular_capture, raw_side, recorded_path, require, same,
                                   verify_bounded_leader_exit, verify_distinct_case_files, verify_package_tree,
                                   verify_suite_capture_uniqueness)
 
     extra = receipt["module_format_cli"]
     checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+    local_checkout = originals.path(str(checkout))
     driver = Path(__file__).resolve()
-    require(recorded_path(extra["driver"]["path"]) == checkout / driver.relative_to(ROOT).as_posix()
-            and any(same(extra["driver"], expected) for expected in (identity(driver), *PREVIOUS_DRIVERS)),
+    driver_path = checkout / driver.relative_to(ROOT).as_posix()
+    require(any(same(extra["driver"], expected) for expected in (identity(driver), *PREVIOUS_DRIVERS)),
             "Module format CLI driver differs from the reviewed source")
-    originals.file(extra["driver"])
+
+    def checked_source(record, expected):
+        parent = owned_directory(originals, checkout, local_checkout, expected.parent)
+        path = case_file(originals, record, expected, parent / expected.name, limit=record["size_bytes"])
+        originals.file(record)
+        return path
+
+    sources = [checked_source(extra["driver"], driver_path)]
     required = {ORIGINAL_RUNNER}
     for name in applicable(target):
         case = CASES[name]
@@ -180,11 +204,15 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
         reference = frozen.get(relative)
         require(reference and same(reference, identity(ROOT / relative)),
                 "Module format CLI input differs from the supplied SDK recipe: " + relative)
-        originals.file({**reference, "path": str(checkout / relative)})
+        expected = checkout / relative
+        sources.append(checked_source({**reference, "path": str(expected)}, expected))
 
     rows = extra["cases"]
     require(isinstance(rows, list) and tuple(row["id"] for row in rows) == applicable(target),
             "Complete unique module format CLI observations required")
+    source_ids = {(info.st_dev, info.st_ino) for info in (path.stat() for path in sources)}
+    require(source_ids.isdisjoint(execution_source_ids(originals, [*receipt["cases"], *rows])),
+            "A frozen module format CLI source aliases a retained execution copy")
     commands = [row[role]["command"] for row in rows for role in ("oracle", "product")]
     verify_suite_capture_uniqueness(originals, [*ordinary_commands, *commands])
     # The supplement shares the main suite's invocation schedule, with a smaller capture cap.
@@ -205,9 +233,8 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
         source = PurePosixPath(FIXTURES) / case["fixture"]
         expected = {**frozen[source.as_posix()], "path": str(ROOT / source)}
         try:
-            require(recorded_path(row["fixture"]["path"]) == checkout / source and same(row["fixture"], expected),
-                    "Module format CLI fixture source differs")
-            originals.file(row["fixture"])
+            require(same(row["fixture"], expected), "Module format CLI fixture source differs")
+            checked_source(row["fixture"], checkout / source)
             verify_distinct_case_files(originals, row["oracle"], row["product"])
             for role, argv in (("oracle", oracle), ("product", product)):
                 side = row[role]
@@ -220,6 +247,8 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
                 preflight_regular_capture(originals, directory, parent, cwd, command, target, capture_limit)
                 preflight_complete_capture(command)
                 owned_directory(originals, directory, parent, cwd)
+                for relative in case.get("inputs", []):
+                    checked_source(side["inputs"][relative]["source"], checkout / source.parent / relative)
                 raw_side(originals, side, {**case, **STDIO}, expected, row["fixture"], argv, [], target, cwd)
                 require(all(same(item["source"], item["after"]) for item in side["inputs"].values()),
                         "Module format CLI companion changed during execution")

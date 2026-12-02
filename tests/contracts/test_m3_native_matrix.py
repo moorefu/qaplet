@@ -1193,6 +1193,86 @@ class OracleInvocationContract(unittest.TestCase):
 
 
 class ModuleFormatRouteContract(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in ("linux", "win32"), "requires Linux or Windows regular-file supervision")
+    def test_module_format_replay_requires_independent_frozen_sources(self):
+        import m3_module_format_cli as module_format
+        import node_oracle
+
+        target = "win-x64" if sys.platform == "win32" else "linux-x64"
+        driver = "scripts/m3_module_format_cli.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            checkout, frozen_checkout, raw = (root / name for name in ("checkout", "frozen", "raw"))
+            raw.mkdir()
+            frozen = {}
+
+            def freeze(relative):
+                original = ROOT / relative
+                destination = checkout / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(original.read_bytes())
+                frozen[relative] = identity(original)
+                return destination
+
+            receipt = {"supervisor_inputs": [{"path": str(checkout / "scripts/node_oracle.py")}]}
+            extra = receipt["module_format_cli"] = {"driver": identity(freeze(driver)), "cases": []}
+            freeze(module_format.ORIGINAL_RUNNER)
+            launcher = [sys.executable, "-c", "pass"]
+
+            def observe(fixture, case, directory):
+                directory.mkdir()
+                return {role: node_oracle.observe([*launcher, "{fixture}"], fixture, {**case, **module_format.STDIO},
+                                                  directory / role, 10, module_format.node_environment(),
+                                                  module_format.LIMIT)
+                        for role in ("oracle", "product")}
+
+            for name in module_format.applicable(target):
+                case = module_format.CASES[name]
+                relative = PurePosixPath(module_format.FIXTURES) / case["fixture"]
+                fixture = freeze(relative.as_posix())
+                for companion in case.get("inputs", []):
+                    freeze((relative.parent / companion).as_posix())
+                row = {"id": name, "fixture": identity(fixture), "oracle": {"command": {}}, "product": {"command": {}}}
+                extra["cases"].append(row)
+                if name == module_format.OBSERVER:
+                    observer = row
+                    row.update(observe(fixture, case, raw / name), comparison={"status": "match"})
+                    ordinary = observe(fixture, case, root / "ordinary")
+                    receipt["cases"] = [ordinary]
+            checkout.rename(frozen_checkout)
+
+            def replay(*maps):
+                commands = [side["command"] for side in ordinary.values()]
+                originals = Originals([f"{checkout}={frozen_checkout}", *maps])
+                outcomes = module_format.replay(originals, receipt, frozen, raw, target, launcher, launcher, commands)
+                return outcomes[module_format.OBSERVER]
+
+            self.assertEqual(replay()["status"], "pass")
+            entry = Path(observer["fixture"]["path"])
+            companion = ordinary["product"]["inputs"]["body-boundary.cjs"]
+            for original, copy in (
+                (entry, Path(observer["oracle"]["fixture"]["path"])),
+                (Path(companion["source"]["path"]), Path(companion["after"]["path"])),
+            ):
+                local = frozen_checkout / original.relative_to(checkout)
+                content = local.read_bytes()
+                local.unlink()
+                try:
+                    with self.subTest(source=original.name, variant="missing"):
+                        with self.assertRaises(OSError):
+                            replay()
+                    with self.subTest(source=original.name, variant="exact map to execution copy"):
+                        with self.assertRaises((OSError, ValueError)):
+                            replay(f"{original}={copy}")
+                    local.hardlink_to(copy)
+                    with self.subTest(source=original.name, variant="hardlink to execution copy"):
+                        with self.assertRaisesRegex(ValueError, "aliases a retained execution copy"):
+                            replay()
+                finally:
+                    local.unlink(missing_ok=True)
+                    local.write_bytes(content)
+            self.assertEqual(replay()["status"], "pass")
+
     def test_current_ci_rejects_a_coordinated_rehashed_module_format_schedule(self):
         from m3_native_matrix import MODULE_FORMAT, oracle_suite
         from m3_module_format_cli import BODY, LIMIT

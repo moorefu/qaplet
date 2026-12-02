@@ -46,9 +46,15 @@ def guard_report_target(args):
         if any(target == path.resolve() for path in sources):
             raise ValueError("Report target collides with its source input")
         return
-    if args.operation == "stage-m3-native" and (target.exists() or args.report.is_symlink()):
-        raise ValueError("Use a new native staging report; original evidence is immutable")
-    if target == args.manifest.resolve() or target.is_relative_to(args.output_dir.resolve()):
+    output = args.output_dir.resolve()
+    if args.operation == "stage-m3-native":
+        if target.exists() or args.report.is_symlink():
+            raise ValueError("Use a new native staging report; original evidence is immutable")
+        claim = native_stage_claim(target).resolve()
+        if any(left.is_relative_to(right) or right.is_relative_to(left)
+               for left, right in ((output, target), (output, claim), (target, claim))):
+            raise ValueError("Native replay output, report and report reservation must be separate")
+    if target == args.manifest.resolve() or target.is_relative_to(output):
         raise ValueError("Report target collides with input or extracted evidence; use a separate report file")
     ctx = workspace(args.repo)
     if not target.is_relative_to((Path(ctx["checkout"]) / "out").resolve()):
@@ -342,11 +348,15 @@ def collect(args):
     return result
 
 
+def native_stage_claim(target):
+    return target.with_name("." + target.name + ".m3-native")
+
+
 @contextmanager
 def native_stage_report(path):
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    claim = target.with_name("." + target.name + ".m3-native")
+    claim = native_stage_claim(target)
     try:
         claim.mkdir()
     except FileExistsError as error:
