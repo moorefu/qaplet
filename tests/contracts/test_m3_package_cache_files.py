@@ -130,6 +130,11 @@ class NativeDarwinOracleSelection(unittest.TestCase):
                         ('subprocess representation', original['host'], 'native Apple CPU and translation readback'),
                         ('foreign', dict(host, kernel='25.0.0'), 'Oracle host differs from the selected lane'),
                         ('missing probe', dict(host, translation={}), 'native Apple CPU and translation readback'),
+                        ('non-integer errno', dict(host, translation={**measured, key:
+                            {**measured[key], 'errno': float(measured[key]['errno'])}}),
+                         'in-process and startup sysctl evidence differ' if intel else
+                         'native Apple CPU and translation readback'),
+                        ('non-integer startup status', host, 'in-process and startup sysctl evidence differ'),
                         ('translated', dict(host, translation={**measured, key: dict(errno=0, size_bytes=4, value=1)}),
                          'native Apple CPU and translation readback'),
                         ('inconsistent', dict(host, translation={**measured, key:
@@ -142,6 +147,9 @@ class NativeDarwinOracleSelection(unittest.TestCase):
                         with self.subTest(target=target, lane=lane_key, name=name):
                             receipt = deepcopy(original)
                             receipt['oracle']['host'] = observation
+                            if name == 'non-integer startup status':
+                                status = receipt['host']['translation'][key]['exit_code']
+                                receipt['host']['translation'][key]['exit_code'] = bool(status)
                             raw = root / (key + '.stdout.log')
                             if name in ('incorrect raw claim', 'rehash translated raw'):
                                 raw.write_bytes(b'1\n')

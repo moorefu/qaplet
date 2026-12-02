@@ -82,13 +82,14 @@ def verify_staged_oracle_host(oracle, lane_host, target):
     require(startup.keys() == measured.keys() == set(keys), mismatch)
     for key in keys:
         probe = measured[key]
-        require(probe.keys() == {'errno', 'size_bytes', 'value'}, mismatch)
+        require(probe.keys() == {'errno', 'size_bytes', 'value'} and type(probe['errno']) is int, mismatch)
         if probe['errno'] == 0:
             expected = {'exit_code': 0, 'stdout': f"{probe['value']}\n", 'stderr': ''}
         else:
             require(arch == 'x86_64', mismatch)
             expected = {'exit_code': 1, 'stdout': '', 'stderr': f"sysctl: unknown oid '{key}'\n"}
-        require(startup[key] == expected, mismatch)
+        observation = startup[key]
+        require(type(observation['exit_code']) is int and observation == expected, mismatch)
 
 
 def stage_oracle(args, directory, target, host):
