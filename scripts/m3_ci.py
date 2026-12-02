@@ -808,8 +808,6 @@ def main():
                          m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE) and not (
                 args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
-        if args.lane == m3_readline_terminal.SCOPE and args.target not in m3_readline_terminal.TARGETS:
-            parser.error('Readline terminal acceptance requires Linux or Windows x64')
         if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
             parser.error('System signal acceptance requires Linux or Windows x64')
         if args.lane == m3_numeric_nan_profile.SCOPE and args.target not in m3_numeric_nan_profile.TARGETS:

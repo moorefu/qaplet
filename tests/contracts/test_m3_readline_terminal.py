@@ -18,18 +18,18 @@ from workflow_support import identity, write_json
 
 
 class ReadlineTerminalCatalog(unittest.TestCase):
-    def test_x64_replay_routes_preserve_every_required_platform(self):
+    def test_terminal_routes_cover_every_required_platform(self):
         cases = catalog()['cases']
         for name in ('pty-console', 'terminal-limits', 'terminal-restoration'):
             case = cases['34-readline-' + name]
             self.assertEqual(case['applicable'], list(TARGETS))
             self.assertIsNone(case['route'])
             self.assertEqual(case['native_route'], {
-                'lane': 'readline_terminal', 'targets': ['linux-x64', 'win-x64'],
+                'lane': 'readline_terminal', 'targets': list(TARGETS),
             })
 
 
-@unittest.skipUnless(sys.platform == 'linux', 'A real Linux controlling PTY is required')
+@unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'A real POSIX controlling PTY is required')
 class ReadlinePtyReplay(unittest.TestCase):
     def test_sanitized_execution_and_watchdog_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -38,22 +38,28 @@ class ReadlinePtyReplay(unittest.TestCase):
             argv = [str(Path(sys.executable).resolve()), '-c',
                     "import os; assert not {'NODE_OPTIONS', 'NODE_PATH'} & os.environ.keys()"]
             with patch.dict(os.environ, {'NODE_OPTIONS': 'test-option', 'NODE_PATH': 'test-directory'}):
-                observation = terminal.run_linux_pty(argv, here, side)
+                observation = terminal.run_posix_pty(argv, here, side)
+            host = observation['host']
+            target, = (name for name, system_arch in TARGETS.items()
+                       if system_arch == (host['os'], host['execution_arch']))
             log = terminal.tty.PTY_LOG
             paths = {log: here / log, terminal.PTY_OBSERVATION: here / terminal.PTY_OBSERVATION}
 
             observation_path = paths[terminal.PTY_OBSERVATION]
 
-            def replay(command):
+            def replay(command, selected_target=target):
                 originals = Originals([])
                 raw = {name: identity(path) for name, path in paths.items()}
                 for ref in raw.values():
                     originals.file(ref)
-                return terminal.verify_pty(originals, command, argv, here, observation['host'], raw, paths, side)
+                return terminal.verify_pty(originals, command, argv, here, host, raw, paths, side, selected_target)
 
             write_json(observation_path, observation)
             display, _, _ = replay(observation)
             self.assertEqual(display, b'tty:borrower\n')
+            wrong_target = 'linux-x64' if host['os'] == 'Darwin' else 'darwin-x64'
+            with self.assertRaisesRegex(ValueError, 'does not match execution host'):
+                replay(observation, wrong_target)
 
             honest = observation_path.read_bytes()
             for member, passing, failing in (

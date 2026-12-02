@@ -18,16 +18,16 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, Pac
                              verify_receipt_lineage)
 from m3_format_c import compile_consumer
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
-from node_oracle import require_native_host, supervised
+from node_oracle import supervised
 from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES
-from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS, run as run_pty
+from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS
 from startup import check_ci_commit
 from workflow_support import identity, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = 'readline-terminal'
-TARGETS = ('linux-x64', 'win-x64')
+TARGETS = tty.TARGETS
 INTERACTIVE, LIMITS, RESTORATION = ('34-readline-' + name for name in (
     'pty-console', 'terminal-limits', 'terminal-restoration'))
 CASES = (INTERACTIVE, LIMITS, RESTORATION)
@@ -45,7 +45,7 @@ REVIEWED = {
 }
 RECIPE_DRIVERS = ('scripts/node_tty_pty.py', 'scripts/node_tty_evidence.py', readline.DRIVER, 'scripts/sdk_node_tty.py')
 WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
-LINUX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
+POSIX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
 PTY_COMMON_CHECKS = {'mode_restored', 'flags_restored', 'borrower_usable', 'process_reaped', 'exit_ok'}
 PTY_INTERACTIVE_CHECKS = {'resize_observed', 'raw_observed', 'terminal_payload_observed', 'raw_ctrl_c', 'readline_closed'}
 # The outer measurement includes PTY setup, capture polling and evidence writes.
@@ -76,7 +76,7 @@ def verify_build(originals, build_ref, handoff_ref, handoff):
 
 
 def recipe_drivers(target):
-    return RECIPE_DRIVERS if target == 'win-x64' else (*RECIPE_DRIVERS, LINUX_ENVIRONMENT_DRIVER)
+    return RECIPE_DRIVERS if target == 'win-x64' else (*RECIPE_DRIVERS, POSIX_ENVIRONMENT_DRIVER)
 
 
 def driver_names(target):
@@ -140,16 +140,16 @@ def pty_environment_profile():
     return {'profile': 'node-sanitized', 'cleared_environment_variables': list(NODE_ENVIRONMENT_VARIABLES)}
 
 
-def run_linux_pty(argv, here, side):
-    command = run_pty(argv, here / tty.PTY_LOG, 'host' if side == console.SDK else 'readline',
-                      cwd=here, env=node_environment())
+def run_posix_pty(argv, here, side):
+    command = tty.run_posix_pty(argv, here / tty.PTY_LOG, 'host' if side == console.SDK else 'readline',
+                              cwd=here, env=node_environment())
     command['environment'] = pty_environment_profile()
     return command
 
 
 def run(args, output, supply, loader, report, lineage, originals):
     target = report['target']
-    require(target in TARGETS, 'Readline terminal measurements require native Linux or Windows x64')
+    require(target in TARGETS, 'Select a native PTY or Windows Console target for Readline')
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
@@ -183,7 +183,7 @@ def run(args, output, supply, loader, report, lineage, originals):
                 bridge = report['bridge']
                 command = classic.run(here, bridge['executable']['path'], bridge['driver']['path'], [side, *argv])
             else:
-                command = run_linux_pty(argv, here, side)
+                command = run_posix_pty(argv, here, side)
                 write_json(here / PTY_OBSERVATION, command)
             rows[side] = {'command': command, 'raw': retained_outputs(here, raw_names(case_id, side, windows))}
     work = output / 'cases' / LIMITS
@@ -244,7 +244,7 @@ def preflight(originals, directory, cases, windows):
     return case_preflights(terminal_cases, inventory, check)
 
 
-def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
+def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, target):
     command = read_json(paths[PTY_OBSERVATION])
     require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
     checks = command['checks']
@@ -270,9 +270,7 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
             and command['exit_code'] == 0
             and command['exit_hook'] is None and command['busy_gate'] is None,
             'Readline PTY controlling process, profile or exit differs')
-    require_native_host(command['host'], 'linux-x64')
-    require(all(command['host'][key] == lane_host[key] for key in ('kernel', 'cpu', 'page_size', 'execution_arch')),
-            'Readline PTY executed on a different native host')
+    tty.verify_posix_host(command['host'], lane_host, target)
     require([entry['path'] for entry in command['inputs']] == [arg for arg in argv if arg.startswith('/')],
             'Readline PTY executable, loader or fixture input inventory differs')
     for entry in command['inputs']:
@@ -280,15 +278,16 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
     require(command['transcript'] == raw[tty.PTY_LOG], 'Readline PTY transcript differs')
     before, active, after = command['terminal_mode_before_raw_after']
     flags = command['flags_before_after']
-    require(tty.linux_mode(before) and tty.linux_mode(after) and before == after
-            and before[3] & 0x0b == 0x0b and tty.int_words(flags, 2) and flags[0] == flags[1],
+    raw_mask = tty.posix_raw_mask(target)
+    require(tty.posix_mode(before, target) and tty.posix_mode(after, target) and before == after
+            and before[3] & raw_mask == raw_mask and tty.int_words(flags, 2) and flags[0] == flags[1],
             'Readline PTY complete mode or file status flags were not restored')
     display = paths[tty.PTY_LOG].read_bytes().replace(b'\r\n', b'\n')
     require(display.endswith(b'tty:borrower\n'), 'Readline PTY borrower write did not survive')
     if side == console.SDK:
         require(active is None and command['actions'] == [], 'Readline SDK received unexpected external PTY input')
         return display, before, flags[0]
-    require(tty.linux_mode(active) and not active[3] & 0x0b, 'Readline PTY raw mode differs')
+    require(tty.raw_posix_mode(active, target), 'Readline PTY raw mode differs')
     actions = [{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows} for columns, rows in classic.DIMENSIONS[1:]]
     actions.extend({'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD)
     require(classic.same_typed(command['actions'], actions), 'Readline PTY split UTF-8, key or resize actions differ')
@@ -300,7 +299,8 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side):
             'Readline PTY edited Unicode line, raw Ctrl+C or restored output differs')
 
 
-def verify_restoration(path, windows, terminal_result):
+def verify_restoration(path, target, terminal_result):
+    windows = target == 'win-x64'
     typed = {'natural': (0, 6), 'raw-rollback': (0, 6), 'exception': (7, 2), 'exit': (0, 5),
              'stop': (23, 3), 'failed': (18, 4), 'close': (0, 1)}
     expected = [*typed, 'readline-records'] if windows else list(typed)
@@ -318,7 +318,7 @@ def verify_restoration(path, windows, terminal_result):
         else:
             _, borrowed_mode, borrowed_flags = terminal_result
             require(before['termios'][:6] == borrowed_mode[:6] and before['flags'] == [borrowed_flags] * 3
-                    and not active['termios'][3] & 0x0b, 'Readline SDK PTY borrowed or raw mode differs')
+                    and not active['termios'][3] & tty.posix_raw_mask(target), 'Readline SDK PTY borrowed or raw mode differs')
     if not windows:
         expected_lines = [f'tty:sdk:restored {route} code={code} reason={reason}'.encode()
                           for route, (code, reason) in typed.items()]
@@ -381,9 +381,9 @@ def replay(originals, lane, handoff_ref, handoff, target):
                         terminal_result = console.verify_capture(row['command'], argv, here, bridge, paths, side)
                     else:
                         terminal_result = verify_pty(originals, row['command'], argv, here, lane['host'],
-                                                     row['raw'], paths, side)
+                                                     row['raw'], paths, side, target)
                     if case_id == RESTORATION:
-                        verify_restoration(paths[tty.MODE_LOG], windows, terminal_result)
+                        verify_restoration(paths[tty.MODE_LOG], target, terminal_result)
                     raw[side] = row['raw']
             outcome.update(status='pass', raw=raw)
         except CASE_REPLAY_ERRORS as error:

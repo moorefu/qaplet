@@ -356,6 +356,14 @@ def linux_mode(mode):
     return posix_mode(mode, 'linux-x64')
 
 
+def verify_posix_host(host, lane_host, target):
+    from node_oracle import require_native_host
+
+    require_native_host(host, target)
+    require(all(host[field] == lane_host[field] for field in ('kernel', 'cpu', 'page_size', 'execution_arch')),
+            'Controlling PTY host differs from the measured lane')
+
+
 def sdk_mode(mode, windows):
     if not isinstance(mode, dict):
         return False
@@ -372,8 +380,6 @@ def console_display(raw):
 
 
 def verify_terminal(originals, command, case_id, side, target, lane_host, here, argv, raw, paths, bridge):
-    from node_oracle import require_native_host
-
     verify_interval(command)
     expected = bridge_arguments(bridge, case_id, argv) if bridge and case_id != HOST_CASE else argv
     require(command['argv'] == expected and record_path(command['cwd']) == here, 'TTY invocation differs')
@@ -412,10 +418,7 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
             if case_id in (RAW, UNICODE):
                 require(int_words(active, 5) and not active[0] & 7, 'Console input did not enter raw mode')
     else:
-        host = command['host']
-        require_native_host(host, target)
-        require(all(host[field] == lane_host[field] for field in ('kernel', 'cpu', 'page_size', 'execution_arch')),
-                'Controlling PTY host differs from the measured lane')
+        verify_posix_host(command['host'], lane_host, target)
         before, active, after = command['terminal_mode_before_raw_after']
         require(posix_mode(before, target) and before == after and posix_mode(after, target)
                 and int_words(command['flags_before_after'], 2)

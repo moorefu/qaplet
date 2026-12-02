@@ -74,6 +74,16 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(case['applicable'], list(m3_ci.TARGETS))
             self.assertEqual(case['native_route'], {'lane': 'tty_c', 'targets': list(m3_ci.TARGETS)})
 
+    def test_readline_terminal_runs_on_all_native_targets(self):
+        native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
+        run, = [step for step in native['steps'] if '--lane readline-terminal ' in step.get('run', '')]
+        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
+        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' }}")
+        self.assertIn('--target ${{ matrix.target }}', run['run'])
+        self.assertNotIn('continue-on-error', run)
+
     def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']['steps']
