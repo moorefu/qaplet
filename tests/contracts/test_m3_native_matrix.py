@@ -1736,6 +1736,13 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             self.assertEqual(cases[case_id]["route"]["cases"], [case_id])
             self.assertEqual(set(cases[case_id]["applicable"]), {row["target"] for row in inventory["native"]})
         self.assertIsNone(cases["21-exception-public-c"]["route"])
+        public = cases["21-exception-public-c"]
+        self.assertEqual(public["c_route"], {
+            "lane": "exception_c",
+            "modes": ["diagnostic", "getter", "proxy", "rejection-shape", "late",
+                      "budget", "allocation", "stop", "close", "held-close"],
+        })
+        self.assertEqual(set(public["applicable"]), {row["target"] for row in inventory["native"]})
         self.assertIsNone(cases["21-unsupported-exception-modes"]["route"])
 
 
