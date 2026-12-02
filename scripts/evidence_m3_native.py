@@ -129,11 +129,15 @@ def mounts(roots, source, producer, native=None, native_workspace=None, compiler
             if role in roots:
                 for path in paths:
                     staged[reported_path(prefix, path)] = roots[role] / path
-    # Some replayers bind a fixture to its physical parent and compare it to
-    # the reader's leaf. Permit those leaves only when the selected Git bytes agree.
-    directories = {PurePosixPath(case.source).parent for case in m3_product_cli.CASES.values()}
-    directories.update(path.parent.relative_to(ROOT) for path in
-                       (commander_acceptance.APP, commander_acceptance.IMPORTS))
+    # Product CLI pins fixture leaves. Commander pins both the physical
+    # parent and its leaf. Limit the shared directories to the Commander route.
+    for path in sorted({case.source for case in m3_product_cli.CASES.values()}):
+        reader = ROOT / path
+        if (source / path).is_file() and matrix.same(identity(source / path), identity(reader)):
+            for prefix in prefixes:
+                staged[reported_path(prefix, path)] = reader
+    directories = {path.parent.relative_to(ROOT) for path in
+                   (commander_acceptance.APP, commander_acceptance.IMPORTS)}
     reader_directories = set()
     for path in sorted(directories, key=str):
         reader = ROOT / path
