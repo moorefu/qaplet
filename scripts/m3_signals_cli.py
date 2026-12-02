@@ -138,9 +138,13 @@ def verify_oracle(originals, oracle, directory, target, *, independent_acquisiti
     chosen = verify_signed_acquisition(source, selected, signed, lock, target, historical=False)
     entry = lock['targets'][target]
     archive, executable = oracle['archive'], oracle['executable']
-    selected_file(originals, archive, directory / 'cache' / entry['archive'])
+    staged_archive = selected_file(originals, archive, directory / 'cache' / entry['archive'])
     selected_file(originals, executable, directory / 'cache/executables' / target / Path(entry['binary']).name)
     require(fingerprint(chosen) == fingerprint(archive), 'Signal Oracle archive differs from signed input')
+    if independent_acquisition is not None:
+        recorded_cache = record_path(acquisition['checksums']['path']).parent
+        provider_archive = selected_file(source, chosen, recorded_cache / entry['archive'])
+        distinct_file_ids([*paths, staged_archive, provider_archive])
     originals.oracle_executable(archive, executable, entry)
     verify_profile_probe(originals, oracle, lock, target, directory / 'profile')
     return [executable['path'], *lock['flags']]

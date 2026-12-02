@@ -1,4 +1,6 @@
 """Public CLI contracts for M1 retrospective tooling; no product build required."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 import gzip
 import hashlib
 import http.server
@@ -13,9 +15,13 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ci_evidence
 
 
 def write(path, value):
@@ -291,6 +297,56 @@ class EvidenceSelection(unittest.TestCase):
 
 
 class NativeArchiveStaging(unittest.TestCase):
+    def test_concurrent_native_staging_preserves_the_successful_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            manifest, destination = repo / "selection.json", repo / "out/replay"
+            report = destination.with_suffix(".json")
+            lane = "out/m3-ci/results/package-cache-files"
+            artifacts = []
+            for number, name, member, data in (
+                (151, "m3-native", lane + "/lane.json", b"original receipt"),
+                (152, "m3-native-oracle", "package-cache-files/oracle/observe.json", b"original observation"),
+            ):
+                archive = repo / (name + ".zip")
+                with zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr(member, data)
+                artifacts.append({"id": number, "name": name + "-linux-x64-" + "a" * 40 + "-1",
+                                  "archive": {"path": archive.name,
+                                              "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                                              "size_bytes": archive.stat().st_size}})
+            write(manifest, {"schema_version": 1, "artifacts": artifacts})
+            argv = ["ci_evidence.py", "stage-m3-native", "--repo", str(repo), "--manifest", str(manifest),
+                    "--output-dir", str(destination), "--report", str(report)]
+
+            guarded, complete = threading.Event(), threading.Event()
+            guard = ci_evidence.guard_report_target
+            first_thread = threading.current_thread()
+
+            def wait_after_guard(args):
+                guard(args)
+                if threading.current_thread() is not first_thread:
+                    guarded.set()
+                    if not complete.wait(20):
+                        raise TimeoutError("Concurrent staging did not finish")
+
+            with (patch.object(sys, "argv", argv), patch.object(ci_evidence, "guard_report_target", wait_after_guard),
+                  redirect_stdout(io.StringIO()), ThreadPoolExecutor(max_workers=1) as pool):
+                contender = pool.submit(ci_evidence.main)
+                try:
+                    self.assertTrue(guarded.wait(10), "Second invocation did not reach the validated target")
+                    self.assertEqual(ci_evidence.main(), 0)
+                    successful_report = report.read_bytes()
+                finally:
+                    complete.set()
+                self.assertEqual(contender.result(timeout=10), 1)
+
+            self.assertEqual(json.loads(successful_report)["status"], "pass")
+            self.assertEqual(report.read_bytes(), successful_report)
+            self.assertEqual((destination / lane / "lane.json").read_bytes(), b"original receipt")
+            self.assertEqual((destination / lane / "oracle/observe.json").read_bytes(), b"original observation")
+
     def test_stages_original_native_partitions_without_overwriting_or_accepting_changed_zip(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp).resolve()

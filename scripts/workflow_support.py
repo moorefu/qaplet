@@ -23,13 +23,16 @@ def identity(path):
     return {"path": str(path.resolve()), "sha256": value.hexdigest(), "size_bytes": path.stat().st_size}
 
 
-def write_json(path, value):
+def write_json(path, value, *, exclusive=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(path)
+        if exclusive:
+            path.hardlink_to(temporary)
+        else:
+            temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
 

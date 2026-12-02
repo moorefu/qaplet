@@ -3,6 +3,7 @@
 """Acquire or verify explicit CI archives and emit small, typed report summaries."""
 import argparse
 from collections import Counter
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import ipaddress
@@ -339,6 +340,23 @@ def collect(args):
         result["local_manifest"] = {"schema_version": 1, "artifacts": [
             {k: r[k] for k in ("id", "name", "archive")} for r in records]}
     return result
+
+
+@contextmanager
+def native_stage_report(path):
+    target = path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    claim = target.with_name("." + target.name + ".m3-native")
+    try:
+        claim.mkdir()
+    except FileExistsError as error:
+        raise ValueError("A concurrent native staging operation owns the report") from error
+    try:
+        if target.exists() or path.is_symlink():
+            raise ValueError("Use a new native staging report; original evidence is immutable")
+        yield target
+    finally:
+        claim.rmdir()
 
 
 def stage_m3_native(args):
@@ -864,33 +882,43 @@ def main():
     started = now()
     target_validated = False
     args.attempts = []
-    try:
-        guard_report_target(args)
-        target_validated = True
-        if args.operation in ('status', 'select-artifacts', 'finalize'):
-            from ci_observation import execute
-            result = execute(args)
-        elif args.operation == "stage-m3-native":
-            result = stage_m3_native(args)
-        elif args.operation == "summarize":
-            result = summarize(args.input_report)
-        elif args.operation == "runs":
-            result = runs(args.input_response, args.commit)
-        elif args.operation == "efficiency":
-            result = efficiency(args)
-        elif args.operation == "reuse":
-            result = reuse(args)
-        elif args.operation == "efficiency-actions":
-            result = efficiency_actions(args)
-        else:
-            result = collect(args)
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
-        result = {"status": "fail", "reason": str(error)[:500]}
-    result.update(schema_version=1, report_kind="ci-evidence", started_at=started, finished_at=now())
-    if args.operation == "fetch-actions":
-        result["attempts"] = args.attempts
-    if target_validated:
-        write_json(args.report, result)
+    with ExitStack() as stack:
+        try:
+            guard_report_target(args)
+            report_path = (stack.enter_context(native_stage_report(args.report))
+                           if args.operation == "stage-m3-native" else args.report)
+            target_validated = True
+            if args.operation in ('status', 'select-artifacts', 'finalize'):
+                from ci_observation import execute
+                result = execute(args)
+            elif args.operation == "stage-m3-native":
+                result = stage_m3_native(args)
+            elif args.operation == "summarize":
+                result = summarize(args.input_report)
+            elif args.operation == "runs":
+                result = runs(args.input_response, args.commit)
+            elif args.operation == "efficiency":
+                result = efficiency(args)
+            elif args.operation == "reuse":
+                result = reuse(args)
+            elif args.operation == "efficiency-actions":
+                result = efficiency_actions(args)
+            else:
+                result = collect(args)
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            result = {"status": "fail", "reason": str(error)[:500]}
+        result.update(schema_version=1, report_kind="ci-evidence", started_at=started, finished_at=now())
+        if args.operation == "fetch-actions":
+            result["attempts"] = args.attempts
+        if target_validated:
+            if args.operation == "stage-m3-native":
+                try:
+                    write_json(report_path, result, exclusive=True)
+                except OSError as error:
+                    result.update(status="fail", reason=str(error)[:500])
+                    target_validated = False
+            else:
+                write_json(report_path, result)
     summary = result.get("summary", {})
     terminal_summary = {key: summary[key] for key in ("kind", "source_status", "case_count", "evidence_items",
                        "product_commit", "sdk_sha256", "recipe_sha256", "tests", "m1_status", "m0_status",
