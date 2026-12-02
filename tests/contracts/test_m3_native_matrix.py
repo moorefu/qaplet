@@ -1451,6 +1451,9 @@ class ModuleFormatRouteContract(unittest.TestCase):
                                   "target": "win-x64", "formal_m3": False, "lineage": supply, "ci": None,
                                   "consumer": {"commit": handoff["source"], "working_tree_dirty": False},
                                   "collector": identity(collector), "product": identity(product),
+                                  "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
+                                           "execution_mode": "native", "kernel": "test", "page_size": 4096},
+                                  "commands": [], "host_logs": {},
                                   "oracle": {"acquisition": identity(staged), "probe": {}},
                                   "loader": {"status": "not_applicable", "route": "Windows PE CreateProcess"},
                                   "evidence_directory": str(root), "workspace": str(root)})
@@ -1469,7 +1472,6 @@ class ModuleFormatRouteContract(unittest.TestCase):
                 return row["module_format_os"]["error"]
 
             with (patch.object(module_format, "checked_sdk", return_value=(producer, None)),
-                  patch.object(module_format, "verify_host"),
                   patch.object(module_format, "preflight_oracle_profile"),
                   patch("m3_native_matrix.verify_signed_acquisition",
                         side_effect=ValueError("reached signature verification"))):

@@ -19,7 +19,8 @@ from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_p
 from m3_package_cache_files import CLI, checkout, read_leaf, replay_command, strict_json
 from m3_package_os import (CWD_BYTES, CWD_MARKER, LINK_KIND, acl_args, capture, observe_link,
                            require_exit, sid_from_stdout, system_tool, windows_tool)
-from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
+from m3_signals_cli import (map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle,
+                            verify_staged_oracle_host)
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES
 import node_oracle
 from startup import check_ci_commit
@@ -29,6 +30,9 @@ from workflow_support import identity, write_json
 SCOPE = 'module-format-os'
 ALIAS, PERMISSION = CASES = ('12-os-alias', '12-os-permission')
 ORIGINAL = 'scripts/node_format_os_acceptance.py'
+PRE_DARWIN_HOST_COLLECTOR = {
+    'sha256': '67f79c926a9c8233d3ca8aed9e52b947efce3a974f83181f765c6c5272ed9844', 'size_bytes': 30266,
+}
 LINKS = {
     'main-file-symlink.mjs': 'real/main.mjs',
     'canonical-cjs.mjs': 'real/main.cjs',
@@ -371,9 +375,13 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
                 'Module format OS lane, Ubuntu supply and signed acquisition must come from the same workflow run')
     root = record_path(lane['evidence_directory'])
     verify_host(originals, lane, root, record_path(lane['workspace']), target)
+    verify_staged_oracle_host(lane['oracle'], lane['host'], target)
     collector = lane['collector']
     selected_file(originals, collector, root / Path(__file__).name)
-    require(fingerprint(collector) == fingerprint(identity(__file__)), 'Native module format OS collector changed')
+    accepted = [fingerprint(identity(__file__))]
+    if node_oracle.TARGETS[target][0] != 'Darwin':
+        accepted.append(PRE_DARWIN_HOST_COLLECTOR)
+    require(fingerprint(collector) in accepted, 'Native module format OS collector changed')
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
     require(recipe[ORIGINAL] == fingerprint(identity(ROOT / ORIGINAL)), 'Original module format OS fixture changed')
     audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']

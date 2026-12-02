@@ -66,6 +66,31 @@ def map_signed_originals(originals, source, cache):
     originals.maps.sort(key=lambda pair: len(pair[0]), reverse=True)
 
 
+def verify_staged_oracle_host(oracle, lane_host, target):
+    system, arch = node_oracle.TARGETS[target]
+    if system != 'Darwin':
+        return
+    host = oracle.get('host')
+    require(isinstance(host, dict), 'Missing in-process Darwin Oracle host evidence')
+    node_oracle.require_native_host(host, target)
+    facts = ('os', 'cpu', 'execution_arch', 'execution_mode', 'kernel', 'page_size')
+    require(all(host[fact] == lane_host[fact] for fact in facts),
+            'Darwin Oracle host differs from the selected lane')
+    startup, measured = lane_host['translation'], host['translation']
+    keys = (node_oracle.TRANSLATED, node_oracle.APPLE_SILICON)
+    mismatch = 'Darwin in-process and startup sysctl evidence differ'
+    require(startup.keys() == measured.keys() == set(keys), mismatch)
+    for key in keys:
+        probe = measured[key]
+        require(probe.keys() == {'errno', 'size_bytes', 'value'}, mismatch)
+        if probe['errno'] == 0:
+            expected = {'exit_code': 0, 'stdout': f"{probe['value']}\n", 'stderr': ''}
+        else:
+            require(arch == 'x86_64', mismatch)
+            expected = {'exit_code': 1, 'stdout': '', 'stderr': f"sysctl: unknown oid '{key}'\n"}
+        require(startup[key] == expected, mismatch)
+
+
 def stage_oracle(args, directory, target, host):
     source = args.oracle_receipt.resolve()
     cache = args.oracle_cache.resolve()
@@ -82,6 +107,11 @@ def stage_oracle(args, directory, target, host):
     archive = lock['targets'][target]['archive']
     shutil.copyfile(cache / archive, directory / 'cache' / archive)
     oracle = {'acquisition': identity(directory / 'acquisition.json')}
+    if node_oracle.TARGETS[target][0] == 'Darwin':
+        # sysctl as a subprocess reports its own translation state.
+        oracle['host'] = node_oracle.measured_host()
+        verify_staged_oracle_host(oracle, host, target)
+        host = oracle['host']
     node_oracle.configured_oracle(directory / 'cache', target, lock, directory / 'profile',
                                   node_environment(), oracle, host=host)
     return oracle

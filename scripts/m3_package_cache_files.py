@@ -15,7 +15,8 @@ from foundation import now
 from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
                              selected_file, verify_host, verify_receipt_lineage)
 from m3_package_cli import preflight_capture
-from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
+from m3_signals_cli import (map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle,
+                            verify_staged_oracle_host)
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 import node_oracle
 import m3_package_os
@@ -36,6 +37,7 @@ LIMIT = 65536
 STDIO = {'stdio': 'regular-files'}
 # The previous collectors emitted the same native receipt fields.
 PREVIOUS_COLLECTORS = (
+    {'sha256': '25a942044129453ee14b94e973536d03b49a1c81c2a0189a921d50e8fccdf1e1', 'size_bytes': 18808},
     {'sha256': '6f78b734b4e426f5aaed835cb5c94c63f706fdbcb3fc59baf629e43628282b3a', 'size_bytes': 17179},
     {'sha256': '517a85f25a568fcb6ce4da452bfa9896fa435dee4b45da00109554ecc17bb0dd', 'size_bytes': 18462},
 )
@@ -223,6 +225,7 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
                 'Package cache used a different workflow acquisition')
     root = record_path(lane['evidence_directory'])
     verify_host(originals, lane, root, record_path(lane['workspace']), target)
+    verify_staged_oracle_host(lane['oracle'], lane['host'], target)
     for key, source in (('collector', __file__), ('os_collector', m3_package_os.__file__)):
         collector = lane[key]
         selected_file(originals, collector, root / Path(source).name)
