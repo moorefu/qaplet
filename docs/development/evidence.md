@@ -64,6 +64,26 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 
 工具只变更位置字段和显式保存映射，原报告与原 provider catalog 不改写；`derivation.json` 记录源摘要和输出摘要，状态为 `prepared`、`evidence_verified=false`。先对新 `config-native.json` / `config-wsl.json` 执行原 `check_evidence.py --preflight-only`，再执行完整严格回归；派生成功不代表新的 OS 执行或严格通过。
 
+
+## M3 原生 GitHub 原件选择
+
+`python scripts/evidence_m3_native_provider.py --manifest SELECTION --source-commit REVIEWED_SHA`
+从本地 Git 读取对应提交的 `.github/workflows/m3-acceptance.yml`，验证五个原生目标的主 ZIP
+和 Oracle ZIP，以及共享 Ubuntu 供件、SDK、包外 C 供件、签名 Node 原件和 npm 原件。
+所选提交的工作流声明 TypeScript 上传时，也必须选择对应的 TypeScript ZIP。
+
+选择文件沿用 `ci_evidence.py` 的 `schema_version: 1` 和 `artifacts` 数组。每项包含
+`id`、`name` 和 `archive: {path, sha256, size_bytes}`，原件文件名为 `<id>-<name>.zip`。
+另提供 `repository`（`owner/name`）、`repository_id`、`run_id`、`attempt`、
+`ref`（完整分支 ref）、`source_commit` 和 `provider_catalog: {path, sha256, size_bytes}`。
+`provider_catalog` 指向已保存的 GitHub artifact API 响应；相对路径以选择文件为基准。
+读取器核对原目录的 run、ref、source、artifact ID、名称、采集时的 expiry 标志、SHA-256 和长度，
+并重新测量本地 ZIP 字节。原件与目录必须是物理本地文件。
+
+入口只读，在 stdout 输出 `m3-native-provider-originals` 验证结果。每个 `native` 成员
+可作为 `ci_evidence.py stage-m3-native` 的选择输入。原生用例、生命周期和原始日志
+仍由对应原件读取器重放并判定。
+
 ## BOOT-08 断网重构
 
 先在联网环境显式填齐锁定 QuickJS、原 Nightly/派生 Linux 工具视图、APE helper 源码及单独启动 helper 所用 Zig 缓存，再在 Ubuntu 执行：
