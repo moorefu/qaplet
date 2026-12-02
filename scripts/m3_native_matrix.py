@@ -44,6 +44,7 @@ import m3_numeric_nan_profile
 import m3_package_c
 import m3_package_cli
 import m3_path_url_c
+import m3_path_url_engine_c
 import m3_process_diagnostics
 import m3_event_c
 import m3_process_view_c
@@ -315,6 +316,9 @@ def catalog():
     for case_id, (_, _, mode, kind) in m3_abort_engine_c.CASES.items():
         require(cases[case_id]["route"] is None, f"Overlapping Abort engine evidence route: {case_id}")
         cases[case_id]["c_route"] = {"lane": "abort_engine_c", "modes": list(mode), "kind": kind}
+    for case_id, (mode, _, _, kind, _) in m3_path_url_engine_c.MODES.items():
+        require(cases[case_id]["route"] is None, f"Overlapping Path/URL engine evidence route: {case_id}")
+        cases[case_id]["c_route"] = {"lane": "path_url_engine_c", "modes": [mode], "kind": kind}
     cases[m3_builtin_capabilities.DISCOVERY]["native_route"] = {
         "lane": "builtin_capabilities", "modes": list(m3_builtin_capabilities.DISCOVERY_CASES),
     }
@@ -2065,6 +2069,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("event_listeners_c", m3_event_c.SDK_LISTENERS),
                           ("event_warning_retirement", m3_event_c.WARNING_RETIREMENT),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
+                          ("path_url_engine_c", m3_path_url_engine_c),
                           ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("abort_engine_c", m3_abort_engine_c),
@@ -2114,7 +2119,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal, m3_execution_c,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
-                         else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c) else "ordinary")
+                         else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
+                                                           m3_path_url_engine_c) else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
