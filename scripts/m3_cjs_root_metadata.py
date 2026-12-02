@@ -1,0 +1,543 @@
+# SPDX-License-Identifier: MIT
+"""Run and replay the CommonJS metadata contract at an owned native root."""
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+import shutil
+import stat
+from contextlib import contextmanager
+
+from core_gate import interval
+from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
+                             selected_file, verify_host, verify_receipt_lineage)
+from m3_module_format_os import physical_directory, physical_file
+from m3_package_cache_files import CLI, LIMIT, TIMEOUT, checkout, read_leaf, replay_command, strict_json
+from m3_package_os import system_tool, windows_tool
+from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
+from node_buffer_acceptance import node_environment
+import node_oracle
+from startup import check_ci_commit
+from workflow_support import identity, write_json
+
+
+SCOPE = 'cjs-root-metadata'
+CASE = '11-root-metadata'
+FIXTURE = 'tests/fixtures/modules/cjs-root.cjs'
+CHILD = 'tests/fixtures/modules/cjs-root-child.cjs'
+WINDOWS = 'tests/fixtures/modules/cjs-root-windows.cjs'
+ENTRY = 'entry.cjs'
+COMPANION = 'cjs-root-child.cjs'
+SIDES = ('product', 'oracle')
+CHROOT = '/usr/sbin/chroot'
+USER_NAMESPACE = ['/usr/bin/unshare', '--user', '--map-root-user', '--mount', '--']
+LINUX_LDD = '/usr/bin/ldd'
+DYLD = '/usr/lib/dyld'
+CACHE_DIRECTORY = '/System/Library/dyld'
+CRYPTEX_PREFIXES = ('/System/Volumes/Preboot/Cryptexes/OS', '/private/preboot/Cryptexes/OS',
+                    '/System/Cryptexes/OS')
+DARWIN_CACHE_LIMIT = 6 << 30
+PROBE = ("JSON.stringify({cwd:process.cwd(),uid:process.geteuid(),"
+         "paths:['/entry.cjs','/cjs-root-child.cjs'].map(p=>require('node:fs').realpathSync(p))})")
+
+
+def capture(directory, argv, *, cwd=None):
+    if cwd is None:
+        directory.mkdir()
+    env = {key: value for key, value in node_environment().items()
+           if not key.startswith(('LD_', 'DYLD_'))}
+    env.update(LC_ALL='C', LANG='C')
+    return node_oracle.supervised(argv, directory, TIMEOUT, env, LIMIT, 'regular-files', cwd=cwd)
+
+
+def read_capture(command):
+    require(command['exit_code'] == 0 and command['timed_out'] is False,
+            f"Root command failed: {command['argv']!r}. See {command['stderr_log']}")
+    return tuple(Path(command[stream + '_log']).read_bytes() for stream in ('stdout', 'stderr'))
+
+
+def native_name(path, target):
+    return str(PureWindowsPath(path)) if target == 'win-x64' else str(path)
+
+
+def fixtures(target):
+    return {ENTRY: WINDOWS if target == 'win-x64' else FIXTURE, COMPANION: CHILD}
+
+
+def root_payload(side, target, product, loader, oracle):
+    files = {name: ROOT / source for name, source in fixtures(target).items()}
+    if side == 'product':
+        files['qaplet.com'] = product
+        if loader:
+            files['ape'] = Path(loader[0])
+    else:
+        files['node.exe' if target == 'win-x64' else 'node'] = oracle
+    return files
+
+
+def publish_payload(root, inputs):
+    root.mkdir()
+    physical_directory(root, root.parent)
+    output = {}
+    for name, source in inputs.items():
+        path = root / name
+        shutil.copyfile(source, path)
+        if name in ('ape', 'node', 'qaplet.com') and os.name != 'nt':
+            path.chmod(0o755)
+        physical_file(path, root)
+        output[name] = identity(path)
+    return output
+
+
+def root_command(side, target, root, flags, *, drive=None, privilege=None):
+    if target == 'win-x64':
+        launcher = [native_name(root / ('qaplet.com' if side == 'product' else 'node.exe'), target)]
+        entry = drive + '\\' + ENTRY
+    else:
+        launcher = [*chroot_prefix(target, privilege), str(root)]
+        launcher.extend(['/ape', '/qaplet.com'] if side == 'product' else ['/node'])
+        entry = '/' + ENTRY
+    return [*launcher, *(['run', '--compat=node'] if side == 'product' else flags), entry]
+
+
+def chroot_prefix(target, privilege):
+    mode = privilege['mode']
+    if target.startswith('linux-') and mode == 'user-namespace':
+        require(privilege == {'mode': mode, 'uid': 0}, 'Unexpected Linux mapped root identity')
+        return [*USER_NAMESPACE, CHROOT]
+    uid, gid = privilege['uid'], privilege['gid']
+    require(type(uid) is int and type(gid) is int and uid > 0 and gid >= 0 and mode == 'sudo-drop',
+            'Only a noninteractive chroot with privilege drop is permitted')
+    args = ([f'--userspec={uid}:{gid}', '--groups='] if target.startswith('linux-')
+            else ['-u', str(uid), '-g', str(gid), '-G', str(gid)])
+    return ['/usr/bin/sudo', '-n', '--', CHROOT, *args]
+
+
+def select_privilege(target, directory, row):
+    if target.startswith('linux-'):
+        command = row['namespace'] = capture(directory / 'namespace', [*USER_NAMESPACE, '/usr/bin/true'])
+        if command['exit_code'] == 0:
+            return {'mode': 'user-namespace', 'uid': 0}
+    return {'mode': 'sudo-drop', 'uid': os.getuid(), 'gid': os.getgid()}
+
+
+def linux_runtime(data):
+    result = set()
+    for line in data.decode('ascii').splitlines():
+        if re.fullmatch(r'\s*linux-(?:vdso|gate)\.so\.1 \((?:0x)?[0-9a-f]+\)\s*', line):
+            continue
+        match = re.fullmatch(r'\s*(?:[\w.+-]+ => )?(/lib(?:32|64|x32)?/[\w./+-]+)'
+                             r' \((?:0x)?[0-9a-f]+\)\s*', line)
+        require(match is not None, 'Unexpected host ldd dependency: ' + line)
+        path = match[1]
+        require('..' not in PurePosixPath(path).parts and path not in result,
+                'Invalid or duplicated host runtime member: ' + path)
+        result.add(path)
+    require(0 < len(result) <= 32 and any('/ld-linux' in path for path in result)
+            and any(path.endswith('/libc.so.6') for path in result), 'Incomplete ELF runtime dependencies')
+    return sorted(result)
+
+
+def provision_linux(directory, root, node, row):
+    command = row['dependencies'] = capture(directory / 'dependencies', [LINUX_LDD, str(node)])
+    data, errors = read_capture(command)
+    require(not errors, 'Unexpected host ldd stderr')
+    runtime = {}
+    for name in linux_runtime(data):
+        source = Path(name)
+        target = root / name.lstrip('/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        physical_directory(target.parent, target.parent.parent)
+        shutil.copyfile(source, target)
+        target.chmod(0o755)
+        original, copied = identity(source.resolve(strict=True)), identity(target)
+        require(fingerprint(original) == fingerprint(copied), 'ELF host runtime copy changed')
+        runtime[name] = {'source': original, 'before': copied}
+    row['runtime'] = runtime
+
+
+def darwin_cache_name(name, target):
+    arch = r'(?:x86_64h|x86_64)' if target == 'darwin-x64' else 'arm64e'
+    return re.fullmatch(r'dyld_shared_cache_' + arch + r'(?:\.[A-Za-z0-9_-]+)*', name) and not name.endswith('.symbols')
+
+
+def darwin_cache(target):
+    for name in (CACHE_DIRECTORY, *(prefix + CACHE_DIRECTORY for prefix in CRYPTEX_PREFIXES)):
+        directory = Path(name)
+        if directory.is_dir():
+            members = sorted(p for p in directory.iterdir() if darwin_cache_name(p.name, target) and p.is_file())
+            if any('.' not in p.name for p in members):
+                return directory.resolve(strict=True), members
+    raise ValueError('Native Darwin shared-cache files are unavailable for the owned-root preflight')
+
+
+@contextmanager
+def darwin_runtime(directory, roots, target, row):
+    # Keep only identities and observations after the children exit. Large
+    # host system assets are temporary and outside the uploaded root payloads.
+    runtime = row['runtime'] = {}
+    cache, members = darwin_cache(target)
+    row['cache_source_directory'] = str(cache)
+    sources = {DYLD: Path(DYLD)}
+    sources.update({CACHE_DIRECTORY + '/' + p.name: p for p in members})
+    size = sum(p.stat().st_size for p in sources.values())
+    require(0 < size <= DARWIN_CACHE_LIMIT and len(sources) <= 64 and shutil.disk_usage(directory).free > size + (1 << 28),
+            'Native Darwin runtime exceeds the bounded temporary root budget')
+    created = []
+    try:
+        for name, path in sources.items():
+            source = path.resolve(strict=True)
+            require(stat.S_ISREG(source.stat().st_mode), 'Darwin system runtime must be a regular file')
+            original = identity(source)
+            before = {}
+            for root in roots.values():
+                dest = root / name.lstrip('/')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                created.append(dest)
+                if not before:
+                    shutil.copyfile(source, dest)
+                    dest.chmod(0o755)
+                    first = dest
+                else:
+                    os.link(first, dest)
+                before[root.name] = identity(dest)
+                require(fingerprint(before[root.name]) == fingerprint(original), 'Darwin host runtime copy changed')
+            runtime[name] = {'source': original, 'before': before}
+        yield
+        for name, member in runtime.items():
+            member['after'] = {side: identity(root / name.lstrip('/')) for side, root in roots.items()}
+    finally:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        for root in roots.values():
+            for leaf in (root / CACHE_DIRECTORY.lstrip('/'), root / 'usr/lib'):
+                while leaf != root and leaf.is_dir() and not any(leaf.iterdir()):
+                    leaf.rmdir()
+                    leaf = leaf.parent
+
+
+def root_probe(directory, root, target, privilege, flags):
+    return capture(directory / 'root-probe', [*chroot_prefix(target, privilege), str(root), '/node', *flags, '-p', PROBE])
+
+
+def stat_identity(path):
+    info = path.stat()
+    return [info.st_dev, info.st_ino]
+
+
+def alias_observation(alias, root, names):
+    expected = {name: stat_identity(root / name) for name in ('.', *names)}
+    observed = {name: stat_identity(alias / name) for name in expected}
+    require(observed == expected and all((alias / name).samefile(root / name) for name in expected),
+            'Windows root alias must point at the owned fixture and exact file copies')
+    return {'alias': observed, 'owned': expected}
+
+
+def drive_absent(alias):
+    return str(alias) not in os.listdrives() and not os.path.lexists(alias)
+
+
+def windows_case(directory, row, root, names, flags, used):
+    tool = system_tool('subst.exe')
+    side = root.name
+    for letter in 'ZYXWVUTSRQPONMLKJIHGFED':
+        drive = letter + ':'
+        alias = Path(drive + '\\')
+        if drive not in used and drive_absent(alias):
+            break
+    else:
+        raise ValueError('No unused drive letter for a bounded Windows root fixture')
+    used.add(drive)
+    row['drive'] = drive
+    row['absent_before'] = drive_absent(alias)
+    try:
+        row['map'] = capture(directory / (side + '-map'), [tool, drive, str(root)])
+        read_capture(row['map'])
+        row['mapped_before'] = alias_observation(alias, root, names)
+        row['command'] = capture(root, root_command(side, 'win-x64', root, flags, drive=drive), cwd=root)
+        row['mapped_after'] = alias_observation(alias, root, names)
+    finally:
+        if alias.exists() and alias.samefile(root):
+            row['revoke'] = capture(directory / (side + '-revoke'), [tool, drive, '/D'])
+        row['absent_after'] = drive_absent(alias)
+        require(row['absent_after'], 'Windows root alias is still present after cleanup')
+
+
+def collect(directory, target, product, loader, oracle, flags):
+    directory.mkdir()
+    rows = {}
+    detail = {}
+    commands = {}
+    roots = {side: directory / side for side in SIDES}
+    status = 'pass'
+    try:
+        for side, root in roots.items():
+            rows[side] = {'before': publish_payload(root, root_payload(side, target, product, loader, oracle))}
+        if target == 'win-x64':
+            used = set()
+            for side, root in roots.items():
+                windows_case(directory, rows[side], root, sorted(rows[side]['before']), flags, used)
+        else:
+            privilege = detail['privilege'] = select_privilege(target, directory, commands)
+            node = roots['oracle'] / 'node'
+            if target.startswith('linux-'):
+                provision_linux(directory, roots['oracle'], node, detail)
+                collect_posix(directory, target, roots, rows, flags, privilege, commands)
+                for name, member in detail['runtime'].items():
+                    member['after'] = identity(roots['oracle'] / name.lstrip('/'))
+            else:
+                with darwin_runtime(directory, roots, target, detail):
+                    collect_posix(directory, target, roots, rows, flags, privilege, commands)
+    except (OSError, ValueError) as error:
+        detail['failure'] = str(error)
+        status = 'not_run' if not any('command' in row for row in rows.values()) else 'fail'
+    finally:
+        for side, row in rows.items():
+            row['after'] = {name: identity(roots[side] / name) for name in row['before']}
+    path = directory / 'root-observations.json'
+    write_json(path, dict(status=status, details=detail, commands=commands, sides=rows))
+    return identity(path)
+
+
+def collect_posix(directory, target, roots, rows, flags, privilege, commands):
+    probe = commands['root-probe'] = root_probe(directory, roots['oracle'], target, privilege, flags)
+    output, errors = read_capture(probe)
+    require(not errors and strict_json(output) == probe_result(privilege),
+            'Native owned-root capability probe did not establish root paths and execution identity')
+    for side, root in roots.items():
+        rows[side]['command'] = capture(root, root_command(side, target, root, flags, privilege=privilege), cwd=root)
+
+
+def probe_result(privilege):
+    return {'cwd': '/', 'uid': privilege['uid'], 'paths': ['/' + ENTRY, '/' + COMPANION]}
+
+
+def read_lane(originals, reference):
+    return strict_json(originals.file(reference).read_bytes())
+
+
+def run(args, output, supply, loader, report, lineage, originals):
+    product = supply / CLI
+    collector = output / Path(__file__).name
+    shutil.copyfile(__file__, collector)
+    report.update(evidence_directory=str(output), host_logs=host_logs(report['commands']),
+                  consumer=checkout(), collector=identity(collector),
+                  oracle=stage_oracle(args, output / 'oracle', report['target'], report['host']))
+    flags = node_oracle.load(node_oracle.LOCK)['flags']
+    evidence = collect(output / CASE, report['target'], product, loader,
+                       Path(report['oracle']['executable']['path']), flags)
+    report['root_observations'] = evidence
+    map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
+    results = replay(originals, report, report['lineage'], lineage, report['target'],
+                     acquisition=identity(args.oracle_receipt))
+    report.update(status='pass' if results['ordinary'][CASE]['status'] == 'pass' else 'fail', replay=results)
+
+
+def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
+    from m3_native_matrix import same_actual_leaf, validate_loader
+
+    require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
+            and lane['formal_m3'] is False, 'Select the original CommonJS root metadata lane')
+    verify_receipt_lineage(lane, handoff_ref, handoff)
+    require(same_actual_leaf(originals.file(lane['lineage']), originals.file(handoff_ref)),
+            'CommonJS root metadata lane refers to a different supply')
+    producer, _ = checked_sdk(originals, handoff)
+    check_ci_commit(producer, lane)
+    consumer = lane['consumer']
+    require(re.fullmatch('[0-9a-f]{40}', consumer['commit']) and consumer['working_tree_dirty'] is False,
+            'CommonJS root metadata evidence requires a clean consumer checkout')
+    staged = lane['oracle']['acquisition']
+    require(acquisition and fingerprint(staged) == fingerprint(acquisition)
+            and not originals.file(staged).samefile(originals.file(acquisition)),
+            'CommonJS root metadata requires an independently selected signed Node acquisition')
+    acquired = originals.read(acquisition)
+    check_ci_commit(acquired, lane)
+    if ci := lane['ci']:
+        require(consumer['commit'] == ci['commit'] == handoff['source']
+                and all(ci[key] == producer['ci'][key] == acquired['ci'][key] for key in ('run_id', 'workflow')),
+                'CommonJS root metadata lane, Ubuntu supply and signed Node must come from the same workflow run')
+    root = record_path(lane['evidence_directory'])
+    verify_host(originals, lane, root, record_path(lane['workspace']), target)
+    collector = lane['collector']
+    selected_file(originals, collector, root / Path(__file__).name)
+    require(fingerprint(collector) == fingerprint(identity(__file__)), 'CommonJS root metadata collector changed')
+    recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
+    for filename in fixtures(target).values():
+        require(recipe.get(filename) == fingerprint(identity(ROOT / filename)) or
+                (filename == WINDOWS and filename not in recipe and consumer['commit'] != handoff['source']),
+                'Original root fixture changed: ' + filename)
+    audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']
+    member, = [row for row in producer['package']['members'] if row['file'] == 'qaplet.com']
+    product, = handoff['primary_artifacts']
+    selected_file(originals, product, record_path(handoff['supplier']['path']).parent.parent / CLI)
+    require(audited['audit']['status'] == 'pass' and fingerprint(product) == fingerprint(audited) == fingerprint(member),
+            'CommonJS root metadata requires the audited CLI archive member')
+    loader = lane['loader']
+    if target == 'win-x64':
+        require(loader == {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}
+                and 'loader_manifest' not in lane, 'CommonJS root metadata requires native Windows PE')
+        loader = None
+    else:
+        validate_loader(originals, target, lane['host'], handoff, loader, lane.get('loader_manifest'))
+    preflight_oracle_profile(originals, lane['oracle'], root, target)
+    node, *flags = verify_oracle(originals, lane['oracle'], root / 'oracle', target, independent_acquisition=acquisition)
+    require(node == lane['oracle']['executable']['path'], 'Root Node identity differs from the verified archive member')
+    return {'ordinary': {CASE: replay_case(originals, lane, root, target, flags, product, loader)}}
+
+
+def replay_case(originals, lane, root, target, flags, product, loader):
+    from m3_native_matrix import owned_directory, verify_suite_capture_uniqueness
+
+    directory = root / CASE
+    file = selected_file(originals, lane['root_observations'], directory / 'root-observations.json')
+    record = strict_json(file.read_bytes())
+    detail, controls, rows = record['details'], record['commands'], record['sides']
+    require(record['status'] in ('pass', 'fail', 'not_run'), 'Unknown owned-root execution outcome')
+    if record['status'] != 'pass':
+        require(isinstance(detail['failure'], str) and detail['failure'], 'Missing owned-root failure observation')
+        return {'status': record['status'], 'reason': detail['failure']}
+    require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
+    local_root = originals.path(str(root))
+    owned_directory(originals, root, local_root, directory)
+    files = set()
+    tool_commands = []
+    if target != 'win-x64':
+        tool_commands.extend(replay_posix(originals, root, directory, target, detail, controls, rows, flags, files))
+    else:
+        require(not detail and not controls and rows['product']['drive'] != rows['oracle']['drive'],
+                'Windows fixture must reserve independent drive aliases')
+    for side, row in rows.items():
+        cwd = directory / side
+        local = owned_directory(originals, root, local_root, cwd)
+        expected = {name: identity(ROOT / source) for name, source in fixtures(target).items()}
+        if side == 'product':
+            expected['qaplet.com'] = product
+            if loader is not None:
+                expected['ape'] = loader
+        else:
+            expected['node.exe' if target == 'win-x64' else 'node'] = lane['oracle']['executable']
+        replay_payload(originals, cwd, local, row, expected, detail['runtime'] if
+                       side == 'oracle' and target.startswith('linux-') else {}, files)
+        if target == 'win-x64':
+            tool_commands.extend(replay_windows(originals, root, directory, target, cwd, row, expected, files))
+        argv = root_command(side, target, cwd, flags, drive=row.get('drive'), privilege=detail.get('privilege'))
+        output = replay_command(originals, row['command'], root, cwd, target, argv, files)
+        require(output == (b'', b''), 'The original root metadata assertions must finish silently')
+        require(interval(lane['oracle']['probe'])[1] <= interval(row['command'])[0],
+                'Root fixture executed before signed Node profile verification')
+    verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *tool_commands,
+                                                *(row['command'] for row in rows.values())])
+    return {'status': 'pass', 'route': 'owned drive aliases' if target == 'win-x64' else detail['privilege']['mode']}
+
+
+def replay_payload(originals, cwd, local, row, expected, runtime, files):
+    from m3_native_matrix import mutation_tree_entries
+
+    require(row['before'].keys() == row['after'].keys() == expected.keys(), 'Owned root payload inventory changed')
+    occupied = set(expected) | {name.lstrip('/') for name in runtime}
+    parents = {parent.as_posix() + '/' for name in occupied for parent in PurePosixPath(name).parents if parent.parts}
+    require(mutation_tree_entries(local).keys() == occupied | parents, 'Unexpected retained owned root member')
+    for name, ref in expected.items():
+        before, after = row['before'][name], row['after'][name]
+        require(before == after and fingerprint(after) == fingerprint(ref), 'Owned root payload bytes differ: ' + name)
+        read_leaf(originals, after, cwd / name, local / name, files, ref['size_bytes'])
+    for name, member in runtime.items():
+        before, after = member['before'], member['after']
+        require(before == after and fingerprint(after) == fingerprint(member['source']),
+                'ELF host runtime identities differ: ' + name)
+        path = name.lstrip('/')
+        read_leaf(originals, after, cwd / path, local / path, files, 32 << 20)
+
+
+def replay_windows(originals, root, directory, target, cwd, row, expected, files):
+    drive = row['drive']
+    require(re.fullmatch('[D-Z]:', drive) and row['absent_before'] is True and row['absent_after'] is True,
+            'Windows fixture requires an initially unused and finally revoked owned drive')
+    before, after = row['mapped_before'], row['mapped_after']
+    require(before == after and before['alias'] == before['owned'] and before['owned'].keys() == expected.keys() | {'.'},
+            'Windows alias and owned payload must have matching volume/file identities')
+    ids = list(before['owned'].values())
+    require(all(type(pair) is list and len(pair) == 2 and all(type(part) is int and part > 0 for part in pair)
+                for pair in ids) and len(set(map(tuple, ids))) == len(ids),
+            'Windows owned root file IDs are invalid or overlap')
+    commands = []
+    for action, arguments in (('map', [drive, native_name(cwd, target)]), ('revoke', [drive, '/D'])):
+        command = row[action]
+        commands.append(command)
+        executable = windows_tool(command, 'subst.exe')
+        observed = replay_command(originals, command, root, directory / (cwd.name + '-' + action), target,
+                                  [executable, *arguments], files)
+        require(observed == (b'', b''), 'Windows drive mapping command must finish silently')
+    require(interval(commands[0])[1] <= interval(row['command'])[0]
+            <= interval(row['command'])[1] <= interval(commands[1])[0], 'Windows drive alias execution order differs')
+    return commands
+
+
+def replay_posix(originals, root, directory, target, detail, controls, rows, flags, files):
+    privilege = detail['privilege']
+    commands = []
+    if target.startswith('linux-'):
+        verify_linux_runtime(originals, root, directory, target, detail, commands, files)
+        namespace = controls['namespace']
+        commands.append(namespace)
+        argv = [*USER_NAMESPACE, '/usr/bin/true']
+        if privilege['mode'] == 'user-namespace':
+            observed = replay_command(originals, namespace, root, directory / 'namespace', target, argv, files)
+            require(observed == (b'', b''), 'Linux mapped namespace preflight was not silent')
+        else:
+            # A failed user namespace probe is retained, including its actual
+            # streams, but provides no positive privilege or runtime evidence.
+            require(namespace['argv'] == argv and namespace['exit_code'] not in (0, None),
+                    'Linux privileged fallback requires an actual user namespace rejection')
+            for ref in [namespace['stdin'], *namespace['logs'].values()]:
+                selected_file(originals, ref, directory / 'namespace-capture' / record_path(ref['path']).name)
+    else:
+        verify_darwin_runtime(directory, target, detail)
+    probe = controls['root-probe']
+    commands.append(probe)
+    argv = [*chroot_prefix(target, privilege), str(directory / 'oracle'), '/node', *flags, '-p', PROBE]
+    output, errors = replay_command(originals, probe, root, directory / 'root-probe', target, argv, files)
+    require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
+    require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),
+            'Owned root assertions ran before runtime provisioning preflight')
+    return commands
+
+
+def verify_linux_runtime(originals, root, directory, target, detail, commands, files):
+    row = detail['dependencies']
+    commands.append(row)
+    node = directory / 'oracle/node'
+    data, errors = replay_command(originals, row, root, directory / 'dependencies', target, [LINUX_LDD, str(node)], files)
+    require(not errors and set(linux_runtime(data)) == detail['runtime'].keys(), 'ELF dependency inspection differs')
+    for name, item in detail['runtime'].items():
+        source = record_path(item['source']['path'])
+        require(source.is_absolute() and source.parts[1] in ('lib', 'lib64', 'usr') and
+                (source.parts[1] != 'usr' or len(source.parts) > 3 and source.parts[2] in ('lib', 'lib64')),
+                'ELF dependency source is not a system library: ' + name)
+
+
+def verify_darwin_runtime(directory, target, detail):
+    source_directory = record_path(detail['cache_source_directory'])
+    require(source_directory.is_absolute() and source_directory.parts[1] == 'System',
+            'Darwin native shared cache is outside the system runtime directories')
+    runtime = detail['runtime']
+    require(DYLD in runtime and 1 < len(runtime) <= 64, 'Missing Darwin dyld or native cache members')
+    sizes = []
+    for name, row in runtime.items():
+        if name != DYLD:
+            path = PurePosixPath(name)
+            require(str(path.parent) == CACHE_DIRECTORY and darwin_cache_name(path.name, target)
+                    and record_path(row['source']['path']) == source_directory / path.name,
+                    'Darwin native cache member differs')
+        else:
+            require(record_path(row['source']['path']).is_absolute(), 'Darwin dyld source path must be absolute')
+        ref = fingerprint(row['source'])
+        sizes.append(ref['size_bytes'])
+        require(row['before'].keys() == row['after'].keys() == set(SIDES), 'Missing Darwin runtime copy identities')
+        for side in SIDES:
+            before, after = row['before'][side], row['after'][side]
+            require(before == after and fingerprint(before) == ref and
+                    record_path(after['path']) == directory / side / name.lstrip('/'),
+                    'Darwin runtime staging identities differ')
+    require(0 < sum(sizes) <= DARWIN_CACHE_LIMIT and
+            any('.' not in PurePosixPath(name).name for name in runtime if name != DYLD),
+            'Darwin runtime copy budget or base cache proof differs')

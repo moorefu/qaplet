@@ -537,7 +537,7 @@ class M3WorkflowContract(unittest.TestCase):
         native, oracle = (step for step in steps
                           if step.get('uses', '').startswith('actions/upload-artifact@'))
         root = 'out/m3-ci/results'
-        lanes = ('package-cache-files', 'module-format-os')
+        lanes = ('package-cache-files', 'module-format-os', 'cjs-root-metadata')
         oracle_roots = [f'{root}/{lane}/oracle/' for lane in lanes]
         native_paths = [root + '/', '.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/',
                         *(f'!{path}**' for path in oracle_roots)]

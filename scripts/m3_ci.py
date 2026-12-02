@@ -26,6 +26,7 @@ import m3_typed_capabilities
 import m3_checkpoint_c
 import m3_cjs_controlled_c
 import m3_cjs_interop_c
+import m3_cjs_root_metadata
 import m3_child_sdk_c
 import m3_commander_host
 import m3_exception_c
@@ -114,7 +115,8 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli,
                        m3_path_url_cli.SCOPE: m3_path_url_cli,
                        m3_package_cache_files.SCOPE: m3_package_cache_files,
-                       m3_module_format_os.SCOPE: m3_module_format_os}
+                       m3_module_format_os.SCOPE: m3_module_format_os,
+                       m3_cjs_root_metadata.SCOPE: m3_cjs_root_metadata}
 
 
 def require(condition, text):
@@ -488,7 +490,7 @@ def run(args):
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
             if args.lane in (m3_tty.SCOPE, m3_readline_terminal.SCOPE, m3_package_cache_files.SCOPE,
-                             m3_module_format_os.SCOPE, m3_commander_host.SCOPE):
+                             m3_module_format_os.SCOPE, m3_cjs_root_metadata.SCOPE, m3_commander_host.SCOPE):
                 NATIVE_PUBLIC_CASES[args.lane].run(args, output, supply, loader, report, lineage, originals)
             elif args.lane in oracle_public:
                 oracle_public[args.lane].run(args, output, supply, loader, report, lineage, originals)
@@ -805,7 +807,7 @@ def main():
     if args.operation == 'run':
         if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE,
                          m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
-                         m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE) and not (
+                         m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE, m3_cjs_root_metadata.SCOPE) and not (
                 args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
         if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:

@@ -413,7 +413,7 @@ def stage_m3_native(args):
                               "prefix": prefix, "file_count": len(files)})
 
         for lane in oracle.iterdir():
-            if (lane.name not in {"package-cache-files", "module-format-os"} or not lane.is_dir()
+            if (lane.name not in {"package-cache-files", "module-format-os", "cjs-root-metadata"} or not lane.is_dir()
                     or {child.name for child in lane.iterdir()} != {"oracle"} or not (lane / "oracle").is_dir()):
                 raise ValueError("Unexpected native Oracle partition member: " + lane.name)
             destination = native
