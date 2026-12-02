@@ -810,8 +810,6 @@ def main():
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
         if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
             parser.error('System signal acceptance requires Linux or Windows x64')
-        if args.lane == m3_numeric_nan_profile.SCOPE and args.target not in m3_numeric_nan_profile.TARGETS:
-            parser.error('The reviewed NaN representation profile requires Linux or Windows x64')
         if args.lane == m3_typed_capabilities.SCOPE and not (args.typescript_receipt and args.typescript_archive):
             parser.error('Typed capability acceptance requires the fixed TypeScript acquisition and original archive')
         if args.lane == m3_commander_host.SCOPE and not args.npm_cache:

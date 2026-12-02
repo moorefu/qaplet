@@ -22,7 +22,7 @@ from workflow_support import identity, write_json
 
 
 class NaNProfileContract(unittest.TestCase):
-    def test_native_catalog_selects_the_profile_only_on_the_documented_pair(self):
+    def test_native_catalog_routes_every_target_to_the_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             report = Path(temporary) / 'catalog.json'
             result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/m3_native_matrix.py'),
@@ -32,14 +32,16 @@ class NaNProfileContract(unittest.TestCase):
 
         contract = catalog['cases'][CASE]
         self.assertIsNone(contract['route'])
-        self.assertEqual(contract['native_route'], {'lane': 'numeric_nan_profile', 'targets': ['linux-x64', 'win-x64']})
+        self.assertEqual(contract['native_route']['lane'], 'numeric_nan_profile')
+        self.assertEqual(set(contract['native_route']['targets']),
+                         {'linux-x64', 'win-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'})
         for target in catalog['native']:
             self.assertIn(CASE, target['case_ids'])
         for declarations in contract['declarations'].values():
             for name in declarations:
                 self.assertEqual(catalog['declarations'][name]['status'], 'partial')
 
-    def test_ci_runs_the_profile_only_with_the_signed_oracle_on_the_documented_pair(self):
+    def test_ci_runs_the_profile_on_every_target_with_signed_oracle(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
         steps = workflow['jobs']['native']['steps']
         step_index, = (index for index, step in enumerate(steps)
@@ -51,8 +53,7 @@ class NaNProfileContract(unittest.TestCase):
         self.assertIn('--output out/m3-ci/results/numeric-nan-profile', step['run'])
         self.assertEqual(step['if'], (
             "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
-            "steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || "
-            "matrix.target == 'win-x64') }}"
+            "steps.download-oracle.outcome == 'success' }}"
         ))
 
 
@@ -160,7 +161,7 @@ class NaNProfileReplay(unittest.TestCase):
         with (patch('m3_numeric_nan_profile.checked_sdk', return_value=(self.producer, self.archive)),
               patch('m3_numeric_nan_profile.verify_oracle', return_value=self.launch['oracle'],
                     side_effect=verify_oracle)):
-            replay_public_cases(Originals([]), {'numeric_nan_profile': identity(receipt)}, 'win-x64',
+            replay_public_cases(Originals([]), {'numeric_nan_profile': identity(receipt)}, self.lane['target'],
                                 self.lineage, self.handoff, row,
                                 oracle_acquisition=acquisition or identity(self.acquisition))
         return row
@@ -174,6 +175,44 @@ class NaNProfileReplay(unittest.TestCase):
         self.assertEqual(len(proof['profiles']), 8)
         self.assertEqual(proof['profiles'][-1], {'method': 'DoubleBE', 'input': 'fff8000000000001',
                                                  'oracle': 'fff8000000000001', 'product': '7ff8000000000000'})
+
+    def test_arm64_replay_requires_the_loader_for_its_measured_page_size(self):
+        self.lane.update(target='linux-arm64', ci={**self.ci, 'runner_arch': 'ARM64'})
+        self.lane['host'].update(os='Linux', cpu='aarch64', execution_arch='aarch64')
+        for side in self.lane['cases'].values():
+            side['command']['supervisor_cleanup'] = dict(
+                complete=True, retained_processes_before_cleanup=0, scope='owned POSIX process group',
+                group_sigkill_sent=True, escaped_sessions_claimed=False, descendants_reaped_by_runner=False,
+                live_group_members_after=0)
+        bundle = self.root / 'loaders'
+        bundle.mkdir()
+        helpers = bundle / 'helpers.json'
+        helpers.write_bytes(b'{}')
+        self.lane['loader_manifest'] = identity(helpers)
+        official = self.root / 'official-arm64'
+        official.mkdir()
+        portable = bundle / 'ape-aarch64.elf'
+        locked = official / 'ape-aarch64.elf'
+        for binary in (locked, portable):
+            binary.write_bytes(b'loader')
+        product = self.lane['cases']['product']['command']
+        original_argv = product['argv']
+        for size, accepted, refused in ((4096, locked, portable), (65536, portable, locked)):
+            with self.subTest(page_size=size), patch('m3_native_matrix.validate_loader') as validate_loader:
+                self.lane['host']['page_size'] = size
+                loader = {**identity(accepted), 'os': 'Linux', 'arch': 'aarch64'}
+                self.lane['loader'] = loader
+                product['argv'] = [loader['path'], *original_argv]
+                self.assertEqual(self.read_profile()['cases']['pass'], [CASE])
+                self.assertEqual(validate_loader.call_args.args[1:], (
+                    'linux-arm64', self.lane['host'], self.handoff, loader, self.lane['loader_manifest']))
+
+                self.lane['loader'] = {**loader, **identity(refused)}
+                product['argv'][0] = str(refused)
+                row = self.read_profile()
+                self.assertEqual(row['cases']['pass'], [])
+                self.assertIn('Unexpected checkpoint original path', row['numeric_nan_profile']['error'])
+                validate_loader.assert_called_once()
 
     def test_late_exit_poll_alone_does_not_establish_a_watchdog_overrun(self):
         command = self.lane['cases']['product']['command']

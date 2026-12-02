@@ -5,8 +5,8 @@ from zipfile import ZipFile
 
 import node_oracle
 from core_gate import interval
-from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, record_path, require, selected_file,
-                             verify_host, verify_receipt_lineage)
+from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, host_logs, record_path, require,
+                             selected_file, verify_host, verify_receipt_lineage)
 from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
 from node_buffer_acceptance import node_environment
 from startup import check_ci_commit
@@ -15,7 +15,7 @@ from workflow_support import identity
 
 SCOPE = 'numeric-nan-profile'
 CASE = '10-numeric-nan-profile'
-TARGETS = ('linux-x64', 'win-x64')
+TARGETS = tuple(node_oracle.TARGETS)
 CLI = 'sdk/artifacts/qaplet.com'
 MEMBER = 'sdk/node-buffer/numeric-nan-profile.mjs'
 SOURCE = 'tests/fixtures/node-buffer/numeric-nan-profile.mjs'
@@ -80,7 +80,7 @@ def verified_oracle(originals, lane, directory, target, acquisition):
 
 def run(args, output, supply, loader, report, lineage, originals):
     cli = supply / CLI
-    report.update(evidence_directory=str(output), product=identity(cli), host_logs={}, cases={})
+    report.update(evidence_directory=str(output), product=identity(cli), host_logs=host_logs(report['commands']), cases={})
     _, fixture = verified_supply(originals, report, lineage)
     if loader:
         cli.chmod(cli.stat().st_mode | 0o111)
@@ -138,9 +138,15 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         validate_loader(originals, target, lane['host'], handoff, None, manifest)
         loader_prefix = []
     else:
+        host = lane['host']
+        system, arch = node_oracle.TARGETS[target]
+        require((loader['os'], loader['arch']) == (system, arch), 'NaN profile loader metadata differs from native host')
+        official_arm = target == 'linux-arm64' and host['page_size'] != 65536
+        loader_dir = supply / ('official-arm64' if official_arm else 'loaders')
+        suffix = '.macho' if system == 'Darwin' else '.elf'
         selected_file(originals, manifest, supply / 'loaders/helpers.json')
-        selected_file(originals, loader, supply / 'loaders/ape-x86_64.elf')
-        validate_loader(originals, target, lane['host'], handoff, loader, manifest)
+        selected_file(originals, loader, loader_dir / ('ape-' + arch + suffix))
+        validate_loader(originals, target, host, handoff, loader, manifest)
         loader_prefix = [loader['path']]
     oracle = verified_oracle(originals, lane, directory, target, acquisition)
     launch = {'product': [*loader_prefix, lane['product']['path'], 'run', '--compat=node'], 'oracle': oracle}
