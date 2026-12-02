@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"node events line %d: %s\n",__LINE__,#x);return 1;}} while(0)
-typedef struct {unsigned checks,marks;uint64_t baseline;int warning_handles;} observation;
+typedef struct {unsigned checks,marks,collections;uint64_t baseline;int warning_handles;} observation;
 static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;observation *o=opaque;qaplet_node_resource_snapshot s=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
@@ -20,6 +20,14 @@ static qaplet_code observe(qaplet_runtime *r,uint64_t call,size_t argc,const qap
      (o->warning_handles && !o->checks && limits.native_handles!=limits.m2_limits.native_handles))return QAPLET_HOST_ERROR;
   ++o->checks;return QAPLET_OK;
 }
+#ifdef EVENT_GC_PROBE
+extern int qaplet_test_events_collect(void);
+static qaplet_code collect(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
+  if(!qaplet_test_events_collect())return QAPLET_HOST_ERROR;
+  ++((observation *)opaque)->collections;
+  return observe(r,call,argc,argv,opaque);
+}
+#endif
 static qaplet_code stop(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *opaque){
   (void)call;(void)argc;(void)argv;(void)opaque;return qaplet_request_stop(r,NULL);
 }
@@ -48,15 +56,18 @@ static int run_case(const char *mode,const char *file){
   }
   int failed=!strcmp(mode,"--failed"),stopped=!strcmp(mode,"--stop");
   int gc=!strcmp(mode,"--gc");
-  /* Leave room for the current built-ins, then use real guest allocations to
-   * exhaust the engine cap or collect more cycles than the listener limit. */
+#ifdef EVENT_GC_PROBE
+  if(!gc)return 2;
+#else
+  if(gc)return 2;
+#endif
+  /* Leave room for the built-ins before exhausting the engine heap cap. */
   if(failed)c.base.limits.engine_heap_bytes=12*1024*1024;
-  if(gc)c.base.limits.engine_heap_bytes=24*1024*1024;
   qaplet_runtime *r=NULL;qaplet_code creation=qaplet_create_m3_with_resources(&c,&l,&r,NULL,NULL);
   if(creation)fprintf(stderr,"public factory code %d\n",creation);
   CHECK(creation==QAPLET_OK);
   qaplet_snapshot core=QAPLET_SNAPSHOT_INIT;
-  if(failed || gc)CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_OPEN &&
+  if(failed)CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK && core.lifecycle==QAPLET_OPEN &&
     core.limits.engine_heap_bytes==c.base.limits.engine_heap_bytes && core.engine_current_bytes>0 &&
     core.engine_current_bytes<c.base.limits.engine_heap_bytes);
   qaplet_io_operation held=QAPLET_IO_OPERATION_INIT;
@@ -68,12 +79,19 @@ static int run_case(const char *mode,const char *file){
   qaplet_node_resource_snapshot baseline=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_node_resource_snapshot(r,&baseline,NULL)==QAPLET_OK && baseline.listeners_current==1);
   observation o={.baseline=baseline.listeners_current,.warning_handles=warning_handles};
-  qaplet_host_export exports[5]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT};
+  qaplet_host_export exports[]={QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT,QAPLET_HOST_EXPORT_INIT
+#ifdef EVENT_GC_PROBE
+    ,QAPLET_HOST_EXPORT_INIT
+#endif
+  };
   const char *names[]={"check","stop","mark"};qaplet_host_function functions[]={observe,stop,mark};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
-  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=5;
+  qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:ee";module.name_length=7;module.exports=exports;module.export_count=sizeof(exports)/sizeof(exports[0]);
   exports[3].name="baseline";exports[3].name_length=8;exports[3].kind=QAPLET_HOST_CONSTANT;exports[3].value.type=QAPLET_VALUE_DOUBLE;exports[3].value.number=o.baseline;
   exports[4].name="holdNativeHandle";exports[4].name_length=16;exports[4].kind=QAPLET_HOST_CONSTANT;exports[4].value.type=QAPLET_VALUE_BOOL;exports[4].value.boolean=warning_handles;
+#ifdef EVENT_GC_PROBE
+  exports[5].name="collect";exports[5].name_length=7;exports[5].kind=QAPLET_HOST_FUNCTION;exports[5].function=collect;exports[5].userdata=&o;
+#endif
   CHECK(qaplet_register_host_module(r,&module,NULL)==QAPLET_OK);
   qaplet_progress p=QAPLET_PROGRESS_INIT;
   qaplet_diagnostic detail=QAPLET_DIAGNOSTIC_INIT;char message[1024];detail.message=message;detail.capacity=sizeof(message);
@@ -83,6 +101,7 @@ static int run_case(const char *mode,const char *file){
   if(code!=expected)fprintf(stderr,"public entry code %d expected %d: %s\n",code,expected,message);
   CHECK(code==expected);
   CHECK(o.checks && !o.marks);
+  if(gc)CHECK(o.collections==4);
   qaplet_node_resource_snapshot resources=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(r,&core,NULL)==QAPLET_OK);
   if(failed || stopped){
@@ -122,6 +141,8 @@ static int run_case(const char *mode,const char *file){
   qaplet_m2_snapshot retired=QAPLET_M2_SNAPSHOT_INIT;
   CHECK(qaplet_get_m2_snapshot(r,&retired,NULL)==QAPLET_OK && !retired.native_handles && !retired.native_uncertain_handles);
   CHECK(qaplet_destroy(r,NULL)==QAPLET_OK);
-  printf("EventEmitter public C %s: listener quota, first cause, no cleanup callbacks, quiescent destruction: pass\n",mode);return 0;
+  if(gc)puts("EventEmitter controlled engine GC: reachable cycles, recovered listener quota, quiescent destruction: pass");
+  else printf("EventEmitter public C %s: listener quota, first cause, no cleanup callbacks, quiescent destruction: pass\n",mode);
+  return 0;
 }
 int main(int argc,char **argv){return argc==3 ? run_case(argv[1],argv[2]) : 2;}

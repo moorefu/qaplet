@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 import m3_checkpoint_c as public_c
+from sdk_node_events import GC_FLAGS, GC_HOST, GC_MARKER, GC_SCOPE, GC_SOURCE, GC_WRAPS, LISTENER_HOST
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, host_logs,
                              native_launcher, record_path, require, selected_file, verify_receipt_lineage)
 from m3_format_c import compile_consumer
@@ -26,17 +27,17 @@ WARNING_LINE = re.compile(WARNING_PREFIX + rb'[^\r\n]+\n')
 CONTROLLED = 'controlled-tls-helper-exit'
 LISTENERS = '05-sdk-listeners'
 RETIREMENT = '05-warning-retirement'
-LISTENER_HOST = 'qaplet-node-events'
 RETIREMENT_HOST = 'qaplet-warning-retirement'
 
 REVIEWED_SOURCES = {
-    'sdk_node_events.c': '28e8d39dbfabb7adcd9c79de25111aef58cd7cd9da5f97ab72f86beee0efb173',
+    'sdk_node_events.c': '728b1ee257aa7112262a87a1c285600f81595b56a2e12ebe179497e769378c15',
+    'sdk_node_events_gc.c': '2693c0bd8438a312f0a7a6340ae1c96be57c3ca28035646ba5d431ec1bbed9da',
     'sdk_node_warning_retirement.c': '5048535943678de1072535660867670c74770261659bd2a0760ebb2ee619cb80',
 }
 REVIEWED_FIXTURES = {
     'default-limits': 'b4d28443d0862c03386054e7369d413089629b36123c3582362c71629478f2d1',
     'failed': '298e6a93396ad547158dc00bfd763435fb00181107106a2297a4a4576e366f8b',
-    'gc': 'f9b1e43f933ad1a207a2058bf9c8a7941e69de569650b734cd3142cbe80d1711',
+    'gc': '41b0b2cfbdebc9683bf9620d9e0f35ea14155a7d0ad87192201028ffc897a3b6',
     'limits': '638c0fdb9c8f4aeb81942a810d9c24596ab21286fb0caa798ac99679c1169a63',
     'once-notifications': '0183c2928c69fecc88a79a5a973fcebce74e836ae482f7d2523f8d57ff6ed78b',
     'remove-all-accounting': '6d56cb18e820fe4457693b0840bb1d37edd3b5de26920fd9375709d32bcc68f5',
@@ -61,6 +62,7 @@ class EventCase:
     warnings: int = 0  # -1 means one or more, with the count depending on the actual resource budget.
     target: str | None = None
     companions: tuple = ()
+    host: str = LISTENER_HOST
 
     @property
     def members(self):
@@ -74,6 +76,8 @@ class EventCase:
     def stdout(self):
         if self.kind == CONTROLLED:
             return (RETIREMENT_MARKER,)
+        if self.kind == GC_SCOPE:
+            return (GC_MARKER,)
         marker = (
             f'EventEmitter public C --{self.mode}: listener quota, first cause, no cleanup callbacks, '
             'quiescent destruction: pass\n').encode('ascii')
@@ -93,24 +97,21 @@ class EventCase:
 
 @dataclass(frozen=True)
 class EventLane:
-    scope: str
+    spec: PackageBuild
     contract: str
-    host: str
-    source: str
-    repo_source: str
     cases: dict
-    wraps: tuple = ()
+    kind: str = 'external-public-sdk'
 
     @property
-    def spec(self):
-        return PackageBuild(self.scope, FIXTURES,
-                            tuple(dict.fromkeys(Path(member).name for case in self.cases.values()
-                                                for member in case.members)),
-                            {self.host: (self.source, self.repo_source, self.wraps)}, 'event_consumers')
+    def scope(self):
+        return self.spec.scope
 
     def reviewed_inputs(self):
-        source = ROOT / 'tests/native' / self.repo_source
-        require(identity(source)['sha256'] == REVIEWED_SOURCES[source.name], f'Reviewed EventEmitter Host changed: {source.name}')
+        for name in set(self.spec.input_sources().values()):
+            if name.startswith('tests/native/'):
+                source = ROOT / name
+                require(identity(source)['sha256'] == REVIEWED_SOURCES[source.name],
+                        f'Reviewed EventEmitter Host input changed: {source.name}')
         for case in self.cases.values():
             for name, member in zip((case.fixture, *case.companions), case.members, strict=True):
                 fixture = ROOT / 'tests/fixtures' / Path(member).relative_to('sdk')
@@ -137,10 +138,10 @@ class EventLane:
         build_ref = identity(supply / self.spec.receipt)
         report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
         _, artifacts, fixtures = self.verify_build(originals, build_ref, report['lineage'], lineage)
-        artifact = artifacts[self.host]
         if loader:
-            artifact.chmod(artifact.stat().st_mode | 0o111)
-        artifact_ref = identity(artifact)
+            for artifact in artifacts.values():
+                artifact.chmod(artifact.stat().st_mode | 0o111)
+        artifact_refs = {host: identity(artifact) for host, artifact in artifacts.items()}
         environment = node_environment()
         for name, case in self.applicable(report['target']).items():
             here = output / 'cases' / name
@@ -148,7 +149,7 @@ class EventLane:
             # The native CI transports archive only files.
             (here / 'case-cwd.txt').write_bytes(b'EventEmitter C working directory.\n')
             fixture, *companions = [identity(fixtures[member]) for member in case.members]
-            row = dict(kind=case.kind, artifact=artifact_ref, fixture=fixture, companions=companions)
+            row = dict(kind=case.kind, artifact=artifact_refs[case.host], fixture=fixture, companions=companions)
             row['command'] = supervised(case.arguments(loader, row), here, TIMEOUT, environment,
                                         OUTPUT_LIMIT, stdio='regular-files')
             report['cases'][name] = row
@@ -202,8 +203,8 @@ class EventLane:
             try:
                 require(name not in errors, errors.get(name))
                 row, raw, here = recorded[name], prepared[name], directory / 'cases' / name
-                artifact = selected_file(originals, row['artifact'], build_root / ARTIFACTS / (self.host + '.com'))
-                require(artifact == artifacts[self.host], 'EventEmitter used a different audited Host')
+                artifact = selected_file(originals, row['artifact'], build_root / ARTIFACTS / (case.host + '.com'))
+                require(artifact == artifacts[case.host], 'EventEmitter used a different audited Host')
                 for ref, member in zip((row['fixture'], *row['companions']), case.members, strict=True):
                     fixture = selected_file(originals, ref, build_root / 'inputs' / member)
                     require(fixture == fixtures[member], 'EventEmitter used a different sealed fixture')
@@ -214,18 +215,24 @@ class EventLane:
 
         statuses = {row['status'] for row in outcomes.values()}
         status = 'fail' if 'fail' in statuses else 'not_run' if 'not_run' in statuses else 'pass'
-        return {'contracts': {self.contract: {'status': status, 'kind': 'external-public-sdk' if not self.wraps else CONTROLLED,
+        return {'contracts': {self.contract: {'status': status, 'kind': self.kind,
                                              'observations': outcomes}}}
 
 
-SDK_LISTENERS = EventLane(
-    'event-listeners-c', LISTENERS, LISTENER_HOST, 'host-node-events.c', 'sdk_node_events.c',
+def event_lane(scope, contract, cases, hosts, *, kind='external-public-sdk', **build_options):
+    fixtures = tuple(dict.fromkeys(Path(member).name for case in cases.values() for member in case.members))
+    spec = PackageBuild(scope, FIXTURES, fixtures, hosts, 'event_consumers', **build_options)
+    return EventLane(spec, contract, cases, kind)
+
+
+SDK_LISTENERS = event_lane(
+    'event-listeners-c', LISTENERS,
     {case.mode: case for case in (
         EventCase('limits', 'limits'),
         EventCase('default-limits', 'default'),
         EventCase('stop', 'stop'),
         EventCase('failed', 'failed', 'engine-allocation-limit'),
-        EventCase('gc', 'gc', 'engine-gc-pressure'),
+        EventCase('gc', 'gc', GC_SCOPE, host=GC_HOST),
         EventCase('remove-all-accounting', 'remove-all',
                   companions=('remove-all-reentry', 'remove-all-three', 'once-notifications')),
         EventCase('warning-native', 'warning-native', warnings=-1),
@@ -235,10 +242,14 @@ SDK_LISTENERS = EventLane(
         EventCase('warning-busy', 'warning-busy', stderr_prefix=b'W', warnings=1),
         EventCase('warning-room', 'warning-handles', target='win-x64'),
     )},
+    {LISTENER_HOST: ('host-node-events.c', 'sdk_node_events.c', ()),
+     GC_HOST: ('host-node-events.c', 'sdk_node_events.c', GC_WRAPS)},
+    compile_defines={GC_HOST: GC_FLAGS},
+    extra_sources={GC_HOST: ((GC_SOURCE, 'sdk_node_events_gc.c'),)},
 )
-WARNING_RETIREMENT = EventLane(
-    'event-warning-retirement', RETIREMENT, RETIREMENT_HOST, 'node-warning-retirement.c',
-    'sdk_node_warning_retirement.c',
-    {'helper-exit': EventCase('warning', None, CONTROLLED, warnings=1)},
-    ('pthread_create',),
+WARNING_RETIREMENT = event_lane(
+    'event-warning-retirement', RETIREMENT,
+    {'helper-exit': EventCase('warning', None, CONTROLLED, warnings=1, host=RETIREMENT_HOST)},
+    {RETIREMENT_HOST: ('node-warning-retirement.c', 'sdk_node_warning_retirement.c', ('pthread_create',))},
+    kind=CONTROLLED,
 )

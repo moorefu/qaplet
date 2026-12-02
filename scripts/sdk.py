@@ -108,6 +108,7 @@ HOST_UNITS = (
     ("tests/native/sdk_m3_cjs_faults.c", "m3-cjs-faults.c", None, None),
     ("tests/native/sdk_m3_cjs.c", "host-m3-cjs.c", "m3-cjs.o", "host-m3-cjs-compile"),
     ("tests/native/sdk_node_events.c", "host-node-events.c", None, None),
+    ("tests/native/sdk_node_events_gc.c", "host-node-events-gc.c", None, None),
     ("tests/native/sdk_node_warning_retirement.c", "node-warning-retirement.c", None, None),
     ("tests/native/sdk_node_resources.c", "host-node-resources.c", None, None),
     ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
