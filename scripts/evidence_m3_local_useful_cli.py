@@ -364,10 +364,25 @@ def verify_file_timeout(originals, command, cwd, stdio):
                    and cleanup["complete"] is True and type(cleanup["active_processes"]) is int
                    and cleanup["active_processes"] == 0,
                    "Supplemental supervisor timeout differs from the original")
-    if "leader_pid" not in cleanup:
+    membership_fields = {"leader_pid", "job_process_ids_before_cleanup", "live_job_members_before_cleanup"}
+    if membership_fields.isdisjoint(cleanup):
+        # The producer skips the membership query while the leader is running.
+        matrix.require(retained == 0, "Supplemental Job membership evidence is missing for retained processes")
         return "unverified"
+    matrix.require(membership_fields <= cleanup.keys(), "Supplemental Job membership evidence is incomplete")
     leader = cleanup["leader_pid"]
     matrix.require(type(leader) is int and leader == pid, "Supplemental Job leader PID differs from the timed-out command")
+    pids = cleanup["job_process_ids_before_cleanup"]
+    matrix.require(isinstance(pids, list) and all(type(member) is int and member > 0 for member in pids)
+                   and len(set(pids)) == len(pids), "Supplemental Job membership evidence has invalid process IDs")
+    job_pids = set(pids)
+    live = cleanup["live_job_members_before_cleanup"]
+    matrix.require(isinstance(live, list) and len(live) == retained and all(
+        isinstance(member, dict) and member.keys() == {"pid", "image"}
+        and type(member["pid"]) is int and member["pid"] != leader and member["pid"] in job_pids
+        and (member["image"] is None or isinstance(member["image"], str))
+        for member in live) and len({member["pid"] for member in live}) == retained,
+        "Supplemental Job membership evidence differs from its retained live processes")
     return "verified"
 
 

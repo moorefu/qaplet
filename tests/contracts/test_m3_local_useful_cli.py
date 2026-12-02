@@ -98,12 +98,53 @@ class LocalUsefulCLITimeoutContract(unittest.TestCase):
 
     def test_job_cleanup_belongs_to_the_exact_timed_out_process(self):
         cleanup = self.command['supervisor_cleanup']
+        cleanup.update(job_process_ids_before_cleanup=[], live_job_members_before_cleanup=[])
         for invalid in (2, None, True, 1.0):
             cleanup['leader_pid'] = invalid
             with self.subTest(leader_pid=invalid), self.assertRaisesRegex(ValueError, 'Job leader PID'):
                 self.replay()
         cleanup['leader_pid'] = 1
         self.assertEqual(self.replay(), 'verified')
+
+    def test_partial_job_membership_cannot_verify_cleanup_ownership(self):
+        cleanup = self.command['supervisor_cleanup']
+        membership = {'leader_pid': 1, 'job_process_ids_before_cleanup': [], 'live_job_members_before_cleanup': []}
+        cleanup.update(membership)
+        for field, value in membership.items():
+            del cleanup[field]
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, 'Job membership evidence'):
+                self.replay()
+            cleanup[field] = value
+        for field in membership:
+            del cleanup[field]
+        cleanup['retained_processes_before_cleanup'] = 1
+        with self.assertRaisesRegex(ValueError, 'Job membership evidence'):
+            self.replay()
+
+    def test_job_membership_matches_retained_live_processes(self):
+        cleanup = self.command['supervisor_cleanup']
+        live = [{'pid': 2, 'image': None}, {'pid': 3, 'image': 'worker.exe'}]
+        cleanup.update(leader_pid=1, job_process_ids_before_cleanup=[2, 3, 4],
+                       live_job_members_before_cleanup=live, retained_processes_before_cleanup=2)
+        self.assertEqual(self.replay(), 'verified')
+        for field, invalid in (
+            ('job_process_ids_before_cleanup', None),
+            ('job_process_ids_before_cleanup', [True, 2, 3]),
+            ('job_process_ids_before_cleanup', [2, 2, 3]),
+            ('job_process_ids_before_cleanup', [2]),
+            ('live_job_members_before_cleanup', None),
+            ('live_job_members_before_cleanup', [{'pid': 2, 'image': None}] * 2),
+            ('live_job_members_before_cleanup', [live[0], {'pid': 1, 'image': None}]),
+            ('live_job_members_before_cleanup', [live[0], {'pid': 3.0, 'image': None}]),
+            ('live_job_members_before_cleanup', [live[0], {'pid': 3, 'image': 5}]),
+            ('live_job_members_before_cleanup', [live[0], {'pid': 3}]),
+            ('retained_processes_before_cleanup', 1),
+        ):
+            original = cleanup[field]
+            cleanup[field] = invalid
+            with self.subTest(field=field, invalid=invalid), self.assertRaisesRegex(ValueError, 'Job membership evidence'):
+                self.replay()
+            cleanup[field] = original
 
     def test_denied_destination_requires_typed_regular_file_observations(self):
         for invalid in ([True, True], [True, False, True], [1, True, True], {'stdin': True}, None):

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Read original native Clack terminal observations without launching the wizard again."""
 import errno
-import json
 
 from core_gate import require
 from m3_native_matrix import distinct_file_ids, recorded_path, same, same_actual_leaf
@@ -10,7 +9,7 @@ from node_clack import CASES, FIXTURES, SDK_CASES, SDK_COMMON, compare_filesyste
 from node_clack_terminal import TERMINAL_BUDGET, WINDOWS_JOB_BUDGET, outcomes
 from node_oracle import TARGETS as NATIVE_TARGETS, require_native_host
 from node_tty_evidence import posix_status_flags_restored
-from workflow_support import identity
+from workflow_support import identity, parse_evidence_json
 
 TARGETS = tuple(NATIVE_TARGETS)
 HOST_FACTS = ('os', 'cpu', 'execution_arch', 'kernel', 'page_size', 'execution_mode', 'measurement')
@@ -103,7 +102,7 @@ def terminal_actions(actions, case, windows):
 def replay_file_error(originals, result, path, config_operand, windows):
     filesystem = result['evidence']['filesystem_error']
     raw = original_file(originals, filesystem['record'], path / 'clack-error.json')
-    error = json.loads(raw.read_bytes())
+    error = parse_evidence_json(raw.read_bytes())
     pid = error['processPid']
     fields = error['fields']
     raw_path = fields['path']['value']
@@ -124,6 +123,7 @@ def replay_file_error(originals, result, path, config_operand, windows):
 
 
 def check_posix_reap(cleanup, legacy):
+    require('error' not in cleanup, 'Clack PTY cleanup error contradicts natural reap')
     if legacy and not {'process_reaped', 'forced_group_actions'} & cleanup.keys():
         return
     require(cleanup.get('process_reaped') is True, 'Missing successful Clack PTY child reap')
@@ -149,7 +149,7 @@ def replay_case(originals, observation, path, raw, case, launch, host, target, c
     capture(observation['runner_stdout'], 'runner-stdout.bin')
     capture(observation['runner_stderr'], 'runner-stderr.bin')
     result_path = capture(observation['report'], 'report.json')
-    result = json.loads(result_path.read_bytes())
+    result = parse_evidence_json(result_path.read_bytes())
     config = path / ('missing/config.json' if case == 'save-error' else 'config.json')
     recorded_config = str(recorded_path(raw) / config.relative_to(path).as_posix())
     require([recorded_path(part) for part in result['argv']] ==
@@ -171,9 +171,9 @@ def replay_case(originals, observation, path, raw, case, launch, host, target, c
         require(isinstance(before, list) and len(before) == 5, 'Missing native Console mode')
         restored = before == after and len(cleanup['processes_after']) == 1 and cleanup['processes_after'][0] > 0
         frames = capture(result['evidence']['console_frames'], 'console-frames.json')
-        require(replay_console(json.loads(frames.read_bytes())) == transcript, 'Console transcript differs from raw frames')
+        require(replay_console(parse_evidence_json(frames.read_bytes())) == transcript, 'Console transcript differs from raw frames')
         job_path = capture(observation['console_job'], 'report.job.json')
-        console_job = json.loads(job_path.read_bytes())
+        console_job = parse_evidence_json(job_path.read_bytes())
         job = console_job['job']
         require(console_job['timed_out'] is False and console_job['budget_seconds'] == WINDOWS_JOB_BUDGET
                 and console_job['launcher_exit'] == 0 and console_job['held_prompt'] is False

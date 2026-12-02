@@ -48,8 +48,10 @@ class ClackPTYReplayContract(unittest.TestCase):
         path.write_bytes(data)
         return identity(path)
 
-    def replay(self, **kwargs):
-        self.observation['report'] = self.raw_file('report.json', json.dumps(self.result).encode())
+    def replay(self, *, report_bytes=None, **kwargs):
+        if report_bytes is None:
+            report_bytes = json.dumps(self.result).encode()
+        self.observation['report'] = self.raw_file('report.json', report_bytes)
         return replay_case(Originals([]), self.observation, self.path, self.path, 'eof', self.launch,
                            self.host, 'linux-x64', [], **kwargs)
 
@@ -64,6 +66,17 @@ class ClackPTYReplayContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'PTY child reap'):
             self.replay()
 
+    def test_cleanup_error_contradicts_natural_reap(self):
+        cleanup = self.result['cleanup']
+        for legacy in (False, True):
+            if legacy:
+                del cleanup['process_reaped'], cleanup['forced_group_actions']
+            self.assertEqual(self.replay(legacy_posix_cleanup=legacy), self.checks)
+            cleanup['error'] = 'PTY retirement failed'
+            with self.subTest(legacy=legacy), self.assertRaisesRegex(ValueError, 'PTY cleanup error'):
+                self.replay(legacy_posix_cleanup=legacy)
+            del cleanup['error']
+
     def test_successful_forced_group_signal_contradicts_natural_reap(self):
         cleanup = self.result['cleanup']
         action = {'operation': 'killpg', 'pgid': 42, 'signal': 'SIGKILL', 'result': errno.ESRCH}
@@ -73,3 +86,9 @@ class ClackPTYReplayContract(unittest.TestCase):
             action['result'] = result
             with self.subTest(result=result), self.assertRaisesRegex(ValueError, 'PTY forced group'):
                 self.replay()
+
+    def test_rehashed_report_cannot_hide_a_conflicting_process_reap(self):
+        report = json.dumps(self.result).encode()
+        conflicting = report.replace(b'"process_reaped": true', b'"process_reaped": false, "process_reaped": true')
+        with self.assertRaisesRegex(ValueError, 'Duplicate JSON key: process_reaped'):
+            self.replay(report_bytes=conflicting)
