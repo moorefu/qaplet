@@ -156,7 +156,12 @@ def verify_oracle(originals, oracle, directory, target, *, independent_acquisiti
     else:
         paths = [originals.file(independent_acquisition), acquisition_path]
         for name, original in refs.items():
-            paths.append(selected_file(originals, original, record_path(original['path'])))
+            if name == node_oracle.LOCK.name:
+                # Strict replay mounts the provider's separately uploaded lock
+                # at its recorded Git path after binding it to the frozen source.
+                paths.append(originals.file(original))
+            else:
+                paths.append(selected_file(originals, original, record_path(original['path'])))
             staged = directory / name
             paths.append(selected_file(originals, {**original, 'path': str(staged)}, staged))
         distinct_file_ids(paths)

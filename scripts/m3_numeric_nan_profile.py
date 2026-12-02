@@ -42,7 +42,8 @@ def verified_supply(originals, lane, handoff):
     recipe = {entry['path']: fingerprint(entry) for entry in producer['sdk_recipe']['files']}
     require(recipe[SOURCE] == FIXTURE and fingerprint(identity(ROOT / SOURCE)) == FIXTURE,
             'NaN profile fixture differs from the reviewed SDK recipe')
-    require(recipe['scripts/node_oracle.py'] == fingerprint(identity(node_oracle.__file__)),
+    supervisor = originals.product_checkout / 'scripts/node_oracle.py'
+    require(recipe['scripts/node_oracle.py'] == fingerprint(identity(supervisor)),
             'NaN profile supervisor differs from the reviewed SDK recipe')
     member, = (entry for entry in producer['package']['members'] if entry['file'] == MEMBER)
     with ZipFile(archive) as package:

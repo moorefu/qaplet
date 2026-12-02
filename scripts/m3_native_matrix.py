@@ -1447,7 +1447,8 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 verify_pre_readline_pipe_driver(originals, handoff, supplier, source, frozen_files)):
             originals.file(source)
             continue
-        require(same(source, identity(ROOT / "scripts" / filename)), "Supervisor differs from the reviewed source")
+        require(same(source, identity(originals.product_checkout / "scripts" / filename)),
+                "Supervisor differs from the frozen product source")
         originals.file(source)
     if not historical:
         require(same(frozen_files["scripts/node_oracle.py"], receipt["supervisor_inputs"][0]),
