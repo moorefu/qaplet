@@ -27,7 +27,6 @@ import zipfile
 
 from evidence import read_json
 from foundation import command, host_facts
-from startup import ci_facts
 from workflow_support import guard_evidence_outputs, identity, now, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +142,8 @@ def signing_fingerprints(stdout):
 
 
 def acquire(args, report):
+    from startup import ci_facts
+
     lock = load(LOCK)
     args.cache.mkdir(parents=True, exist_ok=True)
     ci = ci_facts()

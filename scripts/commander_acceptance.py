@@ -17,10 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from foundation import host_facts
-from m3_native_matrix import (check_command, check_invocation, require, same_actual_leaf,
-                              verify_suite_capture_uniqueness)
 import node_oracle
-import npm_inputs
 from workflow_support import guard_evidence_outputs, identity, now, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,6 +237,10 @@ def matching_outputs(case, left, right):
 
 
 def replay_cases(originals, report, raw, target, oracle_command, product_command, lock):
+    from m3_native_matrix import (check_command, check_invocation, require, same_actual_leaf,
+                                  verify_suite_capture_uniqueness)
+    import npm_inputs
+
     require(report['schema'] == 'qaplet.commander-acceptance.v1' and report['scope'] == 'public-cli-differential'
             and report['retained_case_workspaces'] is True and report['target'] == target
             and report['product_path'] == 'empty', 'Retained Commander CLI execution required')

@@ -36,7 +36,7 @@ def commander(case, side, command):
     fixture = suite.FILE_ERRORS if case.startswith('fields-') else None
     environment = {**os.environ, 'PATH': ''} if side == 'product' else dict(os.environ)
     body = suite.execute(selected, side, command, Path('/tmp/m3-platform/apps/node_modules'), Path.cwd(), Path.cwd(),
-                         environment, fixture)
+                         environment, fixture, retain=False)
     destination = Path.cwd() / selected.name / side / suite.DESTINATION
     body.update(variant=case, uid=os.getuid(), destination_bytes=save_bytes(destination))
     return body, all(body['checks'].values())
