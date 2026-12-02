@@ -1576,10 +1576,13 @@ class PathURLRouteContract(unittest.TestCase):
                                      case_ids)
                     self.assertEqual(report['path_url_windows']['status'], 'not_run')
                     self.assertIn(reason, report['path_url_windows']['reason'])
+                    self.assertEqual(report['windows_unc_cases'], {
+                        'status': 'not_run', 'reason': report['path_url_windows']['reason'],
+                    })
 
-    def test_invalid_windows_supplement_ci_preserves_ordinary_results(self):
+    def test_unavailable_or_invalid_windows_supplements_preserve_ordinary_results(self):
         from m3_native_matrix import MATRIX, PATH_URL, oracle_suite
-        from m3_path_url_cli import WINDOWS
+        from m3_path_url_cli import UNC_CASES, WINDOWS
         import node_oracle
 
         target = 'win-x64'
@@ -1634,13 +1637,15 @@ class PathURLRouteContract(unittest.TestCase):
                     patch('m3_native_matrix.replay_oracle_case', return_value={'status': 'pass'}),
                 ):
                     receipt['path_url_windows'] = evidence
+                    receipt['windows_unc_cases'] = evidence if expected_status == 'not_run' else {}
                     write_json(report, receipt)
                     outcomes = oracle_suite(Originals([]), identity(report), PATH_URL, target, handoff_ref,
                                             handoff, index, selected_acquisition)
                     self.assertEqual({key for key, value in outcomes.items() if value['status'] == 'pass'},
                                      {row['id'] for row in cases})
-                    self.assertEqual(outcomes[WINDOWS]['status'], expected_status)
-                    self.assertIn(message, outcomes[WINDOWS]['reason'])
+                    for case_id in (WINDOWS, *UNC_CASES):
+                        self.assertEqual(outcomes[case_id]['status'], expected_status)
+                        self.assertIn(message, outcomes[case_id]['reason'])
 
     def test_catalog_routes_the_ordinary_path_url_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1653,8 +1658,15 @@ class PathURLRouteContract(unittest.TestCase):
                     "08-identity", "08-params", "08-path-budgets", "08-path-errors", "08-path-lexical",
                     "08-path-normalize", "08-path-resolution", "08-url-construction", "08-url-errors",
                     "08-url-mutators", "08-url-representative"}
+        unc = {"07-cwd-unc": "tests/fixtures/modules/node-process-cwd-unc.mjs",
+               "28-unc-metadata-sync": "tests/fixtures/node-fs/unc-metadata-sync.mjs"}
         self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, expected | {"08-windows-current"})
+                          if case["route"] and case["route"]["suite"] == suite},
+                         expected | {"08-windows-current"} | unc.keys())
+        for case_id, fixture in unc.items():
+            self.assertEqual(cases[case_id]["source"], fixture)
+            self.assertEqual(cases[case_id]["applicable"], ["win-x64"])
+            self.assertEqual(cases[case_id]["route"], {"suite": suite, "cases": [case_id]})
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         self.assertEqual(set(entries), expected)
         for case_id in expected:
@@ -1728,7 +1740,8 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         metadata_suite = "tests/fixtures/node-fs/oracle-suite.json"
         for case_id, row in inventory["cases"].items():
             if case_id.startswith("28-") and case_id not in expected and row["route"]:
-                self.assertEqual(row["route"]["suite"], metadata_suite)
+                suite_name = "tests/fixtures/node-path-url/oracle-suite.json" if case_id == "28-unc-metadata-sync" else metadata_suite
+                self.assertEqual(row["route"]["suite"], suite_name)
 
 
     def prepare_raw_replay(self, suite, case_id, outputs=None, product_suffix=()):

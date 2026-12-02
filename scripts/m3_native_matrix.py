@@ -306,7 +306,9 @@ def catalog():
         "suite": m3_stream_oracle.SUITE,
         "cases": [case["id"] for case in m3_stream_oracle.cases() if case["api"] == "Writable"],
     }
-    oracle_cases[m3_path_url_cli.WINDOWS] = {"suite": PATH_URL, "cases": [m3_path_url_cli.WINDOWS]}
+    windows_path_cases = (m3_path_url_cli.WINDOWS, *m3_path_url_cli.UNC_CASES)
+    for case in windows_path_cases:
+        oracle_cases[case] = {"suite": PATH_URL, "cases": [case]}
     require(definitions[m3_inherit_pipe.CASE]["source"] == m3_inherit_pipe.SOURCE and
             definitions[m3_exit_finish.UNSETTLED_CASE]["source"] == m3_exit_finish.UNSETTLED_SOURCE,
             "Native process observation fixtures differ from the capability catalog")
@@ -404,10 +406,10 @@ def catalog():
     for case_id in m3_readline_terminal.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping Readline terminal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "readline_terminal", "targets": list(m3_readline_terminal.TARGETS)}
-    windows = cases[m3_path_url_cli.WINDOWS]
-    require(windows["source"] == m3_path_url_cli.SOURCES[m3_path_url_cli.WINDOWS]
-            and windows["applicable"] == [m3_path_url_cli.WINDOWS_TARGET],
-            "Windows Path/URL route differs from the capability declaration")
+    for case in windows_path_cases:
+        require(cases[case]["source"] == m3_path_url_cli.SOURCES[case]
+                and cases[case]["applicable"] == [m3_path_url_cli.WINDOWS_TARGET],
+                "Windows Path/URL or UNC route differs from the capability declaration")
     intrinsics = cases[m3_path_url_cli.INTRINSICS]
     require(intrinsics["route"] is None and intrinsics["source"] == m3_path_url_cli.SOURCES[m3_path_url_cli.INTRINSICS]
             and intrinsics["applicable"] == list(TARGETS),
@@ -725,7 +727,8 @@ def collect_oracle(args):
                     m3_path_url_cli.collect_windows(result, report.with_name(report.stem + "-windows"),
                                                     [executable, *result["flags"]], command[:-1])
                 except m3_path_url_cli.WindowsBackendUnavailable as error:
-                    result["path_url_windows"] = {"status": "not_run", "reason": str(error)}
+                    unavailable = {"status": "not_run", "reason": str(error)}
+                    result.update(path_url_windows=unavailable, windows_unc_cases=unavailable)
                     if current_ci:
                         result["status"] = "mismatch"
             if (name == m3_sync_files.SUITE and args.target == m3_sync_files.WINDOWS_TARGET
@@ -1655,6 +1658,23 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 [oracle["probe"], *commands])
         except CASE_REPLAY_ERRORS + (BuildError,) as error:
             outcomes[m3_path_url_cli.WINDOWS] = {"status": "invalid", "reason": str(error)}
+    if suite_name == PATH_URL and "windows_unc_cases" in receipt:
+        directory = report_path.with_name(report_path.stem + "-windows")
+        try:
+            require(same_actual_leaf(originals.file(index["handoff"]), originals.file(handoff_ref)),
+                    "Windows UNC used a different selected supply")
+            cli = m3_checkpoint_c.selected_file(
+                originals, index["cli"], recorded_path(index["handoff"]["path"]).parent / m3_path_url_cli.CLI)
+            require(cli.samefile(originals.file(handoff["primary_artifacts"][0])),
+                    "Windows UNC used a different sealed product")
+            outcomes.update(m3_path_url_cli.replay_windows_unc(
+                originals, receipt, handoff, supplier, directory, target, oracle_route, route,
+                [oracle["probe"], *commands]))
+        except CASE_REPLAY_ERRORS + (BuildError, zipfile.BadZipFile) as error:
+            if target != m3_path_url_cli.WINDOWS_TARGET:
+                raise ValueError(str(error)) from error
+            outcomes.update({name: {"status": "invalid", "reason": str(error)}
+                             for name in m3_path_url_cli.UNC_CASES})
     if suite_name == MODULE_FORMAT and "module_format_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-module-format-cli")
         try:
@@ -2517,7 +2537,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             continue
         if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES
                 or case_id in m3_sync_files.WINDOWS_FIXTURES
-                or case_id == m3_path_url_cli.WINDOWS) and case_id not in cases:
+                or case_id in (m3_path_url_cli.WINDOWS, *m3_path_url_cli.UNC_CASES)) and case_id not in cases:
             # Historical or partial receipts can lack these supplemental executions.
             continue
         if case_id in m3_module_format_cli.ROUTES and all(name not in cases for name in route["cases"]):

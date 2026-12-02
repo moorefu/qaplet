@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Collect the original Windows Path/URL differential and controlled hardening."""
+"""Collect Windows Path/URL and UNC differentials and controlled hardening."""
 import os
 from pathlib import Path, PureWindowsPath
 from zipfile import ZipFile
@@ -17,9 +17,19 @@ SCOPE = "path-url-intrinsics"
 INTRINSICS = "08-controlled-intrinsics"
 WINDOWS = "08-windows-current"
 WINDOWS_TARGET = "win-x64"
+UNC_CWD = "07-cwd-unc"
+UNC_METADATA = "28-unc-metadata-sync"
+UNC_CASES = (UNC_CWD, UNC_METADATA)
+UNC_DIRECTORY = "unc-cases"
+UNC_MARKER = "child/.fixture"
+UNC_MARKER_BYTES = b"qaplet owned UNC child\n"
+UNC_FILE = "unc.txt"
+UNC_FILE_BYTES = b"seed"
 FIXTURES = "tests/fixtures/node-path-url"
 SOURCES = {INTRINSICS: f"{FIXTURES}/controlled-intrinsics.mjs",
-           WINDOWS: f"{FIXTURES}/windows-current.mjs"}
+           WINDOWS: f"{FIXTURES}/windows-current.mjs",
+           UNC_CWD: "tests/fixtures/modules/node-process-cwd-unc.mjs",
+           UNC_METADATA: "tests/fixtures/node-fs/unc-metadata-sync.mjs"}
 CLI = "sdk/artifacts/qaplet.com"
 STDIO = {"stdio": "regular-files"}
 TIMEOUT = 30
@@ -46,7 +56,7 @@ def check_fixture(originals, producer, handoff, case, source, workspace):
                 "Path/URL fixture differs from the sealed SDK member")
 
 
-def verify_side(originals, side, source, launcher, target, cwd, *, stdout=b""):
+def verify_side(originals, side, source, launcher, target, cwd, *, stdout=b"", effects=None):
     from m3_native_matrix import (case_file, distinct_file_ids, observed_leader_running_time,
                                   owned_directory, preflight_case_cleanup, preflight_complete_capture,
                                   raw_side, verify_package_tree)
@@ -74,12 +84,18 @@ def verify_side(originals, side, source, launcher, target, cwd, *, stdout=b""):
         name = "stdin.bin" if stream == "stdin" else stream + ".log"
         limit = len(stdout) if stream == "stdout" else 0
         paths.append(case_file(originals, ref, capture / name, local_capture / name, limit=limit, single_link=True))
+    effects = effects or {}
+    for name, expected in effects.items():
+        ref = side["files"][name]
+        path = case_file(originals, ref, cwd / name, local_cwd / name, limit=len(expected), single_link=True)
+        paths.append(path)
+        require(fingerprint(ref) == blob(expected), "Windows UNC effect differs from the contract")
     distinct_file_ids(paths)
     preflight_case_cleanup(originals, command, target, capture, local_capture, single_link=True)
     preflight_complete_capture(command)
-    raw_side(originals, side, STDIO, source, source, launcher, [], target, cwd)
+    raw_side(originals, side, {**STDIO, "files": list(effects)}, source, source, launcher, [], target, cwd)
     require(originals.file(raw["stdout"]).read_bytes() == stdout, "Path/URL stdout differs from the contract")
-    verify_package_tree(originals, str(cwd), fixture_name, ())
+    verify_package_tree(originals, str(cwd), fixture_name, effects)
     return {"raw": raw, "pid": command["pid"], "cwd": command["cwd"]}
 
 
@@ -161,6 +177,45 @@ def unc_path(cwd, system):
     return str(PureWindowsPath("//localhost/" + cwd.drive[0] + "$", *cwd.parts[1:]))
 
 
+def collect_windows_unc(report, directory, system, environment, oracle, product):
+    directory.mkdir()
+    result = report["windows_unc_cases"] = {}
+    for case in UNC_CASES:
+        root = directory / case
+        root.mkdir()
+        source = ROOT / SOURCES[case]
+        evidence = result[case] = {"source": identity(source), "runs": {}, "observations": {}}
+        effects = [] if case == UNC_CWD else [UNC_FILE]
+        for role, launcher in zip(ROLES, (product, oracle), strict=True):
+            cwd = root / role
+            env = environment.copy()
+            if case == UNC_CWD:
+                target = root / (role + "-target")
+                marker = target / UNC_MARKER
+                marker.parent.mkdir(parents=True)
+                marker.write_bytes(UNC_MARKER_BYTES)
+                alias = Path(unc_path(PureWindowsPath(target), PureWindowsPath(system)))
+                env["QAPLET_07_UNC"] = str(alias)
+                observation = {"unc": str(alias), "marker": identity(marker),
+                               "same_directory": alias.samefile(target),
+                               "same_child": (alias / "child").samefile(marker.parent)}
+            side = node_oracle.observe([*launcher, "{fixture}"], source, {**STDIO, "files": effects},
+                                       cwd, TIMEOUT, env, LIMIT)
+            evidence["runs"][role] = side
+            if case == UNC_METADATA:
+                alias = Path(unc_path(PureWindowsPath(cwd), PureWindowsPath(system))) / UNC_FILE
+                effect = cwd / UNC_FILE
+                observation = {"unc": str(alias), "same_file": alias.is_file() and alias.samefile(effect)}
+            evidence["observations"][role] = observation
+            command = side["command"]
+            if (side["status"] != "executed" or command["exit_code"] != 0
+                    or any(ref["size_bytes"] for ref in command["logs"].values())
+                    or (case == UNC_CWD and not (observation["same_directory"] and observation["same_child"]))
+                    or (case == UNC_METADATA and
+                        (not observation["same_file"] or effect.read_bytes() != UNC_FILE_BYTES))):
+                report["status"] = "mismatch"
+
+
 def collect_windows(report, directory, oracle, product):
     node_oracle.require_native_host(report["host"], WINDOWS_TARGET)
     require(os.name == "nt", "Windows Path/URL requires an actual Windows runner")
@@ -204,6 +259,13 @@ def collect_windows(report, directory, oracle, product):
             for side, expected in zip(observations, expected_stdout, strict=True)) or
             not all(item["same_directory"] for item in result["cwd_aliases"].values())):
         report["status"] = "mismatch"
+    collect_windows_unc(report, directory / UNC_DIRECTORY, system, environment, oracle, product)
+
+
+def check_windows_ci(evidence, supplier, acquisitions):
+    # Local execution can consume an independently obtained signed Node archive.
+    providers = (supplier,) if evidence.get("ci") is None and supplier.get("ci") is None else (supplier, acquisitions)
+    check_ci(evidence, *providers)
 
 
 def replay_windows(originals, receipt, handoff, supplier, directory, target, oracle, product, commands):
@@ -216,7 +278,7 @@ def replay_windows(originals, receipt, handoff, supplier, directory, target, ora
                 and evidence["reason"], "Unrun Windows Path/URL observation requires a reason")
         return evidence
     acquisitions = originals.read(receipt["acquisition"]["report"])
-    check_ci(evidence, supplier, acquisitions)
+    check_windows_ci(evidence, supplier, acquisitions)
     workspace = record_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
     source = evidence["source"]
     check_fixture(originals, supplier, handoff, WINDOWS, source, workspace)
@@ -249,3 +311,82 @@ def replay_windows(originals, receipt, handoff, supplier, directory, target, ora
         previous = end
         sides[role] = verify_side(originals, runs[role], source, launcher, target, cwd)
     return {"status": "pass", "comparison_status": "match", "parity": True, "runs": sides}
+
+
+def replay_windows_unc(originals, receipt, handoff, supplier, directory, target, oracle, product, commands):
+    from m3_native_matrix import (CASE_REPLAY_ERRORS, case_file, owned_directory, verify_package_tree,
+                                  verify_suite_capture_uniqueness)
+
+    require(target == WINDOWS_TARGET, "Windows UNC observation is out of scope for this target")
+    evidence = receipt["windows_unc_cases"]
+    if evidence.get("status") == "not_run":
+        require(evidence == receipt["path_url_windows"] and evidence.keys() == {"status", "reason"} and
+                isinstance(evidence["reason"], str) and evidence["reason"], "Missing Windows UNC backend reason")
+        return dict.fromkeys(UNC_CASES, evidence)
+    require(evidence.keys() <= set(UNC_CASES), "Unexpected Windows UNC case")
+    platform = receipt["path_url_windows"]
+    check_windows_ci(platform, supplier, originals.read(receipt["acquisition"]["report"]))
+    workspace = record_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+    directory = record_path(directory)
+    local = owned_directory(originals, directory.parent, originals.path(str(directory.parent)), directory)
+    system = PureWindowsPath(platform["system_root"])
+    require(str(system) == platform["system_root"] and ".." not in system.parts,
+            "Windows UNC SystemRoot is not canonical")
+    probe = platform["platform_source"]
+    selected_file(originals, probe, directory / PLATFORM_PROBE)
+    require(fingerprint(probe) == blob(PLATFORM_SOURCE), "Windows product platform probe changed")
+    verify_side(originals, platform["platform"], probe, product, target, directory / "platform",
+                stdout=(str(system) + "\n").encode())
+    probe_command = platform["platform"]["command"]
+    require(interval(receipt["oracle"]["probe"])[1] <= interval(probe_command)[0],
+            "Windows UNC ran before the Oracle runtime was verified")
+    supplement = directory / UNC_DIRECTORY
+    owned_directory(originals, directory, local, supplement)
+
+    outcomes = {}
+    for case in UNC_CASES:
+        if case not in evidence:
+            outcomes[case] = {"status": "not_run", "reason": "Missing Windows UNC case original"}
+            continue
+        try:
+            row = evidence[case]
+            source, runs, observations = row["source"], row["runs"], row["observations"]
+            check_fixture(originals, supplier, handoff, case, source, workspace)
+            require(runs.keys() == observations.keys() == set(ROLES), "Windows UNC requires both independent executions")
+            verify_suite_capture_uniqueness(
+                originals, [*commands, probe_command, *(runs[role]["command"] for role in ROLES)])
+            root = supplement / case
+            previous = interval(probe_command)[1]
+            sides = {}
+            for role, launcher in zip(ROLES, (product, oracle), strict=True):
+                side, observed = runs[role], observations[role]
+                cwd = root / role
+                start, end = interval(side["command"])
+                require(previous <= start, "Windows UNC command chronology differs")
+                previous = end
+                if case == UNC_CWD:
+                    owned = root / (role + "-target")
+                    alias = unc_path(PureWindowsPath(str(owned)), system)
+                    require(observed.keys() == {"unc", "marker", "same_directory", "same_child"} and
+                            observed["unc"] == alias and observed["same_directory"] is True and
+                            observed["same_child"] is True, "Missing actual Windows localhost UNC cwd or child")
+                    child = owned / "child"
+                    local_child = owned_directory(originals, directory, local, child)
+                    marker = observed["marker"]
+                    case_file(originals, marker, owned / UNC_MARKER, local_child / ".fixture",
+                              limit=len(UNC_MARKER_BYTES), single_link=True)
+                    require(originals.file(marker).read_bytes() == UNC_MARKER_BYTES, "Windows UNC child fixture differs")
+                    verify_package_tree(originals, str(owned), UNC_MARKER, ())
+                    effects = {}
+                else:
+                    alias = str(PureWindowsPath(unc_path(PureWindowsPath(str(cwd)), system)) / UNC_FILE)
+                    require(observed == {"unc": alias, "same_file": True} and observed["same_file"] is True,
+                            "Missing actual Windows localhost UNC metadata file")
+                    effects = {UNC_FILE: UNC_FILE_BYTES}
+                sides[role] = verify_side(originals, side, source, launcher, target, cwd, effects=effects)
+                sides[role]["unc"] = alias
+                sides[role]["files"] = side["files"]
+            outcomes[case] = {"status": "pass", "comparison_status": "match", "parity": True, "runs": sides}
+        except CASE_REPLAY_ERRORS as error:
+            outcomes[case] = {"status": "invalid", "reason": str(error)}
+    return outcomes
