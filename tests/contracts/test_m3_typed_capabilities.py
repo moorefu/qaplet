@@ -69,4 +69,3 @@ class TypedCapabilities(unittest.TestCase):
         row['builtin_capabilities']['ci'] = {**ci, 'run_attempt': '1'}
         typed.score(row)
         self.assertIn(typed.CASE, row['cases']['nonpassing'])
-

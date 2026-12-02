@@ -326,4 +326,3 @@ def score(row):
     elif statuses == {'pass'}:
         required['not_run'].remove(CASE)
         required['pass'].append(CASE)
-
