@@ -693,7 +693,7 @@
     {
       "id": "05-sdk-listeners",
       "source": "tests/native/sdk_node_events.c",
-      "seam": "package-only C listener quotas, stop/FAILED and ordinary GC"
+      "seam": "SDK C listener quotas, stop/FAILED and controlled engine GC"
     },
     {
       "id": "05-warning-retirement",
