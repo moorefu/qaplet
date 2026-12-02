@@ -443,6 +443,15 @@ def collect(directory, target, product, loader, oracle, flags):
             else:
                 with darwin_runtime(directory, roots, target, detail, commands):
                     collect_posix(directory, target, roots, rows, flags, privilege, commands, detail)
+        # Classify the outcomes after retaining both assertions and the runtime custody observations.
+        if hashes := commands.get(DARWIN_HASH):
+            read_capture(hashes)
+            require(hashes['supervisor_reason'] is None, 'Darwin source hash supervision did not complete')
+        for side, row in rows.items():
+            command = row['command']
+            output, errors = read_capture(command)
+            require(command['supervisor_reason'] is None and not output and not errors,
+                    f'Owned-root {side} assertions must complete silently')
     except (OSError, ValueError) as error:
         detail['failure'] = str(error)
         status = 'not_run' if not any('command' in row for row in rows.values()) else 'fail'
@@ -972,8 +981,8 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
     require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),
             'Owned root assertions ran before runtime provisioning preflight')
     if provisioning is not None:
-        require(hashes is None or interval(hashes)[1] <= interval(probe)[0],
-                'Darwin source hashes must precede the provisioning probe')
+        require(hashes is None or interval(hashes)[1] <= interval(ownership)[0],
+                'Darwin source hashes must precede cache ownership')
         require(interval(ownership)[1] <= interval(probe)[0], 'Darwin cache ownership must precede the provisioning probe')
         provisioning['cache_ownership'] = ownership['logs']
         provisioning['root_probe'] = probe['logs']

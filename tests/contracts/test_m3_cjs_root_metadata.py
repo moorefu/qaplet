@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Guard native CommonJS root metadata coverage."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import json
 import platform
 from pathlib import Path, PurePosixPath
@@ -151,6 +151,93 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     case.write(PurePosixPath(ref['path']), bytes(ref['size_bytes']))
                     with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
                         case.replay()
+
+    def test_passing_darwin_source_hashes_precede_cache_ownership(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            privilege = case.darwin_setup()
+            case.record['status'] = 'pass'
+            del case.record['details']['failure']
+            for member in case.record['details']['runtime'].values():
+                member['after'] = member['before']
+            argv = root_metadata.root_probe_argv(case.directory / 'oracle', case.target, privilege, [])
+            case.record['commands']['root-probe'] = case.capture(
+                'root-probe', argv, 7, stdout=json.dumps(root_metadata.probe_result(privilege)).encode())
+            for side, second in (('product', 9), ('oracle', 11)):
+                argv = root_metadata.root_command(side, case.target, case.directory / side, [], privilege=privilege)
+                case.record['sides'][side]['command'] = case.capture(side, argv, second, control=False)
+            self.assertEqual(case.replay()['status'], 'pass')
+
+            hashes = case.record['commands'][root_metadata.DARWIN_HASH]
+            for second in (3, 5):
+                with self.subTest(hash_started=second):
+                    hashes['started_at'] = f'2026-12-02T07:11:{second:02}+00:00'
+                    hashes['finished_at'] = f'2026-12-02T07:11:{second + 1:02}+00:00'
+                    with self.assertRaisesRegex(ValueError, 'Darwin source hashes must precede cache ownership'):
+                        case.replay()
+
+    def test_collector_classifies_observed_failures_after_both_assertions(self):
+        privilege = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+        hash_name = root_metadata.DARWIN_HASH
+        probe = "import os; os.write(1, " + repr(json.dumps(root_metadata.probe_result(privilege)).encode()) + ")"
+        cases = (
+            (hash_name, "import os, sys; os.write(2, b'hash error'); sys.exit(4)", 4, b'', b'hash error'),
+            (hash_name, 'import time; time.sleep(15)', None, b'', b''),
+            ('product', 'raise SystemExit(3)', 3, b'', b''),
+            ('oracle', "import os; os.write(1, b'unexpected')", 0, b'unexpected', b''),
+            ('oracle', "import os; os.write(2, b'unexpected')", 0, b'', b'unexpected'),
+            ('root-probe', 'raise SystemExit(5)', 5, b'', b''),
+            (None, None, 0, b'', b''),
+        )
+        supervise = root_metadata.node_oracle.supervised
+        for failed, program, code, stdout, stderr in cases:
+            with self.subTest(command=failed, program=program), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary).resolve()
+                payload = directory / 'payload'
+                payload.write_bytes(b'controlled test payload')
+                source = identity(payload)
+                digest_line = f"{source['sha256']}  {source['path']}\n".encode()
+                programs = {hash_name: 'import os; os.write(1, ' + repr(digest_line) + ')', 'root-probe': probe}
+                if failed:
+                    programs[failed] = program
+
+                @contextmanager
+                def setup_runtime(work, roots, target, detail, controls):
+                    runtime = {root_metadata.DYLD: {'source': source}}
+                    root_metadata.retain_darwin_inputs(work, runtime, detail, controls)
+                    yield
+
+                def run_fixture(argv, work, timeout, env, limit, stdio, *, cwd=None):
+                    selected = programs.get(work.name, 'pass')
+                    if work.name == failed and code is None:
+                        timeout = 0.5
+                    return supervise([sys.executable, '-c', selected], work, timeout, env, limit, stdio, cwd=cwd)
+
+                with (patch.object(root_metadata, 'select_privilege', return_value=privilege),
+                      patch.object(root_metadata, 'darwin_runtime', side_effect=setup_runtime),
+                      patch.object(root_metadata.node_oracle, 'supervised', side_effect=run_fixture)):
+                    reference = root_metadata.collect(directory / root_metadata.CASE, 'darwin-arm64',
+                                                      payload, [], payload, [])
+                record = json.loads(Path(reference['path']).read_bytes())
+                commands = record['commands']
+                assertions = {side: row['command'] for side, row in record['sides'].items() if 'command' in row}
+                if failed == 'root-probe':
+                    self.assertEqual(record['status'], 'not_run')
+                    self.assertEqual(assertions, {})
+                else:
+                    self.assertEqual(record['status'], 'fail' if failed else 'pass')
+                    self.assertEqual(set(assertions), {'product', 'oracle'})
+                    self.assertLessEqual(assertions['product']['finished_at'], assertions['oracle']['started_at'])
+                if failed:
+                    self.assertTrue(record['details']['failure'])
+                    command = (commands | assertions)[failed]
+                    self.assertIs(command['timed_out'], code is None)
+                    if code is not None:
+                        self.assertEqual(command['exit_code'], code)
+                    self.assertEqual(Path(command['stdout_log']).read_bytes(), stdout)
+                    self.assertEqual(Path(command['stderr_log']).read_bytes(), stderr)
+                else:
+                    self.assertNotIn('failure', record['details'])
 
     def test_posix_assertion_intervals_follow_product_then_oracle(self):
         with tempfile.TemporaryDirectory() as temporary:
