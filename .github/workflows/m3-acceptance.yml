@@ -152,6 +152,11 @@
           "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-exception-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the sealed-package public C JSON consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-json-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -496,6 +501,11 @@
           "name": "Replay public C exit and finish contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exit-finish-c"
+        },
+        {
+          "name": "Run the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane exception-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exception-c"
         },
         {
           "name": "Run sealed-package public C JSON contracts",

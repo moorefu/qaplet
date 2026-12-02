@@ -23,6 +23,7 @@ import m3_buffer_c
 import m3_builtin_capabilities
 import m3_checkpoint_c
 import m3_child_sdk_c
+import m3_exception_c
 import m3_exit_finish_c
 import m3_execution_c
 import m3_files_c
@@ -77,7 +78,8 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
-            m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_package_c.SCOPE: m3_package_c,
+            m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_exception_c.SCOPE: m3_exception_c,
+            m3_package_c.SCOPE: m3_package_c,
             m3_files_c.SCOPE: m3_files_c, m3_sync_files_c.SCOPE: m3_sync_files_c, m3_buffer_c.SCOPE: m3_buffer_c,
             m3_async_files_c.SCOPE: m3_async_files_c,
             m3_readline_c.SCOPE: m3_readline_c, m3_readline_terminal.SCOPE: m3_readline_terminal,

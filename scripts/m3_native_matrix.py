@@ -28,6 +28,7 @@ import m3_checkpoint_c
 import m3_child_sdk_c
 import m3_checkpoint_cli
 import m3_directory_os
+import m3_exception_c
 import m3_exit_finish
 import m3_exit_finish_c
 import m3_execution_c
@@ -302,6 +303,7 @@ def catalog():
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
                             ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+                            ("exception_c", m3_exception_c.CONTRACTS),
                             ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
                             ("relocated", m3_relocated.CONTRACTS),
                             ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
@@ -2048,7 +2050,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("process_view_c", m3_process_view_c),
                           ("process_diagnostics", m3_process_diagnostics),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
-                          ("exit_finish_c", m3_exit_finish_c), ("format_c", m3_format_c),
+                          ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
+                          ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
@@ -2092,7 +2095,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal,
-                                                     m3_execution_c)
+                                                     m3_execution_c, m3_exception_c)
                          else "controlled" if consumer is m3_format_faults_c else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
