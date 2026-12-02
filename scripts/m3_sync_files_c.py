@@ -7,7 +7,7 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, hos
                              record_path, require, selected_file, verify_receipt_lineage)
 from m3_files_c import FIXTURES, HOST, capture_graph, fixture_name
 from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
-from m3_sync_files import owned_directory, preflight_capture, preflight_file
+from m3_sync_files import (WINDOWS_FILEMAP, WINDOWS_TARGET, owned_directory, preflight_capture, preflight_file)
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit
@@ -146,4 +146,12 @@ def replay(originals, lane, handoff_ref, handoff, target):
             outcome.update(status='pass', raw=raw, graph=row['graph'])
         except (AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             outcome.update(status='fail', reason=str(error))
-    return {'ordinary': {CASE: outcome}}
+    outcomes = {CASE: outcome}
+    if target == WINDOWS_TARGET:
+        # The sealed C program checks the public handle snapshots and close/quiesce/destroy
+        # before emitting its marker. The verified graph includes the view-limit and growth effects.
+        mapped = outcomes[WINDOWS_FILEMAP] = dict(outcome)
+        if mapped['status'] == 'pass':
+            mapped['fixtures'] = {fixture_name(mode): row['fixtures'][fixture_name(mode)]
+                                  for mode in MODES if mode.startswith('windows-')}
+    return {'ordinary': outcomes}

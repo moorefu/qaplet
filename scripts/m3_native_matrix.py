@@ -232,8 +232,9 @@ BACKENDS = {
        for name in m3_process_diagnostics.WIN_CASES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
     m3_path_url_cli.WINDOWS: ({m3_path_url_cli.WINDOWS_TARGET}, "Actual Windows drive and localhost UNC cwd"),
-    "26-windows-filemap": ({"win-x64"}, "Actual Windows mapped file"),
-    "26-windows-public-flags": ({"win-x64"}, "Actual Windows file flags"),
+    m3_sync_files.WINDOWS_FILEMAP: ({m3_sync_files.WINDOWS_TARGET}, "Actual Windows mapped file"),
+    m3_sync_files.WINDOWS_FLAGS: ({m3_sync_files.WINDOWS_TARGET}, "Actual Windows file flags"),
+    m3_sync_files.WINDOWS_NEGATIVE: ({m3_sync_files.WINDOWS_TARGET}, "Product refusal of Windows internal numeric flags"),
     "28-metadata-permissions": ({"linux-x64", "linux-arm64"}, "Linux filesystem DAC"),
     "28-unc-metadata-sync": ({"win-x64"}, "Actual Windows localhost UNC file"),
     "35-console-sigint": ({"win-x64"}, "Windows private Console CTRL_C_EVENT"),
@@ -271,6 +272,10 @@ def catalog():
         for case in definitions_for_suite:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for case_id in m3_sync_files.WINDOWS_FIXTURES:
+        require(case_id not in oracle_cases and definitions[case_id]["source"] == m3_sync_files.windows_source(case_id),
+                f"Wrong or duplicate Windows filesystem route: {case_id}")
+        oracle_cases[case_id] = {"suite": m3_sync_files.SUITE, "cases": [case_id]}
     for case_id, observations in m3_module_format_cli.ROUTES.items():
         require(case_id not in oracle_cases and case_id in definitions,
                 f"Unknown or duplicate supplemental module format CLI route: {case_id}")
@@ -382,6 +387,11 @@ def catalog():
             if case_id == m3_commander_host.HEAP_CASE:
                 route["kind"] = m3_commander_host.HEAP_KIND
             case["c_route"] = route
+    for case_id in m3_sync_files.WINDOWS_FIXTURES:
+        cases[case_id]["parity"] = case_id != m3_sync_files.WINDOWS_NEGATIVE
+    cases[m3_sync_files.WINDOWS_FILEMAP]["native_route"] = {
+        "lane": "sync_files_c", "targets": [m3_sync_files.WINDOWS_TARGET],
+    }
     for case_id in m3_async_files_c.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
@@ -716,6 +726,11 @@ def collect_oracle(args):
                     result["path_url_windows"] = {"status": "not_run", "reason": str(error)}
                     if current_ci:
                         result["status"] = "mismatch"
+            if (name == m3_sync_files.SUITE and args.target == m3_sync_files.WINDOWS_TARGET
+                    and result["status"] in ("pass", "mismatch")):
+                executable = result["oracle"]["executable"]["path"]
+                m3_sync_files.collect_windows(result, report.with_name(report.stem + "-windows"), ROOT,
+                                              [executable, *result["flags"]], command[:-1])
             if name == DIRECTORY_METADATA and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
@@ -1608,6 +1623,22 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 route, index["loader"]["path"], index["child"]["path"], [oracle["probe"], *commands])
         except CASE_REPLAY_ERRORS as error:
             outcomes[m3_inherit_pipe.CASE] = {"status": "invalid", "reason": str(error)}
+    if sync_files and "windows_sync_files" in receipt:
+        try:
+            require(same_actual_leaf(originals.file(index["handoff"]), originals.file(handoff_ref)),
+                    "Windows filesystem observations used a different selected supply")
+            selected_cli = m3_checkpoint_c.selected_file(
+                originals, index["cli"], recorded_path(index["handoff"]["path"]).parent / m3_sync_files.WINDOWS_CLI)
+            require(selected_cli.samefile(originals.file(handoff["primary_artifacts"][0])),
+                    "Windows filesystem observations used a different sealed product")
+            directory = report_path.with_name(report_path.stem + "-windows")
+            outcomes.update(m3_sync_files.replay_windows(
+                originals, receipt, supplier, handoff["archive"], directory, ROOT, target, oracle_route, route))
+        except CASE_REPLAY_ERRORS + (BuildError, zipfile.BadZipFile) as error:
+            if target != m3_sync_files.WINDOWS_TARGET:
+                raise ValueError(str(error)) from error
+            outcomes.update({name: {"status": "invalid", "reason": str(error)}
+                             for name in m3_sync_files.WINDOWS_FIXTURES})
     if suite_name == PATH_URL and "path_url_windows" in receipt:
         directory = report_path.with_name(report_path.stem + "-windows")
         try:
@@ -2199,6 +2230,7 @@ def evaluate(args):
         m3_builtin_capabilities.score_discovery(row)
         m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
+        m3_sync_files.score_windows_filemap(row)
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
         if provided.get("relocated") and partial_ci:
@@ -2347,7 +2379,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
-                if (case_id == m3_builtin_capabilities.DISCOVERY or case_id not in required["not_run"]
+                if (case_id in (m3_builtin_capabilities.DISCOVERY, m3_sync_files.WINDOWS_FILEMAP)
+                        or case_id not in required["not_run"]
                         or outcome["status"] == "not_run"):
                     continue
                 required["not_run"].remove(case_id)
@@ -2462,6 +2495,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     missing = builtin.get(m3_builtin_capabilities.MISSING)
     if missing and not missing.get("historical_builtin"):
         row["oracle"]["builtin_missing"] = missing
+    filesystem = suites.get(m3_sync_files.SUITE, {})
+    if m3_sync_files.WINDOWS_FILEMAP in filesystem:
+        row["oracle"]["windows_filemap"] = filesystem[m3_sync_files.WINDOWS_FILEMAP]
     required = row["cases"]
     for case_id in required["not_run"][:]:
         contract = inventory["cases"][case_id]
@@ -2478,6 +2514,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
         if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES
+                or case_id in m3_sync_files.WINDOWS_FIXTURES
                 or case_id == m3_path_url_cli.WINDOWS) and case_id not in cases:
             # Historical or partial receipts can lack these supplemental executions.
             continue

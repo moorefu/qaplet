@@ -954,6 +954,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_directory_os.collect") as collect_directory_os, \
                         patch("m3_native_matrix.m3_path_url_cli.collect_windows") as collect_windows_path_url, \
+                        patch("m3_native_matrix.m3_sync_files.collect_windows") as collect_windows_files, \
                         patch("m3_native_matrix.m3_module_format_cli.collect") as collect_formats, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_inherit_pipe.collect",
@@ -964,6 +965,7 @@ class OracleInvocationContract(unittest.TestCase):
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
                 self.assertEqual(collect_windows_path_url.call_count, int(target == "win-x64"))
+                self.assertEqual(collect_windows_files.call_count, int(target == "win-x64"))
                 collect_formats.assert_called_once()
                 self.assertEqual(collect_formats.call_args.args[4:], (target, 30, 1024 * 1024))
                 collect_packages.assert_called_once()

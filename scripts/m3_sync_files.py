@@ -3,6 +3,7 @@
 from itertools import islice
 import json
 import stat
+from zipfile import ZipFile
 
 from m3_checkpoint_c import blob, fingerprint, record_path, require
 from m3_format_c import STREAMS
@@ -14,6 +15,175 @@ NUMERIC_CASE = '26-numeric-flags'
 NUMERIC_FIXTURE = 'tests/fixtures/node-fs/numeric-flags.mjs'
 OPTIONS_CASE = '26-options'
 OPTIONS_FIXTURE = 'tests/fixtures/node-fs/options.mjs'
+WINDOWS_TARGET = 'win-x64'
+WINDOWS_FLAGS = '26-windows-public-flags'
+WINDOWS_NEGATIVE = '26-numeric-extensions-negative'
+WINDOWS_FILEMAP = '26-windows-filemap'
+WINDOWS_ROLES = ('oracle', 'product')
+WINDOWS_TIME = 30
+WINDOWS_LIMIT = 4096
+WINDOWS_CLI = 'sdk/artifacts/qaplet.com'
+WINDOWS_FIXTURES = {
+    WINDOWS_FLAGS: 'windows-public-flags.mjs',
+    WINDOWS_NEGATIVE: 'product-numeric-extensions.mjs',
+    WINDOWS_FILEMAP: 'windows-filemap.mjs',
+}
+WINDOWS_EFFECTS = {
+    WINDOWS_FLAGS: {
+        f'{flag}-{operation}.tmp': None if flag == 'TEMPORARY' else contents
+        for flag in ('FILEMAP', 'TEMPORARY', 'SHORT_LIVED', 'SEQUENTIAL', 'RANDOM')
+        for operation, contents in (('open', b'seed'), ('readFile', b'seed'),
+                                    ('writeFile', b'ok'), ('appendFile', b'seed!'))
+    },
+    WINDOWS_NEGATIVE: {'extensions.tmp': b'seed'},
+    WINDOWS_FILEMAP: {
+        'mapped.tmp': b'!XYdefQR', 'growth.tmp': bytes(65537) + b'Z', 'zero.tmp': b'a',
+        'hints.tmp': b'safe', 'temporary.tmp': None, 'mapped-temp.tmp': None, 'multi-temporary.tmp': None,
+    },
+}
+
+
+def windows_source(case):
+    return 'tests/fixtures/node-fs/' + WINDOWS_FIXTURES[case]
+
+
+def windows_roles(case):
+    return ('product',) if case == WINDOWS_NEGATIVE else WINDOWS_ROLES
+
+
+def collect_windows(result, directory, root, oracle, product):
+    from m3_native_matrix import CASE_REPLAY_ERRORS, Originals
+    from node_buffer_acceptance import node_environment
+    from node_oracle import observe, require_native_host
+    from workflow_support import identity
+
+    require_native_host(result['host'], WINDOWS_TARGET)
+    directory.mkdir()
+    rows = result['windows_sync_files'] = {}
+    launchers = {'oracle': oracle, 'product': product}
+    environment = node_environment()
+    for case in WINDOWS_FIXTURES:
+        fixture = root / windows_source(case)
+        source = identity(fixture)
+        runs = {}
+        rows[case] = {'source': source, 'runs': runs}
+        case_root = directory / case
+        case_root.mkdir()
+        for role in windows_roles(case):
+            try:
+                runs[role] = observe([*launchers[role], '{fixture}'], fixture, windows_options(case),
+                                     case_root / role, WINDOWS_TIME, environment, WINDOWS_LIMIT)
+                verify_windows_side(Originals([]), runs[role], case, source, launchers[role], case_root / role)
+            except CASE_REPLAY_ERRORS as error:
+                rows[case].setdefault('errors', {})[role] = str(error)
+                result['status'] = 'mismatch'
+
+
+def windows_options(case):
+    return {'stdio': 'regular-files', 'files': list(WINDOWS_EFFECTS[case])}
+
+
+def verify_windows_side(originals, observed, case, source, launcher, cwd):
+    from m3_native_matrix import raw_side, require_absent_leaf
+
+    cwd = record_path(cwd)
+    command = observed['command']
+    local_cwd = owned_directory(originals, cwd, originals.path(str(cwd.parent)) / cwd.name)
+    refs, physical = preflight_capture(originals, command, WINDOWS_TARGET, cwd, local_cwd, WINDOWS_LIMIT)
+    require(type(command['timeout_seconds']) is int and command['timeout_seconds'] == WINDOWS_TIME
+            and command['max_output_bytes'] == WINDOWS_LIMIT,
+            'Windows filesystem command used a different execution budget')
+    filename = WINDOWS_FIXTURES[case]
+    fixture = preflight_file(originals, observed['fixture'], cwd / filename, local_cwd / filename,
+                             source['size_bytes'], exact=source['size_bytes'])
+    require(fixture not in physical, 'Windows filesystem fixture aliases a capture')
+    physical.add(fixture)
+    expected = WINDOWS_EFFECTS[case]
+    require(set(observed['files']) == expected.keys(), 'Windows filesystem effects differ from the fixed inventory')
+    present = {filename}
+    for name, body in expected.items():
+        ref = observed['files'][name]
+        if body is None:
+            require_absent_leaf(local_cwd / name, ref, 'Windows temporary file remains: ' + name)
+            continue
+        present.add(name)
+        effect = preflight_file(originals, ref, cwd / name, local_cwd / name, len(body), exact=len(body))
+        require(effect not in physical, 'Windows filesystem side effect aliases another case file')
+        physical.add(effect)
+    require({leaf.name for leaf in local_cwd.iterdir()} == present, 'Unexpected Windows filesystem case entries')
+    raw_side(originals, observed, windows_options(case), source, source, launcher, [], WINDOWS_TARGET, cwd)
+    require(type(command['exit_code']) is int and command['exit_code'] == 0
+            and all(not originals.file(refs[stream]).read_bytes() for stream in ('stdout', 'stderr')),
+            'Windows filesystem fixture requires a silent successful exit')
+    for name, body in expected.items():
+        if body is not None:
+            require(originals.file(observed['files'][name]).read_bytes() == body,
+                    'Windows filesystem side-effect bytes differ: ' + name)
+    return {'streams': refs, 'files': observed['files']}
+
+
+def replay_windows(originals, receipt, supplier, archive, directory, root, target, oracle, product):
+    from m3_native_matrix import CASE_REPLAY_ERRORS
+    from workflow_support import identity
+
+    require(target == WINDOWS_TARGET, 'Windows filesystem evidence is out of scope for this target')
+    workspace = record_path(receipt['supervisor_inputs'][0]['path']).parent.parent
+    frozen = {item['path']: item for item in supplier['sdk_recipe']['files']}
+    sealed = {item['file']: item for item in supplier['package']['members']}
+    rows = receipt['windows_sync_files']
+    require(isinstance(rows, dict) and rows.keys() <= WINDOWS_FIXTURES.keys(),
+            'Unexpected Windows filesystem case inventory')
+    parent = originals.path(str(directory.parent))
+    local = owned_directory(originals, directory, parent / directory.name)
+    launchers = {'oracle': oracle, 'product': product}
+    outcomes = {}
+    with ZipFile(originals.file(archive)) as package:
+        for case, row in rows.items():
+            parity = case != WINDOWS_NEGATIVE
+            outcome = outcomes[case] = {'status': 'invalid', 'parity': parity}
+            try:
+                relative = windows_source(case)
+                member = 'sdk/' + relative.removeprefix('tests/fixtures/')
+                source = row['source']
+                require(fingerprint(source) == fingerprint(identity(root / relative))
+                        == fingerprint(frozen[relative]) == fingerprint(sealed[member])
+                        == blob(package.read(member)), 'Windows filesystem fixture differs from its sealed input')
+                recorded = workspace / relative
+                local_workspace = originals.path(str(workspace))
+                preflight_file(originals, source, recorded, local_workspace / relative, source['size_bytes'],
+                               exact=source['size_bytes'])
+                originals.file(source)
+                case_root = directory / case
+                owned_directory(originals, case_root, local / case)
+                roles = windows_roles(case)
+                runs = row['runs']
+                require(isinstance(runs, dict) and runs.keys() == set(roles),
+                        'Windows filesystem case execution inventory differs')
+                raw = {role: verify_windows_side(originals, runs[role], case, source, launchers[role],
+                                                 case_root / role) for role in roles}
+                outcome.update(status='pass', raw=raw)
+            except CASE_REPLAY_ERRORS as error:
+                outcome['reason'] = str(error)
+    return outcomes
+
+
+def score_windows_filemap(row):
+    required = row['cases']
+    if WINDOWS_FILEMAP not in required['not_run']:
+        return
+    cli = row.get('oracle', {}).get('windows_filemap', {})
+    native = row.get('sync_files_c', {})
+    public_c = native.get('ordinary', {}).get(WINDOWS_FILEMAP)
+    if public_c is None and 'error' in native:
+        public_c = {'status': 'invalid', 'reason': native['error']}
+    trials = {'fixed_node_comparison': cli, 'public_c_resources': public_c or {}}
+    statuses = {trial.get('status', 'not_run') for trial in trials.values()}
+    if statuses == {'pass'}:
+        required['not_run'].remove(WINDOWS_FILEMAP)
+        required['pass'].append(WINDOWS_FILEMAP)
+    elif statuses - {'not_run', 'pass'}:
+        required['not_run'].remove(WINDOWS_FILEMAP)
+        required['nonpassing'][WINDOWS_FILEMAP] = trials
 
 
 def darwin_inputs(root, checkout, report_path, template, *, archived=False):

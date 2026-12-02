@@ -31,6 +31,36 @@ class SyncFileCatalog(unittest.TestCase):
                 self.assertEqual(case['route']['cases'], [case_id])
                 self.assertEqual(set(case['applicable']), set(TARGETS))
 
+    def test_windows_flags_are_native_and_unsupported_extensions_are_product_only(self):
+        inventory = catalog()['cases']
+        expectations = {
+            '26-windows-public-flags': ('windows-public-flags', True),
+            '26-numeric-extensions-negative': ('product-numeric-extensions', False),
+            '26-windows-filemap': ('windows-filemap', True),
+        }
+        for name, (source, parity) in expectations.items():
+            with self.subTest(name=name):
+                case = inventory[name]
+                self.assertEqual(case['applicable'], ['win-x64'])
+                self.assertEqual(case['source'], f'tests/fixtures/node-fs/{source}.mjs')
+                self.assertEqual(case['route'], {'suite': m3_sync_files.SUITE, 'cases': [name]})
+                self.assertEqual(case['parity'], parity)
+        self.assertEqual(inventory['26-windows-filemap']['native_route']['lane'], 'sync_files_c')
+
+    def test_windows_filemap_credit_requires_both_public_seams(self):
+        case = m3_sync_files.WINDOWS_FILEMAP
+        for oracle, native, expected in (
+                ('pass', 'pass', 'pass'), ('pass', 'not_run', 'not_run'),
+                ('not_run', 'pass', 'not_run'), ('pass', 'invalid', 'nonpassing'),
+                ('invalid', 'pass', 'nonpassing')):
+            with self.subTest(oracle=oracle, native=native):
+                row = {'cases': {'not_run': [case], 'pass': [], 'nonpassing': {}},
+                       'oracle': {'windows_filemap': {'status': oracle}},
+                       'sync_files_c': {'ordinary': {case: {'status': native}}}}
+                m3_sync_files.score_windows_filemap(row)
+                self.assertEqual([kind for kind, results in row['cases'].items() if case in results],
+                                 [expected])
+
     def test_explicit_darwin_suite_collects_and_replays_only_fixed_derivations(self):
         source = ROOT / 'tests/fixtures/node-fs/numeric-flags.mjs'
         original = source.read_bytes()
