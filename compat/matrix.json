@@ -773,7 +773,7 @@
     {
       "id": "11-root-metadata",
       "source": "tests/fixtures/modules/cjs-root.cjs",
-      "seam": "controlled owned POSIX root namespace; public CLI and unchanged Node Oracle fixture"
+      "seam": "controlled owned POSIX root or Windows drive root; public CLI and fixed Node Oracle assertions"
     },
     {
       "id": "07-identity",
