@@ -345,6 +345,129 @@ class NativeProviderSelection(unittest.TestCase):
                     else:
                         evidence_m3_native.verify_endurance.assert_not_called()
 
+    def test_explicit_cases_and_continuity_score_after_supply_validation(self):
+        self.fixture()
+        cases = self.root / "cases.json"
+        m0 = self.root / "m0.json"
+        m0_files = [self.root / name for name in ("core.json", "catalogue.json", "full.zip")]
+        for path in m0_files:
+            path.write_bytes(b"original")
+        write(m0, {"schema_version": 1, "input_manifest": "core.json",
+                   "provider_catalog": "catalogue.json", "full_archive": "full.zip"})
+
+        source = self.root / "product"
+        oracle_lock = self.root / "oracle-lock.json"
+        oracle_lock.write_bytes(b"frozen lock")
+        roots = {"m3-ubuntu-supply": self.root / "ubuntu", "m3-oracle-inputs": self.root / "oracle"}
+        refs, handoff, compiler = {"handoff": {}}, {"source": self.commit}, self.root / "compiler.zip"
+        provider = {"provider": {"source_commit": self.commit}, "workflow": {"oracle_lock_uploaded": True},
+                    "native": {"linux-x64": []}}
+        public = {"lanes": {"checkpoint": {}}}
+        platform = {"lanes": {}, "inputs": {}}
+        differential = {"lanes": {"signed-node": {}}, "inputs": {}}
+        passed = {"status": "pass"}
+
+        def freeze(repo, commit, destination):
+            (destination / "product-source.zip").write_bytes(b"frozen product")
+            return source
+
+        for mode in ("all-pass", "invalid-platform", "unselected-platform", "unverified-supply", "no-supplements"):
+            with self.subTest(mode=mode):
+                selection = {"schema_version": 1, "public": public, "differential": differential}
+                if mode != "unselected-platform":
+                    selection["platform"] = platform
+                write(cases, selection)
+                output = self.repo / "out" / mode
+                command = [
+                    "evidence_m3_native.py", "--repo", str(self.repo), "--manifest", str(self.manifest),
+                    "--source-commit", self.commit, "--output-dir", str(output),
+                ]
+                if mode != "no-supplements":
+                    command.extend(("--actual-64k-cases-manifest", str(cases), "--m0-continuity-manifest", str(m0)))
+                check_supply = Mock(return_value=(refs, handoff, compiler, {}))
+                platform_check = Mock(return_value=passed)
+                if mode == "invalid-platform":
+                    platform_check.side_effect = ValueError("wrong platform original")
+                if mode == "unverified-supply":
+                    check_supply.side_effect = ValueError("wrong source")
+                public_check = Mock(return_value=passed)
+                differential_check = Mock(return_value=passed)
+                m0_check = Mock(return_value=passed)
+                with (patch.object(sys, "argv", command), patch.multiple(
+                    evidence_m3_native, verify_native_provider=Mock(return_value=provider),
+                    stage_supplies=Mock(return_value=roots), freeze_source=freeze,
+                    bind_oracle_lock=Mock(return_value=oracle_lock), supply_selection=check_supply,
+                    replay_target=Mock(return_value={"status": "pass", "replay_errors": {}}),
+                    verify_public_contracts=public_check, verify_platform=platform_check,
+                    verify_differential=differential_check, verify_m0_continuity=m0_check,
+                )):
+                    self.assertEqual(evidence_m3_native.main(), int(mode in {"invalid-platform", "unverified-supply"}))
+
+                report = json.loads((output / "native-evidence.json").read_bytes())
+                self.assertEqual(report["formal_m3"]["status"], "incomplete")
+                self.assertFalse(report["release_ready"])
+                if mode in {"unverified-supply", "no-supplements"}:
+                    for check in (public_check, platform_check, differential_check, m0_check):
+                        check.assert_not_called()
+                    for scope in (*evidence_m3_native.ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity"):
+                        self.assertEqual(report[scope]["status"], "not_evaluated")
+                    continue
+                inputs = {"supply_root": roots["m3-ubuntu-supply"], "product_source": source, "supply_refs": refs,
+                          "handoff": handoff, "provider": provider["provider"], "toolchain_archive": compiler}
+                public_check.assert_called_once_with(public["lanes"], cases.parent, **inputs)
+                differential_check.assert_called_once_with(differential, cases.parent, oracle_root=roots["m3-oracle-inputs"],
+                                                           **inputs)
+                m0_check.assert_called_once_with(*m0_files, provider)
+                self.assertEqual(report["actual_64k_public"], passed)
+                self.assertEqual(report["actual_64k_differential"], passed)
+                self.assertEqual(report["m0_full_continuity"], passed)
+                if mode == "unselected-platform":
+                    platform_check.assert_not_called()
+                    self.assertEqual(report["actual_64k_platform"]["status"], "not_evaluated")
+                else:
+                    platform_check.assert_called_once_with(platform, cases.parent, oracle_root=roots["m3-oracle-inputs"],
+                                                           **inputs)
+                    self.assertEqual(report["actual_64k_platform"]["status"],
+                                     "invalid" if mode == "invalid-platform" else "pass")
+
+    def test_additional_supplement_paths_are_protected_before_any_output(self):
+        self.fixture()
+        cases = self.root / "cases.json"
+        m0 = self.root / "m0.json"
+        core = self.root / "core.json"
+        output = self.repo / "out" / "replay"
+        lane = self.root / "lane"
+        lane.mkdir()
+        guest = lane / "guest.json"
+        write(guest, {})
+        pair = {"manifest": {"path": "lane/manifest.json"}, "guest_report": {"path": "lane/guest.json"}}
+        write(m0, {"schema_version": 1, "input_manifest": "core.json",
+                   "provider_catalog": "catalogue.json", "full_archive": "full.zip"})
+        command = [
+            "evidence_m3_native.py", "--repo", str(self.repo), "--manifest", str(self.manifest),
+            "--source-commit", self.commit, "--output-dir", str(output),
+            "--actual-64k-cases-manifest", str(cases), "--m0-continuity-manifest", str(m0),
+        ]
+        for collision in ("lane", "qemu", "cache", "archive", "transport"):
+            with self.subTest(collision=collision):
+                pairs = {"public": pair}
+                if collision == "lane":
+                    pairs = {"public": {"manifest": {"path": str(output / "manifest.json")},
+                                        "guest_report": {"path": str(output / "guest.json")}}}
+                write(cases, {"schema_version": 1, "differential": {"lanes": pairs, "inputs": {
+                    "oracle_cache": str(output / "cache") if collision == "cache" else "cache",
+                }}})
+                write(guest, {"qemu": {"rootfs": {"path": str(output / "initramfs.cpio.gz")}}} if collision == "qemu" else {})
+                write(core, {"transports": [{"archive": {"path": str(output / "nested.zip")
+                                                        if collision == "archive" else "nested.zip"},
+                                             "root": str(output / "transport") if collision == "transport" else "transport"}]})
+                with (patch.object(sys, "argv", command), self.assertRaises(SystemExit) as raised,
+                      patch.object(evidence_m3_native, "verify_native_provider") as authenticate):
+                    evidence_m3_native.main()
+                self.assertEqual(raised.exception.code, 1)
+                authenticate.assert_not_called()
+                self.assertFalse(output.exists())
+
     def test_next_source_requires_exact_typescript_original_even_with_worktree_edits(self):
         self.fixture(typescript=True)
         self.workflow.write_text("{}", encoding="utf-8")

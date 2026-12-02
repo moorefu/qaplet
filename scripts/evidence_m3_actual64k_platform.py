@@ -17,6 +17,7 @@ import m3_guest_node as guest_node
 import m3_guest_node_platform as platform
 import node_oracle
 import npm_inputs
+from workflow_support import normalized_evidence_path
 
 
 LANES = {"tty": "sdk", "platform-product": "product", "platform-oracle": "oracle"}
@@ -34,9 +35,18 @@ R52_OBSERVER = {
 
 
 def selected_directory(value, base):
-    requested = base / value
+    if isinstance(value, Path):
+        value = value.as_posix()
+    normalized = normalized_evidence_path(value)
+    require(value.replace("\\", "/") == normalized and not normalized.startswith("//"),
+            "Expected a physical local evidence directory")
+    raw = Path(normalized)
+    require((not raw.drive or raw.is_absolute()) and
+            all(":" not in part and not part.endswith((".", " ")) for part in raw.parts if part != raw.anchor),
+            "Expected a physical local evidence directory")
+    requested = base / raw
     path = physical(requested)
-    require(path == requested.absolute() and path.is_dir(), "Expected a physical selected evidence directory")
+    require(path.parts == requested.absolute().parts and path.is_dir(), "Expected a physical selected evidence directory")
     return path
 
 

@@ -106,7 +106,7 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
 `parity: false`、`execution: fail` 与非通过用例。Useful CLI 本地、正式 M3、历史 M2
 和发布门禁各有独立字段，第 44–46 票和第 48 票需要各自的验收原件。
 
-可显式选两类独立的耐久补充原件。选项的相对路径以调用目录为基准，文件内的相对路径以该选择文件
+可显式选择独立的补充原件。选项的相对路径以调用目录为基准，文件内的相对路径以该选择文件
 所在目录为基准。每个原件引用包含 `{path, sha256, size_bytes}`。
 
 - `--local-full-manifest FILE` 使用 `{schema_version: 1, runs: [...], path_mappings: [...]}`。
@@ -118,9 +118,24 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
   `guest_report` 引用。在可读原始 QEMU、锁定来宾缓存和 initramfs 路径的 Ubuntu 上回放。
   回放独立核对 1,000 次单进程生命周期与 100 次混合；结果写入 `actual_64k_endurance`，
   执行方式为 `emulated-system`。
+- `--actual-64k-cases-manifest FILE` 使用 `schema_version: 1` 和下列至少一组选择。每个 lane
+  指定同目录的 `manifest` 与 `guest_report` 引用，与耐久项一样需要原始 QEMU、锁定缓存和
+  initramfs 路径。
+  - `public: {lanes: {...}}` 选择 `public`、`checkpoint`、`mixed-c`，结果写入 `actual_64k_public`。
+  - `platform: {lanes: {...}, inputs: {...}}` 选择 `tty`、`platform-product`、`platform-oracle`。
+    `inputs` 指定 `python_report`、`npm_report`、`oracle_libraries` 引用及 `oracle_cache`、
+    `npm_cache`、`python_cache`、`oracle_library_cache`、`guest_input_cache` 目录路径。
+    结果写入 `actual_64k_platform`。
+  - `differential: {lanes: {...}, inputs: {...}}` 选择 `public`、`signed-node`。
+    `inputs` 指定 `oracle_libraries` 引用及 `oracle_cache`、`oracle_library_cache`、
+    `guest_input_cache` 目录路径。结果写入 `actual_64k_differential`。
+- `--m0-continuity-manifest FILE` 使用 `{schema_version: 1, input_manifest, provider_catalog, full_archive}`。
+  后三个字段是文件路径，依次选择 M0 Full Core 重放清单、M0 的 GitHub artifact 原目录和外层
+  `<id>-m0-full-core-<source>.zip`。重放验证源提交一致并绑定内层原 ZIP。结果写入
+  `m0_full_continuity`，仅覆盖本次 M0 Full Core。
 
-两个补充项在供应校验后独立回读，未选时为 `not_evaluated`。任何显式选择无效均返回非零；
-五原生验收缺项时仍记录补充结果。各 scoped 成绩沿用所选产品 SHA；正式 M3 继续为 `incomplete`。
+各补充项在供应校验后独立回读，未选时为 `not_evaluated`。任何显式选择无效均返回非零。
+五原生验收缺项时仍记录补充结果。各成绩沿用所选产品 SHA，正式 M3 继续为 `incomplete`。
 
 ## BOOT-08 断网重构
 

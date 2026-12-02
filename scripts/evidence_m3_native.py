@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Replay an exact M3 GitHub native selection and explicit endurance supplements offline."""
+"""Replay an exact M3 GitHub native selection and explicit evidence supplements offline."""
 
 import argparse
 from pathlib import Path, PurePosixPath
@@ -15,7 +15,11 @@ from build_ape import BuildError
 import ci_evidence
 from evidence import read_json
 from evidence_m3_actual64k import verify_endurance
+from evidence_m3_actual64k_differential import INPUTS as DIFFERENTIAL_INPUTS, verify_differential
+from evidence_m3_actual64k_platform import CACHES as PLATFORM_CACHES, REPORTS as PLATFORM_REPORTS, verify_platform
+from evidence_m3_actual64k_public import verify_public_contracts
 from evidence_m3_local_full import verify_local_full
+from evidence_m3_m0_continuity import verify_m0_continuity
 from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
 from input_lock import InputLock, check_loader_bundle, consume_identity
 import m3_application_evidence
@@ -36,6 +40,11 @@ RESULTS = f"{CI}/results"
 SUPPLY = f"{CI}/supply"
 RAW_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RuntimeError,
               subprocess.TimeoutExpired, BuildError, npm_inputs.InputError, tarfile.TarError, zipfile.BadZipFile)
+
+
+ACTUAL_64K_CASE_SCOPES = {"public": "actual_64k_public", "platform": "actual_64k_platform",
+                          "differential": "actual_64k_differential"}
+M0_CONTINUITY_FILES = ("input_manifest", "provider_catalog", "full_archive")
 
 
 def freeze_source(repository, commit, output):
@@ -358,13 +367,95 @@ def replay_target(args, output, roots, source, oracle_lock, supply, handoff, com
             "path_mappings": [{"source": name, "root": str(path)} for name, path in originals.maps]}
 
 
-def supplement_manifest(path, fields):
+def supplement_manifest(path, fields, *, subset=False):
     path = selected_file(str(path), Path.cwd())
     value = read_json(path)
-    require(isinstance(value, dict) and set(value) == fields | {"schema_version"} and
-            type(value["schema_version"]) is int and value["schema_version"] == 1,
+    require(isinstance(value, dict) and type(value.get("schema_version")) is int and value["schema_version"] == 1,
             "Invalid M3 supplement selection: " + str(path))
+    selected = value.keys() - {"schema_version"}
+    require((selected and selected <= fields) if subset else selected == fields,
+            "Invalid M3 supplement selection fields: " + str(path))
     return value, path.parent
+
+
+def guard_case_and_continuity_inputs(args, output):
+    # The evidence readers diagnose malformed selections after supply validation.
+    # At preflight, follow only the local paths that those readers can consume.
+    files, roots = [], []
+
+    def path_at(value, base):
+        if isinstance(value, dict):
+            value = value.get("path")
+        if not isinstance(value, str) or not value or value.replace("\\", "/").startswith("//"):
+            return None
+        try:
+            raw = Path(normalized_evidence_path(value))
+            return (base / raw).resolve() if not raw.drive or raw.is_absolute() else None
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    def document(path):
+        if path is not None:
+            try:
+                value = read_json(selected_file(str(path), Path.cwd()))
+                if isinstance(value, dict):
+                    return value
+            except RAW_ERRORS:
+                pass
+        return {}
+
+    cases_path = args.actual_64k_cases_manifest
+    for group, selection in document(cases_path).items():
+        if group not in ACTUAL_64K_CASE_SCOPES or not isinstance(selection, dict):
+            continue
+        base = cases_path.absolute().parent
+        lanes = selection.get("lanes")
+        for pair in lanes.values() if isinstance(lanes, dict) else ():
+            if not isinstance(pair, dict):
+                continue
+            for name in ("manifest", "guest_report"):
+                if path := path_at(pair.get(name), base):
+                    roots.append(path.parent)
+            # Guest transport also resolves these original files outside the lane tree.
+            guest_path = pair.get("guest_report")
+            if isinstance(guest_path, dict) and isinstance(guest_path.get("path"), str):
+                guest = document(base / guest_path["path"])
+                qemu = guest.get("qemu")
+                inputs = guest.get("inputs")
+                external = list(inputs) if isinstance(inputs, list) else []
+                if isinstance(qemu, dict):
+                    external.extend(qemu.get(name) for name in ("rootfs", "kernel", "config", "compressed_kernel", "executable"))
+                for ref in external:
+                    if path := path_at(ref, base):
+                        files.append(path)
+        inputs = selection.get("inputs")
+        if isinstance(inputs, dict) and group != "public":
+            receipts = PLATFORM_REPORTS if group == "platform" else ("oracle_libraries",)
+            caches = PLATFORM_CACHES if group == "platform" else DIFFERENTIAL_INPUTS - set(receipts)
+            files.extend(path for name in receipts if (path := path_at(inputs.get(name), base)))
+            roots.extend(path for name in caches if (path := path_at(inputs.get(name), base)))
+
+    continuity_path = args.m0_continuity_manifest
+    m0 = document(continuity_path)
+    if m0:
+        base = continuity_path.absolute().parent
+        files.extend(path for name in M0_CONTINUITY_FILES if (path := path_at(m0.get(name), base)))
+        if manifest := path_at(m0.get("input_manifest"), base):
+            transports = document(manifest).get("transports")
+            for row in transports if isinstance(transports, list) else ():
+                if not isinstance(row, dict):
+                    continue
+                if path := path_at(row.get("archive"), manifest.parent):
+                    files.append(path)
+                if path := path_at(row.get("root"), manifest.parent):
+                    roots.append(path)
+
+    selections = [cases_path, continuity_path]
+    all_paths = [*files, *roots, *(path for value in selections
+                                  if value is not None and (path := path_at(str(value), Path.cwd())))]
+    require(not any(path.is_relative_to(output) or output.is_relative_to(path) for path in all_paths),
+            "Output may not overlap selected immutable inputs or provider transport bytes")
+    guard_evidence_outputs([output], [], roots=roots, files=all_paths)
 
 
 def guard_replay_output(args, output):
@@ -408,6 +499,7 @@ def guard_replay_output(args, output):
         [output], [args.manifest, args.local_full_manifest, args.actual_64k_manifest],
         roots=roots, files=[args.toolchain_archive, *files],
     )
+    guard_case_and_continuity_inputs(args, output)
 
 
 def replay_supplements(args, report, source, supply_root, supply, handoff, provider, compiler):
@@ -435,6 +527,46 @@ def replay_supplements(args, report, source, supply_root, supply, handoff, provi
             report["actual_64k_endurance"] = {"status": "invalid", "reason": str(error)}
 
 
+def replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler):
+    cases_path = getattr(args, "actual_64k_cases_manifest", None)
+    if cases_path is not None:
+        try:
+            selection, base = supplement_manifest(cases_path, ACTUAL_64K_CASE_SCOPES.keys(), subset=True)
+        except RAW_ERRORS as error:
+            for scope in ACTUAL_64K_CASE_SCOPES.values():
+                report[scope] = {"status": "invalid", "reason": str(error)}
+        else:
+            inputs = dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=supply,
+                          handoff=handoff, provider=provider["provider"], toolchain_archive=compiler)
+            for name, verify in (("public", verify_public_contracts), ("platform", verify_platform),
+                                 ("differential", verify_differential)):
+                if name not in selection:
+                    continue
+                scope = ACTUAL_64K_CASE_SCOPES[name]
+                try:
+                    group = selection[name]
+                    if name == "public":
+                        require(isinstance(group, dict) and set(group) == {"lanes"}, "Select public 64 KiB lanes explicitly")
+                        result = verify(group["lanes"], base, **inputs)
+                    else:
+                        result = verify(group, base, oracle_root=roots["m3-oracle-inputs"], **inputs)
+                    require(result["status"] == "pass", "Actual 64 KiB readback did not pass: " + name)
+                    report[scope] = result
+                except RAW_ERRORS as error:
+                    report[scope] = {"status": "invalid", "reason": str(error)}
+
+    continuity_path = getattr(args, "m0_continuity_manifest", None)
+    if continuity_path is not None:
+        try:
+            selection, base = supplement_manifest(continuity_path, set(M0_CONTINUITY_FILES))
+            files = [selected_file(selection[name], base) for name in M0_CONTINUITY_FILES]
+            result = verify_m0_continuity(*files, provider)
+            require(result["status"] == "pass", "M0 Full Core continuity readback did not pass")
+            report["m0_full_continuity"] = result
+        except RAW_ERRORS as error:
+            report["m0_full_continuity"] = {"status": "invalid", "reason": str(error)}
+
+
 def evaluate(args, output, report):
     provider = verify_native_provider(args.manifest, args.repo, args.source_commit)
     report["provider"] = provider
@@ -445,6 +577,7 @@ def evaluate(args, output, report):
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
                          "shared_selection": supply, "oracle_lock": identity(oracle_lock), **product}
     replay_supplements(args, report, source, roots["m3-ubuntu-supply"], supply, handoff, provider["provider"], compiler)
+    replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler)
     rows = report["native_evidence"]["targets"]
     for target, partitions in provider["native"].items():
         try:
@@ -459,7 +592,8 @@ def evaluate(args, output, report):
         if all(path is None or report[scope]["status"] == "pass" for path, scope in (
             (args.local_full_manifest, "linux_windows_full"),
             (args.actual_64k_manifest, "actual_64k_endurance"),
-        )):
+        )) and all(report.get(scope, {}).get("status", "not_evaluated") in ("pass", "not_evaluated")
+                   for scope in (*ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity")):
             report["status"] = "pass"
 
 
@@ -471,6 +605,9 @@ def main():
     parser.add_argument("--toolchain-archive", type=Path)
     parser.add_argument("--local-full-manifest", type=Path, help="Explicit four-run Linux and Windows Full selection")
     parser.add_argument("--actual-64k-manifest", type=Path, help="Explicit two-lane actual ARM64 64 KiB selection")
+    parser.add_argument("--actual-64k-cases-manifest", type=Path,
+                        help="Explicit actual ARM64 64 KiB public, platform, and/or differential selection")
+    parser.add_argument("--m0-continuity-manifest", type=Path, help="Explicit same-source M0 Full Core originals")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
     report = {"schema": "qaplet-m3-strict-native-evidence.v1", "status": "incomplete",
@@ -478,7 +615,9 @@ def main():
               "linux_windows_full": {"status": "not_evaluated"}, "actual_64k_endurance": {"status": "not_evaluated"},
               "local_useful_cli": {"status": "not_evaluated"}, "formal_m3": {"status": "incomplete"},
               "historical_m2": {"status": "not_evaluated"}, "release_ready": False,
-              "reader": identity(__file__)}
+              "reader": identity(__file__),
+              **{scope: {"status": "not_evaluated"}
+                 for scope in (*ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity")}}
     try:
         checkout = Path(ci_evidence.workspace(args.repo)["checkout"])
         output = args.output_dir.resolve()
