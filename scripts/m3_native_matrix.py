@@ -30,6 +30,7 @@ import m3_checkpoint_c
 import m3_cjs_controlled_c
 import m3_cjs_interop_c
 import m3_child_sdk_c
+import m3_commander_host
 import m3_checkpoint_cli
 import m3_directory_os
 import m3_exception_c
@@ -359,6 +360,21 @@ def catalog():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == list(TARGETS),
                 f"Wrong or overlapping controlled CJS evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "cjs_controlled_c", "targets": list(TARGETS), "kind": kind}
+    commander_sources = {m3_commander_host.FILE_CASE: m3_commander_host.HOST_SOURCE,
+                         m3_commander_host.HEAP_CASE: m3_commander_host.STACK_SOURCE,
+                         m3_commander_host.LEGACY_CASE: m3_commander_host.LEGACY_SOURCE}
+    for case_id, modes in m3_commander_host.CONTRACTS.items():
+        case = cases[case_id]
+        require(case["route"] is None and case["applicable"] == list(TARGETS)
+                and case["source"] == commander_sources[case_id],
+                f"Wrong or overlapping Commander Host evidence route: {case_id}")
+        route = {"lane": "commander_host", "modes": list(modes)}
+        if case_id == m3_commander_host.LEGACY_CASE:
+            case["native_route"] = {**route, "targets": list(TARGETS)}
+        else:
+            if case_id == m3_commander_host.HEAP_CASE:
+                route["kind"] = m3_commander_host.HEAP_KIND
+            case["c_route"] = route
     for case_id in m3_async_files_c.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
@@ -2209,6 +2225,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
                           ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
                           ("cjs_controlled_c", m3_cjs_controlled_c),
+                          ("commander_host", m3_commander_host),
                           ("buffer_c", m3_buffer_c), ("numeric_nan_profile", m3_numeric_nan_profile),
                           ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
                           ("product_cli", m3_product_cli),
@@ -2264,7 +2281,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal, m3_execution_c, m3_exception_c,
-                                                     m3_resource_termination_c,
+                                                     m3_resource_termination_c, m3_commander_host,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
                                                            m3_path_url_engine_c, m3_path_url_cli,

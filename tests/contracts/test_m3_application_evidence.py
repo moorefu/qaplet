@@ -35,7 +35,14 @@ class OriginalApplicationCatalogContract(unittest.TestCase):
             "cases": {"linux-x64": CLACK, "win-x64": [case for case in CLACK if case != "sigterm"]},
         })
         self.assertEqual(catalog["cases"]["41-clack-app"]["applicable"], targets)
-        self.assertNotIn("application_route", catalog["cases"]["40-commander-host"])
+        host, heap, legacy = (catalog["cases"][case_id] for case_id in
+                              ("40-commander-host", "40-error-stack-heap", "40-error-stack-legacy"))
+        for case in (host, heap, legacy):
+            self.assertNotIn("application_route", case)
+        self.assertEqual(host["c_route"], {"lane": "commander_host", "modes": ["missing", "budget", "budget-fit", "stop"]})
+        self.assertEqual(heap["c_route"], {"lane": "commander_host", "modes": ["stack-fit", "stack-heap"],
+                                           "kind": "controlled-engine-heap"})
+        self.assertEqual(legacy["native_route"], {"lane": "commander_host", "modes": ["legacy"], "targets": targets})
 
     def test_app_scores_require_separate_acquisition_even_with_a_pass_summary(self):
         def identity(path):

@@ -27,6 +27,7 @@ import m3_checkpoint_c
 import m3_cjs_controlled_c
 import m3_cjs_interop_c
 import m3_child_sdk_c
+import m3_commander_host
 import m3_exception_c
 import m3_exit_finish_c
 import m3_execution_c
@@ -90,6 +91,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_event_c.WARNING_RETIREMENT.scope: m3_event_c.WARNING_RETIREMENT,
             m3_cjs_interop_c.SCOPE: m3_cjs_interop_c,
             m3_cjs_controlled_c.SCOPE: m3_cjs_controlled_c,
+            m3_commander_host.SCOPE: m3_commander_host,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             m3_path_url_engine_c.SCOPE: m3_path_url_engine_c,
             'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
@@ -486,7 +488,7 @@ def run(args):
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
             if args.lane in (m3_tty.SCOPE, m3_readline_terminal.SCOPE, m3_package_cache_files.SCOPE,
-                             m3_module_format_os.SCOPE):
+                             m3_module_format_os.SCOPE, m3_commander_host.SCOPE):
                 NATIVE_PUBLIC_CASES[args.lane].run(args, output, supply, loader, report, lineage, originals)
             elif args.lane in oracle_public:
                 oracle_public[args.lane].run(args, output, supply, loader, report, lineage, originals)
@@ -816,6 +818,8 @@ def main():
             parser.error('Typed capability acceptance requires the fixed TypeScript acquisition and original archive')
         if args.lane == m3_async_files_c.SCOPE and args.target not in m3_async_files_c.TARGETS:
             parser.error('Async file FIFO acceptance requires native Linux')
+        if args.lane == m3_commander_host.SCOPE and not args.npm_cache:
+            parser.error('Commander Host requires the original offline npm archive cache')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
             parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
     try:
