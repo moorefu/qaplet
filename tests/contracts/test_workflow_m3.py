@@ -389,16 +389,57 @@ class M3WorkflowContract(unittest.TestCase):
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9')
         self.assertFalse(any('sdk_m2_cycles.py' in step.get('run', '') for step in native))
 
-    def test_five_native_targets_consume_an_exact_ubuntu_artifact(self):
+    def test_consumers_require_both_disjoint_ubuntu_supply_artifacts(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        uploads = (
+            ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', 'out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**'),
+            ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', 'out/m3-ci/supply/sdk/'),
+        )
+        for output, step_id, artifact, path in uploads:
+            with self.subTest(artifact=artifact):
+                self.assertEqual(supply['outputs'].get(output), '${{ steps.' + step_id + '.outputs.artifact-id }}')
+                upload, = (step for step in supply['steps'] if step.get('id') == step_id)
+                self.assertTrue(upload['uses'].startswith('actions/upload-artifact@'))
+                self.assertEqual(upload['if'], "${{ always() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(upload['with'], {
+                    'name': artifact + '-${{ github.sha }}-${{ github.run_attempt }}',
+                    'path': path,
+                    'if-no-files-found': 'error',
+                    'retention-days': 7,
+                    'include-hidden-files': True,
+                })
+
+        for name in ('native', 'extended-endurance'):
+            with self.subTest(job=name):
+                job = jobs[name]
+                self.assertIn("needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != ''",
+                              job['if'])
+                steps = job['steps']
+                sdk, = (step for step in steps if step.get('id') == 'download-sdk')
+                rest, = (step for step in steps if step.get('id') == 'download-supply')
+                self.assertLess(steps.index(sdk), steps.index(rest))
+                self.assertNotIn('if', sdk)
+                self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' }}")
+                for step, output, path in ((sdk, 'sdk-artifact-id', 'out/m3-ci/supply/sdk'),
+                                           (rest, 'artifact-id', 'out/m3-ci/supply')):
+                    self.assertTrue(step['uses'].startswith('actions/download-artifact@'))
+                    self.assertEqual(step['with'], {
+                        'artifact-ids': '${{ needs.supply.outputs.' + output + ' }}',
+                        'path': path,
+                    })
+                for step in steps:
+                    if ' --supply out/m3-ci/supply ' in step.get('run', ''):
+                        self.assertLess(steps.index(rest), steps.index(step))
+                        self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
+
+    def test_five_native_targets_consume_exact_ubuntu_supply(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
         self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance'])
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         self.assertEqual(workflow['env']['GIT_CONFIG_VALUE_0'], 'false')
         jobs = workflow['jobs']
         self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
-        self.assertEqual(jobs['supply']['outputs']['artifact-id'], '${{ steps.upload-supply.outputs.artifact-id }}')
-        supply_upload = next(step for step in jobs['supply']['steps'] if step.get('id') == 'upload-supply')
-        self.assertIs(supply_upload['with']['include-hidden-files'], True)
         failure_upload, = [step for step in jobs['supply']['steps']
                             if step.get('with', {}).get('name', '').startswith('m3-ubuntu-failed-')]
         self.assertEqual(failure_upload['if'], '${{ failure() }}')
@@ -417,9 +458,6 @@ class M3WorkflowContract(unittest.TestCase):
                          {(row['os'], row['arch']): row['runner'] for row in NATIVE})
         for name in ('native', 'extended-endurance'):
             steps = jobs[name]['steps']
-            transport = next(step for step in steps if step.get('id') == 'download-supply')
-            self.assertEqual(transport['with']['artifact-ids'], '${{ needs.supply.outputs.artifact-id }}')
-            self.assertNotIn('name', transport['with'])
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
             self.assertEqual(steps[-1]['if'], '${{ always() }}')
             self.assertTrue(all('continue-on-error' not in step for step in steps))

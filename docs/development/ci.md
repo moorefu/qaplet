@@ -91,8 +91,10 @@ consumer 判定；startup Cross aggregate 不等于完整 Core。
 ## M3 分支验收
 
 `m3-acceptance.yml` 在 `codex/m3-acceptance` 分支推送时运行。Ubuntu x64 为同一提交构建一份
-SDK、M0 探针、原生加载器和包外 Node 耐久 Host。五个目标以当前 run 输出的 artifact ID
-下载供应字节。脚本复核提交、recipe、SDK ZIP、APE 和所选加载器，恢复需要的执行权限，并按
+SDK、M0 探针、原生加载器和包外 Node 耐久 Host。供应拆为两个独立归档，
+`m3-ubuntu-sdk` 包含 `sdk/` 内的文件，`m3-ubuntu-supply` 包含其余供应文件。原生目标与扩展耐久
+以当前 run 输出的两个 artifact ID 下载，在 `out/m3-ci/supply/` 恢复原路径。脚本复核提交、
+recipe、SDK ZIP、APE 和所选加载器，恢复需要的执行权限，并按
 实际宿主 OS、CPU、执行架构和页大小签发每条路线的收据。
 
 | 路线 | 运行范围 |
