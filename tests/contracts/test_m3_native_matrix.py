@@ -2309,6 +2309,22 @@ class NativeM3MatrixContract(unittest.TestCase):
                         "37-execfile-sdk-retirement"):
             self.assertIsNone(cases[case_id]["route"])
 
+    def test_execfile_held_catalog_distinguishes_posix_and_windows_observations(self):
+        from m3_native_matrix import catalog
+
+        case = catalog()["cases"]["37-execfile-sdk-held"]
+        route = case["native_route"]
+        self.assertEqual(route["lane"], "child_sdk_c")
+        self.assertEqual(set(route["targets"]), set(case["applicable"]))
+        self.assertEqual(route["targets"]["win-x64"], {
+            "mode": "m3-execfile-held-win32", "source": "tests/native/sdk_execfile_held_win32.c",
+            "kind": "controlled-held-executor",
+        })
+        for target in set(case["applicable"]) - {"win-x64"}:
+            self.assertEqual(route["targets"][target], {
+                "mode": "m3-execfile-held", "source": "tests/native/sdk_process.c", "kind": "ordinary",
+            })
+
     def test_darwin_replay_requires_observed_native_translation_and_hardware(self):
         for target, arch, hardware in (("darwin-x64", "x86_64", None), ("darwin-arm64", "aarch64", 1)):
             translation = {"sysctl.proc_translated": {"errno": 0, "size_bytes": 4, "value": 0},

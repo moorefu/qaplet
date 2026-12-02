@@ -30,3 +30,18 @@ Windows 保留 SIGTERM 持有项的 `not_run`，与已发行 `sdk.py` 消费者�
 `r44-child-sdk-contracts/official-r38-binding.json` 保留跨供应成员校验。Windows 与 Ubuntu WSL 从独立解包的原件目录重放各自和对方的收据，确认 7 项原始结果。文件重放使用固定位置和逐字原始输出，核对同一供给的审计产物及实际子程序路线、命令界限、独立捕获的完整字节计数和 supervisor 清理。真实原件的等长断言文本替换和非零保留进程计数分别只使其目标项失败。原件恢复后，重放再次得到全部 7 项结果。
 
 第 43 票继续保持开放。原始行为和规格参见[第 36 票](issues/36-spawn-managed-child.md)、[第 37 票](issues/37-execfile-cancel-maxbuffer.md)与[第 37 票验证](validation-37-execfile.md)。
+
+## Windows 持有原生 wait 执行者
+
+2026-12-02，Windows x64 和 Ubuntu WSL2 x64 消费同一份 Ubuntu SDK。供应源码为 `ac88b9d3800720c7dd19d4b2863be78f80a178a1`，配方为 `4a73986c1929974a891006dbd4846d7ea8ab19492c43fdcb4d30beaa4ab06143`。两端的包外 C lane 分别通过四项，包括 `37-execfile-sdk-held`。原 POSIX 夹具继续核验忽略 SIGTERM 后仍存活的直接子进程。Windows 验收目录将本次证据标为 `controlled-held-executor`。
+
+Windows 包外 Host 使用 SDK 原有 PE 子程序。两条路径均确认 SIGTERM 被拒绝、真实进程提供字节 `R`、Abort 保留首因与部分输出并仅回调一次。SIGKILL 取得真实的 Win32 退出结果，受控夹具在原生 wait 返回给 SDK 前暂停执行者。此时子进程额度仍拒绝新申请，公开计数保留进程和 helper，0 ms 与 10 ms owner drive 均记为 WAIT_TIMEOUT。继续执行的路径在释放后观察 SIGKILL 的 exit 和 close。关闭路径在释放前验证 CLOSED/CLEANING、0 ms 与 10 ms quiesce 的 WAIT_TIMEOUT 和 destroy BUSY，释放后核对完整物理清理。独立 Job 监督器介入前保留进程为零。
+
+| 原件 | SHA-256 |
+| --- | --- |
+| `execfile-held-supply/child-sdk-c/build.json` | `8459bb83f6eb2f603ad6c8c6774f25c8e168589e3e92e510b28fa5964814db76` |
+| `execfile-held-win-x64/lane.json` | `2ddd167136fde0b107237eb52940c9e11cf454a3a22ac5f10289a49da090304e` |
+| `execfile-held-linux-x64/lane.json` | `b8875480c34a3910b4099a0fffc8393a236a059f1a6d011603b0e3778cf1ceeb` |
+| `execfile-held-final-replay/originals.zip` | `ade1f0ee0738c4ed2a3af25dd67ad9e31ef23c8d419cac284684f2498a078f98` |
+
+[原件和独立回读](F:/qaplet-m3-build-work-20261201/out/sdk-ac88b9d/execfile-held-final-replay/)。文件归档在独立目录中回读取得八项通过。仅置换 Windows 原始文本的持有计数并更新摘要时，严格读取器拒绝该项，另外七项通过。恢复原字节后八项均通过。此轮原件覆盖 Windows x64 与 Ubuntu WSL2 x64。第 43 票继续开放。

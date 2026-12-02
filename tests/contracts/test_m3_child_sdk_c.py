@@ -28,6 +28,26 @@ WINDOWS_CASES = {
         b'M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass\n'),
 }
 HELD = '37-execfile-sdk-held'
+WIN_MODE = 'm3-execfile-held-win32'
+WIN_CAPTURE = (
+    b'continue child live backend=win32 pid=11 SIGTERM=unsupported\n'
+    b'continue abort calls=1 cause=ABORT_ERR stdout=R stderr=0 admission=ERR_QAPLET_LIMIT\n'
+    b'continue process exited code=1 wait_executor=held processes=1 retained=1 helpers=1\n'
+    b'continue drive wait=0 reason=2\n'
+    b'continue drive wait=10 reason=2\n'
+    b'continue wait executor released\n'
+    b'continue callback remained single; exit and close SIGKILL\n'
+    b'continue destroy=0 native=quiescent child_handles=0 processes=0 shared_io=0\n'
+    b'close child live backend=win32 pid=12 SIGTERM=unsupported\n'
+    b'close abort calls=1 cause=ABORT_ERR stdout=R stderr=0 admission=ERR_QAPLET_LIMIT\n'
+    b'close process exited code=1 wait_executor=held processes=1 retained=1 helpers=1\n'
+    b'close drive wait=0 reason=2\n'
+    b'close drive wait=10 reason=2\n'
+    b'close quiesce wait=0 reason=2 destroy=4 native=cleaning helpers=1\n'
+    b'close quiesce wait=10 reason=2 destroy=4 native=cleaning helpers=1\n'
+    b'close wait executor released\n'
+    b'close destroy=0 native=quiescent child_handles=0 processes=0 shared_io=0\n'
+)
 
 
 @unittest.skipUnless(os.name == 'posix', 'POSIX loader and executable modes required')
@@ -52,7 +72,7 @@ class ChildSDKLaunchContract(unittest.TestCase):
 
             def verified(*_):
                 self.assertFalse(os.access(host, os.X_OK))
-                return {}, host, None
+                return {}, {'qaplet-process-host': host}, None
 
             with (patch.object(m3_child_sdk_c, 'verify_build', side_effect=verified),
                   patch.object(m3_child_sdk_c, 'replay', return_value={'ordinary': {}})):
@@ -94,7 +114,9 @@ class ChildSDKReplayContract(unittest.TestCase):
                          host=dict(os='Windows', cpu='x86_64', execution_arch='x86_64', execution_mode='native',
                                    kernel='10', page_size=4096),
                          loader={'status': 'not_applicable', 'route': 'Windows PE CreateProcess'})
-        for case_id, (mode, stdout) in WINDOWS_CASES.items():
+        self.held = self.image.with_name('qaplet-execfile-held-win32.com')
+        self.held.write_bytes(b'win32 held host')
+        for case_id, (mode, stdout) in {**WINDOWS_CASES, HELD: (WIN_MODE, WIN_CAPTURE)}.items():
             here = self.output / 'cases' / mode
             here.mkdir(parents=True)
             (here / 'cwd.anchor').touch()
@@ -106,7 +128,11 @@ class ChildSDKReplayContract(unittest.TestCase):
                 path = capture / filename
                 path.write_bytes(data)
                 raw[stream] = identity(path)
-            command = dict(argv=[str(self.image), '--' + mode, str(self.image), '-'], cwd=str(here),
+            image = self.held if case_id == HELD else self.image
+            argv = ([str(image), '--' + mode, 'path=' + str(self.child),
+                     'path=' + str(m3_child_sdk_c.PureWindowsPath(here) / 'execfile.mjs')]
+                    if case_id == HELD else [str(image), '--' + mode, str(image), '-'])
+            command = dict(argv=argv, cwd=str(here),
                            stdio={'stdin': 'empty regular file', 'stdout': 'regular file', 'stderr': 'regular file'},
                            parent_fstat_regular=[True, True, True], timeout_seconds=30, max_output_bytes=65536,
                            exit_code=0, timed_out=False, supervisor_reason=None, product_cleanup_claimed=False,
@@ -120,7 +146,7 @@ class ChildSDKReplayContract(unittest.TestCase):
                                                    retained_processes_before_cleanup=0, terminate_owned_job=True,
                                                    created_suspended=True, assigned_before_resume=True,
                                                    live_job_members_before_cleanup=[], active_processes=0))
-            self.lane['cases'][case_id] = dict(artifact=identity(self.image), child=identity(self.child), command=command)
+            self.lane['cases'][case_id] = dict(artifact=identity(image), child=identity(self.child), command=command)
 
     def replay(self, *, link_lane=False):
         lane = self.output / 'lane.json'
@@ -132,7 +158,7 @@ class ChildSDKReplayContract(unittest.TestCase):
                                'native': {'win-x64': {'child_sdk_c': identity(lane)}}})
         report = self.root / 'matrix.json'
         args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
-        with patch('m3_child_sdk_c.verify_build', return_value=({'ci': None}, self.image, self.child)):
+        with patch('m3_child_sdk_c.verify_build', return_value=({'ci': None}, {'qaplet-process-host': self.image, 'qaplet-execfile-held-win32': self.held}, self.child)):
             self.assertEqual(evaluate(args), 1)
         matrix = json.loads(report.read_bytes())
         self.assertEqual(matrix['status'], 'incomplete')
@@ -140,7 +166,7 @@ class ChildSDKReplayContract(unittest.TestCase):
 
     def assert_refuses(self, case):
         result = self.replay()['cases']
-        self.assertEqual(set(result['pass']), WINDOWS_CASES.keys() - {case})
+        self.assertEqual(set(result['pass']), set((*WINDOWS_CASES, HELD)) - {case})
         self.assertEqual(set(result['nonpassing']), {case})
 
     def test_exact_released_spawn_retirement_scores_the_formal_slot(self):
@@ -151,17 +177,28 @@ class ChildSDKReplayContract(unittest.TestCase):
         self.assertIn(HELD, result['not_run'])
 
 
-    def test_execfile_modes_score_independently_and_windows_held_is_unmeasured(self):
+    def test_windows_held_scores_through_its_controlled_executor_route(self):
+        result = self.replay()
+        self.assertEqual(set(result['cases']['pass']), set((*WINDOWS_CASES, HELD)))
+        self.assertEqual(result['child_sdk_c']['controlled'][HELD]['kind'], 'controlled-held-executor')
+        self.assertIn('37-execfile-timeout', result['cases']['not_run'])
+
+    def test_old_windows_lane_without_held_capture_remains_unmeasured(self):
+        del self.lane['cases'][HELD]
         result = self.replay()['cases']
         self.assertEqual(set(result['pass']), WINDOWS_CASES.keys())
         self.assertIn(HELD, result['not_run'])
-        self.assertIn('37-execfile-timeout', result['not_run'])
 
-    def test_windows_cannot_claim_posix_held(self):
+    def test_windows_cannot_claim_another_successful_route_as_held(self):
         self.lane['cases'][HELD] = self.lane['cases']['37-execfile-sdk-limits']
-        result = self.replay()
-        self.assertIn('Unexpected native child SDK case', result['child_sdk_c']['error'])
-        self.assertIn(HELD, result['cases']['not_run'])
+        self.assert_refuses(HELD)
+
+    def test_rehashed_windows_held_capture_with_early_release_is_rejected(self):
+        command = self.lane['cases'][HELD]['command']
+        stdout = Path(command['stdout_log'])
+        stdout.write_bytes(stdout.read_bytes().replace(b'retained=1', b'retained=0', 1))
+        command['logs']['stdout'] = identity(stdout)
+        self.assert_refuses(HELD)
 
     def test_another_successful_route_cannot_score_retirement(self):
         case = '37-execfile-sdk-retirement'

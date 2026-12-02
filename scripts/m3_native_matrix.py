@@ -345,6 +345,18 @@ def catalog():
         for case_id, modes in contracts.items():
             require(cases[case_id]["route"] is None, f"Overlapping public C evidence route: {case_id}")
             cases[case_id]["c_route"] = {"lane": lane, "modes": list(modes)}
+    held = cases[m3_child_sdk_c.HELD]
+    require(held["route"] is None and held["applicable"] == list(TARGETS),
+            "Wrong or overlapping held execFile SDK route")
+    held["native_route"] = {
+        "lane": "child_sdk_c",
+        "targets": {
+            target: {"mode": m3_child_sdk_c.applicable_cases(target)[m3_child_sdk_c.HELD],
+                     "source": m3_child_sdk_c.WIN_SOURCE_REPO if target == "win-x64" else m3_child_sdk_c.SOURCE,
+                     "kind": m3_checkpoint_c.HELD if target == "win-x64" else m3_checkpoint_c.ORDINARY}
+            for target in TARGETS
+        },
+    }
     for case_id, (_, _, mode, kind) in m3_abort_engine_c.CASES.items():
         require(cases[case_id]["route"] is None, f"Overlapping Abort engine evidence route: {case_id}")
         cases[case_id]["c_route"] = {"lane": "abort_engine_c", "modes": list(mode), "kind": kind}
@@ -2384,7 +2396,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 result["ci"] = lane.get("ci")
             if consumer is m3_format_c:
                 result["cases"] = outcomes
-            elif consumer in (m3_checkpoint_c, m3_async_files_c):
+            elif consumer in (m3_checkpoint_c, m3_async_files_c, m3_child_sdk_c):
                 result.update(outcomes)
                 outcomes = outcomes["ordinary"] | outcomes["controlled"]
             else:
