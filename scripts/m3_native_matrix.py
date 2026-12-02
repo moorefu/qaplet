@@ -2105,6 +2105,9 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_format_c:
                 result["cases"] = outcomes
+            elif consumer is m3_checkpoint_c:
+                result.update(outcomes)
+                outcomes = outcomes["ordinary"] | outcomes["controlled"]
             else:
                 result.update(outcomes)
                 group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,

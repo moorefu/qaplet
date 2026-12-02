@@ -347,6 +347,31 @@ class CheckpointReplayContract(unittest.TestCase):
         self.assertEqual(row["cases"]["pass"], ["16-c-quota-roomy"])
         self.assertIn(reason, row["cases"]["nonpassing"]["16-c-quota-small"]["reason"])
 
+    def test_controlled_checkpoint_outcomes_reach_the_matrix_with_their_scope(self):
+        lane = self.root / "lane.json"
+        selection = self.root / "selection.json"
+        report = self.root / "matrix.json"
+        write_json(lane, self.lane)
+        write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(self.handoff),
+                                   native={"win-x64": {"checkpoint_c": identity(lane)}}))
+        ordinary = {"16-c-quota-roomy": {"kind": "ordinary", "status": "pass"}}
+        controlled = {
+            "16-c-held-stop": {"kind": "controlled-held-executor", "status": "pass"},
+            "16-c-held-exception": {"kind": "controlled-held-executor", "status": "fail", "reason": "held worker missing"},
+            "16-c-allocation-native": {"kind": "controlled-allocation", "status": "not_run"},
+        }
+        with patch("m3_checkpoint_c.replay", return_value={"ordinary": ordinary, "controlled": controlled}):
+            self.assertEqual(evaluate(SimpleNamespace(selection=selection, report=report, path_map=[],
+                                                      endurance_driver=None)), 1)
+        matrix = json.loads(report.read_bytes())
+        row = next(row for row in matrix["native"] if row["target"] == "win-x64")
+        self.assertEqual(set(row["cases"]["pass"]), {"16-c-quota-roomy", "16-c-held-stop"})
+        self.assertEqual(row["cases"]["nonpassing"]["16-c-held-exception"], controlled["16-c-held-exception"])
+        self.assertIn("16-c-allocation-native", row["cases"]["not_run"])
+        self.assertIn("16-c-allocation-engine", row["cases"]["not_run"])
+        self.assertEqual(row["checkpoint_c"]["ordinary"], ordinary)
+        self.assertEqual(row["checkpoint_c"]["controlled"], controlled)
+
     def test_malformed_command_timestamp_is_a_case_failure(self):
         command = self.lane["cases"]["16-c-quota-small"]["command"]
         for field, value in (("started_at", None), ("finished_at", 7)):
