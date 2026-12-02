@@ -66,6 +66,7 @@ from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
+import node_clack
 import node_oracle
 from node_oracle import LOCK as ORACLE_LOCK, obtain
 import npm_inputs
@@ -700,7 +701,7 @@ def run_clack(args, report, output, supply, loader):
         require(receipt[field] == expected, f'Clack ran with a different {field}')
     require(receipt.get('loader') == (identity(loader[0]) if loader else None),
             'Clack ran with a different native loader')
-    drivers = ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')
+    drivers = node_clack.driver_names(args.target)
     require(receipt['drivers'] == [identity(ROOT / 'scripts' / name) for name in drivers],
             'Clack driver originals differ from the checkout')
     oracle = receipt['oracle']

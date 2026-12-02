@@ -18,6 +18,11 @@ from workflow_support import identity, write_json
 FIXTURES = ('cli.mjs', 'entry.mjs', 'sdk.mjs', 'wizard.mjs')
 SDK_COMMON = ('success', 'decline', 'escape', 'raw-ctrl-c', 'eof', 'save-error')
 DIFFERENTIAL_FIELDS = ('exit_code', 'checks')
+CLACK_DRIVERS = ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')
+
+
+def driver_names(target):
+    return CLACK_DRIVERS if target == 'win-x64' else (*CLACK_DRIVERS, 'node_tty_pty.py')
 
 
 def inventory(path):
@@ -153,8 +158,7 @@ def main():
               'scope': 'ci-cli-only' if args.ci_supply else 'development',
               'differential': {case: {'status': 'not_run'} for case in CASES},
               'sdk': {case: {'status': 'not_run'} for case in (*SDK_COMMON, *SDK_CASES)}, 'oracle': {},
-              'drivers': [identity(ROOT / 'scripts' / name) for name in
-                          ('node_clack.py', 'node_clack_terminal.py', 'node_clack_console.py')],
+              'drivers': [],
               'other_hosts': 'not_run', 'normalization': ['Console screen rows joined at hard wraps',
               'compare filesystem error path after checking its own case root and application staging PID suffix',
               'compare exit status, individual public assertions and exact configuration digest']}
@@ -168,6 +172,7 @@ def main():
         if target is None:
             raise ValueError('No supported native Clack terminal matches this OS and architecture')
         require_native_host(host, target)
+        report['drivers'] = [identity(ROOT / 'scripts' / name) for name in driver_names(target)]
         lock = load(LOCK)
         acquisition = load(args.oracle_acquisition)
         if acquisition['status'] != 'pass' or acquisition['lock']['sha256'] != identity(LOCK)['sha256']:

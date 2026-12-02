@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise the original Clack wizard through real terminal input and output."""
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ from tempfile import TemporaryFile
 import time
 
 from foundation import host_facts
-from node_tty_pty import borrower_usable, capture_pty, drain_pty, write_pty
+from node_tty_pty import PtySessionChild, capture_pty, launch_pty, observe_retired_terminal, terminal_mode, write_pty
 from workflow_support import identity, write_json
 
 LABEL = '中e\u0301🙂'
@@ -76,30 +77,28 @@ def dialog(terminal, case, deadline, marker_timeout=8):
 
 
 class PosixTerminal:
-    def __init__(self, command, cwd, eof):
+    def __init__(self, command, cwd, eof, *, budget=TERMINAL_BUDGET):
         import fcntl
         import pty
-        import termios
 
         self.master, self.slave = pty.openpty()
-        os.set_blocking(self.master, False)
         self.actions = []
         self.output = bytearray()
         self.raw = None
-        self.child = None
-        self.resize(80, 24)
-        self.before = self.mode()
-        self.flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
-
-        def controlling_terminal():
-            os.setsid()
-            fcntl.ioctl(self.slave, termios.TIOCSCTTY, 0)
-
-        input_path = cwd / 'empty-input'
-        input_path.touch(exist_ok=False)
-        with input_path.open('rb') as empty:
-            self.child = subprocess.Popen(command, cwd=cwd, env=environment(), stdin=empty if eof else self.slave,
-                                          stdout=self.slave, stderr=self.slave, preexec_fn=controlling_terminal)
+        try:
+            os.set_blocking(self.master, False)
+            self.resize(80, 24)
+            self.before = self.mode()
+            self.flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
+            input_path = cwd / 'empty-input'
+            input_path.touch(exist_ok=False)
+            with input_path.open('rb') as empty:
+                self.child = launch_pty(command, cwd=cwd, slave=self.slave, env=environment(),
+                                        stdin=empty if eof else None, budget=budget)
+        except BaseException:
+            os.close(self.master)
+            os.close(self.slave)
+            raise
         if eof:
             self.actions.append({'operation': 'stdin redirected to zero-byte file'})
 
@@ -109,11 +108,12 @@ class PosixTerminal:
             raise RuntimeError('PTY output exceeded the interaction budget')
         return capture_pty(self.master, self.output, timeout, remaining)
 
-    def mode(self):
-        import termios
-
-        attributes = termios.tcgetattr(self.slave)
+    @staticmethod
+    def mode_words(attributes):
         return [*attributes[:6], [value[0] if isinstance(value, bytes) else value for value in attributes[6]]]
+
+    def mode(self):
+        return self.mode_words(terminal_mode(self.slave))
 
     def resize(self, columns, rows):
         import fcntl
@@ -146,26 +146,42 @@ class PosixTerminal:
         self.actions.append({'operation': 'kill', 'pid': self.child.pid, 'signal': signum.name})
 
     def finish(self):
-        import fcntl
         import signal
 
         killed = self.child.poll() is None
+        held_session = isinstance(self.child, PtySessionChild)
         deadline = time.monotonic() + PTY_REAP_SECONDS
+        after = flags = error = None
+        usable = False
         try:
             if killed:
-                os.killpg(self.child.pid, signal.SIGKILL)
-            self.child.wait(timeout=PTY_REAP_SECONDS)
-            after = self.mode()
-            flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
-            available = drain_pty(self.master, self.output, deadline, PTY_DRAIN_LIMIT)
-            usable = available and borrower_usable(self.master, self.slave, self.output, b'CLACK-BORROWER\n',
-                                                  deadline, flags)
-            return {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
-                    'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
-                    'borrower_usable': usable}
+                if held_session:
+                    self.child.kill()
+                else:
+                    with suppress(ProcessLookupError):
+                        os.killpg(self.child.pid, signal.SIGKILL)
+            self.child.wait(timeout=max(0, deadline - time.monotonic()))
+            after, flags, usable, error = observe_retired_terminal(
+                self.master, self.slave, self.output, b'CLACK-BORROWER\n', deadline)
+            if after is not None:
+                after = self.mode_words(after)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
+            error = str(failure)
         finally:
-            os.close(self.master)
-            os.close(self.slave)
+            try:
+                if held_session:
+                    self.child.close()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
+                error = error or str(failure)
+            finally:
+                os.close(self.master)
+                os.close(self.slave)
+        cleanup = {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
+                   'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
+                   'borrower_usable': usable}
+        if error is not None:
+            cleanup['error'] = error
+        return cleanup
 
 
 def environment():
@@ -270,7 +286,7 @@ def run(command, directory, case, sdk=False, *, terminal_budget=TERMINAL_BUDGET,
 
         terminal = WindowsTerminal(command, directory, case == 'eof', environment(), sdk)
     else:
-        terminal = PosixTerminal(command, directory, case == 'eof')
+        terminal = PosixTerminal(command, directory, case == 'eof', budget=terminal_budget)
     error = None
     try:
         deadline = time.monotonic() + (3 if case == HELD_TIMEOUT else terminal_budget)
@@ -288,6 +304,7 @@ def run(command, directory, case, sdk=False, *, terminal_budget=TERMINAL_BUDGET,
         error = str(failure)
     finally:
         cleanup = terminal.finish()
+    error = error or cleanup.get('error')
     log = directory / 'terminal.log'
     log.write_bytes(terminal.output)
     evidence = {}

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
 from contextlib import ExitStack
+import errno
 import os
 from pathlib import Path
 import select
+import signal
 import sys
 import tempfile
 import time
@@ -32,6 +34,8 @@ class ReadyMaster:
         self.input_writes = []
 
     def select(self, readers, writers, exceptions, timeout):
+        if readers and not isinstance(readers[0], int):
+            return self.os_select(readers, writers, exceptions, timeout)
         if readers and not writers and timeout == 0 and not self.borrower_started:
             self.draining = True
         if readers and self.draining and not self.borrower_started:
@@ -172,3 +176,171 @@ class PosixPtySupervisionTests(unittest.TestCase):
                              list(payload))
         finally:
             terminal.finish()
+
+
+SESSION_PROBE = ('import os; from pathlib import Path; '
+                 'terminal = os.open("/dev/tty", os.O_RDWR); '
+                 'Path("session.pending").write_text("%d %d %d %d" % '
+                 '(os.getpid(), os.getsid(0), os.getpgrp(), os.tcgetpgrp(terminal)), encoding="utf-8"); '
+                 'os.replace("session.pending", "session.txt"); ')
+
+
+@unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'requires a native POSIX PTY')
+class PtySessionRetirementTests(unittest.TestCase):
+    def setUp(self):
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        self.directory = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.session = self.directory / 'session.txt'
+
+    def session_ids(self):
+        return tuple(map(int, self.session.read_text(encoding='utf-8').split()))
+
+    def assert_retired(self, *pids):
+        for pid in set(pids):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def observe(self, route, *, revoke=False, hold=True):
+        import termios
+
+        get_mode = termios.tcgetattr
+        after_reap = []
+
+        def read_mode(fd):
+            if self.session.exists():
+                pid, sid, _, _ = self.session_ids()
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    try:
+                        os.kill(sid, 0)
+                    except ProcessLookupError:
+                        holder_alive = False
+                    else:
+                        holder_alive = True
+                    after_reap.append(holder_alive)
+                    if revoke or not holder_alive:
+                        raise termios.error(errno.ENOTTY, os.strerror(errno.ENOTTY))
+            return get_mode(fd)
+
+        program = (SESSION_PROBE +
+                   ('assert os.read(0, 1) == b""; ' if route == 'clack' else '') +
+                   'print("Config label\\nCLACK-CANCEL EOF")')
+        command = [sys.executable, '-c', program]
+        log = self.directory / 'terminal.log'
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', hold, create=True), \
+                patch.object(termios, 'tcgetattr', read_mode):
+            result = (node_tty_pty.run(command, log, 'host', cwd=self.directory) if route == 'tty'
+                      else node_clack_terminal.run(command, self.directory, 'eof'))
+        return result, log.read_bytes(), after_reap
+
+    def test_tty_observes_modes_and_borrower_after_application_reap_with_session_alive(self):
+        result, log, after_reap = self.observe('tty')
+        self.assertEqual(result['status'], 'pass', result)
+        self.assertEqual(after_reap, [True])
+        self.assertTrue(log.endswith(b'tty:borrower\r\n'))
+        pid, sid, pgid, foreground = self.session_ids()
+        self.assertEqual(pid, pgid)
+        self.assertEqual(pid, foreground)
+        self.assertNotEqual(pid, sid)
+        self.assert_retired(pid, sid)
+
+    def test_clack_observes_the_same_pty_after_the_eof_child_is_reaped(self):
+        result, log, after_reap = self.observe('clack')
+        self.assertEqual(result['status'], 'pass', result)
+        self.assertEqual(after_reap, [True])
+        self.assertEqual(log, b'Config label\r\nCLACK-CANCEL EOF\r\nCLACK-BORROWER\r\n')
+        pid, sid, pgid, foreground = self.session_ids()
+        self.assertEqual(pid, pgid)
+        self.assertEqual(pid, foreground)
+        self.assertNotEqual(pid, sid)
+        self.assert_retired(pid, sid)
+
+    def test_revoke_after_session_leader_exit_keeps_tty_failure_and_output(self):
+        result, log, after_reap = self.observe('tty', hold=False)
+        self.assertEqual(result['status'], 'fail')
+        self.assertIn(os.strerror(errno.ENOTTY), result['error'])
+        self.assertTrue(result['checks']['process_reaped'])
+        self.assertFalse(result['checks']['borrower_usable'])
+        self.assertEqual(after_reap, [False])
+        self.assertEqual(log, b'Config label\r\nCLACK-CANCEL EOF\r\n')
+
+    def test_unexpected_clack_revoke_keeps_natural_exit_and_output_as_failure(self):
+        result, log, after_reap = self.observe('clack', revoke=True)
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['exit_code'], 0)
+        self.assertIn(os.strerror(errno.ENOTTY), result['error'])
+        self.assertTrue(result['checks']['natural_reap'])
+        self.assertFalse(result['checks']['borrower_usable'])
+        self.assertEqual(after_reap, [True])
+        self.assertEqual(log, b'Config label\r\nCLACK-CANCEL EOF\r\n')
+        pid, sid, _, _ = self.session_ids()
+        self.assert_retired(pid, sid)
+
+    def test_resize_reaches_the_actual_foreground_application(self):
+        log = self.directory / 'terminal.log'
+        program = (SESSION_PROBE + 'import signal, time; size = []; '
+                   'signal.signal(signal.SIGWINCH, lambda *_: size.append(os.get_terminal_size(terminal))); '
+                   'print("tty:ready", flush=True)\n'
+                   'while not size or size[-1] != (100, 33): time.sleep(.01)\n'
+                   'print("tty:resized %dx%d" % size[-1])')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            result = node_tty_pty.run([sys.executable, '-c', program], log, 'resize', cwd=self.directory)
+
+        self.assertEqual(result['status'], 'pass', result)
+        self.assertIn(b'tty:resized 100x33\r\n', log.read_bytes())
+        pid, sid, pgid, foreground = self.session_ids()
+        self.assertEqual(pid, pgid)
+        self.assertEqual(pid, foreground)
+        self.assertNotEqual(pid, sid)
+        self.assert_retired(pid, sid)
+
+    def test_os_signal_and_exit_status_belong_to_the_application_pid(self):
+        log = self.directory / 'terminal.log'
+        program = (SESSION_PROBE + 'import signal; print("signals:ready", flush=True); signal.pause()')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            result = node_tty_pty.run([sys.executable, '-c', program], log, 'signal-default', cwd=self.directory)
+
+        self.assertEqual(result['status'], 'pass', result)
+        pid, sid, _, _ = self.session_ids()
+        self.assertEqual(result['actions'], [{'operation': 'kill', 'pid': pid, 'signal': 'SIGTERM', 'result': 0}])
+        self.assertEqual(result['exit_code'], -signal.SIGTERM)
+        self.assert_retired(pid, sid)
+
+    def test_watchdog_kills_and_reaps_blocked_application_then_holder(self):
+        log = self.directory / 'terminal.log'
+        program = (SESSION_PROBE + 'import signal; print("waiting", flush=True); signal.pause()')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True), \
+                patch.object(node_tty_pty, 'PTY_WATCHDOG_SECONDS', .5):
+            result = node_tty_pty.run([sys.executable, '-c', program], log, 'host', cwd=self.directory)
+
+        self.assertEqual(result['status'], 'fail')
+        self.assertTrue(result['timed_out_and_killed'])
+        self.assertTrue(result['checks']['process_reaped'])
+        self.assertEqual(result['exit_code'], -signal.SIGKILL)
+        self.assertIn(b'waiting\r\n', log.read_bytes())
+        pid, sid, _, _ = self.session_ids()
+        self.assert_retired(pid, sid)
+
+
+    def test_closing_the_observer_endpoint_reaps_a_still_blocked_application(self):
+        import pty
+
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        program = SESSION_PROBE + 'import signal; signal.pause()'
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            child = node_tty_pty.launch_pty([sys.executable, '-c', program], cwd=self.directory,
+                                           slave=slave, env=os.environ, budget=5)
+        try:
+            deadline = time.monotonic() + 3
+            while not self.session.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            pid, sid, _, _ = self.session_ids()
+            self.assertEqual(child.pid, pid)
+            self.assertIsNone(child.poll())
+        finally:
+            child.close()
+        self.assert_retired(pid, sid)

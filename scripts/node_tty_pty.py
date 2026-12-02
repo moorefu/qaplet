@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Run a public terminal fixture on a POSIX controlling PTY."""
 import argparse
+from contextlib import suppress
 import os
 import select
 import signal
+import socket
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -17,6 +20,8 @@ from workflow_support import identity, now, write_json
 PTY_WATCHDOG_SECONDS = 10
 PTY_REAP_SECONDS = 5
 PTY_TRANSCRIPT_LIMIT = 65536
+PTY_SESSION_HOLDER = sys.platform == 'darwin'
+SESSION_WORD = struct.Struct('!i')
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 SIGNAL_CASES = {
@@ -30,6 +35,146 @@ SIGNAL_CASES = {
     'signal-raw': ('SIGINT', 'raw', False),
     'signal-unref': (None, 'unref', False),
 }
+
+
+class PtySessionChild:
+    """Observe the actual application through its controlling session's owner."""
+
+    def __init__(self, command, *, cwd, stdin, slave, env, budget):
+        self.command = command
+        self.pid = self.returncode = None
+        self.incoming = bytearray()
+        self.channel, peer = socket.socketpair()
+        try:
+            with peer:
+                self.holder = subprocess.Popen(
+                    [sys.executable, '-B', str(Path(__file__).resolve()), '--session-holder',
+                     str(peer.fileno()), str(budget + 2 * PTY_REAP_SECONDS), *command],
+                    cwd=cwd, stdin=stdin, stdout=slave, stderr=slave, env=env,
+                    pass_fds=(peer.fileno(),), start_new_session=True)
+        except BaseException:
+            self.channel.close()
+            raise
+        try:
+            self.pid = self.receive(PTY_REAP_SECONDS)
+            if self.pid is None or self.pid <= 0:
+                raise RuntimeError('PTY session holder did not launch the application')
+        except BaseException:
+            self.close()
+            raise
+
+    def receive(self, timeout):
+        deadline = time.monotonic() + timeout
+        while len(self.incoming) < SESSION_WORD.size:
+            if not select.select([self.channel], [], [], max(0, deadline - time.monotonic()))[0]:
+                return None
+            data = self.channel.recv(SESSION_WORD.size - len(self.incoming))
+            if not data:
+                raise RuntimeError('PTY session holder closed before reporting application status')
+            self.incoming.extend(data)
+        value, = SESSION_WORD.unpack(self.incoming)
+        self.incoming.clear()
+        return value
+
+    def poll(self):
+        if self.returncode is None:
+            try:
+                self.returncode = self.receive(0)
+            except RuntimeError:
+                # wait() reports a missing exit status as a supervision error.
+                pass
+        return self.returncode
+
+    def wait(self, timeout):
+        if self.returncode is None:
+            self.returncode = self.receive(timeout)
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired(self.command, timeout)
+        return self.returncode
+
+    def send_signal(self, signum):
+        os.kill(self.pid, signum)
+
+    def kill(self):
+        self.channel.sendall(b'K')
+
+    def close(self):
+        if self.channel.fileno() == -1:
+            return
+        self.channel.close()
+        try:
+            status = self.holder.wait(timeout=PTY_REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            if self.returncode is None and self.pid is not None:
+                with suppress(ProcessLookupError):
+                    os.killpg(self.pid, signal.SIGKILL)
+            self.holder.kill()
+            self.holder.wait(timeout=PTY_REAP_SECONDS)
+            raise
+        if status != 0:
+            raise RuntimeError(f'PTY session holder exited with status {status}')
+
+
+def hold_pty_session(fd, budget, command):
+    """Keep the Darwin session leader alive through the observer's terminal readbacks."""
+    import fcntl
+    import termios
+
+    def foreground():
+        os.setpgid(0, 0)
+        # Block SIGTTOU while the application moves its group to the foreground.
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+        os.tcsetpgrp(1, os.getpgrp())
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+    def retire(child):
+        if child.poll() is None:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+        return child.wait(timeout=PTY_REAP_SECONDS)
+
+    deadline = time.monotonic() + budget
+    with socket.socket(fileno=fd) as channel:
+        fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+        child = subprocess.Popen(command, preexec_fn=foreground)
+        reported = False
+        try:
+            # The first word identifies the application; the second is its
+            # native return code after waitpid. The holder's status is separate.
+            channel.sendall(SESSION_WORD.pack(child.pid))
+            while time.monotonic() < deadline:
+                status = child.poll()
+                if status is not None and not reported:
+                    channel.sendall(SESSION_WORD.pack(status))
+                    reported = True
+                wait = min(.025, max(0, deadline - time.monotonic()))
+                if select.select([channel], [], [], wait)[0]:
+                    request = channel.recv(1)
+                    if not request:
+                        return 0
+                    if request == b'K':
+                        retire(child)
+            return 1
+        except (BrokenPipeError, ConnectionResetError):
+            return 0
+        finally:
+            retire(child)
+
+
+def launch_pty(command, *, cwd, slave, env, budget, stdin=None):
+    import fcntl
+    import termios
+
+    def controlling_terminal():
+        os.setsid()
+        fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+
+    if stdin is None:
+        stdin = slave
+    if PTY_SESSION_HOLDER:
+        return PtySessionChild(command, cwd=cwd, stdin=stdin, slave=slave, env=env, budget=budget)
+    return subprocess.Popen(command, cwd=cwd, stdin=stdin, stdout=slave, stderr=slave,
+                            preexec_fn=controlling_terminal, env=env)
 
 
 def read_pty(master, output, limit):
@@ -97,6 +242,33 @@ def write_pty(master, data, output, deadline):
         remaining = remaining[written:]
 
 
+def terminal_mode(slave):
+    import termios
+
+    try:
+        return termios.tcgetattr(slave)
+    except termios.error as failure:
+        raise OSError(*failure.args) from failure
+
+
+def observe_retired_terminal(master, slave, output, line, deadline):
+    import fcntl
+
+    mode = flags = error = None
+    usable = False
+    try:
+        mode = terminal_mode(slave)
+        flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+    except OSError as failure:
+        error = str(failure)
+    try:
+        drained = drain_pty(master, output, deadline, PTY_TRANSCRIPT_LIMIT)
+        usable = drained and flags is not None and borrower_usable(master, slave, output, line, deadline, flags)
+    except OSError as failure:
+        error = error or str(failure)
+    return mode, flags, usable, error
+
+
 def run(command, log, case, cwd=None, *, env=None):
     import fcntl
     import pty
@@ -125,10 +297,6 @@ def run(command, log, case, cwd=None, *, env=None):
         child.send_signal(signum)
         actions.append({'operation': 'kill', 'pid': child.pid, 'signal': name, 'result': 0})
 
-    def controlling_terminal():
-        os.setsid()
-        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
     def write_byte(byte):
         for accepted in write_pty(master, bytes((byte,)), transcript, deadline):
             actions.append({'operation': 'write PTY master', 'byte': byte, 'written': len(accepted)})
@@ -138,11 +306,11 @@ def run(command, log, case, cwd=None, *, env=None):
     try:
         os.set_blocking(master, False)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
-        before = termios.tcgetattr(slave)
+        before = terminal_mode(slave)
         shared_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
         environment = os.environ if env is None else env
-        child = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
-                                 preexec_fn=controlling_terminal, env={**environment, 'TERM': 'xterm-256color'})
+        child = launch_pty(command, cwd=cwd, slave=slave, budget=PTY_WATCHDOG_SECONDS,
+                           env={**environment, 'TERM': 'xterm-256color'})
         deadline = time.monotonic() + PTY_WATCHDOG_SECONDS
         raw = None
         ready = False
@@ -157,7 +325,7 @@ def run(command, log, case, cwd=None, *, env=None):
                             (not route.startswith('busy-') or busy_gate.is_file())):
                         ready = True
                         if route in ('raw', 'default-raw'):
-                            raw = termios.tcgetattr(slave)
+                            raw = terminal_mode(slave)
                         if route == 'raw':
                             write_byte(3)
                         elif signum:
@@ -174,7 +342,7 @@ def run(command, log, case, cwd=None, *, env=None):
                             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
                             actions.append({'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows})
                     if case != 'resize':
-                        raw = termios.tcgetattr(slave)
+                        raw = terminal_mode(slave)
                         payload = {'unicode': UNICODE_PAYLOAD, 'readline': READLINE_PAYLOAD}.get(case, b'\x03')
                         for byte in payload:
                             write_byte(byte)
@@ -192,13 +360,16 @@ def run(command, log, case, cwd=None, *, env=None):
             if killed:
                 child.kill()
             child.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
-            after = termios.tcgetattr(slave)
-            after_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
-            available = drain_pty(master, transcript, cleanup_deadline, PTY_TRANSCRIPT_LIMIT)
-            usable = available and borrower_usable(master, slave, transcript, b'tty:borrower\n',
-                                                  cleanup_deadline, after_flags)
+            after, after_flags, usable, terminal_error = observe_retired_terminal(
+                master, slave, transcript, b'tty:borrower\n', cleanup_deadline)
+            error = error or terminal_error
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
             error = error or str(failure)
+        if isinstance(child, PtySessionChild):
+            try:
+                child.close()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
+                error = error or str(failure)
         checks = {
             'mode_restored': before == after,
             'flags_restored': shared_flags == after_flags,
@@ -253,11 +424,15 @@ def run(command, log, case, cwd=None, *, env=None):
                                   'started_monotonic_ns': started_ns, 'finished_monotonic_ns': finished_ns}
         return result
     finally:
-        if child is not None and child.poll() is None:
-            child.kill()
-            child.wait(timeout=PTY_REAP_SECONDS)
-        os.close(slave)
-        os.close(master)
+        try:
+            if isinstance(child, PtySessionChild):
+                child.close()
+            elif child is not None and child.poll() is None:
+                child.kill()
+                child.wait(timeout=PTY_REAP_SECONDS)
+        finally:
+            os.close(slave)
+            os.close(master)
 
 
 def main():
@@ -275,4 +450,7 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--session-holder']:
+        _, _, fd, budget, *command = sys.argv
+        raise SystemExit(hold_pty_session(int(fd), float(budget), command))
     raise SystemExit(main())
