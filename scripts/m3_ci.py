@@ -22,6 +22,7 @@ import m3_abort_c
 import m3_abort_engine_c
 import m3_buffer_c
 import m3_builtin_capabilities
+import m3_typed_capabilities
 import m3_checkpoint_c
 import m3_cjs_controlled_c
 import m3_cjs_interop_c
@@ -478,7 +479,8 @@ def run(args):
         require(args.lane != 'clack' or args.target in clack_acceptance.TARGETS,
                 'Clack CI currently requires native Linux x64 PTY or Windows x64 Console')
         supply, lineage, loader = native_supply(args, report, output)
-        oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile}
+        oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile,
+                         m3_typed_capabilities.SCOPE: m3_typed_capabilities}
         if args.lane in NATIVE_PUBLIC_CASES or args.lane in oracle_public:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
@@ -774,6 +776,10 @@ def main():
     public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
     acquisition = commands.add_parser('oracle-inputs')
+    typescript = commands.add_parser('typescript-inputs')
+    typescript.add_argument('--cache', type=Path, required=True)
+    typescript.add_argument('--output', type=Path, required=True)
+    typescript.add_argument('--fetch', action='store_true')
     acquisition.add_argument('--cache', type=Path, required=True)
     acquisition.add_argument('--output', type=Path, required=True)
     acquisition.add_argument('--fetch', action='store_true')
@@ -784,16 +790,19 @@ def main():
     runner.add_argument('--runner', required=True)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, *NATIVE_PUBLIC_CASES))
+                                 'm2-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
+                                 *NATIVE_PUBLIC_CASES))
     runner.add_argument('--output', type=Path, required=True)
     runner.add_argument('--oracle-cache', type=Path)
     runner.add_argument('--oracle-receipt', type=Path)
+    runner.add_argument('--typescript-receipt', type=Path)
+    runner.add_argument('--typescript-archive', type=Path)
     runner.add_argument('--npm-cache', type=Path)
     runner.add_argument('--npm-receipt', type=Path)
     args = parser.parse_args()
     if args.operation == 'run':
         if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE,
-                         m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE,
+                         m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                          m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE) and not (
                 args.oracle_cache and args.oracle_receipt):
             parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
@@ -803,6 +812,8 @@ def main():
             parser.error('System signal acceptance requires Linux or Windows x64')
         if args.lane == m3_numeric_nan_profile.SCOPE and args.target not in m3_numeric_nan_profile.TARGETS:
             parser.error('The reviewed NaN representation profile requires Linux or Windows x64')
+        if args.lane == m3_typed_capabilities.SCOPE and not (args.typescript_receipt and args.typescript_archive):
+            parser.error('Typed capability acceptance requires the fixed TypeScript acquisition and original archive')
         if args.lane == m3_async_files_c.SCOPE and args.target not in m3_async_files_c.TARGETS:
             parser.error('Async file FIFO acceptance requires native Linux')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
@@ -810,7 +821,8 @@ def main():
     try:
         if args.operation in public_builds:
             return build_public_c(args)
-        return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs}[args.operation](args)
+        return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,
+                'typescript-inputs': m3_typed_capabilities.acquire}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, f'{error}\n')
 

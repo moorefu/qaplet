@@ -24,6 +24,7 @@ import m3_abort_c
 import m3_abort_engine_c
 import m3_buffer_c
 import m3_builtin_capabilities
+import m3_typed_capabilities
 import m3_application_evidence
 import m3_checkpoint_c
 import m3_cjs_controlled_c
@@ -214,7 +215,7 @@ SUPPLEMENT = {
     "03-sdk-entry-boundary": ("AC-M3-01", "Public external C one-entry ownership and legacy compatibility"),
     "14-cjs-nul-boundary": ("AC-M3-02", "CommonJS static export name containing U+0000"),
     "38-resource-termination": ("AC-M3-08", "Combined native resource stop, failure, and physical retirement"),
-    "39-typed-capabilities": ("AC-M3-07", "Type declarations, CLI and SDK capability projection"),
+    m3_typed_capabilities.CASE: ("AC-M3-07", "Type declarations, CLI and SDK capability projection"),
     "41-clack-app": ("AC-M3-12", "Pinned Clack graph on actual terminal including long wait and restoration"),
     m3_async_files_c.HELD: ("GX-03", "Actual Linux FIFO read during stop and write during Abort"),
     m3_async_files_c.BUDGET: ("AC-M3-06", "Actual Linux whole FIFO read at and above its data cap"),
@@ -337,6 +338,10 @@ def catalog():
         cases[case_id]["c_route"] = {"lane": "path_url_engine_c", "modes": [mode], "kind": kind}
     cases[m3_builtin_capabilities.DISCOVERY]["native_route"] = {
         "lane": "builtin_capabilities", "modes": list(m3_builtin_capabilities.DISCOVERY_CASES),
+    }
+    cases[m3_typed_capabilities.CASE]["native_route"] = {
+        "lane": "typed_capabilities", "modes": list(m3_typed_capabilities.CHECKS),
+        "projection": {"lane": "builtin_capabilities", "contracts": [m3_builtin_capabilities.DISCOVERY, "04-sdk-copy"]},
     }
     cases["04-missing"]["native_route"] = {
         "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
@@ -2115,7 +2120,10 @@ def evaluate(args):
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row,
-                            oracle_acquisition=selected_acquisition)
+                            oracle_acquisition=selected_acquisition,
+                            typescript_inputs={key: selection.get(key) for key in
+                                               ("typescript_acquisition", "typescript_archive")})
+        m3_typed_capabilities.score(row)
         m3_builtin_capabilities.score_discovery(row)
         m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
         m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
@@ -2179,8 +2187,10 @@ def replay_application_cases(originals, provided, target, selection, supply, pro
             row[lane] = {"receipt": reference, "status": "invalid", "reason": str(error)}
 
 
-def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *, oracle_acquisition=None):
+def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *,
+                        oracle_acquisition=None, typescript_inputs=None):
     for key, consumer in (("builtin_capabilities", m3_builtin_capabilities),
+                          ("typed_capabilities", m3_typed_capabilities),
                           ("process_view_c", m3_process_view_c),
                           ("process_diagnostics", m3_process_diagnostics),
                           ("event_listeners_c", m3_event_c.SDK_LISTENERS),
@@ -2208,7 +2218,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli),
                           ("child_sdk_c", m3_child_sdk_c)):
         receipt = provided.get(key)
-        if not receipt and not (consumer is m3_builtin_capabilities and key in provided):
+        if not receipt and not (consumer in (m3_builtin_capabilities, m3_typed_capabilities) and key in provided):
             continue
         result = row[key] = {"receipt": receipt}
         try:
@@ -2221,6 +2231,13 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_leaf(originals, receipt["path"], expected_receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, result["capture_preflight"])
+            elif consumer is m3_typed_capabilities:
+                lane = consumer.read_lane(originals, receipt)
+                expected = recorded_path(lane["evidence_directory"]) / "lane.json"
+                m3_checkpoint_c.bound_file(originals, receipt, expected)
+                result.update(consumer.replay(originals, lane, supply_ref, handoff, target,
+                                              acquisition=oracle_acquisition, **(typescript_inputs or {})))
+                continue
             elif consumer is m3_child_sdk_c:
                 lane = consumer.read_lane(originals, receipt)
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target)
@@ -2235,6 +2252,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                           m3_module_format_os)
                           else {})
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
+            if consumer is m3_builtin_capabilities:
+                result["ci"] = lane.get("ci")
             if consumer is m3_format_c:
                 result["cases"] = outcomes
             elif consumer is m3_checkpoint_c:

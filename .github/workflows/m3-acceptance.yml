@@ -327,7 +327,8 @@
       "timeout-minutes": 25,
       "outputs": {
         "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}",
-        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}"
+        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
+        "typescript-artifact-id": "${{ steps.upload-typescript.outputs.artifact-id }}"
       },
       "steps": [
         {
@@ -377,11 +378,30 @@
           }
         },
         {
+          "name": "Verify the pinned TypeScript compiler for SDK declaration validation",
+          "id": "fetch-typescript",
+          "if": "${{ !cancelled() }}",
+          "run": "python scripts/m3_ci.py typescript-inputs --cache .cache/typescript-m3 --output out/m3-ci/typescript --fetch"
+        },
+        {
+          "id": "upload-typescript",
+          "if": "${{ !cancelled() && steps.fetch-typescript.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-typescript-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/typescript/acquisition.json\n.cache/typescript-m3/typescript-6.0.3.tgz",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "include-hidden-files": true
+          }
+        },
+        {
           "if": "${{ failure() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/oracle/\nout/m3-ci/npm/",
+            "path": "out/m3-ci/oracle/\nout/m3-ci/npm/\nout/m3-ci/typescript/",
             "if-no-files-found": "warn",
             "retention-days": 7
           }
@@ -709,6 +729,20 @@
           "name": "Run sealed-package builtin capability and CLI rejection contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/builtin-capabilities"
+        },
+        {
+          "id": "download-typescript",
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.typescript-artifact-id != '' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.typescript-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "name": "Type-check the sealed SDK declarations with fixed native Node and TypeScript",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-typescript.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane typed-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/typed-capabilities --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
         },
         {
           "name": "Run package-external explicit signals and controlled wake probes",

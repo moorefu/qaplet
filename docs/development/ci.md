@@ -321,3 +321,17 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
 `ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier fast --report out/efficiency.json` 离线观测原始API。m0收尾用`efficiency-actions`只读当前run的元数据并保存原件/快照；报告job和最终conclusion可能未完成时保持可见。runner0/空steps的等待不算产品执行，继承attempt排除新增Runner成本，cache/平台/归因缺信息保留null/Unknown。步骤名分类的build含验证，不能直接从关键路径减去阶段合计。失败分类包含Product、ABI、Toolchain、Runner、Missing Resource、Evidence、Cancelled、Unknown。基准和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+
+## 封存 SDK 声明与公开能力
+
+M3 原生工作流单独保留 TypeScript 6.0.3 供应。`m3_ci.py typescript-inputs` 按官方 npm 发布的
+SHA-512 integrity 及固定 SHA-256、长度核对原 tarball。仅将该工具用于验证。原生宿主用同平台的
+已验签 Node v24.21.0 执行版本检查，再对六个消费夹具分别执行 strict 全量库检查与
+`skipLibCheck`。编译器文件取自该 tarball。输入的 21 份声明逐件对照 SDK ZIP、Ubuntu
+配方和用封存矩阵生成的字节。
+
+`39-typed-capabilities` 离线评分要求选择原生 `typed_capabilities` 与 `builtin_capabilities`
+两份 lane 收据。另在选择文件根指定 `oracle_acquisition`、`typescript_acquisition` 和
+`typescript_archive` 原件，与该工作流分别上传的签名、源码与供应材料一同保留。评分重放各次
+命令的独立 capture 和实际 TypeScript 文件列表，并使用既有 CLI 静态/搬迁/注册和公开 SDK
+实例查询结果。两份原生收据属于同一目标及同一工作流执行轮次。缺少选定证据时无法晋级通过。
