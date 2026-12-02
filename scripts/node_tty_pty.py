@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Run a public terminal fixture on a Linux controlling PTY."""
+"""Run a public terminal fixture on a POSIX controlling PTY."""
 import argparse
 import os
 import select
@@ -16,6 +16,7 @@ from workflow_support import identity, now, write_json
 
 PTY_WATCHDOG_SECONDS = 10
 PTY_REAP_SECONDS = 5
+PTY_TRANSCRIPT_LIMIT = 65536
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 SIGNAL_CASES = {
@@ -64,11 +65,18 @@ def run(command, log, case, cwd=None, *, env=None):
         os.setsid()
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-    def capture():
-        if select.select([master], [], [], 0.05)[0]:
-            transcript.extend(os.read(master, 4096))
+    def capture(timeout=0.05):
+        if not select.select([master], [], [], timeout)[0]:
+            return False
+        try:
+            output = os.read(master, 4096)
+        except BlockingIOError:
+            return False
+        transcript.extend(output)
+        return bool(output)
 
     try:
+        os.set_blocking(master, False)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
         before = termios.tcgetattr(slave)
         shared_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
@@ -111,8 +119,6 @@ def run(command, log, case, cwd=None, *, env=None):
                         if case in ('unicode', 'readline'):
                             time.sleep(0.01)
             if child.poll() is not None:
-                while select.select([master], [], [], 0)[0]:
-                    capture()
                 break
         killed = child.poll() is None
         if killed:
@@ -120,12 +126,32 @@ def run(command, log, case, cwd=None, *, env=None):
         child.wait(timeout=PTY_REAP_SECONDS)
         after = termios.tcgetattr(slave)
         after_flags = fcntl.fcntl(slave, fcntl.F_GETFL)
-        os.write(slave, b'tty:borrower\n')
-        capture()
+        # A readable master may return EOF or remain busy after the leader exits.
+        # Finish capturing under the terminal watchdog's existing cleanup allowance.
+        cleanup_deadline = deadline + PTY_REAP_SECONDS
+        drain_complete = False
+        while len(transcript) <= PTY_TRANSCRIPT_LIMIT and time.monotonic() < cleanup_deadline:
+            if not capture(0):
+                drain_complete = True
+                break
+
+        borrower = b'tty:borrower\n'
+        borrower_offset = len(transcript)
+        written = 0
+        if drain_complete:
+            os.set_blocking(slave, False)
+            try:
+                written = os.write(slave, borrower)
+            except BlockingIOError:
+                pass
+            finally:
+                fcntl.fcntl(slave, fcntl.F_SETFL, after_flags)
+            if written == len(borrower):
+                capture(min(0.05, max(0, cleanup_deadline - time.monotonic())))
         checks = {
             'mode_restored': before == after,
             'flags_restored': shared_flags == after_flags,
-            'borrower_usable': b'tty:borrower' in transcript,
+            'borrower_usable': written == len(borrower) and b'tty:borrower' in transcript[borrower_offset:],
             'process_reaped': child.returncode is not None,
             'exit_ok': child.returncode == (expected_exit if signal_case else 0) and not killed,
         }

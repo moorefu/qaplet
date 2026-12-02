@@ -84,6 +84,24 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('--target ${{ matrix.target }}', run['run'])
         self.assertNotIn('continue-on-error', run)
 
+    def test_native_terminal_steps_leave_time_to_upload_raw_evidence(self):
+        native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
+        steps = native['steps']
+        upload, = (step for step in steps
+                   if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
+        self.assertEqual(upload['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', upload['with']['path'].splitlines())
+        for lane in ('tty-c', 'readline-terminal'):
+            with self.subTest(lane=lane):
+                run, = (step for step in steps if f'--lane {lane} ' in step.get('run', ''))
+                self.assertLess(steps.index(run), steps.index(upload))
+                budget = run.get('timeout-minutes')
+                self.assertIs(type(budget), int)
+                self.assertGreaterEqual(budget, 3)
+                self.assertLessEqual(budget, 8)
+                self.assertLess(budget, native['timeout-minutes'])
+                self.assertNotIn('continue-on-error', run)
+
     def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']['steps']

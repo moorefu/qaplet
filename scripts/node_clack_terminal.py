@@ -21,6 +21,8 @@ HOST_INTERRUPTS = ('host-stop', 'host-close', 'host-exit', 'host-failed')
 TERMINAL_BUDGET = 45
 WINDOWS_JOB_BUDGET = 55
 HELD_TIMEOUT = 'held-timeout'
+PTY_REAP_SECONDS = 5
+PTY_DRAIN_LIMIT = 65536
 
 
 def wait_for(terminal, marker, deadline, marker_timeout=8):
@@ -79,6 +81,7 @@ class PosixTerminal:
         import termios
 
         self.master, self.slave = pty.openpty()
+        os.set_blocking(self.master, False)
         self.actions = []
         self.output = bytearray()
         self.raw = None
@@ -102,10 +105,14 @@ class PosixTerminal:
     def capture(self, timeout=.025):
         import select
 
-        if select.select([self.master], [], [], timeout)[0]:
-            self.output.extend(os.read(self.master, 65536))
-            return True
-        return False
+        if not select.select([self.master], [], [], timeout)[0]:
+            return False
+        try:
+            output = os.read(self.master, 65536)
+        except BlockingIOError:
+            return False
+        self.output.extend(output)
+        return bool(output)
 
     def mode(self):
         import termios
@@ -147,20 +154,39 @@ class PosixTerminal:
         import signal
 
         killed = self.child.poll() is None
-        if killed:
-            os.killpg(self.child.pid, signal.SIGKILL)
-        self.child.wait(timeout=5)
-        while self.capture(0):
-            pass
-        after = self.mode()
-        flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
-        os.write(self.slave, b'CLACK-BORROWER\n')
-        self.capture()
-        os.close(self.master)
-        os.close(self.slave)
-        return {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
-                'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
-                'borrower_usable': b'CLACK-BORROWER' in self.output}
+        deadline = time.monotonic() + PTY_REAP_SECONDS
+        try:
+            if killed:
+                os.killpg(self.child.pid, signal.SIGKILL)
+            self.child.wait(timeout=PTY_REAP_SECONDS)
+            after = self.mode()
+            flags = fcntl.fcntl(self.slave, fcntl.F_GETFL)
+            offset = len(self.output)
+            drain_complete = False
+            while len(self.output) - offset <= PTY_DRAIN_LIMIT and time.monotonic() < deadline:
+                if not self.capture(0):
+                    drain_complete = True
+                    break
+
+            borrower = b'CLACK-BORROWER\n'
+            borrower_offset = len(self.output)
+            written = 0
+            if drain_complete:
+                os.set_blocking(self.slave, False)
+                try:
+                    written = os.write(self.slave, borrower)
+                except BlockingIOError:
+                    pass
+                finally:
+                    fcntl.fcntl(self.slave, fcntl.F_SETFL, flags)
+                if written == len(borrower):
+                    self.capture(min(.025, max(0, deadline - time.monotonic())))
+            return {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
+                    'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
+                    'borrower_usable': written == len(borrower) and b'CLACK-BORROWER' in self.output[borrower_offset:]}
+        finally:
+            os.close(self.master)
+            os.close(self.slave)
 
 
 def environment():
