@@ -238,6 +238,11 @@
           "run": "python scripts/m3_ci.py build-cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
+          "name": "Build the sealed CJS allocation and uncertain close fault consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-cjs-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
           "name": "Build the package-external execution control C consumers",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
@@ -648,6 +653,11 @@
           "name": "Run the package-external CJS and staged interop C contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-interop-c"
+        },
+        {
+          "name": "Run the controlled CJS allocation and uncertain close contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane cjs-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-controlled-c"
         },
         {
           "name": "Run the package-external execution control C contracts",
