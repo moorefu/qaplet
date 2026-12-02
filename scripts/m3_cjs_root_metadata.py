@@ -25,6 +25,9 @@ from workflow_support import identity, write_json
 
 SCOPE = 'cjs-root-metadata'
 CASE = '11-root-metadata'
+COLLECTOR = Path('scripts/m3_cjs_root_metadata.py')
+# The frozen R52 producer reached the Darwin probe before recording cache ownership was introduced.
+R52_COLLECTOR_SHA256 = '94c109e0b5fbff4782e3688e4b38b18db5b582817cdecab7a97ff5694e6fff9e'
 FIXTURE = 'tests/fixtures/modules/cjs-root.cjs'
 CHILD = 'tests/fixtures/modules/cjs-root-child.cjs'
 WINDOWS = 'tests/fixtures/modules/cjs-root-windows.cjs'
@@ -338,20 +341,19 @@ def darwin_runtime(directory, roots, target, row, controls):
 
 
 def root_probe(directory, root, target, privilege, flags):
-    return capture(directory / 'root-probe', [*chroot_prefix(target, privilege), str(root), '/node', *flags, '-p', PROBE])
+    return capture(directory / 'root-probe', root_probe_argv(root, target, privilege, flags))
 
 
-def darwin_probe_diagnostics(directory, root, target, privilege, commands):
-    probe = commands['root-probe']
+def root_probe_argv(root, target, privilege, flags):
+    return [*chroot_prefix(target, privilege), str(root), '/node', *flags, '-p', PROBE]
+
+
+def darwin_diagnostic_argv(probe, root, target, privilege):
     node = str(root / 'node')
-    versions = {
-        'root-node-version': [*chroot_prefix(target, privilege), str(root), '/node', '--version'],
-        'host-node-version': [node, '--version'],
-    }
+    yield 'root-node-version', [*chroot_prefix(target, privilege), str(root), '/node', '--version']
+    yield 'host-node-version', [node, '--version']
     # Query the probe's window after both controls so logs have time to
     # arrive. Match the owned Node path even when sudo has a separate PID.
-    for name, argv in versions.items():
-        commands[name] = capture(directory / name, argv)
     if 'pid' in probe:
         start, end = interval(probe)
         first = (start - timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S%z')
@@ -359,11 +361,15 @@ def darwin_probe_diagnostics(directory, root, target, privilege, commands):
         path = json.dumps(node, ensure_ascii=False)
         predicate = (f'processImagePath == {path} OR eventMessage CONTAINS {path}'
                      f' OR (process == "kernel" AND eventMessage CONTAINS "[{probe["pid"]}(node)]")')
-        name = 'root-probe-system-log'
-        commands[name] = capture(directory / name, [
+        yield 'root-probe-system-log', [
             '/usr/bin/log', 'show', '--no-pager', '--style', 'ndjson', '--info', '--debug',
             '--start', first, '--end', last, '--predicate', predicate,
-        ])
+        ]
+
+
+def darwin_probe_diagnostics(directory, root, target, privilege, commands):
+    for name, argv in darwin_diagnostic_argv(commands['root-probe'], root, target, privilege):
+        commands[name] = capture(directory / name, argv)
 
 
 def stat_identity(path):
@@ -518,11 +524,15 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     verify_staged_oracle_host(lane['oracle'], lane['host'], target)
     require(lane['environment'] == ENVIRONMENT, 'CommonJS root metadata environment differs')
     collector = lane['collector']
-    selected_file(originals, collector, root / Path(__file__).name)
-    require(fingerprint(collector) == fingerprint(identity(__file__)), 'CommonJS root metadata collector changed')
+    selected_file(originals, collector, root / COLLECTOR.name)
+    frozen = fingerprint(identity(originals.product_checkout / COLLECTOR))
+    require(fingerprint(collector) == frozen, 'CommonJS root metadata collector differs from frozen product source')
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
-    for filename in fixtures(target).values():
-        require(recipe.get(filename) == fingerprint(identity(ROOT / filename)), 'Original root fixture changed: ' + filename)
+    fixture_sources = fixtures(target)
+    fixtures_by_name = {name: identity(originals.product_checkout / filename)
+                        for name, filename in fixture_sources.items()}
+    for name, filename in fixture_sources.items():
+        require(recipe.get(filename) == fingerprint(fixtures_by_name[name]), 'Original root fixture changed: ' + filename)
     audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']
     member, = [row for row in producer['package']['members'] if row['file'] == 'qaplet.com']
     product, = handoff['primary_artifacts']
@@ -540,14 +550,15 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     node, *flags = verify_oracle(originals, lane['oracle'], root / 'oracle', target, independent_acquisition=acquisition)
     require(node == lane['oracle']['executable']['path'], 'Root Node identity differs from the verified archive member')
     try:
-        result = replay_case(originals, lane, root, target, flags, product, loader)
+        result = replay_case(originals, lane, root, target, flags, product, loader,
+                             fixtures_by_name=fixtures_by_name, legacy_darwin=frozen['sha256'] == R52_COLLECTOR_SHA256)
     except CASE_REPLAY_ERRORS as error:
-        result = {'status': 'fail', 'reason': str(error)}
+        result = {'status': 'invalid', 'reason': str(error)}
     result['root_observations'] = lane['root_observations']
     return {'ordinary': {CASE: result}}
 
 
-def replay_case(originals, lane, root, target, flags, product, loader):
+def replay_case(originals, lane, root, target, flags, product, loader, *, fixtures_by_name=None, legacy_darwin=False):
     from m3_native_matrix import owned_directory, verify_suite_capture_uniqueness
 
     directory = root / CASE
@@ -555,13 +566,13 @@ def replay_case(originals, lane, root, target, flags, product, loader):
     record = strict_json(file.read_bytes())
     detail, controls, rows = record['details'], record['commands'], record['sides']
     require(record['status'] in ('pass', 'fail', 'not_run'), 'Unknown owned-root execution outcome')
-    if record['status'] != 'pass':
-        require(isinstance(detail['failure'], str) and detail['failure'], 'Missing owned-root failure observation')
-        return {'status': record['status'], 'reason': detail['failure']}
-    require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
     local_root = originals.path(str(root))
-    owned_directory(originals, root, local_root, directory)
+    local_directory = owned_directory(originals, root, local_root, directory)
     files = set()
+    if record['status'] != 'pass':
+        return replay_nonpassing(originals, lane, root, directory, local_directory, target, flags,
+                                 record, files, legacy_darwin)
+    require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
     tool_commands, modes, alias_ids, provisioning = [], {}, set(), None
     if target != 'win-x64':
         tool_commands, provisioning = replay_posix(originals, root, directory, target, detail, controls, rows, flags, files)
@@ -571,7 +582,7 @@ def replay_case(originals, lane, root, target, flags, product, loader):
     for side, row in rows.items():
         cwd = directory / side
         local = owned_directory(originals, root, local_root, cwd)
-        expected = {name: identity(ROOT / source) for name, source in fixtures(target).items()}
+        expected = dict(fixtures_by_name)
         if side == 'product':
             expected['qaplet.com'] = product
             if loader is not None:
@@ -598,6 +609,106 @@ def replay_case(originals, lane, root, target, flags, product, loader):
         if provisioning['missing']:
             result.update(status='fail', reason='Missing independently retained Darwin bootstrap inputs')
     return result
+
+
+def replay_nonpassing(originals, lane, root, directory, local, target, flags, record, files, legacy_darwin):
+    from m3_native_matrix import verify_suite_capture_uniqueness
+
+    detail, controls, rows = record['details'], record['commands'], record['sides']
+    failure = detail['failure']
+    require(isinstance(failure, str) and failure and rows.keys() <= set(SIDES) and
+            (record['status'] == 'fail') == any('command' in row for row in rows.values()),
+            'Missing owned-root failure observation or contradictory case execution')
+    result = {'status': record['status'], 'reason': failure}
+    commands, expected, diagnostics = [], {}, {}
+    probe = controls.get('root-probe')
+    if target.startswith('linux-'):
+        expected['namespace'] = [*USER_NAMESPACE, '/usr/bin/true']
+        if 'dependencies' in detail:
+            commands.append(detail['dependencies'])
+            replay_observed_command(originals, detail['dependencies'], root, directory / 'dependencies',
+                                    target, [LINUX_LDD, str(directory / 'oracle/node')], files, control=True)
+    if target != 'win-x64' and 'root-probe' in controls:
+        privilege = detail['privilege']
+        expected['root-probe'] = root_probe_argv(directory / 'oracle', target, privilege, flags)
+        if target.startswith('darwin-'):
+            diagnostics = dict(darwin_diagnostic_argv(probe, directory / 'oracle', target, privilege))
+            expected.update(diagnostics)
+    if target.startswith('darwin-'):
+        runtime = detail.get('runtime', {})
+        retained = detail.get('retained_runtime', {})
+        require(sum(fingerprint(ref)['size_bytes'] for ref in retained.values()) <= DARWIN_CUSTODY_LIMIT,
+                'Darwin retained runtime exceeds its byte limit')
+        for name, ref in retained.items():
+            path = PurePosixPath(name)
+            require(name == str(path) and (name == DYLD or
+                    str(path.parent) == CACHE_DIRECTORY and darwin_cache_name(path.name, target)) and
+                    fingerprint(ref) == fingerprint(runtime[name]['source']), 'Darwin retained input identity differs')
+            leaf = path.relative_to('/')
+            work = directory / DARWIN_INPUTS / leaf
+            read_leaf(originals, ref, work, local / DARWIN_INPUTS / leaf, files, DARWIN_CUSTODY_LIMIT)
+        if DARWIN_HASH in controls:
+            expected[DARWIN_HASH] = darwin_hash_argv(runtime, darwin_custody_names(runtime))
+        if DARWIN_OWNER in controls:
+            expected[DARWIN_OWNER] = darwin_owner_argv(directory / 'product', runtime.keys() - {DYLD})
+        if probe is not None and (not legacy_darwin or DARWIN_OWNER in controls or 'cache_ownership' in detail):
+            owner = replay_darwin_ownership(originals, root, directory, target, detail, controls, files)
+            require(interval(owner)[1] <= interval(probe)[0], 'Darwin cache ownership must precede the provisioning probe')
+            commands.append(owner)
+            controls = {name: value for name, value in controls.items() if name != DARWIN_OWNER}
+    for name, command in controls.items():
+        require(name in expected, 'Unexpected owned-root control: ' + name)
+        replay_observed_command(originals, command, root, directory / name, target, expected[name], files, control=True)
+        commands.append(command)
+    for side, row in rows.items():
+        cwd = directory / side
+        if target == 'win-x64':
+            for action in ('map', 'revoke'):
+                if action in row:
+                    command = row[action]
+                    tool = windows_tool(command, 'subst.exe')
+                    drive = row['drive']
+                    require(re.fullmatch('[D-Z]:', drive), 'Invalid Windows root drive')
+                    destination = native_name(cwd, target) if action == 'map' else '/D'
+                    replay_observed_command(originals, command, root, directory / (side + '-' + action), target,
+                                            [tool, drive, destination], files, control=True)
+                    commands.append(command)
+        if 'command' in row:
+            command = row['command']
+            argv = root_command(side, target, cwd, flags, drive=row.get('drive'), privilege=detail.get('privilege'))
+            replay_observed_command(originals, command, root, cwd, target, argv, files)
+            commands.append(command)
+    verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *commands] if 'oracle' in lane else commands)
+    if probe is not None:
+        result['probe'] = {key: probe[key] for key in ('exit_code', 'logs')}
+    if observed := diagnostics.keys() & controls.keys():
+        result['diagnostics'] = {name: {key: controls[name][key] for key in ('exit_code', 'logs')}
+                                 for name in diagnostics if name in observed}
+    return result
+
+
+def replay_observed_command(originals, command, root, cwd, target, argv, files, *, control=False):
+    from m3_native_matrix import (check_command, check_invocation, owned_directory, preflight_complete_capture,
+                                  preflight_regular_capture, verify_bounded_leader_exit)
+
+    require(command['argv'] == argv and command['cwd'] == native_name(cwd, target) and
+            command['timeout_seconds'] == TIMEOUT and command['max_output_bytes'] == LIMIT and
+            command['product_cleanup_claimed'] is False and type(command['timed_out']) is bool and
+            (type(command['exit_code']) is int or command['exit_code'] is None),
+            'Owned-root command or supervision bounds differ')
+    interval(command)
+    local = originals.path(str(root))
+    owned_directory(originals, root, local, cwd)
+    if control:
+        check_control_cwd(originals, command, root, cwd, target, files)
+    complete = command['supervisor_reason'] is None
+    preflight_regular_capture(originals, root, local, cwd, command, target, LIMIT, complete=complete)
+    check_command(originals, command, passed=False)
+    if complete:
+        require(type(command['exit_code']) is int and command['timed_out'] is False, 'Owned-root exit observation differs')
+        preflight_complete_capture(command)
+        check_invocation(originals, command, {'stdio': 'regular-files'}, target, cwd)
+        verify_bounded_leader_exit(command, 'Owned-root command')
 
 
 def replay_payload(originals, cwd, local, row, expected, runtime, files):
@@ -669,7 +780,7 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
         commands.append(ownership)
     probe = controls['root-probe']
     commands.append(probe)
-    argv = [*chroot_prefix(target, privilege), str(directory / 'oracle'), '/node', *flags, '-p', PROBE]
+    argv = root_probe_argv(directory / 'oracle', target, privilege, flags)
     output, errors = replay_control(originals, probe, root, directory / 'root-probe', target, argv, files)
     require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
     require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),

@@ -962,7 +962,7 @@ def preflight_complete_capture(command):
             "Completed capture counters differ from the retained stdout, stderr or budget")
 
 
-def preflight_regular_capture(originals, directory, local, cwd, command, target, limit):
+def preflight_regular_capture(originals, directory, local, cwd, command, target, limit, *, complete=True):
     capture = cwd.with_name(cwd.name + "-capture")
     physical_capture = owned_directory(originals, directory, local, capture)
     require(set(command["logs"]) == {"stdout", "stderr"}, "Expected exactly stdout and stderr captures")
@@ -973,7 +973,7 @@ def preflight_regular_capture(originals, directory, local, cwd, command, target,
         require(command[stream + "_log"] == ref["path"], "Raw capture path differs")
         paths.append(case_file(originals, ref, capture / filename, physical_capture / filename,
                                limit=limit, single_link=True))
-    preflight_case_cleanup(originals, command, target, capture, physical_capture, single_link=True)
+    preflight_case_cleanup(originals, command, target, capture, physical_capture, complete=complete, single_link=True)
     return paths
 
 

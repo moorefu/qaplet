@@ -26,7 +26,7 @@ import m3_typed_capabilities
 import node_oracle
 import npm_inputs
 import sdk
-from workflow_support import EvidencePaths, identity, normalized_evidence_path, write_json
+from workflow_support import EvidencePaths, guard_evidence_outputs, identity, normalized_evidence_path, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,10 +64,15 @@ def stage_supplies(provider, output):
         require(files and ci_evidence.matches(Path(archive["path"]), archive),
                 "Shared provider original is empty or changed during staging: " + role)
     supply = roots["m3-ubuntu-supply"]
-    for lane in roots["m3-ubuntu-c-supply"].iterdir():
-        require(lane.is_dir() and not (supply / lane.name).exists() and
+    occupied = {child.name.casefold() for child in supply.iterdir()}
+    lanes = list(roots["m3-ubuntu-c-supply"].iterdir())
+    for lane in lanes:
+        name = lane.name.casefold()
+        require(lane.is_dir() and name not in occupied and
                 lane.resolve().is_relative_to(output) and (supply / lane.name).resolve().is_relative_to(output),
                 "Ubuntu C supply overlaps the original Ubuntu supply: " + lane.name)
+        occupied.add(name)
+    for lane in lanes:
         lane.rename(supply / lane.name)
     return roots
 
@@ -278,6 +283,7 @@ def workload_selection(originals, prefix, path, mode, target, provider, handoff)
     require((verified["scope"], verified["mode"], verified["status"]) == ("platform", mode, "pass")
             and type(verified["count"]) is int and verified["count"] == raw["requested"]
             and verified["host"] == raw["host"]
+            and verified["producer"] == raw["producer"]
             and all(verified[key] == lane[key] for key in subjects),
             "Native workload readback contradicts the lane or raw observations")
     return {**identity(observed), "path": directory + "/run/report.json"}
@@ -360,6 +366,51 @@ def supplement_manifest(path, fields):
     return value, path.parent
 
 
+def guard_replay_output(args, output):
+    files, roots = [], []
+    for manifest, fields in ((args.local_full_manifest, {"runs", "path_mappings"}),
+                             (args.actual_64k_manifest, {"lanes"})):
+        if manifest is None:
+            continue
+        try:
+            selection, base = supplement_manifest(manifest, fields)
+            paths = EvidencePaths(selection, base)
+        except RAW_ERRORS:
+            continue  # The independent supplement replay reports invalid selections.
+        if "runs" in fields and isinstance(selection["runs"], list):
+            for reference in selection["runs"]:
+                try:
+                    run = paths.resolve(reference["path"])
+                    files.append(run)
+                    roots.append(run.parent)
+                    if not run.is_file():
+                        continue
+                    receipt = read_json(run)
+                    for raw in receipt.get("raw", {}).values():
+                        if raw is not None:
+                            path = paths.resolve(raw["path"])
+                            files.append(path)
+                            roots.append(path.parent)
+                    for key in ("input", "driver_snapshot"):
+                        if reference := receipt.get(key):
+                            files.append(paths.resolve(reference["path"]))
+                except RAW_ERRORS:
+                    continue
+        if "lanes" in fields and isinstance(selection["lanes"], dict):
+            for pair in selection["lanes"].values():
+                for key in ("manifest", "guest_report"):
+                    try:
+                        path = paths.local(pair[key]["path"])
+                        files.append(path)
+                        roots.append(path.parent)
+                    except RAW_ERRORS:
+                        continue
+    guard_evidence_outputs(
+        [output], [args.manifest, args.local_full_manifest, args.actual_64k_manifest],
+        roots=roots, files=[args.toolchain_archive, *files],
+    )
+
+
 def replay_supplements(args, report, source, supply_root, supply, handoff, provider, compiler):
     if args.local_full_manifest is not None:
         try:
@@ -435,6 +486,7 @@ def main():
         out = (checkout / "out").resolve()
         require(output.parts == args.output_dir.absolute().parts and output.is_relative_to(out) and output != out and
                 out.parts == (checkout / "out").parts, "Native replay output must be a new directory below checkout out/")
+        guard_replay_output(args, output)
         output.mkdir(parents=True, exist_ok=False)
     except RAW_ERRORS as error:
         parser.exit(1, str(error) + "\n")

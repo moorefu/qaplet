@@ -17,9 +17,68 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import m3_cjs_root_metadata as root_metadata
 from m3_cjs_root_metadata import capture, replay_control, verify_darwin_runtime
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
+from workflow_support import identity
 
 
 class NativeCjsRootMetadata(unittest.TestCase):
+    def test_replay_checks_failed_probe_originals_and_preserves_the_outcome(self):
+        root = PurePosixPath('/runner/cjs-root-metadata')
+        directory = root / root_metadata.CASE
+        work = directory / 'root-probe'
+        captures = directory / 'root-probe-capture'
+        when = '2026-12-02T07:11:20+00:00'
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+
+            def original(path, data):
+                file = base / path.relative_to(root)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(data)
+                return {**identity(file), 'path': str(path)}
+
+            marker = original(work / root_metadata.CONTROL_MARKER, str(work).encode())
+            stdin = original(captures / 'stdin.bin', b'')
+            logs = {name: original(captures / (name + '.log'), data)
+                    for name, data in (('stdout', b''), ('stderr', b'probe diagnostic'))}
+            privilege = {'mode': 'user-namespace', 'uid': 0}
+            command = {'argv': [*root_metadata.USER_NAMESPACE, root_metadata.CHROOT, str(directory / 'oracle'),
+                                '/node', '-p', root_metadata.PROBE],
+                       'cwd': str(work), 'control_cwd': marker, 'logs': logs, 'stdin': stdin,
+                       'stdout_log': logs['stdout']['path'], 'stderr_log': logs['stderr']['path'],
+                       'started_at': when, 'finished_at': when,
+                       'exit_code': None, 'supervisor_reason': 'spawn_or_supervisor_failure', 'timed_out': False,
+                       'timeout_seconds': root_metadata.TIMEOUT, 'max_output_bytes': root_metadata.LIMIT,
+                       'product_cleanup_claimed': False}
+            receipt = str(directory / 'root-observations.json')
+            record = {'status': 'not_run', 'details': {'privilege': privilege, 'failure': 'root probe failed'},
+                      'commands': {'root-probe': command}, 'sides': {}}
+
+            def replay(current):
+                ref = original(PurePosixPath(receipt), json.dumps(current).encode())
+                originals = Originals([f'{root}={base}'])
+                return root_metadata.replay_case(originals, {'root_observations': ref}, root, 'linux-x64',
+                                                 [], None, None)
+
+            result = replay(record)
+            self.assertEqual((result['status'], result['reason']), ('not_run', 'root probe failed'))
+            self.assertEqual(result['probe']['logs'], logs)
+            command['logs'] = {**logs, 'stderr': logs['stdout']}
+            command['stderr_log'] = logs['stdout']['path']
+            with self.assertRaisesRegex(ValueError, 'Unexpected original path'):
+                replay(record)
+            command['logs'] = logs
+            command['stderr_log'] = logs['stderr']['path']
+            old_stderr = base / captures.relative_to(root) / 'stderr.log'
+            old_stderr.write_bytes(b'x' * logs['stderr']['size_bytes'])
+            with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+                replay(record)
+            old_stderr.unlink()
+            with self.assertRaises(FileNotFoundError):
+                replay(record)
+            record['commands'] = {}
+            record['details'] = {'failure': 'could not provision the owned root'}
+            self.assertEqual(replay(record), {'status': 'not_run', 'reason': 'could not provision the owned root'})
+
     def test_darwin_failed_root_probe_retains_both_copied_node_launches(self):
         with tempfile.TemporaryDirectory() as temporary:
             parent = Path(temporary).resolve()

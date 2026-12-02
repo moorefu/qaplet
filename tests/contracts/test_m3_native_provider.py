@@ -147,6 +147,61 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(report["historical_m2"]["status"], "not_evaluated")
         self.assertFalse(report["release_ready"])
 
+    def test_provider_supplies_cannot_merge_case_aliased_directories(self):
+        self.fixture()
+        for index, lane in ((0, "Execution-C"), (2, "execution-c")):
+            artifact = self.artifacts[index]
+            archive = Path(artifact["archive"]["path"])
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(f"{lane}/original.log", lane)
+            artifact["archive"] = archive_identity(archive)
+            self.rows[index].update(size_in_bytes=artifact["archive"]["size_bytes"],
+                                    digest="sha256:" + artifact["archive"]["sha256"])
+        report = self.replay_failure("case-alias")
+        self.assertEqual(report["provider"]["status"], "verified")
+        self.assertIn("Ubuntu C supply overlaps the original Ubuntu supply: execution-c",
+                      report["native_evidence"]["reason"])
+
+    def test_supplement_original_directories_cannot_receive_replay_output(self):
+        self.fixture()
+        self.assertEqual(self.verify().returncode, 0)
+        mapped = self.repo / "out/mapped"
+        run = mapped / "full-original/run"
+        run.mkdir(parents=True)
+        raw = run / "report.json"
+        moved = mapped / "raw-original"
+        moved.mkdir()
+        stdout = moved / "stdout.ndjson"
+        stdout.write_bytes(b"original")
+        write(raw, {"scope": "local", "raw": {"stdout": {
+            **archive_identity(stdout), "path": "/runner/raw-original/stdout.ndjson"}}})
+        lane = self.repo / "out/guest-original"
+        evidence = lane / "evidence/guest-id"
+        evidence.mkdir(parents=True)
+        manifest, guest = lane / "manifest.json", lane / "guest.json"
+        write(manifest, {})
+        write(guest, {"report_id": "guest-id"})
+        full, actual = self.root / "local-full.json", self.root / "actual-64k.json"
+        write(full, {"schema_version": 1, "runs": [{**archive_identity(raw), "path": "/runner/full-original/run/report.json"}],
+                     "path_mappings": [{"source": "/runner", "root": str(mapped)}]})
+        write(actual, {"schema_version": 1, "lanes": {
+            "single-lifecycle": {"manifest": archive_identity(manifest), "guest_report": archive_identity(guest)}}})
+        command = [
+            sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"),
+            "--repo", str(self.repo), "--manifest", str(self.manifest), "--source-commit", self.commit,
+            "--local-full-manifest", str(full), "--actual-64k-manifest", str(actual),
+        ]
+        for output in (run / "replay", moved / "replay", evidence / "replay", mapped / "unrelated"):
+            with self.subTest(output=output):
+                result = subprocess.run([*command, "--output-dir", str(output)], capture_output=True, text=True,
+                                        encoding="utf-8", timeout=30)
+                if output.name == "unrelated":
+                    self.assertTrue((output / "native-evidence.json").is_file(), result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Output may not replace selected immutable inputs", result.stderr)
+                    self.assertFalse(output.exists())
+
     def rejects(self, phrase, *, source=None):
         process = self.verify(source)
         self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
@@ -261,6 +316,49 @@ class NativeProviderSelection(unittest.TestCase):
             ROOT / "toolchains/node-oracle.lock.json", native, workspace)
         with self.assertRaisesRegex(ValueError, "Contradictory native workload lane"):
             evidence_m3_native.target_selection(originals, native, workspace, "linux-x64", {}, {})
+
+    def test_native_readback_must_name_the_same_producer_as_the_raw_workload(self):
+        workspace = "/home/runner/work/qaplet/qaplet"
+        source = self.root / "frozen"
+        supply = self.root / "supply"
+        native = self.root / "native"
+        lifecycle = native / "out/m3-ci/results/lifecycle"
+        (lifecycle / "run").mkdir(parents=True)
+        supply.mkdir()
+        subjects = {"source": "1" * 40, "recipe": "2" * 64, "sdk": "3" * 64}
+        provider = {"source_commit": subjects["source"], "run_id": RUN, "attempt": 1}
+        ci = {"commit": subjects["source"], "run_id": str(RUN), "run_attempt": "1"}
+        host = dict(os="Linux", cpu="x86_64", execution_arch="x86_64", execution_mode="native",
+                    kernel="Linux", page_size=4096)
+        lineage = supply / "lineage.json"
+        write(lineage, subjects)
+        producer = {"path": workspace + "/out/m3-ci/supply/endurance/report.json",
+                    "sha256": "4" * 64, "size_bytes": 42}
+        raw = lifecycle / "run/report.json"
+        write(raw, {"requested": 1000, "host": host, "producer": producer})
+        verified = lifecycle / "verified.json"
+        result_root = workspace + "/out/m3-ci/results/lifecycle"
+        readback = {"scope": "platform", "mode": "lifecycle", "status": "pass", "count": 1000,
+                    "host": host, "run": {**archive_identity(raw), "path": result_root + "/run/report.json"},
+                    **subjects}
+        lane = {"schema": "qaplet-m3-ci-lane.v1", "scope": "lifecycle", "target": "linux-x64",
+                "status": "pass", "formal_m3": False, "exit_code": 0, "ci": ci, "host": host, **subjects,
+                "lineage": {**archive_identity(lineage), "path": workspace + "/out/m3-ci/supply/lineage.json"},
+                "invocations": [{"exit_code": 0}, {"exit_code": 0}]}
+        for verified_producer in (producer, {**producer, "sha256": "5" * 64}):
+            write(verified, {**readback, "producer": verified_producer})
+            write(lifecycle / "lane.json", {
+                **lane, "result": {**archive_identity(verified), "path": result_root + "/verified.json"}})
+            originals = evidence_m3_native.mounts(
+                {"m3-ubuntu-supply": supply}, source, workspace,
+                ROOT / "toolchains/node-oracle.lock.json", native, workspace)
+            if verified_producer == producer:
+                result = evidence_m3_native.target_selection(
+                    originals, native, workspace, "linux-x64", provider, subjects)
+                self.assertEqual(result["workloads"]["lifecycle"], readback["run"])
+            else:
+                with self.assertRaisesRegex(ValueError, "Native workload readback contradicts"):
+                    evidence_m3_native.target_selection(originals, native, workspace, "linux-x64", provider, subjects)
 
     def test_provider_metadata_cannot_substitute_a_different_run_or_original(self):
         self.fixture()
