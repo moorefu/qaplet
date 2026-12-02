@@ -7,7 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,6 +151,66 @@ class NativeProviderSelection(unittest.TestCase):
         process = self.verify(source)
         self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
         self.assertIn(phrase, json.loads(process.stdout)["reason"])
+
+    def test_explicit_supplements_replay_independently_and_fail_closed(self):
+        source = self.root / "product"
+        driver = source / "scripts/sdk_node_endurance.py"
+        driver.parent.mkdir(parents=True)
+        driver.write_bytes(b"frozen driver")
+        supply_root = self.root / "ubuntu"
+        full = self.root / "local-full.json"
+        guest = self.root / "actual-64k.json"
+        write(full, {"schema_version": 1, "runs": ["local-original"],
+                     "path_mappings": [{"source": "/recorded/full", "root": "mapped"}]})
+        handoff = {"source": "product-source"}
+        refs = {"handoff": {"sha256": "lineage", "path": "hosted lineage"},
+                "endurance_producer": {"sha256": "producer", "path": "hosted producer"}}
+        provider_run = {"source_commit": handoff["source"]}
+        provider = {"provider": provider_run, "workflow": {"oracle_lock_uploaded": True},
+                    "native": {"linux-x64": []}}
+        compiler = self.root / "locked.zip"
+
+        def replay_full(runs, resolve, **inputs):
+            self.assertEqual(runs, ["local-original"])
+            self.assertEqual(resolve("/recorded/full/run.json"), self.root / "mapped/run.json")
+            self.assertEqual(inputs["handoff"], handoff)
+            self.assertEqual(inputs["lineage"], {**refs["handoff"], "path": str(supply_root / "lineage.json")})
+            self.assertEqual(inputs["endurance_producer"],
+                             {**refs["endurance_producer"], "path": str(supply_root / "endurance/report.json")})
+            self.assertEqual(inputs["endurance_driver"], archive_identity(driver))
+            return {"status": "pass"}
+
+        for index, (native, guest_valid, exit_code) in enumerate((
+            ("incomplete", True, 1), ("pass", False, 1), ("pass", True, 0),
+        )):
+            with self.subTest(native=native, guest_valid=guest_valid):
+                write(guest, {"schema_version": 1 if guest_valid else True, "lanes": {"selected": "pair"}})
+                output = self.repo / "out" / str(index)
+                with patch.multiple(
+                    evidence_m3_native, verify_native_provider=Mock(return_value=provider),
+                    stage_supplies=Mock(return_value={"m3-ubuntu-supply": supply_root}),
+                    freeze_source=Mock(return_value=source), bind_oracle_lock=Mock(return_value=driver),
+                    supply_selection=Mock(return_value=(refs, handoff, compiler, {})),
+                    replay_target=Mock(return_value={"status": native, "replay_errors": {}}),
+                    verify_local_full=Mock(side_effect=replay_full), verify_endurance=Mock(return_value={"status": "pass"}),
+                ):
+                    output.mkdir(parents=True)
+                    (output / "product-source.zip").write_bytes(b"frozen product")
+                    report = {"status": "incomplete", "native_evidence": {"targets": []}, "native_acceptance": {}}
+                    evidence_m3_native.evaluate(SimpleNamespace(
+                        manifest=self.manifest, repo=self.repo, source_commit=handoff["source"],
+                        local_full_manifest=full, actual_64k_manifest=guest,
+                    ), output, report)
+                    self.assertEqual(report["status"] == "pass", exit_code == 0)
+                    self.assertEqual(report["linux_windows_full"]["status"], "pass")
+                    self.assertEqual(report["actual_64k_endurance"]["status"], "pass" if guest_valid else "invalid")
+                    if guest_valid:
+                        evidence_m3_native.verify_endurance.assert_called_once_with(
+                            {"selected": "pair"}, guest.parent, supply_root=supply_root, product_source=source,
+                            supply_refs=refs, handoff=handoff, provider=provider_run, toolchain_archive=compiler,
+                        )
+                    else:
+                        evidence_m3_native.verify_endurance.assert_not_called()
 
     def test_next_source_requires_exact_typescript_original_even_with_worktree_edits(self):
         self.fixture(typescript=True)

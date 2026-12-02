@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Replay an exact five-target M3 GitHub native selection offline."""
+"""Replay an exact M3 GitHub native selection and explicit endurance supplements offline."""
 
 import argparse
 from pathlib import Path, PurePosixPath
@@ -14,6 +14,8 @@ import zipfile
 from build_ape import BuildError
 import ci_evidence
 from evidence import read_json
+from evidence_m3_actual64k import verify_endurance
+from evidence_m3_local_full import verify_local_full
 from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
 from input_lock import InputLock, check_loader_bundle, consume_identity
 import m3_application_evidence
@@ -24,7 +26,7 @@ import m3_typed_capabilities
 import node_oracle
 import npm_inputs
 import sdk
-from workflow_support import identity, normalized_evidence_path, write_json
+from workflow_support import EvidencePaths, identity, normalized_evidence_path, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -349,6 +351,40 @@ def replay_target(args, output, roots, source, oracle_lock, supply, handoff, com
             "path_mappings": [{"source": name, "root": str(path)} for name, path in originals.maps]}
 
 
+def supplement_manifest(path, fields):
+    path = selected_file(str(path), Path.cwd())
+    value = read_json(path)
+    require(isinstance(value, dict) and set(value) == fields | {"schema_version"} and
+            type(value["schema_version"]) is int and value["schema_version"] == 1,
+            "Invalid M3 supplement selection: " + str(path))
+    return value, path.parent
+
+
+def replay_supplements(args, report, source, supply_root, supply, handoff, provider, compiler):
+    if args.local_full_manifest is not None:
+        try:
+            selection, base = supplement_manifest(args.local_full_manifest, {"runs", "path_mappings"})
+            require(isinstance(selection["path_mappings"], list), "Expected a list of local Full path mappings")
+            paths = EvidencePaths(selection, base)
+            report["linux_windows_full"] = verify_local_full(
+                selection["runs"], paths.resolve, handoff=handoff,
+                lineage={**supply["handoff"], "path": str(supply_root / "lineage.json")},
+                endurance_producer={**supply["endurance_producer"], "path": str(supply_root / "endurance/report.json")},
+                endurance_driver=identity(source / "scripts/sdk_node_endurance.py"),
+            )
+        except RAW_ERRORS as error:
+            report["linux_windows_full"] = {"status": "invalid", "reason": str(error)}
+    if args.actual_64k_manifest is not None:
+        try:
+            selection, base = supplement_manifest(args.actual_64k_manifest, {"lanes"})
+            report["actual_64k_endurance"] = verify_endurance(
+                selection["lanes"], base, supply_root=supply_root, product_source=source,
+                supply_refs=supply, handoff=handoff, provider=provider, toolchain_archive=compiler,
+            )
+        except RAW_ERRORS as error:
+            report["actual_64k_endurance"] = {"status": "invalid", "reason": str(error)}
+
+
 def evaluate(args, output, report):
     provider = verify_native_provider(args.manifest, args.repo, args.source_commit)
     report["provider"] = provider
@@ -358,6 +394,7 @@ def evaluate(args, output, report):
     supply, handoff, compiler, product = supply_selection(args, provider, roots, source, oracle_lock)
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
                          "shared_selection": supply, "oracle_lock": identity(oracle_lock), **product}
+    replay_supplements(args, report, source, roots["m3-ubuntu-supply"], supply, handoff, provider["provider"], compiler)
     rows = report["native_evidence"]["targets"]
     for target, partitions in provider["native"].items():
         try:
@@ -369,7 +406,11 @@ def evaluate(args, output, report):
     report["native_evidence"]["status"] = "invalid" if invalid else "replayed"
     if not invalid and all(row["status"] == "pass" for row in rows):
         report["native_acceptance"]["status"] = "pass"
-        report["status"] = "pass"
+        if all(path is None or report[scope]["status"] == "pass" for path, scope in (
+            (args.local_full_manifest, "linux_windows_full"),
+            (args.actual_64k_manifest, "actual_64k_endurance"),
+        )):
+            report["status"] = "pass"
 
 
 def main():
@@ -378,10 +419,13 @@ def main():
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--toolchain-archive", type=Path)
+    parser.add_argument("--local-full-manifest", type=Path, help="Explicit four-run Linux and Windows Full selection")
+    parser.add_argument("--actual-64k-manifest", type=Path, help="Explicit two-lane actual ARM64 64 KiB selection")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
     report = {"schema": "qaplet-m3-strict-native-evidence.v1", "status": "incomplete",
               "native_evidence": {"status": "invalid", "targets": []}, "native_acceptance": {"status": "incomplete"},
+              "linux_windows_full": {"status": "not_evaluated"}, "actual_64k_endurance": {"status": "not_evaluated"},
               "local_useful_cli": {"status": "not_evaluated"}, "formal_m3": {"status": "incomplete"},
               "historical_m2": {"status": "not_evaluated"}, "release_ready": False,
               "reader": identity(__file__)}
