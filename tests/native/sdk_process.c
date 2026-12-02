@@ -309,17 +309,30 @@ static qaplet_code observe_child_admission(qaplet_runtime *runtime, uint64_t cal
   return QAPLET_OK;
 }
 
-static int child_admission_retired(qaplet_runtime *runtime, const node_child_admission *seen) {
+static int child_admission_retired(qaplet_runtime *runtime, const node_child_admission *seen, double until) {
   qaplet_node_resource_snapshot node=QAPLET_NODE_RESOURCE_SNAPSHOT_INIT;
   qaplet_io_snapshot io=QAPLET_IO_SNAPSHOT_INIT;
   qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;
   qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
-  CHECK(!qaplet_get_node_resource_snapshot(runtime,&node,NULL) && !qaplet_get_io_snapshot(runtime,&io,NULL) &&
-        !qaplet_get_m2_snapshot(runtime,&native,NULL) && !qaplet_get_process_snapshot(runtime,&processes,NULL));
-  CHECK(node.listeners_current==seen->node.listeners_current && node.stream_objects_current==seen->node.stream_objects_current);
-  CHECK(processes.accepted==1 && !processes.processes && !processes.retained_results && !processes.helper_threads);
-  CHECK(io.endpoints==seen->io.endpoints && !io.pending_handoffs && !io.shared_operations && !io.shared_data_bytes);
-  CHECK(native.native_handles==seen->native.native_handles && native.reactor_registrations==seen->native.reactor_registrations);
+  qaplet_progress progress=QAPLET_PROGRESS_INIT;
+  int child_retired, io_retired, native_retired;
+  /* JS close can precede the waiter's exit. Joining it and collecting the
+   * detached pipes can require separate passes through the open Runtime. */
+  for(;;){
+    CHECK(!qaplet_get_node_resource_snapshot(runtime,&node,NULL) && !qaplet_get_io_snapshot(runtime,&io,NULL) &&
+          !qaplet_get_m2_snapshot(runtime,&native,NULL) && !qaplet_get_process_snapshot(runtime,&processes,NULL));
+    CHECK(node.listeners_current==seen->node.listeners_current && node.stream_objects_current==seen->node.stream_objects_current);
+    CHECK(processes.accepted==1 && !processes.retained_results);
+    child_retired=!processes.processes && !processes.helper_threads;
+    io_retired=io.endpoints==seen->io.endpoints && !io.pending_handoffs && !io.shared_operations && !io.shared_data_bytes;
+    native_retired=native.native_handles==seen->native.native_handles && native.reactor_registrations==seen->native.reactor_registrations;
+    if((child_retired && io_retired && native_retired) || milliseconds()>=until)break;
+    sched_yield();
+    CHECK(qaplet_pump(runtime,&progress,NULL)==QAPLET_OK);
+  }
+  CHECK(child_retired);
+  CHECK(io_retired);
+  CHECK(native_retired);
   return 0;
 }
 
@@ -388,7 +401,7 @@ static int node_child_listener_admission(void) {
   qaplet_code code=qaplet_run_entry(runtime,entry_node,strlen(entry_node),&progress,&diagnostic);
   double until=milliseconds()+5000;
   while(!code && seen.stage!=3 && milliseconds()<until)code=qaplet_run_once(runtime,50,&drive,&diagnostic);
-  int passed=!code && seen.stage==3 && !child_admission_retired(runtime,&seen);
+  int passed=!code && seen.stage==3 && !child_admission_retired(runtime,&seen,until);
   if(!passed){
     qaplet_process_snapshot processes=QAPLET_PROCESS_SNAPSHOT_INIT;
     qaplet_get_process_snapshot(runtime,&processes,NULL);
