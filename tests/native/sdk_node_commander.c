@@ -11,7 +11,7 @@
   return 1; \
 } } while (0)
 
-enum { WHOLE_FILE_LIMIT = 8 };
+enum { WHOLE_FILE_LIMIT = 8, STACK_HEAP_LIMIT = 12 * 1024 * 1024 };
 
 static qaplet_string argument(const char *value) {
   return (qaplet_string){value, strlen(value)};
@@ -51,12 +51,17 @@ static int stack_budget(const char *binary, const char *mode, const char *entry,
   qaplet_m3_config config = QAPLET_M3_CONFIG_INIT;
   config.base.argc = sizeof(arguments) / sizeof(*arguments);
   config.base.argv = arguments;
-  config.base.limits.engine_heap_bytes = 8 * 1024 * 1024;
+  /* Leave room for Node Runtime initialization before measuring stack capture. */
+  config.base.limits.engine_heap_bytes = STACK_HEAP_LIMIT;
   config.base.limits.execution_timeout_ms = 5000;
   for (unsigned i = 0; i < 3; ++i) config.stdio[i] = QAPLET_NODE_STDIO_IGNORE;
   qaplet_runtime *runtime = NULL;
   CHECK(qaplet_create_m3(&config, &runtime, NULL) == QAPLET_OK);
   CHECK(absent("stack-caught.txt") && absent("stack-completed.txt"));
+  qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
+  CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK);
+  CHECK(core.termination_reason == QAPLET_OK && core.engine_peak_bytes < STACK_HEAP_LIMIT);
+  const uint64_t startup_peak = core.engine_peak_bytes;
 
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
@@ -64,13 +69,13 @@ static int stack_budget(const char *binary, const char *mode, const char *entry,
   if (code == QAPLET_OK) code = qaplet_run(runtime, &drive, NULL);
   const qaplet_code expected = expect_limit ? QAPLET_MEMORY_LIMIT : QAPLET_OK;
   CHECK(code == expected);
-  qaplet_snapshot core = QAPLET_SNAPSHOT_INIT;
   qaplet_m3_snapshot app = QAPLET_M3_SNAPSHOT_INIT;
   CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK);
   CHECK(core.termination_reason == expected && core.engine_peak_bytes <= config.base.limits.engine_heap_bytes);
   CHECK(qaplet_get_m3_snapshot(runtime, &app, NULL) == QAPLET_OK);
   CHECK(app.application == QAPLET_APP_FINISHED);
   if (expect_limit) {
+    CHECK(core.engine_peak_bytes > startup_peak);
     CHECK(!app.root_settled && app.application_reason == QAPLET_APP_REASON_CORE_FAILURE);
     CHECK(qaplet_request_stop(runtime, NULL) == QAPLET_OK);
     CHECK(qaplet_get_snapshot(runtime, &core, NULL) == QAPLET_OK && core.termination_reason == expected);

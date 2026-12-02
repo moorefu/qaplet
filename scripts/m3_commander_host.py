@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Run and replay Commander Host, controlled engine heap, and legacy CLI evidence."""
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 import shutil
@@ -52,12 +53,19 @@ SPEC = public_c.PackageBuild(
     SCOPE, FIXTURES, (STACK, LEGACY), {HOST: ('host-commander.c', Path(HOST_SOURCE).name, ())},
     'commander_consumers',
     reviewed_inputs={
-        'sdk/host-commander.c': '1f8b87316cac9338a5535b8d5ec6b0a44bdb4fd2a6649b058baddedeb3d1459e',
+        'sdk/host-commander.c': 'e97652a8fce1fb5ac4ba814d88e20e32360d0b079ab19627437243002f46c595',
         f'{FIXTURES}/{STACK}': '5767dadaf28d1ed4957ae8e442613ccceeae0eda3e912e191a9f1a3dbe372ed6',
         f'{FIXTURES}/{LEGACY}': '2efe33e2ad5f30af8e67233dbab4a41e07576f2fe8dc57f6e8772945c1ca938c',
     },
 )
 require = public_c.require
+
+# Replay the published R52 observations with their original 8 MiB Host.
+ARCHIVED_R52_SOURCE = 'e0791fc69dedf1f173ed6804a6756c9c09a79b09'
+ARCHIVED_R52_SPEC = replace(SPEC, reviewed_inputs={
+    **SPEC.reviewed_inputs,
+    'sdk/host-commander.c': '1f8b87316cac9338a5535b8d5ec6b0a44bdb4fd2a6649b058baddedeb3d1459e',
+})
 
 
 def build(args, producer, handoff_ref, handoff):
@@ -71,7 +79,10 @@ def verify_build(originals, build_ref, handoff_ref, handoff):
     supply = public_c.record_path(handoff['supplier']['path']).parent.parent
     for name, expected in (('supplier', 'sdk/build.json'), ('archive', 'sdk/artifacts/qaplet-sdk.zip')):
         public_c.selected_file(originals, handoff[name], supply / expected)
-    producer, artifacts, fixtures = public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver=None)
+    archived = handoff['source'] == ARCHIVED_R52_SOURCE
+    spec = ARCHIVED_R52_SPEC if archived else SPEC
+    producer, artifacts, fixtures = public_c.verify_build(
+        originals, build_ref, handoff_ref, handoff, spec, driver=None, archived_reviewed_inputs=archived)
     require(producer['controlled_probe'] is False
             and same_actual_leaf(originals.file(originals.read(build_ref)['lineage']), originals.file(handoff_ref)),
             'Commander Host was built from a different supply or a controlled SDK')
