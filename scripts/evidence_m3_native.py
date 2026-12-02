@@ -18,6 +18,7 @@ from evidence_m3_actual64k import verify_endurance
 from evidence_m3_actual64k_differential import INPUTS as DIFFERENTIAL_INPUTS, verify_differential
 from evidence_m3_actual64k_platform import CACHES as PLATFORM_CACHES, REPORTS as PLATFORM_REPORTS, verify_platform
 from evidence_m3_actual64k_public import verify_public_contracts
+from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
 from evidence_m3_m0_continuity import verify_m0_continuity
 from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
@@ -38,6 +39,16 @@ LIMIT = 8 * 1024**3
 CI = "out/m3-ci"
 RESULTS = f"{CI}/results"
 SUPPLY = f"{CI}/supply"
+HISTORICAL_M2 = {
+    "status": "incomplete", "evidence": "not_evaluated",
+    "scope_record": ".scratch/qaplet-m3/validation-44-continuity.md",
+    "outstanding": {
+        "24": "formal native Cross matrix",
+        "25": "formal actual ARM64 64 KiB CI, Cross and Full",
+        "26": "formal Full and final acceptance",
+        "27": "strict M2 gate and independent final review",
+    },
+}
 RAW_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RuntimeError,
               subprocess.TimeoutExpired, BuildError, npm_inputs.InputError, tarfile.TarError, zipfile.BadZipFile)
 
@@ -331,12 +342,30 @@ def replay_target(args, output, roots, source, oracle_lock, supply, handoff, com
         repo=args.repo, output_dir=native, manifest=partition_path, operation="stage-m3-native",
         max_unpacked_bytes=LIMIT,
     ))
-    # Use the recorded runner path only to locate preserved originals. The matrix
-    # independently verifies the host, loader, actual commands and workload bytes.
-    lane = read_json(native / RESULTS / "lifecycle/lane.json")
-    prefix = workspace(lane["lineage"]["path"])
-    originals = mounts(roots, source, handoff["workspace"], oracle_lock, native, prefix,
-                       compiler, handoff["provider_zip"]["path"])
+    def lane_originals(scope):
+        # The recorded runner path locates preserved originals. The semantic
+        # readers independently verify the host, supply and actual commands.
+        lane = read_json(native / RESULTS / scope / "lane.json")
+        prefix = workspace(lane["lineage"]["path"])
+        originals = mounts(roots, source, handoff["workspace"], oracle_lock, native, prefix,
+                           compiler, handoff["provider_zip"]["path"])
+        return prefix, originals
+
+    try:
+        prefix, originals = lane_originals("lifecycle")
+        native_result = replay_target_matrix(output, supply, handoff, target, provider, native, prefix, originals)
+    except RAW_ERRORS as error:
+        native_result = {"target": target, "status": "invalid", "reason": str(error)}
+
+    try:
+        prefix, originals = lane_originals("legacy")
+        continuity = verify_legacy_target(originals, prefix, target, provider, handoff)
+    except RAW_ERRORS as error:
+        continuity = {"status": "invalid", "reason": str(error)}
+    return {**native_result, "staging": stage, "legacy_continuity": continuity}
+
+
+def replay_target_matrix(output, supply, handoff, target, provider, native, prefix, originals):
     selection = output / f"{target}-selection.json"
     report = output / f"{target}-replay.json"
     selected = target_selection(originals, native, prefix, target, provider, handoff)
@@ -363,7 +392,7 @@ def replay_target(args, output, roots, source, oracle_lock, supply, handoff, com
     if row.get("oracle_error") or row.get("oracle", {}).get("errors"):
         errors["oracle"] = row.get("oracle_error") or row["oracle"]["errors"]
     return {"target": target, "status": row["status"], "replay_errors": errors,
-            "staging": stage, "selection": identity(selection), "replay": identity(report), "row": row,
+            "selection": identity(selection), "replay": identity(report), "row": row,
             "path_mappings": [{"source": name, "root": str(path)} for name, path in originals.maps]}
 
 
@@ -579,17 +608,25 @@ def evaluate(args, output, report):
     replay_supplements(args, report, source, roots["m3-ubuntu-supply"], supply, handoff, provider["provider"], compiler)
     replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler)
     rows = report["native_evidence"]["targets"]
+    continuity = []
     for target, partitions in provider["native"].items():
         try:
-            rows.append(replay_target(args, output, roots, source, oracle_lock, supply, handoff, compiler,
-                                      target, partitions, provider["provider"]))
+            row = replay_target(args, output, roots, source, oracle_lock, supply, handoff, compiler,
+                                target, partitions, provider["provider"])
+            legacy = row.pop("legacy_continuity")
         except RAW_ERRORS as error:
-            rows.append({"target": target, "status": "invalid", "reason": str(error)})
+            legacy = {"status": "invalid", "reason": str(error)}
+            row = {"target": target, **legacy}
+        rows.append(row)
+        continuity.append({"target": target, **legacy})
+    continuity_pass = bool(continuity) and all(row["status"] == "pass" for row in continuity)
+    report["legacy_continuity"] = {"status": "pass" if continuity_pass else "invalid",
+                                   "source": args.source_commit, "targets": continuity}
     invalid = any(row["status"] == "invalid" or row["replay_errors"] for row in rows)
     report["native_evidence"]["status"] = "invalid" if invalid else "replayed"
-    if not invalid and all(row["status"] == "pass" for row in rows):
+    if rows and not invalid and all(row["status"] == "pass" for row in rows):
         report["native_acceptance"]["status"] = "pass"
-        if all(path is None or report[scope]["status"] == "pass" for path, scope in (
+        if continuity_pass and all(path is None or report[scope]["status"] == "pass" for path, scope in (
             (args.local_full_manifest, "linux_windows_full"),
             (args.actual_64k_manifest, "actual_64k_endurance"),
         )) and all(report.get(scope, {}).get("status", "not_evaluated") in ("pass", "not_evaluated")
@@ -614,7 +651,8 @@ def main():
               "native_evidence": {"status": "invalid", "targets": []}, "native_acceptance": {"status": "incomplete"},
               "linux_windows_full": {"status": "not_evaluated"}, "actual_64k_endurance": {"status": "not_evaluated"},
               "local_useful_cli": {"status": "not_evaluated"}, "formal_m3": {"status": "incomplete"},
-              "historical_m2": {"status": "not_evaluated"}, "release_ready": False,
+              "historical_m2": HISTORICAL_M2, "release_ready": False,
+              "legacy_continuity": {"status": "not_evaluated"},
               "reader": identity(__file__),
               **{scope: {"status": "not_evaluated"}
                  for scope in (*ACTUAL_64K_CASE_SCOPES.values(), "m0_full_continuity")}}

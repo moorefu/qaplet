@@ -100,6 +100,10 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
 每平台使用该目标的两个原 ZIP，按报告记录的宿主路径映射到新解包树后重读 raw case、实际命令、
 生命周期和混合资源证据。生命周期及混合路线的原始 lane 与复核报告必须指向同次供应及实际执行原件。
 独立矩阵报告、原件身份和每目标结果保存在输出目录，作业摘要不能计分。
+归档同时回放五目标的旧 SDK，以及 Linux x64、Windows x64、Linux ARM64 的 C9 生命周期与混合原件。
+`legacy_continuity` 独立给出各目标的状态与原件，每项绑定同一作业和 Ubuntu 供件。旧模式回读失败时
+仍保留相应的原生矩阵结果。`historical_m2` 记录历史正式门禁仍欠 #24–27 的验收，历史原件在本入口中
+为 `not_evaluated`。各 M2 原报告的供件与范围见 [连续性记录](../../.scratch/qaplet-m3/validation-44-continuity.md#历史验收及独立欠项)。
 
 `native_evidence.status` 记录回读完整性，`native_acceptance.status` 记录五目标验收。
 缺原件、回读无效、必需合同待运行或未通过时返回非零。`20-unsettled-custom` 的精确差异原件保留

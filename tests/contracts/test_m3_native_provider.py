@@ -144,7 +144,8 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(report["native_evidence"]["status"], "invalid")
         self.assertEqual(report["formal_m3"]["status"], "incomplete")
         self.assertEqual(report["local_useful_cli"]["status"], "not_evaluated")
-        self.assertEqual(report["historical_m2"]["status"], "not_evaluated")
+        self.assertEqual(report["historical_m2"]["status"], "incomplete")
+        self.assertEqual(report["historical_m2"]["evidence"], "not_evaluated")
         self.assertFalse(report["release_ready"])
 
     def test_provider_supplies_cannot_merge_portably_aliased_directories(self):
@@ -251,7 +252,8 @@ class NativeProviderSelection(unittest.TestCase):
             stage_supplies=Mock(return_value={"m3-ubuntu-supply": self.root}),
             freeze_source=Mock(return_value=source), bind_oracle_lock=Mock(return_value=driver),
             supply_selection=Mock(return_value=({"handoff": {}, "endurance_producer": {}}, {}, None, {})),
-            replay_target=Mock(return_value={"status": "pass", "replay_errors": {}}),
+            replay_target=Mock(return_value={"status": "pass", "replay_errors": {},
+                                                "legacy_continuity": {"status": "pass"}}),
             verify_local_full=Mock(return_value={"status": "pass"}), verify_endurance=Mock(),
         )):
             def freeze(repo, commit, destination):
@@ -313,10 +315,12 @@ class NativeProviderSelection(unittest.TestCase):
             self.assertEqual(inputs["endurance_driver"], archive_identity(driver))
             return {"status": "pass"}
 
-        for index, (native, guest_valid, exit_code) in enumerate((
-            ("incomplete", True, 1), ("pass", False, 1), ("pass", True, 0),
+        for index, (native, guest_valid, legacy, exit_code) in enumerate((
+            ("incomplete", True, "pass", 1), ("pass", False, "pass", 1),
+            ("pass", True, "pass", 0), ("pass", True, "invalid", 1),
+            ("incomplete", True, "invalid", 1),
         )):
-            with self.subTest(native=native, guest_valid=guest_valid):
+            with self.subTest(native=native, guest_valid=guest_valid, legacy=legacy):
                 write(guest, {"schema_version": 1 if guest_valid else True, "lanes": {"selected": "pair"}})
                 output = self.repo / "out" / str(index)
                 with patch.multiple(
@@ -324,7 +328,8 @@ class NativeProviderSelection(unittest.TestCase):
                     stage_supplies=Mock(return_value={"m3-ubuntu-supply": supply_root}),
                     freeze_source=Mock(return_value=source), bind_oracle_lock=Mock(return_value=driver),
                     supply_selection=Mock(return_value=(refs, handoff, compiler, {})),
-                    replay_target=Mock(return_value={"status": native, "replay_errors": {}}),
+                    replay_target=Mock(return_value={"status": native, "replay_errors": {},
+                                                    "legacy_continuity": {"status": legacy}}),
                     verify_local_full=Mock(side_effect=replay_full), verify_endurance=Mock(return_value={"status": "pass"}),
                 ):
                     output.mkdir(parents=True)
@@ -335,6 +340,8 @@ class NativeProviderSelection(unittest.TestCase):
                         local_full_manifest=full, actual_64k_manifest=guest,
                     ), output, report)
                     self.assertEqual(report["status"] == "pass", exit_code == 0)
+                    self.assertEqual(report["legacy_continuity"]["status"], legacy)
+                    self.assertEqual(report["native_evidence"]["targets"][0]["status"], native)
                     self.assertEqual(report["linux_windows_full"]["status"], "pass")
                     self.assertEqual(report["actual_64k_endurance"]["status"], "pass" if guest_valid else "invalid")
                     if guest_valid:
@@ -397,7 +404,8 @@ class NativeProviderSelection(unittest.TestCase):
                     evidence_m3_native, verify_native_provider=Mock(return_value=provider),
                     stage_supplies=Mock(return_value=roots), freeze_source=freeze,
                     bind_oracle_lock=Mock(return_value=oracle_lock), supply_selection=check_supply,
-                    replay_target=Mock(return_value={"status": "pass", "replay_errors": {}}),
+                    replay_target=Mock(return_value={"status": "pass", "replay_errors": {},
+                                                "legacy_continuity": {"status": "pass"}}),
                     verify_public_contracts=public_check, verify_platform=platform_check,
                     verify_differential=differential_check, verify_m0_continuity=m0_check,
                 )):

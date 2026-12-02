@@ -73,9 +73,11 @@ def original_transports(bundle, selected, run, repository):
         entry = entries.get(member)
         require(entry is not None, "M0 Full is missing original ZIP: " + member)
         require(entry.file_size == expected["size_bytes"], "M0 nested ZIP SHA-256/size mismatch: " + name)
+        digest = hashlib.sha256()
         with bundle.open(entry) as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        require(digest == expected["sha256"], "M0 nested ZIP SHA-256/size mismatch: " + name)
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        require(digest.hexdigest() == expected["sha256"], "M0 nested ZIP SHA-256/size mismatch: " + name)
     return core_gate.unique(transports, "id"), {
         "manifest": {"member": "manifest.json", "sha256": core_gate.digest(manifest_raw), "size_bytes": len(manifest_raw)},
         "provider_catalog": {"member": "archives/provider-catalog.json", "sha256": core_gate.digest(catalogue_raw),
