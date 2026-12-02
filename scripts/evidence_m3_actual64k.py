@@ -6,7 +6,7 @@ import re
 from types import SimpleNamespace
 from uuid import UUID
 
-from core_gate import Evidence, require, same, unique
+from core_gate import Evidence, digest, parse_evidence_json, require, same, unique
 from evidence import read_json
 from evidence_m3_native_provider import checked_identity, selected_file
 from input_lock import InputLock
@@ -48,18 +48,32 @@ def selected_lanes(selection, base, lanes, description):
     return pairs
 
 
-def read_lanes(selection, base, lanes, description):
+def read_lanes(selection, base, lanes, description, *, selected_reports=None):
     pairs = selected_lanes(selection, base, lanes, description)
     originals = {}
     for lane, (manifest_path, guest_path) in pairs.items():
         record = selection[lane]
-        manifest = checked_identity(manifest_path, record["manifest"])
-        guest = checked_identity(guest_path, record["guest_report"])
-        originals[lane] = (manifest, guest, read_json(manifest_path), read_json(guest_path))
+        manifest, manifest_body = selected_json(manifest_path, record["manifest"])
+        guest, guest_body = selected_json(guest_path, record["guest_report"])
+        originals[lane] = (manifest, guest, manifest_body, guest_body)
     require(len({guest["report_id"] for _, _, _, guest in originals.values()}) == len(lanes) and
             len({manifest["sha256"] for manifest, _, _, _ in originals.values()}) == len(lanes),
             "Duplicate or conflicting actual 64 KiB originals")
+    for _, reference, _, guest in originals.values():
+        report_id = guest["report_id"]
+        require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
+        if selected_reports is not None:
+            selected_reports[report_id] = reference
     return originals
+
+
+def selected_json(path, expected):
+    size = expected["size_bytes"]
+    require(type(size) is int and size > 0 and path.stat().st_size == size, "Provider original size mismatch: " + path.name)
+    raw = path.read_bytes()
+    sha256 = digest(raw)
+    require(len(raw) == size and sha256 == expected["sha256"], "Provider original SHA-256/size mismatch: " + path.name)
+    return {"path": str(path), "sha256": sha256, "size_bytes": size}, parse_evidence_json(raw)
 
 
 def hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
@@ -88,7 +102,8 @@ def hosted_supplier(supply_root, product_source, supply_refs, handoff, provider,
     provider_zip = checked_identity(toolchain_archive, handoff["provider_zip"])
     require(lock.identity() == producer["input_lock"] and same(provider_zip, producer["toolchain"]["archive"]) and
             same(provider_zip, lock.component("cosmocc")["archive"]), "Toolchain differs from locked Ubuntu supply")
-    args = SimpleNamespace(supplier=supplier_path, distribution=distribution, hosted_lineage=lineage_path)
+    args = SimpleNamespace(supplier=supplier_path, distribution=distribution, hosted_lineage=lineage_path,
+                           product_source=product_source)
     bindings = {"lineage": lineage, "supplier": supplier, "archive": archive, "input_lock": lock_ref,
                 "provider_zip": {**provider_zip, "original_path": handoff["provider_zip"]["path"]}}
     return args, bindings
@@ -118,6 +133,7 @@ class LaneOriginals(Evidence):
     def __init__(self, directory):
         super().__init__({}, directory)
         self.allowed = {}
+        self.selected = {}
 
     def bind(self, reference, path, expected=None):
         original = original_path(reference)
@@ -126,9 +142,16 @@ class LaneOriginals(Evidence):
         require(previous == path, "Conflicting guest original path: " + str(original))
         return original
 
-    def bind_selected(self, path):
+    def bind_selected(self, path, reference=None):
         previous = self.allowed.setdefault(str(path), path)
         require(previous == path, "Conflicting selected guest path: " + str(path))
+        if reference is not None:
+            require(self.selected.setdefault(path, reference) == reference,
+                    "Conflicting guest selection identity: " + str(path))
+
+    def reference(self, path):
+        require(path in self.selected, "Guest transport requires a selected identity: " + str(path))
+        return self.selected[path]
 
     def resolve(self, value):
         require(value in self.allowed, "Guest original is outside selected evidence: " + value)
@@ -136,17 +159,19 @@ class LaneOriginals(Evidence):
         return selected_file(path.as_posix(), self.base)
 
 
-def transport_originals(args, product_source, guest, expected_cases):
-    evidence = LaneOriginals(args.manifest.parent)
-    evidence.bind_selected(args.manifest)
-    evidence.bind_selected(args.guest_report)
-    lane = evidence.bind(guest["manifest"], args.manifest).parent
+def transport_originals(product_source, originals, expected_cases, *, evidence=None):
+    manifest_ref, guest_ref, _, guest = originals
+    manifest, guest_report = Path(manifest_ref["path"]), Path(guest_ref["path"])
+    if evidence is None:
+        evidence = LaneOriginals(manifest.parent)
+    evidence.bind_selected(manifest, manifest_ref)
+    evidence.bind_selected(guest_report, guest_ref)
+    lane = evidence.bind(guest["manifest"], manifest).parent
     require(original_path(guest["manifest"]) == lane / "manifest.json", "Wrong original guest manifest name")
 
     report_id = guest["report_id"]
-    require(str(UUID(report_id)) == report_id, "Invalid guest report identity")
     raw = lane / "evidence" / report_id
-    raw_local = args.manifest.parent / "evidence" / report_id
+    raw_local = manifest.parent / "evidence" / report_id
     qemu = guest["qemu"]
     cases = unique(guest["cases"])
     require(set(cases) == set(expected_cases), "Guest original belongs to a different contract lane")
@@ -181,7 +206,7 @@ def transport_originals(args, product_source, guest, expected_cases):
         evidence.bind(reference, product_source / relative)
         evidence.read(reference)
     require(guest["guest_lock"] == guest["source"]["lock"], "Guest report contradicts its source lock")
-    lock = read_json(product_source / GUEST_SOURCE["lock"])
+    lock = evidence.json(guest["source"]["lock"])
     required_inputs = set(lock["metadata"]) | set(lock["common_packages"]) | set(lock["profiles"]["65536"]["packages"])
     inputs = {}
     for reference in guest["inputs"]:
@@ -193,8 +218,9 @@ def transport_originals(args, product_source, guest, expected_cases):
     return evidence, lane
 
 
-def lane_originals(args, product_source, manifest, guest, case_name):
-    evidence, lane = transport_originals(args, product_source, guest, {"m3-" + case_name})
+def lane_originals(args, product_source, originals, case_name):
+    _, _, manifest, guest = originals
+    evidence, lane = transport_originals(product_source, originals, {"m3-" + case_name})
     capture = product_source / "tests/fixtures/sdk/m3-guest-node.sh"
     files = {guest_node.CAPTURE: capture, guest_node.LOADER: args.distribution / "ape-aarch64.elf",
              guest_node.ENDURANCE: args.endurance.parent / (HOST + ".com"),
@@ -216,11 +242,12 @@ def verify_endurance(selection, base, *, supply_root, product_source, supply_ref
     supply, bindings = hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
     lanes = {}
     original_lanes = set()
-    for lane, (manifest_ref, guest_ref, manifest, guest) in originals.items():
+    for lane, pair in originals.items():
+        manifest_ref, guest_ref, _, guest = pair
         case_name, minimum = LANES[lane]
         args = SimpleNamespace(**vars(supply), lane=lane, manifest=Path(manifest_ref["path"]),
                                guest_report=Path(guest_ref["path"]))
-        evidence, original_lane = lane_originals(args, product_source, manifest, guest, case_name)
+        evidence, original_lane = lane_originals(args, product_source, pair, case_name)
         require(original_lane not in original_lanes, "Duplicate original guest lane")
         original_lanes.add(original_lane)
         result = {}

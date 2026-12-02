@@ -3,6 +3,8 @@
 from io import BytesIO
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -12,7 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from m3_guest_node import (ORACLE_LIBRARY_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle,
+from foundation import ROOT
+from m3_guest_node import (ORACLE_LIBRARY_LOCK, ORACLE_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle,
                            replay as replay_guest, replay_evidence,
                            replay_transport, verify_oracle_library_inventory)
 from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
@@ -21,6 +24,55 @@ from m3_guest_node_resources import export as export_resources
 
 
 class GuestNodeContract(unittest.TestCase):
+    def test_payload_inventory_and_oracle_lock_follow_the_frozen_product(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evaluator = Path(directory)
+            scripts = evaluator / "scripts"
+            shutil.copytree(ROOT / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+            fixtures = evaluator / "tests/fixtures"
+            shutil.copytree(ROOT / "tests/fixtures", fixtures)
+            (fixtures / "node-format/evaluator-only.mjs").write_bytes(b"evaluator-only bytes")
+            (fixtures / "node-format/identity.mjs").write_bytes(b"changed evaluator fixture bytes")
+            evaluator_lock = evaluator / ORACLE_LOCK.relative_to(ROOT)
+            evaluator_lock.parent.mkdir()
+            evaluator_lock.write_bytes(b"evaluator lock differs")
+            guest_lock = evaluator / "guests/arm64.lock.json"
+            guest_lock.parent.mkdir()
+            guest_lock.write_bytes(b"evaluator guest lock differs")
+            receipt = evaluator / "receipt.json"
+            receipt.write_bytes(b'{}')
+
+            program = """
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, sys.argv[1])
+from m3_guest_node import fixture_inputs, oracle_selection
+from core_gate import Evidence, verify_guest_transport
+from workflow_support import identity
+
+source, receipt = map(Path, sys.argv[2:])
+args = SimpleNamespace(product_source=source, oracle_acquisition=receipt, oracle_libraries=receipt)
+guest = {"guest_lock": identity(source / "guests/arm64.lock.json"), "guest": {"page_size": 1}, "qemu": {}}
+try:
+    verify_guest_transport(Evidence({}, source), guest, {}, product_source=source)
+except ValueError as error:
+    refusal = str(error)
+print(json.dumps({"fixtures": fixture_inputs(source), "oracle": oracle_selection(args)["oracle_lock"], "guest": refusal}))
+"""
+            result = subprocess.run([sys.executable, "-B", "-c", program, str(scripts), str(ROOT), str(receipt)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            selected = json.loads(result.stdout)
+            files = {row["guest_path"]: row for row in selected["fixtures"]}
+            self.assertNotIn("/payload/fixtures/node-format/evaluator-only.mjs", files)
+            fixture = files["/payload/fixtures/node-format/identity.mjs"]
+            self.assertEqual(fixture["sha256"], checked(ROOT / "tests/fixtures/node-format/identity.mjs")["sha256"])
+            self.assertEqual(selected["oracle"], checked(ORACLE_LOCK))
+            self.assertEqual(selected["guest"], "Wrong guest page configuration")
+
     def test_transport_rejects_wrong_schema_page_size_or_selected_supplier_before_raw_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

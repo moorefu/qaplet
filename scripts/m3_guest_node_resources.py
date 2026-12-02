@@ -9,8 +9,8 @@ import uuid
 
 from build_ape import BuildError
 from core_gate import require, same
-from foundation import now
-from m3_guest_hosted_supply import hosted_supply_roots, verify_hosted_build
+from foundation import ROOT, now
+from m3_guest_hosted_supply import hosted_supply_roots, product_root, verify_hosted_build
 from m3_guest_node import (CLI_CAPTURE, FIXTURES, LOADER, capture, checked, command, payload, replay_evidence,
                            replay_transport, require_distinct_export_output)
 from sdk_node_checkpoints import CASES as CHECKPOINTS
@@ -77,7 +77,8 @@ def checkpoint_inputs(args):
     else:
         producer, artifact, fixtures, host = legacy_checkpoint_inputs(args)
     guest_host = '/payload/checkpoints/' + CHECKPOINT_HOST + '.com'
-    files = [payload(CLI_CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node-cli.sh')),
+    fixtures_root = product_root(args) / FIXTURES.relative_to(ROOT)
+    files = [payload(CLI_CAPTURE, checked(fixtures_root / 'sdk/m3-guest-node-cli.sh')),
              payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
              payload(guest_host, artifact)]
     for member, original in fixtures.items():
@@ -114,7 +115,8 @@ def selected_inputs(args, seed):
     else:
         producer, artifact, fixture, host = legacy_mixed_inputs(args)
     require(seed.read_bytes() == DATA, 'Original mixed input bytes differ')
-    files = [payload(DRIVER, checked(FIXTURES / 'sdk/m3-guest-node-resources.sh')),
+    fixtures_root = product_root(args) / FIXTURES.relative_to(ROOT)
+    files = [payload(DRIVER, checked(fixtures_root / 'sdk/m3-guest-node-resources.sh')),
              payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
              payload(HOST, artifact),
              payload(ENTRY, fixture),
@@ -156,10 +158,10 @@ def replay(args, seed, report, *, evidence=None):
             files, commands, producer, host = checkpoint_inputs(args)
             selections = resource_selection(args, producer)
             guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands,
-                                            selections=selections)
+                                            selections=selections, product_source=product_root(args))
             report.update(status='pass', evidence_verified=True, guest=guest, sdk=producer['sdk'],
                           source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
-                          abi_host=host, guest_report=checked(args.guest_report),
+                          abi_host=host, guest_report=evidence.reference(args.guest_report),
                           cases={name: {'raw': row['stdout_log'], 'argv': row['argv'], 'status': 'pass',
                                         'controlled_worker_fixture': name in ('m3-checkpoint-held-stop', 'm3-checkpoint-held-exception')}
                                  for name, row in cases.items()})
@@ -169,7 +171,7 @@ def replay(args, seed, report, *, evidence=None):
         files, commands, producer, host = selected_inputs(args, seed)
         selections = resource_selection(args, producer)
         guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, commands,
-                                       selections=selections)
+                                       selections=selections, product_source=product_root(args))
         checks = {}
         controlled = {'stop-before-claim', 'stop-after-claim', 'strong-exit', 'core-failure', 'pending-close'}
         for name in CASES:
@@ -190,7 +192,7 @@ def replay(args, seed, report, *, evidence=None):
                             'raw': case['stdout_log'], 'argv': case['argv']}
         report.update(status='pass', evidence_verified=True, guest=guest, sdk=producer['sdk'],
                       source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
-                      abi_host=host, guest_report=checked(args.guest_report), cases=checks)
+                      abi_host=host, guest_report=evidence.reference(args.guest_report), cases=checks)
         if 'hosted_lineage' in selections:
             report['hosted_supply'] = selections
     finally:

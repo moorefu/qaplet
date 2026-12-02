@@ -22,7 +22,7 @@ from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
 from evidence_m3_m0_continuity import verify_m0_continuity
 from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
-from input_lock import InputLock, check_loader_bundle, consume_identity
+from input_lock import InputLock, check_loader_bundle
 import m3_application_evidence
 import m3_native_matrix as matrix
 from m3_native_matrix import require
@@ -228,7 +228,6 @@ def supply_selection(args, provider, roots, source, oracle_lock):
     lock_path = original_at(originals, handoff["input_lock"], reported_path(prefix, "toolchains/qaplet.lock.json"))
     locked = InputLock(lock_path)
     require(locked.identity() == producer["input_lock"], "Ubuntu SDK toolchain identity differs from exact Git lock")
-    consume_identity(producer, {})
     require(compiler is not None, "Select the original locked toolchain archive with --toolchain-archive")
     toolchain = identity(compiler)
     require(matrix.same(toolchain, handoff["provider_zip"]) and matrix.same(toolchain, producer["toolchain"]["archive"])
@@ -567,22 +566,34 @@ def replay_case_and_continuity_supplements(args, report, source, roots, supply, 
         else:
             inputs = dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=supply,
                           handoff=handoff, provider=provider["provider"], toolchain_archive=compiler)
+            selected_reports = {}
             for name, verify in (("public", verify_public_contracts), ("platform", verify_platform),
                                  ("differential", verify_differential)):
                 if name not in selection:
                     continue
                 scope = ACTUAL_64K_CASE_SCOPES[name]
+                originals = selected_reports[name] = {}
                 try:
                     group = selection[name]
                     if name == "public":
                         require(isinstance(group, dict) and set(group) == {"lanes"}, "Select public 64 KiB lanes explicitly")
-                        result = verify(group["lanes"], base, **inputs)
+                        result = verify(group["lanes"], base, selected_reports=originals, **inputs)
                     else:
-                        result = verify(group, base, oracle_root=roots["m3-oracle-inputs"], **inputs)
+                        result = verify(group, base, oracle_root=roots["m3-oracle-inputs"], selected_reports=originals, **inputs)
                     require(result["status"] == "pass", "Actual 64 KiB readback did not pass: " + name)
                     report[scope] = result
                 except RAW_ERRORS as error:
                     report[scope] = {"status": "invalid", "reason": str(error)}
+            by_id = {}
+            for name, originals in selected_reports.items():
+                for report_id, reference in originals.items():
+                    by_id.setdefault(report_id, {})[name] = reference["sha256"], reference["size_bytes"]
+            for report_id, groups in by_id.items():
+                if len(set(groups.values())) > 1:
+                    for name in groups:
+                        report[ACTUAL_64K_CASE_SCOPES[name]] = {
+                            "status": "invalid", "reason": "Conflicting actual 64 KiB report identity: " + report_id,
+                        }
 
     continuity_path = getattr(args, "m0_continuity_manifest", None)
     if continuity_path is not None:

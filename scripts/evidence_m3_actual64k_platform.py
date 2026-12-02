@@ -70,8 +70,9 @@ def verify_signed_node(args, evidence, product_source, oracle_root, acquisition_
             ("qaplet.node-oracle.v1", "acquire", "pass", provider["source_commit"], str(provider["run_id"]), str(provider["attempt"])),
             "Signed Node acquisition belongs to a different provider run")
     evidence.bind_selected(args.oracle_acquisition)
-    evidence.bind_selected(node_oracle.LOCK)
-    evidence.bind(acquired["lock"], frozen_file(product_source, node_oracle.LOCK),
+    frozen_lock = frozen_file(product_source, node_oracle.LOCK)
+    evidence.bind_selected(frozen_lock)
+    evidence.bind(acquired["lock"], frozen_lock,
                   original_oracle / node_oracle.LOCK.relative_to(ROOT).as_posix())
     evidence.read(acquired["lock"])
     cache = original_oracle / ".cache/node-oracle" / lock["version"]
@@ -109,10 +110,8 @@ def verify_signed_node(args, evidence, product_source, oracle_root, acquisition_
 
 
 def bind_locked_inputs(args, evidence, product_source, source):
-    for path in (node_oracle.LOCK, guest_node.ORACLE_LIBRARY_LOCK, platform.PYTHON_LOCK,
-                 npm_inputs.LOCK, ROOT / "guests/arm64.lock.json", *platform.APP_FILES.values()):
-        checked_identity(frozen_file(product_source, path), guest_node.checked(path))
-        evidence.bind_selected(path)
+    for path in (guest_node.ORACLE_LIBRARY_LOCK, platform.PYTHON_LOCK, npm_inputs.LOCK, ROOT / "guests/arm64.lock.json"):
+        evidence.bind_selected(frozen_file(product_source, path))
     for name in REPORTS:
         evidence.bind_selected(getattr(args, name))
     python = read_json(args.python_report)
@@ -159,21 +158,19 @@ def bind_transport_inputs(evidence, lane, original_lane, originals, files, expec
     for name, reference in expected.items():
         path = Path(reference["path"])
         destination = name.removeprefix("/payload/")
-        if path.is_relative_to(ROOT):
-            retained = local / "inputs" / destination
-            frozen = guest_node.checked(frozen_file(product_source, path))
-            if destination in overlays:
-                digest, size = overlays[destination]
-                frozen = {"sha256": digest, "size_bytes": size}
-            require(same(declared[name], frozen), "Guest observer or fixture differs from its frozen source: " + name)
-            reference.update(frozen)
-            evidence.bind(declared[name], retained, original_lane / "inputs" / destination)
-        elif name == platform.APPS:
+        if name == platform.APPS:
             evidence.bind(declared[name], local / "apps.tar.gz", original_lane / "apps.tar.gz")
         elif path.is_relative_to(supply_root):
             evidence.bind(declared[name], path, original_supply / path.relative_to(supply_root).as_posix())
         elif name == "/payload/oracle-node":
             evidence.bind(declared[name], path, original_path(reference))
+        elif path.is_relative_to(product_source / "tests/fixtures") or path.is_relative_to(product_source / "scripts"):
+            retained = local / "inputs" / destination
+            if destination in overlays:
+                digest, size = overlays[destination]
+                reference.update(sha256=digest, size_bytes=size)
+            require(same(declared[name], reference), "Guest observer or fixture differs from its frozen source: " + name)
+            evidence.bind(declared[name], retained, original_lane / "inputs" / destination)
         else:
             candidate = evidence.resolve(declared[name]["path"])
             locked = evidence.resolve(reference["path"]) if reference["path"] in evidence.allowed else path
@@ -209,7 +206,7 @@ def verify_terminal_capture(terminal, evidence, flags):
 
 
 def verify_platform(selection, base, *, supply_root, product_source, supply_refs, handoff, provider, toolchain_archive,
-                    oracle_root):
+                    oracle_root, selected_reports=None):
     """Replay the three lane pairs and explicit sidecars entirely offline.
 
     The caller supplies a frozen Git checkout and already-authenticated provider
@@ -219,7 +216,8 @@ def verify_platform(selection, base, *, supply_root, product_source, supply_refs
     """
     require(isinstance(selection, dict) and set(selection) == {"lanes", "inputs"},
             "Select actual ARM64 platform lanes and locked inputs")
-    originals = read_lanes(selection["lanes"], base, LANES, "SDK TTY, platform product, and platform Oracle")
+    originals = read_lanes(selection["lanes"], base, LANES, "SDK TTY, platform product, and platform Oracle",
+                          selected_reports=selected_reports)
     inputs = selection["inputs"]
     require(isinstance(inputs, dict) and set(inputs) == {*REPORTS, *CACHES}, "Select all locked platform inputs explicitly")
     args, bindings = hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
@@ -241,16 +239,13 @@ def verify_platform(selection, base, *, supply_root, product_source, supply_refs
     verify_signed_node(args, evidence, product_source, oracle_root, supply_refs["oracle_acquisition"], provider, lock)
 
     paths, lanes, original_lanes = {}, {}, set()
-    for lane, (manifest_ref, guest_ref, manifest, guest) in originals.items():
+    for lane, pair in originals.items():
+        manifest_ref, guest_ref, _, guest = pair
         catalog = platform.commands(lock["flags"], LANES[lane])
-        manifest_path, guest_path = Path(manifest_ref["path"]), Path(guest_ref["path"])
-        lane_args = SimpleNamespace(manifest=manifest_path, guest_report=guest_path)
-        transport, original_lane = transport_originals(lane_args, product_source, guest, set(unique(catalog)))
+        manifest_path = Path(manifest_ref["path"])
+        _, original_lane = transport_originals(product_source, pair, set(unique(catalog)), evidence=evidence)
         require(original_lane not in original_lanes, "Duplicate original guest lane")
         original_lanes.add(original_lane)
-        for original, path in transport.allowed.items():
-            require(evidence.allowed.setdefault(original, path) == path, "Conflicting original platform path")
-        evidence.index.update(transport.index)
         bundle = selected_file("apps.tar.gz", manifest_path.parent)
         paths[manifest_path] = (lane, original_lane, bundle)
         lanes[lane] = {"manifest": manifest_ref, "guest_report": guest_ref, "report_id": guest["report_id"],

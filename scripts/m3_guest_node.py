@@ -16,7 +16,7 @@ from arm64_guest import LONG_LIFECYCLE_TIMEOUT
 from build_ape import BuildError, identity
 from core_gate import Evidence, interval, require, same, verify_guest_transport
 from foundation import ROOT, now
-from m3_guest_hosted_supply import hosted_supply_roots, verify_hosted_build
+from m3_guest_hosted_supply import hosted_supply_roots, product_root, verify_hosted_build
 from node_oracle import LOCK as ORACLE_LOCK, oracle_binary
 from sdk import check_package
 from sdk_node_example import ENTRY, MATRIX, MARKER, DATA, EVENT
@@ -118,7 +118,7 @@ def endurance_inputs(args, seed):
     verify_endurance_source(host)
     checked(args.endurance.parent / SOURCE.name, host['host_source'])
     require(seed.read_bytes() == SEED, 'Unexpected mixed binary input')
-    capture = ROOT / 'tests/fixtures/sdk/m3-guest-node.sh'
+    capture = product_root(args) / 'tests/fixtures/sdk/m3-guest-node.sh'
     files = [payload(CAPTURE, checked(capture)),
              payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
              payload(ENDURANCE, checked(args.endurance.parent / 'qaplet-node-endurance.com', host['host_artifact'])),
@@ -183,25 +183,28 @@ def contract_inputs(args):
     else:
         producer, host, entry = legacy_example_inputs(args)
     members = {member['file']: member for member in producer['package']['members']}
-    files = [payload(CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node.sh')),
-             payload(CLI_CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node-cli.sh')),
+    source = product_root(args)
+    fixtures = source / FIXTURES.relative_to(ROOT)
+    files = [payload(CAPTURE, checked(fixtures / 'sdk/m3-guest-node.sh')),
+             payload(CLI_CAPTURE, checked(fixtures / 'sdk/m3-guest-node-cli.sh')),
              payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
              payload(CLI, checked(args.distribution / 'qaplet.com', members['qaplet.com'])),
              payload(EXAMPLE, host),
              payload(EXAMPLE_ENTRY, entry)]
-    files.extend(fixture_inputs())
+    files.extend(fixture_inputs(source))
     return files, producer
 
 
-def fixture_inputs():
+def fixture_inputs(product_source=ROOT):
+    root = product_source / FIXTURES.relative_to(ROOT)
     fixtures = set()
     for case, _ in public_cli_cases():
         name = Path(case)
         if name.parts[0] in ('node-format', 'node-interop', 'node-package'):
-            fixtures.update(item.relative_to(FIXTURES).as_posix() for item in (FIXTURES / name.parent).rglob('*') if item.is_file())
+            fixtures.update(item.relative_to(root).as_posix() for item in (root / name.parent).rglob('*') if item.is_file())
         else:
             fixtures.add(case)
-    return [payload('/payload/fixtures/' + name, checked(FIXTURES / name)) for name in sorted(fixtures)]
+    return [payload('/payload/fixtures/' + name, checked(root / name)) for name in sorted(fixtures)]
 
 
 def supplier_selection(args, producer, **inputs):
@@ -210,7 +213,8 @@ def supplier_selection(args, producer, **inputs):
 
 
 def oracle_selection(args):
-    return {'oracle_lock': checked(ORACLE_LOCK), 'oracle_acquisition': checked(args.oracle_acquisition),
+    return {'oracle_lock': checked(product_root(args) / ORACLE_LOCK.relative_to(ROOT)),
+            'oracle_acquisition': checked(args.oracle_acquisition),
             'oracle_libraries': checked(args.oracle_libraries)}
 
 
@@ -269,23 +273,25 @@ def verify_oracle_library_inventory(libraries, lock):
 
 
 def oracle_inputs(args, evidence, *, allow_extract=False):
-    lock = evidence.json(checked(ORACLE_LOCK))
+    source = product_root(args)
+    oracle_ref = checked(source / ORACLE_LOCK.relative_to(ROOT))
+    lock = evidence.json(oracle_ref)
     acquired = evidence.json(checked(args.oracle_acquisition))
     libraries = evidence.json(checked(args.oracle_libraries))
     target = acquired['targets'][ORACLE_TARGET]
     require(acquired['status'] == 'pass' and acquired['version'] == lock['version'] and
-            same(acquired['lock'], checked(ORACLE_LOCK)) and acquired['signature']['verification'] == 'verified' and
+            same(acquired['lock'], oracle_ref) and acquired['signature']['verification'] == 'verified' and
             set(acquired['signature']['signing_fingerprints']) <= set(lock['signature_primary_fingerprints']) and
             acquired['signature']['signing_fingerprints'] and target['status'] == 'verified',
             'Fixed signed original ARM64 Node acquisition required')
-    library_lock = evidence.json(checked(ORACLE_LIBRARY_LOCK))
+    library_lock = evidence.json(checked(source / ORACLE_LIBRARY_LOCK.relative_to(ROOT)))
     verify_oracle_library_inventory(libraries, library_lock)
     if allow_extract:
         oracle, archive, executable = oracle_binary(args.oracle_cache, ORACLE_TARGET, lock)
     else:
         oracle, archive, executable = cached_oracle_binary(args.oracle_cache, lock['targets'][ORACLE_TARGET])
     require(same(archive, target), 'Selected Oracle archive differs from signed acquisition')
-    guest_lock = json.loads((ROOT / 'guests/arm64.lock.json').read_bytes())
+    guest_lock = json.loads((source / 'guests/arm64.lock.json').read_bytes())
     signature = libraries['signature_stdout']
     require(libraries['snapshot'] == guest_lock['snapshot_id'] and
             hashlib.sha256(signature.encode()).hexdigest() == library_lock['signature_status_sha256'] and
@@ -297,8 +303,8 @@ def oracle_inputs(args, evidence, *, allow_extract=False):
         evidence.read(original)
     for package in libraries['packages'].values():
         evidence.read(package['archive'])
-    files = [payload(CLI_CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node-cli.sh')),
-             payload('/payload/oracle-node', checked(oracle, executable)), *fixture_inputs()]
+    files = [payload(CLI_CAPTURE, checked(source / FIXTURES.relative_to(ROOT) / 'sdk/m3-guest-node-cli.sh')),
+             payload('/payload/oracle-node', checked(oracle, executable)), *fixture_inputs(source)]
     for member in libraries['members']:
         evidence.read(member)
         retained = {'path': str(evidence.resolve(member['path'])), 'sha256': member['sha256'],
@@ -408,16 +414,17 @@ def examples(mode, raw, matrix):
 
 
 def replay_transport(evidence, report, path, manifest, files, commands, *, selections, failed_exits=None,
-                     long_lifecycle=False):
+                     long_lifecycle=False, product_source=ROOT):
+    reference = evidence.reference(path)
     if failed_exits:
-        guest = evidence.json(checked(path))
+        guest = evidence.json(reference)
         require(guest['schema_version'] == 1 and guest['report_kind'] == 'arm64-guest' and guest['status'] == 'fail',
                 'Selected mixed rescue requires the original nonpassing combined guest report')
     else:
-        guest = evidence.report(checked(path), 'arm64-guest')
+        guest = evidence.report(reference, 'arm64-guest')
     require(guest['guest']['page_size'] == 65536, 'Actual 64 KiB kernel pages are required')
     require(guest['qemu'].get('protocol', {}).get('version') == 2, 'Sealed guest evidence journal is required')
-    require(same(guest['manifest'], checked(manifest)), 'Guest ran a different input manifest')
+    require(same(guest['manifest'], evidence.reference(manifest)), 'Guest ran a different input manifest')
     selection = evidence.json(guest['manifest'])
     require(type(selection.get('schema_version')) is int and selection['schema_version'] == 1 and
             type(selection.get('page_size')) is int and selection['page_size'] == 65536 and
@@ -437,7 +444,7 @@ def replay_transport(evidence, report, path, manifest, files, commands, *, selec
             set(manifest_files) == set(expected_files) and
             all(same(row, expected_files[name]) for name, row in manifest_files.items()), 'Original manifest catalog differs')
     actual_files, actual_cases = verify_guest_transport(evidence, guest, report, observed_failed_exits=failed_exits,
-                                                       long_lifecycle=long_lifecycle)
+                                                       long_lifecycle=long_lifecycle, product_source=product_source)
     require(set(actual_files) == {item['guest_path'] for item in files}, 'Guest payload inventory differs')
     for item in files:
         observed = actual_files[item['guest_path']]
@@ -480,7 +487,7 @@ def verify_endurance(args, evidence, report):
     report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files,
                                                endurance_commands(args.lane), failed_exits=failed_exits,
                                                selections=supplier_selection(args, producer, endurance=args.endurance),
-                                               long_lifecycle=args.lane == 'single-lifecycle')
+                                               long_lifecycle=args.lane == 'single-lifecycle', product_source=product_root(args))
     report['lane'] = args.lane
     report['reader'] = checked(Path(sdk_node_endurance.__file__))
     if original_mixed:
@@ -529,7 +536,7 @@ def verify_contracts(args, evidence, report):
     files, producer = contract_inputs(args)
     selections = contract_selection(args, producer)
     report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, contract_commands(),
-                                               selections=selections)
+                                               selections=selections, product_source=product_root(args))
     if 'hosted_lineage' in selections:
         report['hosted_supply'] = selections
     matrix_file = next(item for item in producer['package']['members'] if item['file'] == MATRIX)
@@ -538,7 +545,8 @@ def verify_contracts(args, evidence, report):
             'Supplied CLI capability output differs from relocated SDK matrix')
     report['example'] = {mode: examples(mode, evidence.read(cases['m3-example-' + mode]['stdout_log']), matrix_file['sha256'])
                          for mode in EXAMPLE_MODES}
-    report['product_cli'] = {name: {**cases[contract['case_id']], 'fixture': checked(FIXTURES / name)}
+    fixtures = product_root(args) / FIXTURES.relative_to(ROOT)
+    report['product_cli'] = {name: {**cases[contract['case_id']], 'fixture': checked(fixtures / name)}
                              for name, contract in public_cli_cases()}
     return producer
 
@@ -548,13 +556,14 @@ def verify_differential(args, evidence, report):
                                                        'guest_report': args.product_report}), evidence, report)
     files, lock = oracle_inputs(args, evidence)
     oracle_guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, oracle_commands(lock),
-                                           selections=oracle_selection(args))
+                                           selections=oracle_selection(args), product_source=product_root(args))
     runtime = json.loads(evidence.read(cases['m3-oracle-identity']['stdout_log']))
     require(runtime == {'version': lock['version'], 'platform': 'linux', 'arch': 'arm64', 'moduleSync': True},
             'Actual Oracle runtime identity/profile differs from the fixed executable')
     report['oracle'] = {'guest': oracle_guest, 'runtime': runtime, 'flags': lock['flags'],
                         'acquisition': checked(args.oracle_acquisition), 'libraries': checked(args.oracle_libraries),
-                        'report': checked(args.guest_report), 'product_report': checked(args.product_report), 'cases': {}}
+                        'report': evidence.reference(args.guest_report), 'product_report': evidence.reference(args.product_report),
+                        'cases': {}}
     for fixture, contract in public_cli_cases(lock['flags']):
         oracle = cases[contract['case_id']]
         product = report['product_cli'][fixture]

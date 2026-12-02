@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -45,7 +46,7 @@ class Actual64kDifferentialSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             lanes = {lane: {"manifest": original(root / lane / "manifest.json", {"lane": lane}),
-                            "guest_report": original(root / lane / "guest.json", {"report_id": lane})}
+                            "guest_report": original(root / lane / "guest.json", {"report_id": str(uuid4())})}
                      for lane in ("public", "signed-node")}
             inputs = {"oracle_libraries": "libraries.json", "oracle_library_cache": "lib", "guest_input_cache": "inputs"}
             with self.assertRaisesRegex(ValueError, "Select all locked differential inputs explicitly"):

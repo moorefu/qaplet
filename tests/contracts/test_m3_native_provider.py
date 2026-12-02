@@ -10,11 +10,13 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import evidence_m3_native
+from evidence_m3_actual64k import read_lanes
 
 PLATFORMS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
 SUPPLIES = ("ubuntu-supply", "ubuntu-sdk", "ubuntu-c-supply", "oracle-inputs", "npm-inputs")
@@ -422,9 +424,9 @@ class NativeProviderSelection(unittest.TestCase):
                     continue
                 inputs = {"supply_root": roots["m3-ubuntu-supply"], "product_source": source, "supply_refs": refs,
                           "handoff": handoff, "provider": provider["provider"], "toolchain_archive": compiler}
-                public_check.assert_called_once_with(public["lanes"], cases.parent, **inputs)
+                public_check.assert_called_once_with(public["lanes"], cases.parent, selected_reports={}, **inputs)
                 differential_check.assert_called_once_with(differential, cases.parent, oracle_root=roots["m3-oracle-inputs"],
-                                                           **inputs)
+                                                           selected_reports={}, **inputs)
                 m0_check.assert_called_once_with(*m0_files, provider)
                 self.assertEqual(report["actual_64k_public"], passed)
                 self.assertEqual(report["actual_64k_differential"], passed)
@@ -434,9 +436,48 @@ class NativeProviderSelection(unittest.TestCase):
                     self.assertEqual(report["actual_64k_platform"]["status"], "not_evaluated")
                 else:
                     platform_check.assert_called_once_with(platform, cases.parent, oracle_root=roots["m3-oracle-inputs"],
-                                                           **inputs)
+                                                           selected_reports={}, **inputs)
                     self.assertEqual(report["actual_64k_platform"]["status"],
                                      "invalid" if mode == "invalid-platform" else "pass")
+
+    def test_guest_id_conflicts_invalidate_only_the_groups_sharing_it(self):
+        manifest = self.root / "cases.json"
+        args = SimpleNamespace(actual_64k_cases_manifest=manifest)
+        roots = {"m3-ubuntu-supply": self.root, "m3-oracle-inputs": self.root}
+        shared_id = str(uuid4())
+
+        def pair(directory, report_id, capture):
+            directory.mkdir(exist_ok=True)
+            m, g = directory / "manifest.json", directory / "guest.json"
+            write(m, {"capture": capture})
+            write(g, {"report_id": report_id, "capture": capture})
+            return {"manifest": archive_identity(m), "guest_report": archive_identity(g)}
+
+        def score(selection, base, **inputs):
+            lanes = selection.get("lanes", selection)
+            registry = {key: inputs[key] for key in ("selected_reports",) if key in inputs}
+            read_lanes(lanes, base, lanes, "selected", **registry)
+            return {"status": "pass"}
+
+        public = pair(self.root / "public", shared_id, "public")
+        platform = pair(self.root / "platform", str(uuid4()), "platform")
+        for mode in ("identical", "distinct", "conflict"):
+            with self.subTest(mode=mode):
+                differential = pair(self.root / "differential", str(uuid4()) if mode == "distinct" else shared_id,
+                                    "public" if mode == "identical" else "different")
+                write(manifest, {"schema_version": 1, "public": {"lanes": {"public": public}},
+                                 "platform": {"lanes": {"tty": platform}},
+                                 "differential": {"lanes": {"public": differential}}})
+                report = {}
+                with patch.multiple(evidence_m3_native, verify_public_contracts=score,
+                                    verify_platform=score, verify_differential=score):
+                    evidence_m3_native.replay_case_and_continuity_supplements(
+                        args, report, self.root, roots, {}, {}, {"provider": {}}, None)
+                self.assertEqual(report["actual_64k_platform"]["status"], "pass")
+                for scope in ("actual_64k_public", "actual_64k_differential"):
+                    self.assertEqual(report[scope]["status"], "invalid" if mode == "conflict" else "pass")
+                    if mode == "conflict":
+                        self.assertIn(shared_id, report[scope]["reason"])
 
     def test_additional_supplement_paths_are_protected_before_any_output(self):
         self.fixture()

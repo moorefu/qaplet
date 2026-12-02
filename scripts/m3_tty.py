@@ -54,9 +54,9 @@ REVIEWED_INPUTS = {
 }
 
 
-def review_inputs():
+def review_inputs(product_source=ROOT):
     for name, digest in REVIEWED_INPUTS.items():
-        require(identity(ROOT / name)['sha256'] == digest, 'TTY assertions changed: ' + name)
+        require(identity(product_source / name)['sha256'] == digest, 'TTY assertions changed: ' + name)
 
 
 def build(args, producer, handoff_ref, handoff):
@@ -65,7 +65,7 @@ def build(args, producer, handoff_ref, handoff):
 
 
 def verify_build(originals, build_ref, handoff_ref, handoff):
-    review_inputs()
+    review_inputs(originals.product_checkout)
     return public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver='scripts/sdk_node_tty.py')
 
 

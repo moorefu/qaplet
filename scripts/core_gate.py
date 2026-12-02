@@ -13,7 +13,7 @@ import sys
 import uuid
 import zipfile
 
-from build_ape import BuildError, FORBIDDEN, headers
+from build_ape import BuildError, FORBIDDEN, headers, identity
 from arm64_guest import (LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, SDK_64K_CJS_ARGV, SDK_64K_CJS_CASE,
                          SDK_64K_CJS_TIMEOUT, SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG,
                          elapsed_guest_centiseconds, protocol_stream)
@@ -34,6 +34,16 @@ def require(condition, reason):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def parse_evidence_json(raw):
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "Duplicate JSON key: " + key)
+            result[key] = value
+        return result
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
 
 
 def same(left, right):
@@ -180,10 +190,11 @@ class Evidence(EvidencePaths):
                                                    **measured, "transport": transport}
         return data
 
+    def reference(self, path):
+        return identity(path)
+
     def json(self, reference):
-        self.read(reference)
-        path = self.resolve(reference["path"] if isinstance(reference, dict) else reference)
-        return read_json(path)
+        return parse_evidence_json(self.read(reference))
 
     def report(self, reference, kind, scope=None):
         item = self.json(reference)
@@ -241,11 +252,14 @@ def verify_sdk_64k_qemu_clock(evidence, item, command, reference, *, suite_timeo
             '64 KiB SDK guest QEMU monotonic elapsed time differs from clock original')
 
 
-def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False):
+def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False,
+                           product_source=ROOT):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
     require(not (long_lifecycle and sdk_64k), "Guest watchdog profiles are mutually exclusive")
-    lock = read_json(ROOT / "guests/arm64.lock.json")
-    require(item["guest_lock"]["sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Guest lock identity mismatch")
+    lock_bytes = (product_source / "guests/arm64.lock.json").read_bytes()
+    lock_digest = digest(lock_bytes)
+    require(item["guest_lock"]["sha256"] == lock_digest, "Guest lock identity mismatch")
+    lock = parse_evidence_json(lock_bytes)
     facts, qemu = item["guest"], item["qemu"]
     page = facts["page_size"]
     require(page in (4096, 65536), "Wrong guest page configuration")
@@ -258,15 +272,15 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     require(qemu["image_page_code"] == {4096: 1, 65536: 3}[page], "Guest Image page flag contradicts actual page configuration")
     expected_profile = profile
     if not {"image", "config"} <= set(profile):
-        supplemental_path = ROOT / "guests/arm64-derived.lock.json"
-        supplemental = read_json(supplemental_path)
+        supplemental_bytes = (product_source / "guests/arm64-derived.lock.json").read_bytes()
+        supplemental = parse_evidence_json(supplemental_bytes)
         require(supplemental["schema_version"] == 1 and supplemental["kind"] == "arm64-package-derived-identities" and
-                supplemental["guest_lock_sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Derived guest identities are not bound to canonical package lock")
+                supplemental["guest_lock_sha256"] == lock_digest, "Derived guest identities are not bound to canonical package lock")
         expected_profile = supplemental["profiles"][str(page)]
         expected_packages = {name: {key: lock["packages"][name][key] for key in ("sha256", "size_bytes")} for name in profile["packages"]}
         require(expected_profile["packages"] == expected_packages and expected_profile["kernel_release"] == profile["kernel_release"], "Derived guest identities use different pinned packages")
         require(same(qemu["compressed_kernel"], expected_profile["compressed_kernel"]), "Guest compressed kernel identity mismatch")
-        output.setdefault("guest_derivations", {})[str(page)] = {"supplement_sha256": digest(supplemental_path.read_bytes()),
+        output.setdefault("guest_derivations", {})[str(page)] = {"supplement_sha256": digest(supplemental_bytes),
             "source_lock_sha256": supplemental["guest_lock_sha256"], "derivation": supplemental["derivation"], "identities": expected_profile}
     for field, locked in (("kernel", "image"), ("config", "config")):
         require(same(qemu[field], expected_profile[locked]), "Guest kernel/config identity mismatch")
@@ -290,7 +304,7 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     previous_sdk_64k = False
     timed_sdk_64k = False
     if qemu.get("protocol") is not None:
-        runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
+        runner = (product_source / "scripts/arm64_guest.py").read_bytes()
         # Exact historical runners for the ordinary and standalone lifecycle profiles.
         historical_runners = {
             PREVIOUS_SDK_64K_RUNNER,

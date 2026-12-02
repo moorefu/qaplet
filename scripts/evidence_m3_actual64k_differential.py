@@ -2,7 +2,6 @@
 """Replay the paired actual ARM64 64 KiB public CLI and signed Node originals."""
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from core_gate import require, same, unique
 from evidence import read_json
@@ -42,7 +41,6 @@ def bind_oracle_payloads(args, evidence, product_source, oracle_root, originals,
     for name, reference in selection.items():
         path = Path(reference["path"])
         if name == "oracle_lock":
-            path = frozen_file(product_source, path)
             original = original_root(guest["source"]["lock"], GUEST_SOURCE["lock"]) / path.relative_to(product_source).as_posix()
         elif name == "oracle_acquisition":
             original = original_root(manifest[name], ORACLE_RECEIPT) / path.relative_to(oracle_root).as_posix()
@@ -51,8 +49,9 @@ def bind_oracle_payloads(args, evidence, product_source, oracle_root, originals,
         evidence.bind(manifest[name], path, original)
 
     source = original_root(guest["source"]["lock"], GUEST_SOURCE["lock"])
-    wrapper = guest_node.payload(guest_node.CLI_CAPTURE, guest_node.checked(guest_node.FIXTURES / "sdk/m3-guest-node-cli.sh"))
-    fixtures = unique([wrapper, *guest_node.fixture_inputs()], "guest_path")
+    wrapper_path = product_source / "tests/fixtures/sdk/m3-guest-node-cli.sh"
+    wrapper = guest_node.payload(guest_node.CLI_CAPTURE, guest_node.checked(wrapper_path))
+    fixtures = unique([wrapper, *guest_node.fixture_inputs(product_source)], "guest_path")
     binary_name = "executables/" + guest_node.ORACLE_TARGET + "/" + Path(target["binary"]).name
     library_paths = {"/payload/oracle-libs/" + name: row for name, row in libraries.items()}
     declared = unique(manifest["files"], "guest_path")
@@ -60,8 +59,8 @@ def bind_oracle_payloads(args, evidence, product_source, oracle_root, originals,
             declared.keys() == fixtures.keys() | library_paths.keys() | {"/payload/oracle-node"},
             "Manifest and signed Node guest payload originals differ")
     for name, reference in fixtures.items():
-        path = Path(reference["path"]).relative_to(guest_node.ROOT)
-        evidence.bind(declared[name], product_source / path, source / path.as_posix())
+        path = Path(reference["path"])
+        evidence.bind(declared[name], path, source / path.relative_to(product_source).as_posix())
     binary = declared["/payload/oracle-node"]
     source_cache = original_root(binary, binary_name)
     evidence.bind(binary, args.oracle_cache / binary_name, source_cache / binary_name)
@@ -72,31 +71,24 @@ def bind_oracle_payloads(args, evidence, product_source, oracle_root, originals,
 
 
 def verify_differential(selection, base, *, supply_root, product_source, supply_refs, handoff, provider,
-                        toolchain_archive, oracle_root):
+                        toolchain_archive, oracle_root, selected_reports=None):
     """Score the selected guest pair with already-authenticated provider stages and frozen Git bytes."""
     require(isinstance(selection, dict) and set(selection) == {"lanes", "inputs"},
             "Select actual ARM64 differential lanes and locked inputs")
-    originals = read_lanes(selection["lanes"], base, LANES, "public and signed Node")
+    originals = read_lanes(selection["lanes"], base, LANES, "public and signed Node", selected_reports=selected_reports)
     inputs = selection["inputs"]
     require(isinstance(inputs, dict) and set(inputs) == INPUTS, "Select all locked differential inputs explicitly")
 
     oracle_lock = frozen_file(product_source, guest_node.ORACLE_LOCK)
     library_lock = frozen_file(product_source, guest_node.ORACLE_LIBRARY_LOCK)
-    for frozen, reader in ((oracle_lock, guest_node.ORACLE_LOCK), (library_lock, guest_node.ORACLE_LIBRARY_LOCK)):
-        checked_identity(frozen, guest_node.checked(reader))
     lock = read_json(oracle_lock)
     catalogs = {"public": guest_node.contract_commands(), "signed-node": guest_node.oracle_commands(lock)}
     evidence, lanes, original_lanes = LaneOriginals(base), {}, set()
-    for lane, (manifest_ref, guest_ref, _, guest) in originals.items():
-        lane_args = SimpleNamespace(manifest=Path(manifest_ref["path"]), guest_report=Path(guest_ref["path"]))
-        transport, original_lane = transport_originals(lane_args, product_source, guest, set(unique(catalogs[lane])))
+    for lane, pair in originals.items():
+        manifest_ref, guest_ref, _, guest = pair
+        _, original_lane = transport_originals(product_source, pair, set(unique(catalogs[lane])), evidence=evidence)
         require(original_lane not in original_lanes, "Duplicate original guest lane")
         original_lanes.add(original_lane)
-        for original, path in transport.allowed.items():
-            require(evidence.allowed.setdefault(original, path) == path, "Conflicting original differential path")
-        evidence.index.update(transport.index)
-        evidence.read(manifest_ref)
-        evidence.read(guest_ref)
         lanes[lane] = {"manifest": manifest_ref, "guest_report": guest_ref, "report_id": guest["report_id"],
                        "cleanup": guest["cleanup"], "qemu": guest["qemu"]}
 
@@ -112,7 +104,7 @@ def verify_differential(selection, base, *, supply_root, product_source, supply_
     bindings["oracle_libraries"] = checked_identity(args.oracle_libraries, inputs["oracle_libraries"])
     for name in INPUTS - {"oracle_libraries"}:
         setattr(args, name, selected_directory(inputs[name], base))
-    for path in (args.oracle_libraries, guest_node.ORACLE_LIBRARY_LOCK):
+    for path in (args.oracle_libraries, library_lock):
         evidence.bind_selected(path)
 
     public_files, producer = guest_node.contract_inputs(args)

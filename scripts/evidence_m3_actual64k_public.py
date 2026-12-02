@@ -38,8 +38,7 @@ def bind_payloads(evidence, lane, original_lane, supply_root, product_source, ma
             path = local / "input.bin"
             original = original_lane / "input.bin"
         else:
-            relative = path.relative_to(guest_node.ROOT)
-            path = product_source / relative
+            relative = path.relative_to(product_source)
             original = original_source / relative.as_posix()
         evidence.bind(declared[name], path, original)
     for name, ref in selections.items():
@@ -50,7 +49,8 @@ def bind_payloads(evidence, lane, original_lane, supply_root, product_source, ma
         evidence.bind_selected(supply_root / "sdk/artifacts" / guest_node.MATRIX)
 
 
-def verify_lane(args, lane, supply_root, product_source, manifest, guest):
+def verify_lane(args, lane, supply_root, product_source, originals):
+    _, _, manifest, guest = originals
     seed = args.manifest.parent / "input.bin"
     if lane == "public":
         files, producer = guest_node.contract_inputs(args)
@@ -60,7 +60,7 @@ def verify_lane(args, lane, supply_root, product_source, manifest, guest):
         files, commands, producer, _ = (resources.checkpoint_inputs(args) if args.profile == "checkpoint"
                                        else resources.selected_inputs(args, seed))
         selections = resources.resource_selection(args, producer)
-    evidence, original_lane = transport_originals(args, product_source, guest,
+    evidence, original_lane = transport_originals(product_source, originals,
                                                    {command["case_id"] for command in commands})
     bind_payloads(evidence, lane, original_lane, supply_root, product_source, manifest, guest, files, selections)
     result = {}
@@ -77,14 +77,15 @@ def verify_lane(args, lane, supply_root, product_source, manifest, guest):
 
 
 def verify_public_contracts(selection, base, *, supply_root, product_source, supply_refs, handoff, provider,
-                            toolchain_archive):
+                            toolchain_archive, selected_reports=None):
     """Replay three selected lanes using a caller-authenticated provider stage and frozen source."""
-    originals = read_lanes(selection, base, LANES, "public, checkpoint, and mixed-c")
+    originals = read_lanes(selection, base, LANES, "public, checkpoint, and mixed-c", selected_reports=selected_reports)
     supply, bindings = hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
     supply_root = supply.hosted_lineage.parent
     lanes = {}
     original_lanes = set()
-    for lane, (manifest_ref, guest_ref, manifest, guest) in originals.items():
+    for lane, pair in originals.items():
+        manifest_ref, guest_ref, _, _ = pair
         args = SimpleNamespace(**vars(supply), manifest=Path(manifest_ref["path"]), guest_report=Path(guest_ref["path"]))
         if lane == "public":
             args.example_report = supply_root / "relocated/build.json"
@@ -92,7 +93,7 @@ def verify_public_contracts(selection, base, *, supply_root, product_source, sup
         else:
             args.profile = lane.removesuffix("-c")
             args.host = supply_root / HOST_RECEIPTS[lane]
-        original_lane, result = verify_lane(args, lane, supply_root, product_source, manifest, guest)
+        original_lane, result = verify_lane(args, lane, supply_root, product_source, pair)
         require(original_lane not in original_lanes, "Duplicate original guest lane")
         original_lanes.add(original_lane)
         lanes[lane] = {**result, "manifest": manifest_ref, "guest_report": guest_ref}

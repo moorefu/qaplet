@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from build_ape import BuildError, FORBIDDEN, headers
 from core_gate import interval
 from foundation import decode, host_facts
-from input_lock import check_portable_helper, consume_identity
+from input_lock import InputLock, check_portable_helper, consume_identity
 from m2_fixture_binding import verify_link_inputs
 from native_toolchain import recheck
 from sdk import check_package
@@ -86,10 +86,10 @@ CHECKPOINT_BUILD = PackageBuild('checkpoint-c', FIXTURES, tuple(row[1] for row i
                                 HOSTS, 'node_checkpoint_consumers')
 
 
-def reviewed_input(spec, name, sealed):
+def reviewed_input(spec, name, sealed, product_source=ROOT):
     require(name not in sealed.namelist(), f'Standalone consumer input shadows an SDK member: {name}')
     source = spec.input_sources()[name]
-    data = (ROOT / source).read_bytes()
+    data = (product_source / source).read_bytes()
     require(blob(data)['sha256'] == spec.reviewed_inputs[name],
             f'Standalone consumer input changed since review: {source}')
     return data
@@ -144,6 +144,15 @@ def verify_receipt_lineage(record, handoff_ref, handoff):
             'Checkpoint source, recipe, SDK or lineage differs')
 
 
+def verified_input_lock(originals, producer):
+    if not originals.frozen_product_checkout:
+        return consume_identity(producer, {})
+    locked = InputLock(originals.product_checkout / 'toolchains/qaplet.lock.json')
+    require(not producer.get('controlled_probe') and producer['input_lock'] == locked.identity(),
+            'Supplied producer resolved different unified v3 inputs')
+    return locked
+
+
 def checked_sdk(originals, handoff):
     producer = originals.read(handoff['supplier'])
     archive = originals.file(handoff['archive'])
@@ -154,7 +163,7 @@ def checked_sdk(originals, handoff):
             (handoff['source'], handoff['recipe'], handoff['sdk']) and recipe['working_tree_dirty'] is False and
             fingerprint(producer['package']) == fingerprint(handoff['archive']),
             'Checkpoint supplier differs from the selected sealed SDK')
-    consume_identity(producer, {})
+    verified_input_lock(originals, producer)
     check_package(producer, archive.parent)
     return producer, archive
 
@@ -276,7 +285,7 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
                     require(blob(data)['sha256'] == spec.reviewed_inputs[name],
                             f'Archived standalone input differs from reviewed bytes: {name}')
                 else:
-                    data = reviewed_input(spec, name, sealed)
+                    data = reviewed_input(spec, name, sealed, originals.product_checkout)
             else:
                 data = sealed.read(name)
             expected = blob(data)
@@ -305,7 +314,7 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
 def verify_artifacts(originals, report, producer, root, external, checkout, spec):
     tree = record_path(producer['native_toolchain']['tree']) / 'bin'
     helpers = producer['portable_helpers']
-    locked = consume_identity(producer, {})
+    locked = verified_input_lock(originals, producer)
     check_portable_helper(helpers, locked)
     compiler = tree / 'cosmocc'
     sdk = external / 'sdk'

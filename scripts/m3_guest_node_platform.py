@@ -18,7 +18,7 @@ from build_ape import BuildError
 from commander_acceptance import selected_cases
 from core_gate import require, same
 from foundation import ROOT, now
-from m3_guest_hosted_supply import hosted_supply_roots, verify_hosted_build
+from m3_guest_hosted_supply import hosted_supply_roots, product_root, verify_hosted_build
 from m3_guest_node import (CLI, FIXTURES, LOADER, checked, command, oracle_inputs, payload, replay_evidence,
                            replay_transport, require_distinct_export_output)
 from m3_guest_node_resources import TTY_HOST, TTY_SOURCE
@@ -78,11 +78,13 @@ def commands(flags, backend):
 
 
 def app_sources(args, evidence):
+    source = product_root(args)
     receipt = evidence.json(checked(args.npm_report))
-    lock_identity = checked(npm_inputs.LOCK, {'sha256': receipt['lock']['sha256'], 'size_bytes': npm_inputs.LOCK.stat().st_size})
+    lock_path = source / npm_inputs.LOCK.relative_to(ROOT)
+    lock_identity = checked(lock_path, {'sha256': receipt['lock']['sha256'], 'size_bytes': lock_path.stat().st_size})
     require(receipt['status'] == 'pass' and receipt['command'] == 'materialize' and receipt['network'] == 'disabled' and
             receipt['install_scripts'] == 'not_run', 'Need original offline npm materialization with no install hooks')
-    lock = npm_inputs.read_lock(npm_inputs.LOCK)
+    lock = npm_inputs.read_lock(lock_path)
     packages = Path(receipt['materialized'])
     npm_inputs.verify_materialized(packages, lock, lock_identity['sha256'])
     checked_graph = {}
@@ -90,7 +92,7 @@ def app_sources(args, evidence):
     require(receipt['graph'] == checked_graph['graph'] and receipt['packages'] == checked_graph['packages'],
             'Original npm archives or package graph differ from offline materialization')
     sources = {path.relative_to(packages).as_posix(): path for path in packages.rglob('*') if path.is_file()}
-    return {**sources, **APP_FILES}, checked_graph
+    return {**sources, **{name: source / path.relative_to(ROOT) for name, path in APP_FILES.items()}}, checked_graph
 
 
 def verify_python_packages(evidence, metadata, packages, signer, keyring):
@@ -129,10 +131,10 @@ def verify_python_package_members(package_tar, members):
                     'Signed ARM64 Python package member differs from the deployed bundle: ' + member['target'])
 
 
-def verified_python_runtime(evidence, python_report, keyring=UBUNTU_KEYRING):
+def verified_python_runtime(evidence, python_report, keyring=UBUNTU_KEYRING, *, product_source=ROOT):
     runtime = evidence.json(checked(python_report))
-    lock = evidence.json(checked(PYTHON_LOCK))
-    guest_lock = evidence.json(checked(ROOT / 'guests/arm64.lock.json'))
+    lock = evidence.json(checked(product_source / PYTHON_LOCK.relative_to(ROOT)))
+    guest_lock = evidence.json(checked(product_source / 'guests/arm64.lock.json'))
     require(lock['schema_version'] == 1 and runtime['status'] == 'pass' and
             runtime.get('snapshot') == lock['snapshot'] == guest_lock['snapshot_id'] and
             same(runtime['bundle'], lock['bundle']) and same(runtime['source'], lock['source']),
@@ -201,12 +203,14 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
             producer['sdk_recipe']['working_tree_dirty'] is False, 'A successful frozen Ubuntu supply is required')
     members = {row['file']: row for row in producer['package']['members']}
     oracle, lock = oracle_inputs(args, evidence, allow_extract=allow_extract)
-    runtime = verified_python_runtime(evidence, args.python_report, args.ubuntu_keyring)
+    source = product_root(args)
+    fixtures = source / FIXTURES.relative_to(ROOT)
+    runtime = verified_python_runtime(evidence, args.python_report, args.ubuntu_keyring, product_source=source)
     observer = 'm3-guest-node-terminal-host.py' if args.side == 'sdk' else 'm3-guest-node-platform.py'
-    files = [payload(DRIVER, checked(FIXTURES / 'sdk/m3-guest-node-platform.sh')),
+    files = [payload(DRIVER, checked(fixtures / 'sdk/m3-guest-node-platform.sh')),
              payload(RUNTIME, runtime),
              payload(APPS, checked(bundle)),
-             payload('/payload/test-tools/m3-guest-node-platform.py', checked(FIXTURES / 'sdk' / observer))]
+             payload('/payload/test-tools/m3-guest-node-platform.py', checked(fixtures / 'sdk' / observer))]
     if args.side == 'sdk':
         files.append(payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])))
         files.extend(terminal_host_inputs(args, producer, members, evidence))
@@ -216,9 +220,9 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
                       payload('/payload/compat/matrix.json', checked(args.distribution / MATRIX, members[MATRIX]))))
     files.extend(row for row in oracle if row['guest_path'] == '/payload/oracle-libs/libm.so.6' or
                  (args.side in ('oracle', 'both') and row['guest_path'].startswith(('/payload/oracle-node', '/payload/oracle-libs/'))))
-    files.extend(payload('/payload/test-tools/' + name, checked(ROOT / 'scripts' / name)) for name in SCRIPTS)
-    files.extend(payload('/payload/platform/' + name, checked(FIXTURES / 'node-oracle' / name)) for name in sorted(set(TTY.values())))
-    files.extend(payload('/payload/platform/' + name + '.mjs', checked(FIXTURES / 'node-fs' / (name + '.mjs'))) for name in PERMISSIONS)
+    files.extend(payload('/payload/test-tools/' + name, checked(source / 'scripts' / name)) for name in SCRIPTS)
+    files.extend(payload('/payload/platform/' + name, checked(fixtures / 'node-oracle' / name)) for name in sorted(set(TTY.values())))
+    files.extend(payload('/payload/platform/' + name + '.mjs', checked(fixtures / 'node-fs' / (name + '.mjs'))) for name in PERMISSIONS)
     return files, commands(lock['flags'], args.side), producer, lock
 
 
@@ -305,7 +309,7 @@ def replay(args, bundle, evidence, report, *, bind_transport=None):
     if bind_transport:
         files = bind_transport(args.manifest, files, selections)
     guest, cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, catalog,
-                                    selections=selections)
+                                    selections=selections, product_source=product_root(args))
     if args.side == 'sdk':
         observed = {}
         for name in ('general', 'readline'):
@@ -321,7 +325,7 @@ def replay(args, bundle, evidence, report, *, bind_transport=None):
             observed[name] = case['stdout_log']
         report.update(status='pass', evidence_verified=True, product_guest=guest, source=producer['sdk_recipe']['git_commit'],
                       recipe=producer['sdk_recipe']['sha256'], cases=observed, tty_host=checked(args.tty_host),
-                      guest_report=checked(args.guest_report))
+                      guest_report=evidence.reference(args.guest_report))
         if 'hosted_lineage' in selections:
             report['hosted_supply'] = selections
         return
@@ -335,7 +339,8 @@ def replay(args, bundle, evidence, report, *, bind_transport=None):
         if bind_transport:
             oracle_files = bind_transport(args.oracle_manifest, oracle_files, selections)
         oracle_guest, other_cases = replay_transport(evidence, report, args.oracle_guest_report, args.oracle_manifest,
-                                                    oracle_files, oracle_catalog, selections=selections)
+                                                    oracle_files, oracle_catalog, selections=selections,
+                                                    product_source=product_root(args))
         cases.update(other_cases)
     observations = {}
     for domain, names in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
@@ -355,7 +360,7 @@ def replay(args, bundle, evidence, report, *, bind_transport=None):
                   source=producer['sdk_recipe']['git_commit'], recipe=producer['sdk_recipe']['sha256'],
                   windows_console_backend='not_applicable',
                   npm_receipt=checked(args.npm_report), npm_graph=npm['graph'], cases=observations,
-                  python_harness=checked(args.python_report), guest_report=checked(args.guest_report))
+                  python_harness=checked(args.python_report), guest_report=evidence.reference(args.guest_report))
 
 
 def main():
