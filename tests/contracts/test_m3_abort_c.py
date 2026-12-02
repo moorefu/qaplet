@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Replay separate ordinary and engine Abort C evidence through the native matrix."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -11,6 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import m3_abort_c
+import m3_abort_engine_c
 from m3_native_matrix import TARGETS, catalog, evaluate
 from workflow_support import identity, write_json
 
@@ -21,6 +24,38 @@ TIMEOUT = "06-timeout-public-owner"
 MEMORY = "06-real-engine-memory-first-cause"
 RETENTION = "06-controlled-engine-retention"
 MARKER = b"Node Abort public resources: per-object/shared limits, intrinsic errors, owner delivery and retired cleanup: pass\n"
+
+
+class AbortCBuildContract(unittest.TestCase):
+    def test_extra_unit_build_uses_the_declared_flags_and_link_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            sdk = root / 'sdk'
+            archive = sdk / 'lib/libqaplet.a'
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b'sealed library')
+            spec = m3_abort_engine_c.SPEC
+            host = m3_abort_engine_c.GC_HOST
+            spec = replace(spec, hosts={host: spec.hosts[host]}, compile_defines={host: ('-DTEST_DEFINE',)})
+            units = ('host-node-abort.c', 'host-node-abort-gc.c')
+            for unit in units:
+                (sdk / unit).write_bytes(b'public source')
+            commands, links = [], []
+            report = {'artifacts': []}
+            args = SimpleNamespace(compile_timeout=30, helper_source_cache=root, controlled_probe=False)
+            with (patch('m3_format_c.build_command', side_effect=lambda *call: commands.append(call[3])),
+                  patch('m3_format_c.link_portable', side_effect=lambda *call, **kw: links.append(call[6])),
+                  patch('m3_format_c.publish_ape'), patch('m3_format_c.audit'), patch('ape_helpers.source_cache')):
+                m3_abort_c.compile_consumer(args, report, root, root, {}, sdk, root / 'work', root, spec=spec)
+            objects = [root / 'work' / host / name for name in ('host.o', 'host-node-abort-gc.o')]
+            self.assertEqual(commands, [
+                [root / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-DTEST_DEFINE', '-I' + str(sdk / 'include'),
+                 '-c', sdk / unit, '-o', obj]
+                for unit, obj in zip(units, objects, strict=True)
+            ])
+            self.assertEqual(links, [[*objects, archive]])
+            consumer, = report[spec.consumers]
+            self.assertEqual(consumer['extra_sources'], [identity(sdk / units[1])])
 
 
 class AbortCReplayContract(unittest.TestCase):

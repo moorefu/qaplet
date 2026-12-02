@@ -57,27 +57,40 @@ def verified_supply(originals, lane, handoff):
             actual_cli.samefile(originals.file(primary)),
             'NaN profile product differs from the audited Ubuntu CLI')
     check_ci_commit(producer, lane)
+    if lane['ci'] is not None:
+        require(lane['ci']['commit'] == handoff['source'] and lane['ci']['run_id'] == producer['ci']['run_id'],
+                'NaN profile used a different workflow supply')
     return supply, archive.parent / MEMBER
 
 
-def run(args, output, supply, loader, report, lineage, originals):
-    from m3_native_matrix import verify_profile_probe
+def verified_oracle(originals, lane, directory, target, acquisition):
+    oracle = lane['oracle']
+    require(acquisition and fingerprint(oracle['acquisition']) == fingerprint(acquisition),
+            'NaN profile requires the independently selected signed Oracle acquisition')
+    acquired = originals.read(acquisition)
+    check_ci_commit(acquired, lane)
+    if lane['ci'] is not None:
+        require(acquired['ci']['run_id'] == lane['ci']['run_id'],
+                'NaN profile used a different workflow acquisition')
+    return verify_oracle(originals, oracle, directory / 'oracle', target)
 
+
+def run(args, output, supply, loader, report, lineage, originals):
     cli = supply / CLI
     report.update(evidence_directory=str(output), product=identity(cli), host_logs={}, cases={})
     _, fixture = verified_supply(originals, report, lineage)
     if loader:
         cli.chmod(cli.stat().st_mode | 0o111)
     report['oracle'] = stage_oracle(args, output / 'oracle', report['target'], report['host'])
-    oracle = verify_oracle(originals, report['oracle'], record_path(output / 'oracle'), report['target'])
-    verify_profile_probe(originals, report['oracle'], node_oracle.load(node_oracle.LOCK),
-                         report['target'], output / 'oracle/profile')
+    acquisition = identity(args.oracle_receipt)
+    oracle = verified_oracle(originals, report, record_path(output), report['target'], acquisition)
     launch = {'product': [*loader, str(cli), 'run', '--compat=node'], 'oracle': oracle}
     (output / 'cases').mkdir()
     for side in SIDES:
         report['cases'][side] = node_oracle.observe(
             [*launch[side], '{fixture}'], fixture, STDIO, output / 'cases' / side, TIMEOUT, node_environment(), LIMIT)
-    report.update(status='pass', replay=replay(originals, report, report['lineage'], lineage, report['target']))
+    report.update(status='pass', replay=replay(originals, report, report['lineage'], lineage, report['target'],
+                                               acquisition=acquisition))
 
 
 def preflight(originals, directory, cases):
@@ -108,12 +121,15 @@ def preflight(originals, directory, cases):
     distinct_file_ids(paths)
 
 
-def replay(originals, lane, handoff_ref, handoff, target):
-    from m3_native_matrix import check_command, check_invocation, validate_loader, verify_profile_probe
+def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
+    from m3_native_matrix import (check_command, check_invocation, observed_leader_running_time,
+                                  preflight_complete_capture, same_actual_leaf, validate_loader)
 
     require(target in TARGETS and (lane['schema'], lane['scope'], lane['target'], lane['formal_m3']) ==
             ('qaplet-m3-ci-lane.v1', SCOPE, target, False), 'Wrong native NaN profile receipt')
     verify_receipt_lineage(lane, handoff_ref, handoff)
+    require(same_actual_leaf(originals.file(lane['lineage']), originals.file(handoff_ref)),
+            'NaN profile refers to a different supply receipt')
     directory = record_path(lane['evidence_directory'])
     verify_host(originals, lane, directory, record_path(lane['workspace']), target)
     cases = lane['cases']
@@ -131,9 +147,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
         selected_file(originals, loader, supply / 'loaders/ape-x86_64.elf')
         validate_loader(originals, target, lane['host'], handoff, loader, manifest)
         loader_prefix = [loader['path']]
-    oracle = verify_oracle(originals, lane['oracle'], directory / 'oracle', target)
-    verify_profile_probe(originals, lane['oracle'], node_oracle.load(node_oracle.LOCK), target,
-                         directory / 'oracle/profile')
+    oracle = verified_oracle(originals, lane, directory, target, acquisition)
     launch = {'product': [*loader_prefix, lane['product']['path'], 'run', '--compat=node'], 'oracle': oracle}
     _, previous_end = interval(lane['oracle']['probe'])
     for side in SIDES:
@@ -141,7 +155,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
         command = row['command']
         fixture = row['fixture']
         originals.file(fixture)
-        require(row['status'] == 'executed' and row['pid'] == command['pid'] and
+        require(row['status'] == 'executed' and type(row['pid']) is int and row['pid'] > 0 and
+                type(command['pid']) is int and row['pid'] == command['pid'] and
                 command['argv'] == [*launch[side], fixture['path']] and record_path(command['cwd']) == cwd and
                 type(command['exit_code']) is int and command['exit_code'] == 0 and
                 type(command['timeout_seconds']) is int and command['timeout_seconds'] == TIMEOUT and
@@ -150,6 +165,10 @@ def replay(originals, lane, handoff_ref, handoff, target):
         start, end = interval(command)
         require(previous_end <= start, f'NaN profile {side} invocation chronology differs')
         previous_end = end
+        require(observed_leader_running_time(command) <= TIMEOUT and
+                command['leader_observation']['exited_by_seconds'] > 0,
+                f'NaN profile {side} ran outside the watchdog bound')
+        preflight_complete_capture(command)
         check_command(originals, command, passed=True)
         check_invocation(originals, command, STDIO, target, cwd)
         for stream in ('stdout', 'stderr'):

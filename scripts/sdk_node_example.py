@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import tempfile
 from types import SimpleNamespace
 from zipfile import BadZipFile, ZipFile
@@ -123,6 +124,12 @@ def run_cases(report, directory, relocated, host, loader, timeout, inputs):
     if loader:
         paths['loader'] = Path(loader[0])
     report['relocated'] = {name: verify_bytes(path, inputs[name]) for name, path in paths.items()}
+    if os.name == 'posix':
+        mode = cli.lstat()
+        if cli.resolve() != cli or not stat.S_ISREG(mode.st_mode) or mode.st_nlink != 1:
+            raise ValueError('Relocated CLI must be a private package file')
+        # ZIP extraction leaves the portable image non-executable.
+        cli.chmod(mode.st_mode | 0o111)
     matrix = {**read_json(matrix_file), 'matrix_sha256': inputs['matrix']['sha256']}
     report['relocated']['cwd_distinct_from_artifact_and_source'] = True
 

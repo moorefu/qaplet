@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: MIT
 """Check the same-supply native routes for relocation and public C entry."""
+from hashlib import sha256
 import json
+import os
 import platform
 from pathlib import Path
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
+from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -15,7 +20,7 @@ import m3_relocated
 from m3_checkpoint_c import record_path
 from m3_native_matrix import Originals, TARGETS, catalog, replay_relocation_cases
 from node_oracle import supervised
-from sdk_node_example import ENTRY, HOST, MATRIX, runtime_environment
+from sdk_node_example import ENTRY, HOST, MATRIX, run_cases, runtime_environment, selected_inputs
 from workflow_support import identity
 
 
@@ -47,6 +52,70 @@ class RelocationWorkflow(unittest.TestCase):
 
 
 class RelocationCaptureContract(unittest.TestCase):
+    def test_extracted_cli_runs_only_after_runtime_preparation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            archive = root / 'qaplet-sdk.zip'
+            work = root / 'qaplet SDK relocated'
+            logs = root / 'logs'
+            logs.mkdir()
+            posix = os.name == 'posix'
+            expected = json.dumps({'matrix_sha256': sha256(b'{}').hexdigest()})
+            script = (f'#!{sys.executable}\n'
+                      'import sys\n'
+                      'if sys.argv[1:] == ["capabilities", "--json"]:\n'
+                      f'    print({expected!r})\n'
+                      'elif sys.argv[1] == "run":\n'
+                      '    sys.stderr.write("qaplet: code=14 fixture error\\n")\n'
+                      '    sys.exit(1)\n').encode()
+            entry = ZipInfo('qaplet.com')
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            host = work / HOST
+            matrix = work / MATRIX
+            with ZipFile(archive, 'w') as package:
+                package.writestr(entry, script)
+                for name, data in ((ENTRY, b'fixture'), (MATRIX, b'{}'), (HOST, script)):
+                    package.writestr(name, data)
+                package.extractall(work)
+            cli = work / entry.filename
+            members = [{**identity(work / name), 'file': name} for name in (entry.filename, ENTRY, MATRIX)]
+            before_archive = identity(archive)
+            before_mode = stat.S_IMODE(cli.stat().st_mode)
+            if posix:
+                self.assertEqual(before_mode, 0o644)
+                with self.assertRaises(PermissionError):
+                    subprocess.run([cli, 'capabilities', '--json'], check=True, capture_output=True)
+                host.chmod(0o755)
+            package = {'members': members}
+            # Python is an executable transport for the script fixture on Windows.
+            # The Windows product route itself supplies an empty launcher prefix.
+            report = {'host': {'os': platform.system()}, 'commands': [], 'cases': []}
+            inputs = selected_inputs(package, identity(host), None)
+
+            def run_fixture(argv, *args, **kwargs):
+                if not posix:
+                    argv = [sys.executable, *argv]
+                return supervised(argv, *args, **kwargs)
+
+            cli.write_bytes(b'replaced CLI')
+            with self.assertRaisesRegex(ValueError, 'Supplied bytes differ'):
+                run_cases(report, logs, work, host, [], 30, inputs)
+            self.assertEqual(stat.S_IMODE(cli.stat().st_mode), before_mode)
+            cli.write_bytes(script)
+
+            with (patch('sdk_node_example.host_observation'),
+                  patch('sdk_node_example.supervised', side_effect=run_fixture)):
+                run_cases(report, logs, work, host, [], 30, inputs)
+            self.assertEqual([(case['case_id'], case['status']) for case in report['cases'][-3:]],
+                             [('cli-capabilities', 'pass'), ('cli-missing-entry', 'pass'), ('cli-missing-import', 'pass')])
+            self.assertEqual(cli.read_bytes(), script)
+            self.assertEqual(stat.S_IMODE(cli.stat().st_mode), before_mode | (0o111 if posix else 0))
+            self.assertEqual(identity(archive), before_archive)
+            with ZipFile(archive) as package:
+                self.assertEqual(package.getinfo(entry.filename).external_attr >> 16, 0o100644)
+
+
     def test_replay_binds_same_basename_sdk_member_and_selected_loader_independently(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

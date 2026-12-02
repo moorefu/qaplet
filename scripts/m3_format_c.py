@@ -95,14 +95,20 @@ def compile_consumer(args, report, directory, tree, helpers, sdk, work, output, 
         environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
                            BUILDLOG=str(output / f'{host}.build-commands.log'))
         source, include, archive = sdk / source_name, sdk / 'include', sdk / 'lib/libqaplet.a'
-        obj, image = here / 'host.o', here / f'{host}.com'
-        report[spec.consumers].append(dict(source=identity(source), archive=identity(archive),
-                                       include_directories=[str(include)], private_headers=False, wrapped_symbols=list(wraps)))
-        build_command(report, directory, host + '-compile',
-                      [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(host, ()),
-                       '-I' + str(include), '-c', source, '-o', obj],
-                      args.compile_timeout, here, environment)
-        link_portable(args, report, directory, tree, helpers, host, [obj, archive], image, here, environment,
+        extra = [unit for unit, _ in spec.extra_sources.get(host, ())]
+        consumer = dict(source=identity(source), archive=identity(archive), include_directories=[str(include)],
+                        private_headers=False, wrapped_symbols=list(wraps))
+        if extra:
+            consumer['extra_sources'] = [identity(sdk / unit) for unit in extra]
+        report[spec.consumers].append(consumer)
+        objects = [here / 'host.o', *(here / Path(unit).with_suffix('.o') for unit in extra)]
+        labels = ['compile', *('compile-' + unit.removesuffix('.c') for unit in extra)]
+        flags = ['-Os', '-D_GNU_SOURCE', *spec.compile_defines.get(host, ()), '-I' + str(include)]
+        for label, unit, obj in zip(labels, (source_name, *extra), objects, strict=True):
+            build_command(report, directory, host + '-' + label, [tree / 'bin/cosmocc', *flags,
+                          '-c', sdk / unit, '-o', obj], args.compile_timeout, here, environment)
+        link_portable(args, report, directory, tree, helpers, host, [*objects, archive], here / f'{host}.com',
+                      here, environment,
                       libraries=(*('-Wl,--wrap=' + symbol for symbol in wraps), '-lm', '-lpthread'))
         helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
                                                 consumption_purpose('build', args.controlled_probe))

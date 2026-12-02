@@ -27,6 +27,7 @@ import zipfile
 
 from evidence import read_json
 from foundation import command, host_facts
+from startup import ci_facts
 from workflow_support import guard_evidence_outputs, identity, now, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +145,9 @@ def signing_fingerprints(stdout):
 def acquire(args, report):
     lock = load(LOCK)
     args.cache.mkdir(parents=True, exist_ok=True)
+    ci = ci_facts()
+    if ci is not None:
+        report["ci"] = ci
     report.update(lock=identity(LOCK), version=lock["version"], targets={},
                   signature={"obtained": False, "verification": "not_run"})
     # Verify existing originals before any other missing input is considered.

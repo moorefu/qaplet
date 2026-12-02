@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Build and replay package-external Abort/EventTarget C cases."""
-import os
+from functools import partial
 
-import ape_helpers
-from build_ape import audit, publish_ape, run as run_build_command
-from input_lock import consumption_purpose
 import m3_checkpoint_c as public_c
-from sdk_link import link_portable
+from m3_format_c import compile_consumer
 from startup import check_ci_commit
 from workflow_support import identity
 
@@ -32,39 +29,8 @@ SPEC = public_c.PackageBuild(SCOPE, FIXTURES, tuple(fixture for fixture, _ in CA
                             {HOST: (SOURCE, 'sdk_node_abort.c', ())}, 'abort_consumers')
 SUCCESS = b'Node Abort public resources: per-object/shared limits, intrinsic errors, owner delivery and retired cleanup: pass\n'
 
-
-def compile_consumer(args, report, directory, tree, helpers, sdk, work, output, *, spec=SPEC):
-    report[spec.consumers] = []
-    for name, (source, _, wraps) in spec.hosts.items():
-        here = work / name
-        (here / 'tmp').mkdir(parents=True)
-        environment = dict(os.environ, TMPDIR=str(here / 'tmp'), SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC',
-                           BUILDLOG=str(output / f'{name}.build-commands.log'))
-        include, archive = sdk / 'include', sdk / 'lib/libqaplet.a'
-        extra = [unit for unit, _ in spec.extra_sources.get(name, ())]
-        consumer = dict(source=identity(sdk / source), archive=identity(archive),
-                        include_directories=[str(include)], private_headers=False, wrapped_symbols=list(wraps))
-        if extra:
-            consumer['extra_sources'] = [identity(sdk / unit) for unit in extra]
-        report[spec.consumers].append(consumer)
-        objects = []
-        for unit in (source, *extra):
-            label = 'compile' if unit == source else 'compile-' + unit.removesuffix('.c')
-            obj = here / ('host.o' if unit == source else unit.removesuffix('.c') + '.o')
-            run_build_command(report, directory, name + '-' + label,
-                              [tree / 'bin/cosmocc', '-Os', '-D_GNU_SOURCE', '-I' + str(include),
-                               '-c', sdk / unit, '-o', obj], args.compile_timeout, here, environment)
-            objects.append(obj)
-        link_portable(args, report, directory, tree, helpers, name, [*objects, archive], here / (name + '.com'),
-                      here, environment, libraries=(*('-Wl,--wrap=' + symbol for symbol in wraps), '-lm', '-lpthread'))
-        helper_source = ape_helpers.source_cache(args.helper_source_cache.resolve(),
-                                                consumption_purpose('build', args.controlled_probe))
-        publish_ape(here, output, name, helpers, helper_source)
-        report['artifacts'].append(audit(args, report, directory, tree, name, output))
-
-
 def build(args, producer, handoff_ref, handoff):
-    return public_c.build(args, producer, handoff_ref, handoff, SPEC, compile_consumer)
+    return public_c.build(args, producer, handoff_ref, handoff, SPEC, partial(compile_consumer, spec=SPEC))
 
 
 def verify_build(originals, build_ref, handoff_ref, handoff):

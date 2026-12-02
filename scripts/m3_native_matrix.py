@@ -2101,7 +2101,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                         else originals.read(receipt))
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
-                inputs = {"acquisition": oracle_acquisition} if consumer is m3_process_diagnostics else {}
+                inputs = ({"acquisition": oracle_acquisition}
+                          if consumer in (m3_process_diagnostics, m3_numeric_nan_profile) else {})
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_format_c:
                 result["cases"] = outcomes

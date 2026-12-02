@@ -79,6 +79,31 @@ class NodeOracleContracts(unittest.TestCase):
             self.assertIn("digest", receipt["error"])
             self.assertEqual(archive.read_bytes(), b"corrupt original")
 
+    def test_hosted_acquisition_retains_actual_workflow_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            cache.mkdir()
+            # A deliberately corrupt archive ends acquisition before any network request.
+            (cache / "node-v24.21.0-linux-x64.tar.xz").write_bytes(b"corrupt original")
+            expected = dict(run_id="101", run_attempt="2", workflow="M3 Acceptance",
+                            commit="0123456789abcdef0123456789abcdef01234567",
+                            runner_name="runner", runner_os="Linux", runner_arch="X64",
+                            image_os="ubuntu24", image_version="1")
+            environment = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_RUN_ID=expected["run_id"],
+                               GITHUB_RUN_ATTEMPT=expected["run_attempt"], GITHUB_WORKFLOW=expected["workflow"],
+                               GITHUB_SHA=expected["commit"], RUNNER_NAME=expected["runner_name"],
+                               RUNNER_OS=expected["runner_os"], RUNNER_ARCH=expected["runner_arch"],
+                               ImageOS=expected["image_os"], ImageVersion=expected["image_version"])
+            report = root / "receipt.json"
+            run = subprocess.run([sys.executable, str(CLI), "acquire", "--target", "linux-x64",
+                                  "--cache", str(cache), "--report", str(report)],
+                                 env=environment, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            receipt = json.loads(report.read_bytes())
+            self.assertEqual(receipt["ci"], expected)
+            self.assertEqual(receipt["status"], "failed")
+
     def test_missing_either_execution_never_reports_a_match(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
