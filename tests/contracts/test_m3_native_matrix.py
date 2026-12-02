@@ -1270,8 +1270,14 @@ class ModuleFormatRouteContract(unittest.TestCase):
             self.assertEqual(case["route"]["cases"], [case_id])
             self.assertEqual(case["source"], "tests/fixtures/node-format/" + inventory[case_id]["fixture"])
             self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
-        for case_id in ("12-os-alias", "12-os-permission", "12-c-stop"):
-            self.assertIsNone(cases[case_id]["route"])
+        self.assertIsNone(cases["12-c-stop"]["route"])
+        for case_id in ("12-os-alias", "12-os-permission"):
+            case = cases[case_id]
+            self.assertIsNone(case["route"])
+            self.assertEqual(case["source"], "scripts/node_format_os_acceptance.py")
+            self.assertEqual(case["native_route"], {
+                "lane": "module_format_os", "targets": [row["target"] for row in catalog["native"]],
+            })
 
 
 class PathURLRouteContract(unittest.TestCase):
