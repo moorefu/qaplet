@@ -1085,6 +1085,12 @@ def check_invocation(originals, command, case, target, cwd):
     check_stdio_cleanup(originals, command, case, target, cwd, stdin)
 
 
+def check_parent_regular_stdio(command):
+    descriptors = command.get("parent_fstat_regular")
+    require(isinstance(descriptors, list) and len(descriptors) == 3 and all(value is True for value in descriptors),
+            "Three measured regular stdio files are required")
+
+
 def check_stdio_cleanup(originals, command, case, target, cwd, stdin, *, capture_dir=None):
     expected = bytes(case.get("stdin_bytes", []))
     require(originals.file(stdin).read_bytes() == expected, "Actual stdin bytes differ from the fixture")
@@ -1114,9 +1120,7 @@ def check_stdio_cleanup(originals, command, case, target, cwd, stdin, *, capture
     require(command["stdio"] == {"stdin": input_kind, "stdout": stdout, "stderr": stderr},
             "Actual stdio profile differs from the fixture")
     if profile == "regular-files":
-        descriptors = command["parent_fstat_regular"]
-        require(len(descriptors) == 3 and all(value is True for value in descriptors),
-                "Three measured regular stdio files are required")
+        check_parent_regular_stdio(command)
     cleanup = command["supervisor_cleanup"]
     retained = cleanup["retained_processes_before_cleanup"]
     require(cleanup["complete"] is True and type(retained) is int and retained == 0,

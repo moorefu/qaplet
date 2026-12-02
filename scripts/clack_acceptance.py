@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 """Read original native Clack terminal observations without launching the wizard again."""
+import errno
 import json
 
 from core_gate import require
-from m3_native_matrix import distinct_file_ids, recorded_path, same_actual_leaf
+from m3_native_matrix import distinct_file_ids, recorded_path, same, same_actual_leaf
 from m3_tty import int_words, posix_mode, raw_posix_mode
 from node_clack import CASES, FIXTURES, SDK_CASES, SDK_COMMON, compare_filesystem_errors
 from node_clack_terminal import TERMINAL_BUDGET, WINDOWS_JOB_BUDGET, outcomes
@@ -13,6 +14,13 @@ from workflow_support import identity
 
 TARGETS = tuple(NATIVE_TARGETS)
 HOST_FACTS = ('os', 'cpu', 'execution_arch', 'kernel', 'page_size', 'execution_mode', 'measurement')
+# The retained R52 and R53 terminal drivers waited for the child before
+# returning cleanup and recorded its exit code, but had no separate reap
+# or group-action fields.
+LEGACY_POSIX_DRIVERS = (
+    {'sha256': '7c20100c4a24f31acaf3279223c86fcd6276ed258422a004fc8a09d419f13e7c', 'size_bytes': 16882},
+    {'sha256': 'cb10e9e98d5129f5fd2bf98e791f9e2d5f41c99e3eb3bd236f0306690afc16a9', 'size_bytes': 17504},
+)
 
 
 def original_file(originals, reference, expected):
@@ -115,7 +123,20 @@ def replay_file_error(originals, result, path, config_operand, windows):
             'Clack filesystem error receipt differs from its raw original')
 
 
-def replay_case(originals, observation, path, raw, case, launch, host, target, captures):
+def check_posix_reap(cleanup, legacy):
+    if legacy and not {'process_reaped', 'forced_group_actions'} & cleanup.keys():
+        return
+    require(cleanup.get('process_reaped') is True, 'Missing successful Clack PTY child reap')
+    actions = cleanup.get('forced_group_actions')
+    require(isinstance(actions, list) and all(
+        isinstance(action, dict) and action.keys() == {'operation', 'pgid', 'signal', 'result'}
+        and action['operation'] == 'killpg' and action['signal'] == 'SIGKILL'
+        and type(action['pgid']) is int and action['pgid'] > 0
+        and type(action['result']) is int and action['result'] == errno.ESRCH
+        for action in actions), 'Clack PTY forced group actions contradict natural reap')
+
+
+def replay_case(originals, observation, path, raw, case, launch, host, target, captures, *, legacy_posix_cleanup=False):
     windows = target == 'win-x64'
 
     def capture(reference, name):
@@ -160,6 +181,7 @@ def replay_case(originals, observation, path, raw, case, launch, host, target, c
                 and job['active_processes'] == 0 and job['retained_processes_before_cleanup'] == 0
                 and job['complete'] is True, 'Private Console Job did not retire naturally')
     else:
+        check_posix_reap(cleanup, legacy_posix_cleanup)
         raw_ready = before != raw_mode and raw_posix_mode(raw_mode, target)
         require(posix_mode(before, target) and posix_mode(after, target), 'Missing native PTY termios mode')
         flags = cleanup['flags_before_after']
@@ -210,6 +232,8 @@ def replay_cases(originals, report, work, target, oracle, product, host, source)
     require(actual_inventory == report['application_inputs'], 'Clack original application inventory differs')
     cli_path = fixture_map['cli.mjs']['path']
     commands = {'oracle': [*oracle, cli_path], 'cli': [*product, cli_path, '--']}
+    # The caller binds the driver inventory to the original producer bytes.
+    legacy_posix_cleanup = not windows and any(same(report['drivers'][1], driver) for driver in LEGACY_POSIX_DRIVERS)
     captures, verified = [], {}
     for case in CASES:
         row = cases[case]
@@ -221,7 +245,8 @@ def replay_cases(originals, report, work, target, oracle, product, host, source)
             record = row[side]
             path = work / case / side
             raw = recorded_path(record['report']['path']).parent
-            replay_case(originals, record, path, raw, case, launch, host, target, captures)
+            replay_case(originals, record, path, raw, case, launch, host, target, captures,
+                        legacy_posix_cleanup=legacy_posix_cleanup)
         allowed = []
         if case == 'save-error':
             mismatches, allowed = compare_filesystem_errors(row['oracle'], row['cli'])

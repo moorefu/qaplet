@@ -26,7 +26,9 @@ def mapping_paths(mapping, parent):
     matrix.require(isinstance(mapping, dict) and set(mapping) == {"source", "root"},
                    "Invalid local CLI path mapping")
     original = normalized_evidence_path(mapping["source"])
-    local = normalized_evidence_path(mapping["root"])
+    # Validate the physical spelling without losing a trailing root separator.
+    normalized_evidence_path(mapping["root"])
+    local = mapping["root"].replace("\\", "/")
     root = Path(local)
     matrix.require(not original.startswith("//") and re.fullmatch(r"(?:[A-Za-z]:)?/[^/]+(?:/[^/]+)*", original)
                    and "." not in original.split("/") and not local.startswith("//")
@@ -303,10 +305,10 @@ def replay_file_fields(originals, report, raw, fixture, commands, lock, *, timeo
                            and command["product_cleanup_claimed"] is False,
                            "Supplemental file-error supervisor profile differs")
             timed_out = timeout and side == "product"
-            matrix.check_command(originals, command, passed=not timed_out)
             if timed_out:
-                verify_file_timeout(originals, command, cwd, case.stdio)
+                cleanup_ownership = verify_file_timeout(originals, command, cwd, case.stdio)
             else:
+                matrix.check_command(originals, command, passed=True)
                 matrix.check_invocation(originals, command, {"stdio": case.stdio}, target, cwd)
             npm_inputs.verify_materialized(local, lock, lock_sha, case_files=case_files)
             destination = observed["destination"]
@@ -328,7 +330,7 @@ def replay_file_fields(originals, report, raw, fixture, commands, lock, *, timeo
                            "Supplemental file-error raw outcome differs")
             sides[side] = result
         if timeout:
-            results[case.name] = {"status": "timeout"}
+            results[case.name] = {"status": "timeout", "cleanup_ownership": cleanup_ownership}
         else:
             differences = commander.windows_file_field_differences(sides["oracle"], sides["product"])
             expected_difference = ["code", "errno"] if case.name == "nested-regular-file" else []
@@ -341,21 +343,32 @@ def replay_file_fields(originals, report, raw, fixture, commands, lock, *, timeo
 def verify_file_timeout(originals, command, cwd, stdio):
     from core_gate import interval
 
+    matrix.check_command(originals, command, passed=False)
     stdin = matrix.verify_capture_paths(originals, command, cwd)
+    matrix.preflight_complete_capture(command)
+    if stdio == "regular-files":
+        matrix.check_parent_regular_stdio(command)
     stream_kind = "regular file" if stdio == "regular-files" else "pipe"
     expected_stdio = {"stdin": "empty regular file", "stdout": stream_kind, "stderr": stream_kind}
     cleanup = command["supervisor_cleanup"]
+    pid = command["pid"]
+    retained = cleanup["retained_processes_before_cleanup"]
     start, finish = interval(command)
     matrix.require(type(command["exit_code"]) is int and command["exit_code"] != 0
                    and command["timed_out"] is True and command["supervisor_reason"] == "timeout"
                    and (finish - start).total_seconds() >= command["timeout_seconds"]
                    and command["stdio"] == expected_stdio and originals.file(stdin).read_bytes() == b""
-                   and command["capture"]["truncated"] is False
+                   and type(pid) is int and pid > 0 and type(retained) is int and retained >= 0
                    and cleanup["scope"] == "owned non-breakaway Job" and cleanup["created_suspended"] is True
                    and cleanup["assigned_before_resume"] is True and cleanup["terminate_owned_job"] is True
                    and cleanup["complete"] is True and type(cleanup["active_processes"]) is int
                    and cleanup["active_processes"] == 0,
                    "Supplemental supervisor timeout differs from the original")
+    if "leader_pid" not in cleanup:
+        return "unverified"
+    leader = cleanup["leader_pid"]
+    matrix.require(type(leader) is int and leader == pid, "Supplemental Job leader PID differs from the timed-out command")
+    return "verified"
 
 
 def read_supplement(originals, reference, name, handoff, selected, inputs):
