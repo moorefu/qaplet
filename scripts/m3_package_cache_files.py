@@ -34,6 +34,9 @@ ENTRY = 'entry.cjs'
 TIMEOUT = 30
 LIMIT = 65536
 STDIO = {'stdio': 'regular-files'}
+# The previous collector emitted the same native receipt fields.
+PREVIOUS_COLLECTOR = {'sha256': '6f78b734b4e426f5aaed835cb5c94c63f706fdbcb3fc59baf629e43628282b3a',
+                      'size_bytes': 17179}
 INITIAL = {
     'package.json': b'{}',
     'node_modules/cached/package.json': b'{"exports":"./a.cjs"}',
@@ -168,7 +171,8 @@ def run(args, output, supply, loader, report, lineage, originals):
     for side in SIDES:
         report['cases'][side] = capture_case(output / CASE, side, launch[side], driver)
     report['os_cases'] = m3_package_os.collect(output / m3_package_os.CASE, launch)
-    results = replay(originals, report, report['lineage'], lineage, report['target'])
+    results = replay(originals, report, report['lineage'], lineage, report['target'],
+                     acquisition=identity(args.oracle_receipt))
     passed = all(outcome['status'] == 'pass' for outcome in results['ordinary'].values())
     report.update(status='pass' if passed else 'fail', replay=results)
 
@@ -187,7 +191,7 @@ def read_lane(originals, reference):
     return strict_json(originals.file(reference).read_bytes())
 
 
-def replay(originals, lane, handoff_ref, handoff, target):
+def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     from m3_native_matrix import CASE_REPLAY_ERRORS, same_actual_leaf, validate_loader, verify_suite_capture_uniqueness
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
@@ -200,15 +204,29 @@ def replay(originals, lane, handoff_ref, handoff, target):
     consumer = lane['consumer']
     require(re.fullmatch('[0-9a-f]{40}', consumer['commit']) and consumer['working_tree_dirty'] is False,
             'Package cache lane requires an identified clean consumer checkout')
-    if lane['ci'] is not None:
-        require(consumer['commit'] == lane['ci']['commit'] == handoff['source']
-                and lane['ci']['run_id'] == producer['ci']['run_id'], 'Package cache lane CI identity differs')
+    ci = lane['ci']
+    if ci is not None:
+        require(consumer['commit'] == ci['commit'] == handoff['source']
+                and all(ci[key] == producer['ci'][key] for key in ('run_id', 'workflow')),
+                'Package cache lane CI identity differs from the Ubuntu supply')
+    staged = lane['oracle']['acquisition']
+    require(acquisition and fingerprint(staged) == fingerprint(acquisition)
+            and not originals.file(acquisition).samefile(originals.file(staged)),
+            'Package cache requires the independently selected signed Oracle acquisition')
+    acquired = originals.read(acquisition)
+    check_ci_commit(acquired, lane)
+    if ci is not None:
+        require(all(ci[key] == acquired['ci'][key] for key in ('run_id', 'workflow')),
+                'Package cache used a different workflow acquisition')
     root = record_path(lane['evidence_directory'])
     verify_host(originals, lane, root, record_path(lane['workspace']), target)
     for key, source in (('collector', __file__), ('os_collector', m3_package_os.__file__)):
         collector = lane[key]
         selected_file(originals, collector, root / Path(source).name)
-        require(fingerprint(collector) == fingerprint(identity(source)), 'Package file collector differs: ' + key)
+        accepted = [fingerprint(identity(source))]
+        if key == 'collector':
+            accepted.append(PREVIOUS_COLLECTOR)
+        require(fingerprint(collector) in accepted, 'Package file collector differs: ' + key)
     audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']
     member, = [row for row in producer['package']['members'] if row['file'] == 'qaplet.com']
     image, = handoff['primary_artifacts']
@@ -297,7 +315,8 @@ def replay_case(originals, row, root, side, target, launcher, files):
 
 
 def replay_command(originals, command, root, cwd, target, argv, files):
-    from m3_native_matrix import check_command, check_invocation, owned_directory, verify_differential_execution
+    from m3_native_matrix import (check_command, check_invocation, observed_leader_running_time,
+                                  owned_directory, preflight_complete_capture)
 
     local_root = originals.path(str(root))
     side = cwd.name
@@ -313,9 +332,12 @@ def replay_command(originals, command, root, cwd, target, argv, files):
             command['product_cleanup_claimed'] is False and
             type(command['exit_code']) is int and command['exit_code'] == 0,
             'Package file command did not exit successfully')
+    require(observed_leader_running_time(command) <= TIMEOUT and
+            command['leader_observation']['exited_by_seconds'] > 0,
+            'Package file leader ran outside the fixed watchdog bound')
+    preflight_complete_capture(command)
     check_invocation(originals, command, STDIO, target, cwd)
     check_command(originals, command, passed=True)
-    verify_differential_execution(command)
     captures = {'stdin.bin': command['stdin'],
                 **{stream + '.log': ref for stream, ref in command['logs'].items()}}
     streams = {name: read_leaf(originals, ref, capture / name, local_capture / name, files, LIMIT)

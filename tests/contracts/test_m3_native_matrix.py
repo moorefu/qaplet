@@ -1180,6 +1180,66 @@ class OracleInvocationContract(unittest.TestCase):
 
 
 class ModuleFormatRouteContract(unittest.TestCase):
+    def test_default_warnings_score_structure_and_exit_with_alternate_product_text(self):
+        from m3_module_format_cli import COMMONJS_WARNING, TYPELESS_WARNING, comparison
+        import node_oracle
+
+        root = PurePosixPath('/recorded/module-format')
+        cases = {
+            TYPELESS_WARNING: (
+                b'[MODULE_TYPELESS_PACKAGE_JSON] Warning: ES module syntax found in a typeless package\n',
+                b'[WRONG_CODE] Warning: ES module syntax found\n',
+                b'[MODULE_TYPELESS_PACKAGE_JSON] Warning: second warning\n',
+            ),
+            COMMONJS_WARNING: (
+                b'Warning: Module syntax is unavailable in CommonJS\nqaplet: code=7 unexpected export\n',
+                b'qaplet: code=7 unexpected export\nWarning: Module syntax is unavailable in CommonJS\n',
+                b'Warning: Second diagnostic\n',
+            ),
+        }
+        for case, (product, bad_structure, duplicate) in cases.items():
+            typeless = case == TYPELESS_WARNING
+            path = root / ('a.js' if typeless else 'bad.cjs')
+            location = str(path).encode()
+            if typeless:
+                oracle = (b'(node:41) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of '
+                          + path.as_uri().encode() + b' is not specified.\n'
+                          b'Reparsing as ES module because module syntax was detected.\n'
+                          b'To eliminate this warning, add "type": "module" to '
+                          + str(path.with_name('package.json')).encode() + b'.\n'
+                          b'(Use `node --trace-warnings ...` to show the warning)\n')
+            else:
+                oracle = (b'(node:41) Warning: Failed to load the ES module: ' + location + b'. Use .mjs.\n'
+                          b'(Use `node --trace-warnings ...` to show the warning)\n' + location + b':1\n'
+                          b'export const value=1;\n^^^^^^\n\nSyntaxError: Unexpected token \'export\'\n'
+                          b'    at sample (node:internal/modules/cjs/loader:1:1)\n\nNode.js '
+                          + node_oracle.load(node_oracle.LOCK)['version'].encode() + b'\n')
+            exit_code = 0 if typeless else 1
+            for name, product_raw, oracle_raw, status, expected in (
+                ('alternate product prose', product, oracle, exit_code, {'status': 'match'}),
+                ('missing or reordered warning', bad_structure, oracle, exit_code,
+                 {'status': 'mismatch', 'differences': ['product:stderr']}),
+                ('duplicate warning', duplicate + product, oracle, exit_code,
+                 {'status': 'mismatch', 'differences': ['product:stderr']}),
+                ('wrong exit', product, oracle, 1 - exit_code,
+                 {'status': 'mismatch', 'differences': ['product:exit_code']}),
+                ('wrong Oracle location', product,
+                 oracle.replace(path.as_uri().encode(), b'file:///wrong.js') if typeless
+                 else oracle.replace(location + b':1\n', location + b':2\n'), exit_code,
+                 {'status': 'mismatch', 'differences': ['oracle:stderr']}),
+            ):
+                with self.subTest(case=case, name=name):
+                    row = {'oracle': {'status': 'executed', 'fixture': {'path': str(path)},
+                                      'command': {'pid': 41, 'exit_code': exit_code,
+                                                  'logs': {'stdout': b'', 'stderr': oracle_raw}}},
+                           'product': {'status': 'executed', 'command': {'exit_code': status,
+                                                                        'logs': {'stdout': b'', 'stderr': product_raw}}}}
+                    outcome = comparison(case, 'linux-x64', row, lambda raw: raw)
+                    self.assertEqual({key: outcome[key] for key in expected}, expected)
+                    if expected['status'] == 'match':
+                        self.assertEqual(outcome['warning']['count'], 1)
+                        self.assertEqual(outcome['warning']['code'], 'MODULE_TYPELESS_PACKAGE_JSON' if typeless else None)
+
     def test_catalog_routes_only_source_asserted_module_format_contracts(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"
@@ -1215,6 +1275,70 @@ class ModuleFormatRouteContract(unittest.TestCase):
 
 
 class PathURLRouteContract(unittest.TestCase):
+    def test_invalid_windows_supplement_ci_preserves_ordinary_results(self):
+        from m3_native_matrix import MATRIX, PATH_URL, oracle_suite
+        from m3_path_url_cli import WINDOWS
+        import node_oracle
+
+        target = 'win-x64'
+        host = dict(os='Windows', cpu='x86_64', execution_arch='x86_64', execution_mode='native',
+                    kernel='test', page_size=4096)
+        suite = ROOT / PATH_URL
+        cases = json.loads(suite.read_bytes())['cases']
+        supervisor = ROOT / 'scripts/node_oracle.py'
+        supervisors = [supervisor, ROOT / 'scripts/oracle_windows_process.py', ROOT / 'scripts/svc_job_windows.py']
+        sources = {suite, MATRIX, supervisor}
+        for row in cases:
+            fixture = suite.parent / row['fixture']
+            sources.add(fixture)
+            sources.update(fixture.parent / name for name in row.get('inputs', []))
+        files = [{**identity(item), 'path': item.relative_to(ROOT).as_posix()} for item in sources]
+        lock = node_oracle.load(node_oracle.LOCK)
+        archive = {'sha256': 'archive', 'size_bytes': 1}
+        commit = 'a' * 40
+        ci = dict(commit=commit, workflow='M3', run_id='1', run_attempt='1', runner_name='runner',
+                  runner_os='Linux', runner_arch='X64', image_os='ubuntu24', image_version='1')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            report, acquisition, supply = (root / name for name in ('report.json', 'acquisition.json', 'lineage.json'))
+            producer = root / 'sdk/build.json'
+            cli = root / 'sdk/artifacts/qaplet.com'
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            write_json(producer, {'sdk_recipe': {'files': files}, 'ci': ci})
+            write_json(acquisition, {'ci': ci})
+            handoff = {'supplier': identity(producer), 'source': commit, 'primary_artifacts': [identity(cli)]}
+            write_json(supply, handoff)
+            handoff_ref = identity(supply)
+            selected_acquisition = identity(acquisition)
+            index = {'host': host, 'cli': identity(cli), 'loader': None, 'handoff': handoff_ref}
+            receipt = dict(schema='qaplet.node-oracle.v1', action='run', scope='public-cli-differential',
+                           target=target, host=host, product_inputs=handoff_ref, lock=identity(node_oracle.LOCK),
+                           flags=lock['flags'], profile=lock['profile'], acquisition={'report': selected_acquisition},
+                           supervisor_inputs=[identity(item) for item in supervisors], suite=identity(suite),
+                           cases=[{'id': row['id'], 'oracle': {}, 'product': {}} for row in cases],
+                           oracle={'archive': archive, 'executable': {'path': 'node'}, 'probe': {}},
+                           product_launcher=index['cli'], product_command=[str(cli), 'run', '--compat=node', '{fixture}'])
+            for broken_ci, message in (
+                ({}, 'requires complete'),
+                ({**ci, 'commit': 'b' * 40}, 'CI consumer commit differs'),
+            ):
+                with (
+                    self.subTest(ci=broken_ci),
+                    patch('m3_native_matrix.verify_signed_acquisition', return_value=archive),
+                    patch.object(Originals, 'oracle_executable'),
+                    patch('m3_native_matrix.verify_profile_probe'),
+                    patch('m3_native_matrix.replay_oracle_case', return_value={'status': 'pass'}),
+                ):
+                    receipt['path_url_windows'] = {'ci': broken_ci}
+                    write_json(report, receipt)
+                    outcomes = oracle_suite(Originals([]), identity(report), PATH_URL, target, handoff_ref,
+                                            handoff, index, selected_acquisition)
+                    self.assertEqual({key for key, value in outcomes.items() if value['status'] == 'pass'},
+                                     {row['id'] for row in cases})
+                    self.assertEqual(outcomes[WINDOWS]['status'], 'invalid')
+                    self.assertIn(message, outcomes[WINDOWS]['reason'])
+
     def test_catalog_routes_the_ordinary_path_url_assertions(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "catalog.json"

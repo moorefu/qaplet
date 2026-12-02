@@ -11,6 +11,9 @@ from workflow_support import identity
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "tests/fixtures/node-format"
 ORIGINAL_RUNNER = "scripts/node_format_acceptance.py"
+# The previous collector retained the same raw diagnostics and command records.
+PREVIOUS_DRIVER = {"sha256": "1ae0cda9ba6f2a9c69248f5156983f4fc9ccc178640b15a2ae4dce9f4f4676ff",
+                   "size_bytes": 11796}
 LIMIT = 16 * 1024
 CONTROLLED_TARGETS = ("linux-x64", "win-x64")
 BODY = "12-body-boundary"
@@ -51,6 +54,10 @@ def product_error(line, detail):
     return line.startswith(b"qaplet: code=7 ") and detail in line[len(b"qaplet: code=7 "):]
 
 
+def warning_line(line, prefix):
+    return line.startswith(prefix + b" ") and bool(line[len(prefix) + 1:].strip())
+
+
 def node_error(lines, location, marker):
     stack = lines[5:-2]
     return (len(lines) > 7 and lines[0].startswith(location + b":")
@@ -66,9 +73,9 @@ def matches_stderr(name, role, target, side, stderr):
     lines = stderr.splitlines()
     if role == "product":
         if name == TYPELESS_WARNING:
-            return lines == [WARNING_CODE + b" Reparsing file as ES module because module syntax was detected"]
+            return len(lines) == 1 and warning_line(lines[0], WARNING_CODE)
         if name == COMMONJS_WARNING:
-            return (len(lines) == 2 and lines[0] == b"Warning: Failed to load ES module in CommonJS format"
+            return (len(lines) == 2 and warning_line(lines[0], b"Warning:")
                     and product_error(lines[1], b"export"))
         detail = b"'}'" if name == BODY else b"intentional evaluation failure"
         return len(lines) == 1 and product_error(lines[0], detail)
@@ -89,6 +96,7 @@ def matches_stderr(name, role, target, side, stderr):
         return (len(lines) > 2
                 and lines[0].startswith(pid + b"Warning: Failed to load the ES module: " + str(path).encode() + b". ")
                 and lines[1].startswith(WARNING_HINT)
+                and lines[2] == str(path).encode() + b":1"
                 and node_error(lines[2:], str(path).encode(), b"SyntaxError: Unexpected token 'export'"))
     if name == BODY:
         return node_error(lines, str(path).encode(), b"SyntaxError: Unexpected token '}'")
@@ -156,7 +164,8 @@ def replay(originals, receipt, frozen, directory, target, oracle, product, ordin
     checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
     driver = Path(__file__).resolve()
     require(recorded_path(extra["driver"]["path"]) == checkout / driver.relative_to(ROOT).as_posix()
-            and same(extra["driver"], identity(driver)), "Module format CLI driver differs from the reviewed source")
+            and any(same(extra["driver"], expected) for expected in (identity(driver), PREVIOUS_DRIVER)),
+            "Module format CLI driver differs from the reviewed source")
     originals.file(extra["driver"])
     required = {ORIGINAL_RUNNER}
     for name in applicable(target):

@@ -462,12 +462,17 @@ class M3WorkflowContract(unittest.TestCase):
                          '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9')
         self.assertFalse(any('sdk_m2_cycles.py' in step.get('run', '') for step in native))
 
-    def test_consumers_require_both_disjoint_ubuntu_supply_artifacts(self):
+    def test_consumers_require_three_disjoint_ubuntu_supply_artifacts(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
+        root = 'out/m3-ci/supply'
+        c_directories = ('execution-c', 'exit-finish-c', 'process-diagnostics', 'util-console-c')
+        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', *c_directories))]
+        c_paths = [f'{root}/{name}/' for name in c_directories]
         uploads = (
-            ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', 'out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**'),
-            ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', 'out/m3-ci/supply/sdk/'),
+            ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', '\n'.join(main_paths)),
+            ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', root + '/sdk/'),
+            ('c-artifact-id', 'upload-c-supply', 'm3-ubuntu-c-supply', '\n'.join(c_paths)),
         )
         for output, step_id, artifact, path in uploads:
             with self.subTest(artifact=artifact):
@@ -486,16 +491,20 @@ class M3WorkflowContract(unittest.TestCase):
         for name in ('native', 'extended-endurance'):
             with self.subTest(job=name):
                 job = jobs[name]
-                self.assertIn("needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != ''",
-                              job['if'])
+                self.assertIn("needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != ''"
+                              " && needs.supply.outputs.c-artifact-id != ''", job['if'])
                 steps = job['steps']
                 sdk, = (step for step in steps if step.get('id') == 'download-sdk')
+                c_supply, = (step for step in steps if step.get('id') == 'download-c-supply')
                 rest, = (step for step in steps if step.get('id') == 'download-supply')
-                self.assertLess(steps.index(sdk), steps.index(rest))
-                self.assertNotIn('if', sdk)
-                self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' }}")
-                for step, output, path in ((sdk, 'sdk-artifact-id', 'out/m3-ci/supply/sdk'),
-                                           (rest, 'artifact-id', 'out/m3-ci/supply')):
+                for prerequisite in (sdk, c_supply):
+                    self.assertLess(steps.index(prerequisite), steps.index(rest))
+                    self.assertNotIn('if', prerequisite)
+                self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' "
+                                             "&& steps.download-c-supply.outcome == 'success' }}")
+                for step, output, path in ((sdk, 'sdk-artifact-id', root + '/sdk'),
+                                           (c_supply, 'c-artifact-id', root),
+                                           (rest, 'artifact-id', root)):
                     self.assertTrue(step['uses'].startswith('actions/download-artifact@'))
                     self.assertEqual(step['with'], {
                         'artifact-ids': '${{ needs.supply.outputs.' + output + ' }}',

@@ -34,7 +34,8 @@
       "timeout-minutes": 45,
       "outputs": {
         "artifact-id": "${{ steps.upload-supply.outputs.artifact-id }}",
-        "sdk-artifact-id": "${{ steps.upload-sdk.outputs.artifact-id }}"
+        "sdk-artifact-id": "${{ steps.upload-sdk.outputs.artifact-id }}",
+        "c-artifact-id": "${{ steps.upload-c-supply.outputs.artifact-id }}"
       },
       "steps": [
         {
@@ -268,7 +269,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**",
+            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
@@ -281,6 +282,18 @@
           "with": {
             "name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/supply/sdk/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "id": "upload-c-supply",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/execution-c/\nout/m3-ci/supply/exit-finish-c/\nout/m3-ci/supply/process-diagnostics/\nout/m3-ci/supply/util-console-c/",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
@@ -370,7 +383,7 @@
         "supply",
         "oracle-inputs"
       ],
-      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' }}",
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 70,
       "strategy": {
@@ -422,8 +435,16 @@
           }
         },
         {
+          "id": "download-c-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.c-artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
           "id": "download-supply",
-          "if": "${{ success() && steps.download-sdk.outcome == 'success' }}",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
           "uses": "actions/download-artifact@v8",
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
@@ -694,7 +715,7 @@
     },
     "extended-endurance": {
       "needs": "supply",
-      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak' }}",
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 145,
       "strategy": {
@@ -734,8 +755,16 @@
           }
         },
         {
+          "id": "download-c-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.c-artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
           "id": "download-supply",
-          "if": "${{ success() && steps.download-sdk.outcome == 'success' }}",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
           "uses": "actions/download-artifact@v8",
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",

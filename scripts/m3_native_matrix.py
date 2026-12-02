@@ -1502,7 +1502,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             outcomes[m3_path_url_cli.WINDOWS] = m3_path_url_cli.replay_windows(
                 originals, receipt, handoff, supplier, directory, target, oracle_route, route,
                 [oracle["probe"], *commands])
-        except CASE_REPLAY_ERRORS as error:
+        except CASE_REPLAY_ERRORS + (BuildError,) as error:
             outcomes[m3_path_url_cli.WINDOWS] = {"status": "invalid", "reason": str(error)}
     if suite_name == MODULE_FORMAT and "module_format_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-module-format-cli")
@@ -2167,7 +2167,8 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
                 m3_checkpoint_c.bound_file(originals, receipt, expected_receipt)
                 inputs = ({"acquisition": oracle_acquisition}
-                          if consumer in (m3_process_diagnostics, m3_numeric_nan_profile) else {})
+                          if consumer in (m3_process_diagnostics, m3_numeric_nan_profile, m3_package_cache_files)
+                          else {})
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_format_c:
                 result["cases"] = outcomes
