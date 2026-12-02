@@ -242,7 +242,7 @@ def verify_build_command(originals, record, argv, cwd, logs, directory, label, t
 
 
 def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
-                 driver='scripts/sdk_node_checkpoints.py'):
+                 driver='scripts/sdk_node_checkpoints.py', *, archived_reviewed_inputs=False):
     producer, archive = checked_sdk(originals, handoff)
     supply = record_path(handoff['supplier']['path']).parent.parent
     root = supply / spec.scope
@@ -269,11 +269,19 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
     retained = {}
     with ZipFile(archive) as sealed:
         for name, record in report['inputs'].items():
-            data = (reviewed_input(spec, name, sealed) if name in spec.reviewed_inputs else sealed.read(name))
+            path = selected_file(originals, record['retained'], root / 'inputs' / name)
+            if name in spec.reviewed_inputs:
+                if archived_reviewed_inputs:
+                    data = path.read_bytes()
+                    require(blob(data)['sha256'] == spec.reviewed_inputs[name],
+                            f'Archived standalone input differs from reviewed bytes: {name}')
+                else:
+                    data = reviewed_input(spec, name, sealed)
+            else:
+                data = sealed.read(name)
             expected = blob(data)
             if name not in spec.reviewed_inputs:
                 require(expected == fingerprint(members[name]), f'Input differs from the sealed SDK inventory: {name}')
-            path = selected_file(originals, record['retained'], root / 'inputs' / name)
             require(record_path(record['actual']['path']) == external / name and
                     fingerprint(record['actual']) == expected and path.read_bytes() == data,
                     f'Public C compiler or fixture input differs: {name}')

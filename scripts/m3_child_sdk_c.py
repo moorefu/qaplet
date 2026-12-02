@@ -35,7 +35,7 @@ RELEASED_SPEC = PackageBuild(SCOPE, '', (), RELEASED_HOSTS, 'process_consumers',
 SPEC = PackageBuild(SCOPE, '', (), {
     **RELEASED_HOSTS, WIN_HOST: (WIN_SOURCE, Path(WIN_SOURCE_REPO).name, ('WaitForSingleObject',)),
 }, 'process_consumers', DEFINES, sealed_files=(PE_CHILD,), reviewed_inputs={
-    'sdk/' + WIN_SOURCE: '060cc2611312ae6bd6ef4395db211c49b3bc7b29c2f5d5d18f44f23d8cabb030',
+    'sdk/' + WIN_SOURCE: '3da85ac476f2c14fa7ce131dc8bce632725919af8b0480355ab16235521576f9',
 })
 CASES = {
     '36-sdk-retirement': 'm2-process-node-retirement',
@@ -58,8 +58,9 @@ def win_trace(route):
         f'{route} process exited code=1 wait_executor=held processes=1 retained=1 helpers=1\n'
         f'{route} drive wait=0 reason=2\n'
         f'{route} drive wait=10 reason=2\n'
-        + (f'{route} quiesce wait=0 reason=2 destroy=4 native=cleaning helpers=1\n'
-           f'{route} quiesce wait=10 reason=2 destroy=4 native=cleaning helpers=1\n' if route == 'close' else '')
+        + (f'{route} quiesce wait=0 elapsed_ms=<poll> reason=2 destroy=4 native=cleaning helpers=1\n'
+           f'{route} quiesce wait=100 elapsed_ms=<wait> reason=2 destroy=4 native=cleaning helpers=1\n'
+           if route == 'close' else '')
         + f'{route} wait executor released\n'
         + (f'{route} callback remained single; exit and close SIGKILL\n' if route == 'continue' else '')
         + f'{route} destroy=0 native=quiescent child_handles=0 processes=0 shared_io=0\n'
@@ -67,9 +68,12 @@ def win_trace(route):
 
 
 WIN_TRACE = win_trace('continue') + win_trace('close')
-WIN_TRACE_PATTERN = re.compile(re.escape(WIN_TRACE).replace(b'<pid>', rb'([1-9][0-9]{0,9})'))
-WIN_TRACE_MIN = len(WIN_TRACE.replace(b'<pid>', b'11'))
-WIN_TRACE_MAX = len(WIN_TRACE.replace(b'<pid>', b'2147483647'))
+ELAPSED_MS = rb'([0-9]{1,4}\.[0-9]{3})'
+WIN_TRACE_PATTERN = re.compile(re.escape(WIN_TRACE).replace(b'<pid>', rb'([1-9][0-9]{0,9})')
+                               .replace(b'<poll>', ELAPSED_MS).replace(b'<wait>', ELAPSED_MS))
+WIN_TRACE_MIN = len(WIN_TRACE.replace(b'<pid>', b'1').replace(b'<poll>', b'0.000').replace(b'<wait>', b'0.000'))
+WIN_TRACE_MAX = len(WIN_TRACE.replace(b'<pid>', b'2147483647').replace(b'<poll>', b'9999.999')
+                    .replace(b'<wait>', b'9999.999'))
 
 
 def applicable_cases(target):
@@ -187,8 +191,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
             require(name in hosts and selected_file(originals, row['artifact'], host_path) == hosts[name]
                     and selected_file(originals, row['child'], child_path) == child,
                     'Child SDK case did not use the audited Host and sealed native child route')
-            raw = verify_case(originals, row, mode, directory, launcher, target)
-            outcome.update(status='pass', raw=raw)
+            outcome.update(status='pass', **verify_case(originals, row, mode, directory, launcher, target))
         except CASE_REPLAY_ERRORS as error:
             outcome.update(status='fail', reason=str(error))
     return outcomes
@@ -251,11 +254,19 @@ def verify_case(originals, row, mode, directory, launcher, target):
     preflight_complete_capture(command)
     check_command(originals, command, passed=True)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, str(work))
+    result = {'raw': raw}
     if mode == WIN_MODE:
-        pids = WIN_TRACE_PATTERN.fullmatch(paths['stdout'].read_bytes())
-        require(pids and all(1 < int(pid) < 2**31 and int(pid) != command['pid'] for pid in pids.groups()),
+        trace = WIN_TRACE_PATTERN.fullmatch(paths['stdout'].read_bytes())
+        require(trace and all(1 < int(pid) < 2**31 and int(pid) != command['pid'] for pid in trace.groups()[:2]),
                 'Raw Windows execFile wait or child ownership observations differ')
+        poll, finite = map(float, trace.groups()[2:])
+        # A 100 ms deadline separates an immediate poll from a finite wait
+        # while allowing for the native timer and supervisor scheduling.
+        require(poll <= 75 and 90 <= finite <= 1000
+                and poll + finite <= command['leader_observation']['exited_by_seconds'] * 1000 + 0.001,
+                'Raw Windows execFile elapsed quiesce waits differ')
+        result['observations'] = {'quiesce_elapsed_ms': {'0': poll, '100': finite}}
         del expected['stdout']
     require(all(paths[stream].read_bytes() == contents for stream, contents in expected.items()),
             'Raw output differs from the reviewed child Host assertions')
-    return raw
+    return result

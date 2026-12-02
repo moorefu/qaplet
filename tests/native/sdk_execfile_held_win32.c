@@ -118,7 +118,7 @@ static const char source[] =
 
 static double milliseconds(void) {
   struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
+  if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
   return now.tv_sec * 1000.0 + now.tv_nsec / 1000000.0;
 }
 
@@ -148,18 +148,21 @@ static int wait_while_open(qaplet_runtime *runtime, const observation *seen, qap
 }
 
 static int verify_close(qaplet_runtime *runtime, const observation *seen) {
-  const unsigned waits[] = {0, 10};
+  const unsigned waits[] = {0, 100};
   for (unsigned i = 0; i < sizeof(waits) / sizeof(*waits); ++i) {
     qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
     qaplet_m2_snapshot snapshot = QAPLET_M2_SNAPSHOT_INIT;
-    CHECK(!qaplet_quiesce(runtime, waits[i], &drive, NULL) && drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT);
+    double start = milliseconds();
+    qaplet_code code = qaplet_quiesce(runtime, waits[i], &drive, NULL);
+    double end = milliseconds();
+    CHECK(start >= 0 && end >= start && !code && drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT);
     qaplet_code destroy = qaplet_destroy(runtime, NULL);
     CHECK(destroy == QAPLET_BUSY && !qaplet_get_m2_snapshot(runtime, &snapshot, NULL) &&
           snapshot.lifecycle == QAPLET_CLOSED && snapshot.native_state == QAPLET_NATIVE_CLEANING &&
           snapshot.native_handles > 0 && !snapshot.engine_current_bytes &&
           !snapshot.termination_reason && !snapshot.cleanup_reason && !process_held(runtime, seen, true));
-    printf("%s quiesce wait=%u reason=%u destroy=%u native=cleaning helpers=1\n",
-           seen->route, waits[i], drive.reason, destroy);
+    printf("%s quiesce wait=%u elapsed_ms=%.3f reason=%u destroy=%u native=cleaning helpers=1\n",
+           seen->route, waits[i], end - start, drive.reason, destroy);
   }
   return 0;
 }

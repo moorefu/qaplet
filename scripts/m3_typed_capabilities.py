@@ -312,17 +312,17 @@ def score(row):
     if CASE not in required['not_run']:
         return
     ts, builtin = row.get('typed_capabilities', {}), row.get('builtin_capabilities', {})
-    if not ts:
-        return
-    result = {'compiler': ts.get('compiler', {'status': 'invalid', 'reason': ts.get('error')})}
+    absent = {'status': 'not_run'}
+    result = {'compiler': ts.get('compiler', {'status': 'invalid', 'reason': ts['error']}
+                                 if 'error' in ts else absent)}
     for name in (DISCOVERY, '04-sdk-copy'):
         result[name] = builtin.get('contracts', {}).get(
-            name, {'status': 'invalid', 'reason': builtin['error']} if 'error' in builtin else {'status': 'not_run'})
+            name, {'status': 'invalid', 'reason': builtin['error']} if 'error' in builtin else absent)
     statuses = {item['status'] for item in result.values()}
     if statuses == {'pass'} and ts['compiler']['ci'] != builtin['ci']:
         result['reason'] = 'TypeScript and builtin evidence did not run on the same CI job attempt'
         statuses.add('invalid')
-    if 'invalid' in statuses:
+    if statuses - {'pass', 'not_run'}:
         required['not_run'].remove(CASE)
         required['nonpassing'][CASE] = result
     elif statuses == {'pass'}:

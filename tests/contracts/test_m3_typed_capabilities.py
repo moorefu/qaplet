@@ -69,3 +69,16 @@ class TypedCapabilities(unittest.TestCase):
         row['builtin_capabilities']['ci'] = {**ci, 'run_attempt': '1'}
         typed.score(row)
         self.assertIn(typed.CASE, row['cases']['nonpassing'])
+
+    def test_failed_projection_is_nonpassing_even_when_compiler_evidence_is_missing(self):
+        for compiler in ({}, {'compiler': {'status': 'pass', 'ci': None}}):
+            with self.subTest(compiler=compiler):
+                failed = {'status': 'fail', 'reason': 'Observed copy differs', 'observations': {'copied': False}}
+                row = dict(cases={'not_run': [typed.CASE], 'pass': [], 'nonpassing': {}},
+                           typed_capabilities=compiler,
+                           builtin_capabilities={'ci': None, 'contracts': {'04-discovery': {'status': 'pass'},
+                                                                          '04-sdk-copy': failed}})
+                typed.score(row)
+                self.assertEqual(row['cases']['not_run'], [])
+                self.assertEqual(row['cases']['pass'], [])
+                self.assertEqual(row['cases']['nonpassing'][typed.CASE]['04-sdk-copy'], failed)

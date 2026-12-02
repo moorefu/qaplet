@@ -95,6 +95,17 @@ SPEC = public_c.PackageBuild(
         **{f'sdk/node-fs-async/{name}': digest for name, digest in EXTERNAL_PINS.items()},
     })
 
+# The archived Linux FIFO build shipped this exact package-external inventory.
+ARCHIVED_LINUX_SOURCE = '923caf0ccdedf57f4b27559b908c90744b1ea3ea'
+ARCHIVED_LINUX_SPEC = replace(
+    SPEC, fixture_files=tuple(fixture for case in CASES.values() for fixture in case.fixtures),
+    reviewed_inputs={
+        'sdk/host-node-async-files.c': 'e32c905b459b7c9ecd39a331ad877560fb2aadeddc8b5da2e17c4723e7d69b1d',
+        'sdk/node-fs-async/host-async-mixed.mjs': 'af7e2a40948936b6009c8a8d2b2972d9f386dc0eccf8195684f9e5d5ffdd4d19',
+        **{f'sdk/node-fs-async/{name}': EXTERNAL_PINS[name]
+           for name in ('host-abort-write.mjs', 'host-async-whole-fifo.mjs')},
+    })
+
 
 def check_packaged_fixtures(producer):
     members = {item['file']: item['sha256'] for item in producer['package']['members']}
@@ -108,11 +119,19 @@ def build(args, producer, handoff_ref, handoff):
     return public_c.build(args, producer, handoff_ref, handoff, SPEC, partial(compile_consumer, spec=SPEC))
 
 
-def verify_build(originals, build_ref, handoff_ref, handoff):
+def verify_build(originals, build_ref, handoff_ref, handoff, *, target=None):
     supply = record_path(handoff['supplier']['path']).parent.parent
     selected_file(originals, handoff['supplier'], supply / 'sdk/build.json')
     selected_file(originals, handoff['archive'], supply / 'sdk/artifacts/qaplet-sdk.zip')
-    producer, artifacts, fixtures = public_c.verify_build(originals, build_ref, handoff_ref, handoff, SPEC, driver=None)
+    spec = SPEC
+    if target in LINUX_TARGETS and handoff['source'] == ARCHIVED_LINUX_SOURCE:
+        selected_file(originals, build_ref, supply / SPEC.receipt)
+        report = originals.read(build_ref)
+        inventory = {*public_c.PUBLIC_ARCHIVES, *ARCHIVED_LINUX_SPEC.input_sources()}
+        if report['inputs'].keys() == inventory:
+            spec = ARCHIVED_LINUX_SPEC
+    producer, artifacts, fixtures = public_c.verify_build(
+        originals, build_ref, handoff_ref, handoff, spec, driver=None, archived_reviewed_inputs=spec is ARCHIVED_LINUX_SPEC)
     require(producer['controlled_probe'] is False, 'Native async files require the ordinary SDK')
     check_packaged_fixtures(producer)
     return producer, artifacts, fixtures
@@ -278,7 +297,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     verify_receipt_lineage(lane, handoff_ref, handoff)
     require(same_actual_leaf(originals.file(lane['lineage']), originals.file(handoff_ref)),
             'Async file lane refers to a different supply receipt')
-    producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff)
+    producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff, target=target)
     check_ci_commit(producer, lane)
     require((lane['ci'] is None) == (producer['ci'] is None), 'Async file lane CI provenance differs')
     if lane['ci'] is not None:

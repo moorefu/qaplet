@@ -43,8 +43,8 @@ WIN_CAPTURE = (
     b'close process exited code=1 wait_executor=held processes=1 retained=1 helpers=1\n'
     b'close drive wait=0 reason=2\n'
     b'close drive wait=10 reason=2\n'
-    b'close quiesce wait=0 reason=2 destroy=4 native=cleaning helpers=1\n'
-    b'close quiesce wait=10 reason=2 destroy=4 native=cleaning helpers=1\n'
+    b'close quiesce wait=0 elapsed_ms=0.025 reason=2 destroy=4 native=cleaning helpers=1\n'
+    b'close quiesce wait=100 elapsed_ms=104.500 reason=2 destroy=4 native=cleaning helpers=1\n'
     b'close wait executor released\n'
     b'close destroy=0 native=quiescent child_handles=0 processes=0 shared_io=0\n'
 )
@@ -199,6 +199,17 @@ class ChildSDKReplayContract(unittest.TestCase):
         stdout.write_bytes(stdout.read_bytes().replace(b'retained=1', b'retained=0', 1))
         command['logs']['stdout'] = identity(stdout)
         self.assert_refuses(HELD)
+
+    def test_windows_quiesce_rejects_a_finite_wait_that_returned_immediately(self):
+        command = self.lane['cases'][HELD]['command']
+        stdout = Path(command['stdout_log'])
+        changed = stdout.read_bytes().replace(b'104.500', b'0.005')
+        stdout.write_bytes(changed)
+        command['logs']['stdout'] = identity(stdout)
+        command['capture']['observed_temporary_bytes']['stdout'] = len(changed)
+        result = self.replay()['cases']
+        self.assertEqual(set(result['pass']), WINDOWS_CASES.keys())
+        self.assertIn('elapsed quiesce waits', result['nonpassing'][HELD]['reason'])
 
     def test_another_successful_route_cannot_score_retirement(self):
         case = '37-execfile-sdk-retirement'

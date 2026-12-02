@@ -30,6 +30,7 @@ import m3_cjs_root_metadata
 import m3_child_sdk_c
 import m3_commander_host
 import m3_exception_c
+import m3_exit_finish
 import m3_exit_finish_c
 import m3_execution_c
 import m3_files_c
@@ -734,13 +735,27 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
                 and not case.get('c_route') and not case.get('native_route')}
+    # Oracle collection certifies custody of this declared diagnostic difference.
+    # The required compatibility case remains nonpassing in the matrix.
+    unsettled = m3_exit_finish.UNSETTLED_CASE
+    differences = {}
+    if unsettled in expected:
+        observed = row['oracle'].get('expected_differences', {}).get(unsettled, {})
+        if (observed.get('status'), observed.get('comparison_status'), observed.get('comparison'),
+                observed.get('execution')) == ('expected_difference', 'expected_difference', 'mismatch', 'fail') \
+                and observed.get('parity') is False:
+            differences[unsettled] = {unsettled: observed}
     require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
-            not row['oracle']['errors'] and not row['cases']['nonpassing'] and
-            expected and set(row['cases']['pass']) == expected,
+            not row['oracle']['errors'] and row['cases']['nonpassing'] == differences and
+            expected and set(row['cases']['pass']) == expected - {unsettled} and
+            (unsettled not in expected or unsettled in differences),
             'Native Oracle original replay did not reproduce all selected public contracts')
     suites = row['oracle']['replayed_suites']
-    require(set(suites) == selected and all(cases and set(cases.values()) == {'pass'} for cases in suites.values()),
-            'Native Oracle original replay did not reproduce every suite case')
+    require(set(suites) == selected and all(
+        cases and all(status == ('expected_difference' if suite == m3_exit_finish.SUITE and name in differences
+                                 else 'pass') for name, status in cases.items())
+        for suite, cases in suites.items()
+    ), 'Native Oracle original replay did not reproduce every suite case')
 
 
 def oracle_inputs(args):

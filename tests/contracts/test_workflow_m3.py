@@ -728,6 +728,8 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
+        from m3_exit_finish import STRONG_SUITE, SUITE, UNSETTLED_CASE
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / 'oracle'
@@ -760,8 +762,14 @@ class M3WorkflowContract(unittest.TestCase):
             with patch.object(m3_ci, 'invoke', side_effect=write_replay):
                 with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                     m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
-                row['cases']['pass'] = required
+                self.assertIn(UNSETTLED_CASE, required)
+                observed = {'status': 'expected_difference', 'comparison_status': 'expected_difference',
+                            'comparison': 'mismatch', 'execution': 'fail', 'parity': False}
+                row['cases']['pass'] = [case for case in required if case != UNSETTLED_CASE]
+                row['cases']['nonpassing'] = {UNSETTLED_CASE: {UNSETTLED_CASE: observed}}
+                row['oracle']['expected_differences'] = {UNSETTLED_CASE: observed}
                 row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
+                row['oracle']['replayed_suites'][SUITE][UNSETTLED_CASE] = 'expected_difference'
                 builtin_raw = row['oracle']['replayed_suites'][capability_suite] = {
                     '04-builtin-common': 'pass', '04-builtin-missing-export': 'pass',
                 }
@@ -786,7 +794,13 @@ class M3WorkflowContract(unittest.TestCase):
                     m3_ci.verify_oracle_lane(args, bad_builtin, root, lineage, acquired, root / 'index.json', {})
                 builtin_raw['04-builtin-common'] = 'pass'
 
-                from m3_exit_finish import STRONG_SUITE
+                unexpected = root / 'mismatched-custom-diagnostic'
+                unexpected.mkdir()
+                observed['status'] = 'fail'
+                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                    m3_ci.verify_oracle_lane(args, unexpected, root, lineage, acquired, root / 'index.json', {})
+                observed['status'] = 'expected_difference'
+
                 row['oracle']['replayed_suites'][STRONG_SUITE]['19-strong-sync'] = 'invalid'
                 third = root / 'invalid-unmapped-case'
                 third.mkdir()

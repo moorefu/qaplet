@@ -1744,9 +1744,11 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                 self.assertEqual(row["route"]["suite"], suite_name)
 
 
-    def prepare_raw_replay(self, suite, case_id, outputs=None, product_suffix=()):
-        case = next(entry for entry in json.loads(suite.read_bytes())["cases"] if entry["id"] == case_id)
-        fixture = suite.parent / case["fixture"]
+    def prepare_raw_replay(self, suite, case_id, outputs=None, product_suffix=(), *, cases=None, fixture_root=None):
+        if cases is None:
+            cases = json.loads(suite.read_bytes())["cases"]
+        case = next(entry for entry in cases if entry["id"] == case_id)
+        fixture = (fixture_root or suite.parent) / case["fixture"]
         original = identity(fixture)
         frozen = {fixture.relative_to(ROOT).as_posix(): original}
         row = {"platform": "win-x64", "fixture": original, "status": "match", "differences": [],
@@ -1795,6 +1797,33 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                                       "win-x64", root, frozen)
 
         return root, row, replay
+
+    def test_custom_unsettled_replay_preserves_the_exact_nonpassing_difference(self):
+        from m3_exit_finish import SUITE, UNSETTLED_CASE, native_cases
+
+        suite = ROOT / SUITE
+        cases = native_cases(json.loads(suite.read_bytes()), "win-x64", include_unsettled=True)
+        case = next(item for item in cases if item["id"] == UNSETTLED_CASE)
+        outputs = {case["files"][0]: b"before:-1:-1\nexit:-1:-1\n"}
+        _, row, replay = self.prepare_raw_replay(suite, UNSETTLED_CASE, outputs, cases=cases,
+                                                  fixture_root=ROOT / "tests/fixtures")
+        row.update({key: case[key] for key in ("api", "option", "contract", "known_difference")})
+        row.update(status="expected_difference", differences=["stderr"], signed_application_code=-1, parity=False)
+        for role in ("oracle", "product"):
+            command = row[role]["command"]
+            command["exit_code"] = 4294967295
+            if role == "product":
+                stderr = Path(command["stderr_log"])
+                stderr.write_bytes(b"qaplet: UNSETTLED_ENTRY\n")
+                command["logs"]["stderr"] = identity(stderr)
+        result = replay()
+        self.assertEqual(result["status"], "expected_difference", result)
+        self.assertEqual((result["comparison"], result["execution"], result["parity"]), ("mismatch", "fail", False))
+        for role in ("oracle", "product"):
+            raw = result["raw"][role]
+            self.assertEqual(raw["exit_code"], 4294967295)
+            self.assertEqual(raw["stdout"], row[role]["command"]["logs"]["stdout"])
+            self.assertEqual(raw["stderr"], row[role]["command"]["logs"]["stderr"])
 
     def test_checkpoint_replay_requires_real_first_error_and_absent_owned_file(self):
         suite = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"

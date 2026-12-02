@@ -36,7 +36,13 @@ DYLD = '/usr/lib/dyld'
 CACHE_DIRECTORY = '/System/Library/dyld'
 CRYPTEX_PREFIXES = ('/System/Volumes/Preboot/Cryptexes/OS', '/private/preboot/Cryptexes/OS',
                     '/System/Cryptexes/OS')
+DARWIN_CACHE_DIRECTORIES = (CACHE_DIRECTORY, *(prefix + CACHE_DIRECTORY for prefix in CRYPTEX_PREFIXES))
+DARWIN_DYLD_SOURCES = (DYLD, *(prefix + DYLD for prefix in CRYPTEX_PREFIXES))
 DARWIN_CACHE_LIMIT = 6 << 30
+DARWIN_CUSTODY_LIMIT = 64 << 20
+DARWIN_INPUTS = 'system-runtime'
+DARWIN_HASH = 'system-runtime-source-hashes'
+SHASUM = '/usr/bin/shasum'
 ENVIRONMENT = {'cleared': list(NODE_ENVIRONMENT_VARIABLES), 'cleared_prefixes': ['LD_', 'DYLD_'],
                'overrides': {'LC_ALL': 'C', 'LANG': 'C'}}
 CONTROL_MARKER = 'control-cwd.txt'
@@ -52,6 +58,8 @@ def capture(directory, argv, *, cwd=None):
         marker.write_bytes(str(directory).encode('utf-8'))
     env = {key: value for key, value in node_environment().items()
            if not key.startswith(tuple(ENVIRONMENT['cleared_prefixes']))}
+    if argv[0] == SHASUM:
+        env = {'PATH': '/usr/bin:/bin'}
     env.update(ENVIRONMENT['overrides'])
     command = node_oracle.supervised(argv, directory, TIMEOUT, env, LIMIT, 'regular-files', cwd=cwd)
     if marker is not None:
@@ -186,19 +194,53 @@ def darwin_cache_name(name, target):
 
 
 def darwin_cache(target):
-    for name in (CACHE_DIRECTORY, *(prefix + CACHE_DIRECTORY for prefix in CRYPTEX_PREFIXES)):
+    for name in DARWIN_CACHE_DIRECTORIES:
         directory = Path(name)
         if directory.is_dir():
-            members = sorted(p for p in directory.iterdir() if darwin_cache_name(p.name, target) and p.is_file())
+            canonical = directory.resolve(strict=True)
+            if str(canonical) not in DARWIN_CACHE_DIRECTORIES:
+                continue
+            members = sorted(p for p in canonical.iterdir()
+                             if darwin_cache_name(p.name, target) and p.is_file())
             if any('.' not in p.name for p in members):
-                return directory.resolve(strict=True), members
+                return canonical, members
     raise ValueError('Native Darwin shared-cache files are unavailable for the owned-root preflight')
 
 
+def darwin_custody_names(runtime):
+    names = []
+    remaining = DARWIN_CUSTODY_LIMIT
+    for name in sorted(runtime, key=lambda name: (name != DYLD, name)):
+        size = fingerprint(runtime[name]['source'])['size_bytes']
+        if size <= remaining:
+            names.append(name)
+            remaining -= size
+    return names
+
+
+def darwin_hash_argv(runtime, names):
+    return [SHASUM, '-a', '256', *(runtime[name]['source']['path'] for name in names)]
+
+
+def retain_darwin_inputs(directory, runtime, row, controls):
+    retained = row['retained_runtime'] = {}
+    names = darwin_custody_names(runtime)
+    if names:
+        for name in names:
+            ref = runtime[name]['source']
+            path = directory / DARWIN_INPUTS / name.lstrip('/')
+            path.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(ref['path'], path)
+            physical_file(path, directory)
+            retained[name] = identity(path)
+            require(fingerprint(retained[name]) == fingerprint(ref), 'Darwin retained system input changed: ' + name)
+        controls[DARWIN_HASH] = capture(directory / DARWIN_HASH, darwin_hash_argv(runtime, names))
+
+
 @contextmanager
-def darwin_runtime(directory, roots, target, row):
-    # Keep only identities and observations after the children exit. Large
-    # host system assets are temporary and outside the uploaded root payloads.
+def darwin_runtime(directory, roots, target, row, controls):
+    # Bootstrap copies leave the chroots after execution. Small inputs also
+    # have separate raw archive members and a native source hash observation.
     runtime = row['runtime'] = {}
     cache, members = darwin_cache(target)
     row['cache_source_directory'] = str(cache)
@@ -212,6 +254,10 @@ def darwin_runtime(directory, roots, target, row):
         for name, path in sources.items():
             source = path.resolve(strict=True)
             require(stat.S_ISREG(source.stat().st_mode), 'Darwin system runtime must be a regular file')
+            if name == DYLD:
+                require(str(source) in DARWIN_DYLD_SOURCES, 'Darwin dyld source differs from the system loader')
+            else:
+                require(source == cache / path.name, 'Darwin shared-cache source escaped the canonical directory')
             original = identity(source)
             before = {}
             for root in roots.values():
@@ -227,6 +273,7 @@ def darwin_runtime(directory, roots, target, row):
                 before[root.name] = identity(dest)
                 require(fingerprint(before[root.name]) == fingerprint(original), 'Darwin host runtime copy changed')
             runtime[name] = {'source': original, 'before': before}
+        retain_darwin_inputs(directory, runtime, row, controls)
         yield
         for name, member in runtime.items():
             member['after'] = {side: identity(root / name.lstrip('/')) for side, root in roots.items()}
@@ -313,7 +360,7 @@ def collect(directory, target, product, loader, oracle, flags):
                 for name, member in detail['runtime'].items():
                     member['after'] = identity(roots['oracle'] / name.lstrip('/'))
             else:
-                with darwin_runtime(directory, roots, target, detail):
+                with darwin_runtime(directory, roots, target, detail, commands):
                     collect_posix(directory, target, roots, rows, flags, privilege, commands)
     except (OSError, ValueError) as error:
         detail['failure'] = str(error)
@@ -413,6 +460,7 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         result = replay_case(originals, lane, root, target, flags, product, loader)
     except CASE_REPLAY_ERRORS as error:
         result = {'status': 'fail', 'reason': str(error)}
+    result['root_observations'] = lane['root_observations']
     return {'ordinary': {CASE: result}}
 
 
@@ -431,9 +479,9 @@ def replay_case(originals, lane, root, target, flags, product, loader):
     local_root = originals.path(str(root))
     owned_directory(originals, root, local_root, directory)
     files = set()
-    tool_commands, modes, alias_ids = [], {}, set()
+    tool_commands, modes, alias_ids, provisioning = [], {}, set(), None
     if target != 'win-x64':
-        tool_commands.extend(replay_posix(originals, root, directory, target, detail, controls, rows, flags, files))
+        tool_commands, provisioning = replay_posix(originals, root, directory, target, detail, controls, rows, flags, files)
     else:
         require(not detail and not controls and rows['product']['drive'] != rows['oracle']['drive'],
                 'Windows fixture must reserve independent drive aliases')
@@ -461,7 +509,12 @@ def replay_case(originals, lane, root, target, flags, product, loader):
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *tool_commands,
                                                 *(row['command'] for row in rows.values())])
     route = 'owned drive aliases' if target == 'win-x64' else detail['privilege']['mode']
-    return {'status': 'pass', 'route': route, 'modes': modes}
+    result = {'status': 'pass', 'route': route, 'modes': modes}
+    if provisioning is not None:
+        result['provisioning'] = provisioning
+        if provisioning['missing']:
+            result.update(status='fail', reason='Missing independently retained Darwin bootstrap inputs')
+    return result
 
 
 def replay_payload(originals, cwd, local, row, expected, runtime, files):
@@ -524,8 +577,11 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
             require(observed == (b'', b''), 'Linux mapped namespace preflight must be silent')
         else:
             replay_namespace_rejection(originals, namespace, root, work, target, argv, files)
-    else:
-        verify_darwin_runtime(directory, target, detail)
+    provisioning = None
+    if target.startswith('darwin-'):
+        provisioning, hashes = verify_darwin_runtime(originals, root, directory, target, detail, controls, files)
+        if hashes is not None:
+            commands.append(hashes)
     probe = controls['root-probe']
     commands.append(probe)
     argv = [*chroot_prefix(target, privilege), str(directory / 'oracle'), '/node', *flags, '-p', PROBE]
@@ -533,7 +589,11 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
     require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
     require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),
             'Owned root assertions ran before runtime provisioning preflight')
-    return commands
+    if provisioning is not None:
+        require(hashes is None or interval(hashes)[1] <= interval(probe)[0],
+                'Darwin source hashes must precede the provisioning probe')
+        provisioning['root_probe'] = probe['logs']
+    return commands, provisioning
 
 
 def replay_namespace_rejection(originals, command, root, work, target, argv, files):
@@ -565,9 +625,11 @@ def verify_linux_runtime(originals, root, directory, target, detail, commands, f
                 'ELF dependency source is not a system library: ' + name)
 
 
-def verify_darwin_runtime(directory, target, detail):
-    source_directory = record_path(detail['cache_source_directory'])
-    require(source_directory.is_absolute() and source_directory.parts[1] == 'System',
+def verify_darwin_runtime(originals, root, directory, target, detail, controls, files):
+    from m3_native_matrix import mutation_tree_entries, owned_directory
+
+    source_directory = detail['cache_source_directory']
+    require(source_directory in DARWIN_CACHE_DIRECTORIES,
             'Darwin native shared cache is outside the system runtime directories')
     runtime = detail['runtime']
     require(DYLD in runtime and 1 < len(runtime) <= 64, 'Missing Darwin dyld or native cache members')
@@ -576,10 +638,10 @@ def verify_darwin_runtime(directory, target, detail):
         if name != DYLD:
             path = PurePosixPath(name)
             require(str(path.parent) == CACHE_DIRECTORY and darwin_cache_name(path.name, target)
-                    and record_path(row['source']['path']) == source_directory / path.name,
+                    and row['source']['path'] == source_directory + '/' + path.name,
                     'Darwin native cache member differs')
         else:
-            require(record_path(row['source']['path']).is_absolute(), 'Darwin dyld source path must be absolute')
+            require(row['source']['path'] in DARWIN_DYLD_SOURCES, 'Darwin dyld source differs from the system loader')
         ref = fingerprint(row['source'])
         require(re.fullmatch('[0-9a-f]{64}', ref['sha256']) and ref['size_bytes'] > 0,
                 'Darwin runtime source identity must include size and SHA-256')
@@ -593,3 +655,31 @@ def verify_darwin_runtime(directory, target, detail):
     require(0 < sum(sizes) <= DARWIN_CACHE_LIMIT and
             any('.' not in PurePosixPath(name).name for name in runtime if name != DYLD),
             'Darwin runtime copy budget or base cache proof differs')
+    retained = detail.get('retained_runtime', {})
+    command = controls.get(DARWIN_HASH)
+    observed = {'retained': retained, 'missing': sorted(runtime.keys() - retained.keys())}
+    if 'retained_runtime' not in detail:
+        require(command is None, 'Darwin source hashes do not bind retained runtime bytes')
+        return observed, None
+    names = darwin_custody_names(runtime)
+    require(retained.keys() == set(names) and (command is not None) == bool(names),
+            'Darwin retained runtime source inventory differs')
+    if not names:
+        return observed, None
+    raw = directory / DARWIN_INPUTS
+    local = owned_directory(originals, root, originals.path(str(root)), raw)
+    occupied = {name.lstrip('/') for name in names}
+    parents = {parent.as_posix() + '/' for name in occupied for parent in PurePosixPath(name).parents if parent.parts}
+    require(mutation_tree_entries(local).keys() == occupied | parents, 'Unexpected retained Darwin runtime member')
+    for name in names:
+        retained_ref, source_ref = retained[name], runtime[name]['source']
+        require(fingerprint(retained_ref) == fingerprint(source_ref), 'Darwin retained input identity differs: ' + name)
+        leaf = name.lstrip('/')
+        read_leaf(originals, retained_ref, raw / leaf, local / leaf, files, DARWIN_CUSTODY_LIMIT)
+    argv = darwin_hash_argv(runtime, names)
+    output, stderr = replay_control(originals, command, root, directory / DARWIN_HASH, target, argv, files)
+    expected = ''.join(f"{runtime[name]['source']['sha256']}  {runtime[name]['source']['path']}\n"
+                       for name in names).encode('ascii')
+    require(output == expected and not stderr, 'Darwin system source hash observation differs')
+    observed['source_hashes'] = command['logs']
+    return observed, command

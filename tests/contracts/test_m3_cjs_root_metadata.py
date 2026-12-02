@@ -2,7 +2,7 @@
 """Guard native CommonJS root metadata coverage."""
 import json
 import platform
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tempfile
 import unittest
@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
-from m3_cjs_root_metadata import capture, replay_control
+from m3_cjs_root_metadata import capture, replay_control, verify_darwin_runtime
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 
 
@@ -29,6 +29,31 @@ class NativeCjsRootMetadata(unittest.TestCase):
         self.assertIn('--target ${{ matrix.target }}', step['run'])
         self.assertIn('--oracle-receipt out/m3-ci/oracle/acquisition.json', step['run'])
         self.assertNotIn('continue-on-error', step)
+
+    def test_darwin_system_paths_are_exact_and_receipt_only_cache_does_not_prove_custody(self):
+        directory = PurePosixPath('/runner/11-root-metadata')
+        system = '/private/preboot/Cryptexes/OS/System/Library/dyld'
+        dyld = '/usr/lib/dyld'
+        cache = '/System/Library/dyld/dyld_shared_cache_arm64e'
+        runtime = {}
+        for dest, src in ((dyld, dyld), (cache, system + '/dyld_shared_cache_arm64e')):
+            identity = {'size_bytes': 1024, 'sha256': 'a' * 64}
+            copies = {side: {**identity, 'path': str(directory / side / dest.lstrip('/'))}
+                      for side in ('product', 'oracle')}
+            runtime[dest] = {'source': {**identity, 'path': src}, 'before': copies, 'after': copies}
+        detail = {'runtime': runtime, 'cache_source_directory': system}
+        originals = Originals([])
+        observed, command = verify_darwin_runtime(originals, directory.parent, directory, 'darwin-arm64',
+                                                  detail, {}, set())
+        self.assertEqual(observed['retained'], {})
+        self.assertEqual(set(observed['missing']), {dyld, cache})
+        self.assertIsNone(command)
+        runtime[dyld]['source']['path'] = '/tmp/dyld'
+        with self.assertRaisesRegex(ValueError, 'Darwin dyld source differs'):
+            verify_darwin_runtime(originals, directory.parent, directory, 'darwin-arm64', detail, {}, set())
+        detail['cache_source_directory'] = '/System/user-chosen/dyld'
+        with self.assertRaisesRegex(ValueError, 'outside the system runtime directories'):
+            verify_darwin_runtime(originals, directory.parent, directory, 'darwin-arm64', detail, {}, set())
 
     def test_file_only_transport_preserves_bounded_control_capture(self):
         system = platform.system()

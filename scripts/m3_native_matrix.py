@@ -1966,6 +1966,8 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                 "Reported Console pipe orders differ from verified observations")
         result["status"] = "pass" if status in ("match", "expected_difference") else "fail"
         if custom_unsettled:
+            result.update(status="expected_difference" if status == "expected_difference" else "fail",
+                          comparison="mismatch", execution="fail")
             require(row.get("signed_application_code") == result.get("signed_application_code")
                     and row.get("parity") is result.get("parity"),
                     "Observed custom unsettled signed code differs")
