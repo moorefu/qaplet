@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 
 from foundation import host_facts
 import node_oracle
-from workflow_support import guard_evidence_outputs, identity, now, write_json
+from workflow_support import guard_evidence_outputs, identity, now, parse_evidence_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'examples/commander-transform.mjs'
@@ -155,7 +155,7 @@ def evaluate_output(case, side, command, fixture, stdout, stderr, output_bytes, 
     fields = expected_fields = path_spelling = None
     if fixture == FILE_ERRORS:
         try:
-            fields = json.loads(stdout)
+            fields = parse_evidence_json(stdout)
         except ValueError:
             pass
         observed_path = None

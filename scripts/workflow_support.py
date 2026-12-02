@@ -10,6 +10,18 @@ import uuid
 from evidence import read_json
 
 
+def parse_evidence_json(raw):
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key: " + key)
+            result[key] = value
+        return result
+
+    return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw, object_pairs_hook=unique_keys)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 

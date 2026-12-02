@@ -115,7 +115,7 @@ def endurance_inputs(args, seed):
     require(host['source'] == recipe['git_commit'] and host['recipe'] == recipe['sha256'] and
             same(host['archive'], producer['package']) and same(host['supplier'], checked(args.supplier)),
             'External endurance Host and selected supplier differ')
-    verify_endurance_source(host)
+    verify_endurance_source(host, product_source=getattr(args, 'product_source', None))
     checked(args.endurance.parent / SOURCE.name, host['host_source'])
     require(seed.read_bytes() == SEED, 'Unexpected mixed binary input')
     capture = product_root(args) / 'tests/fixtures/sdk/m3-guest-node.sh'

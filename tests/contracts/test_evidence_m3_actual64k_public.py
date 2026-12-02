@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -36,8 +37,8 @@ class Actual64kPublicSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             selection = {lane: {"manifest": original(root / lane / "manifest.json", {"lane": lane}),
-                                "guest_report": original(root / lane / "guest.json", {"report_id": lane})}
+                                "guest_report": original(root / lane / "guest.json", {"report_id": str(uuid4())})}
                          for lane in ("public", "checkpoint", "mixed-c")}
-            original(root / "mixed-c" / "guest.json", {"report_id": "mixed-C"})
+            original(root / "mixed-c" / "guest.json", {"report_id": str(uuid4())})
             with self.assertRaisesRegex(ValueError, "original SHA-256/size mismatch: guest.json"):
                 self.verify(selection, root)

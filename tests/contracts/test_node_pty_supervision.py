@@ -325,6 +325,39 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.assert_retired(pid, sid)
 
 
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'requires a Linux pidfd for stable orphan observation')
+    def test_watchdog_retires_same_group_descendant_ignoring_hangup(self):
+        log = self.directory / 'terminal.log'
+        program = (SESSION_PROBE + 'import signal\n'
+                   'if os.fork() == 0:\n'
+                   '    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
+                   '    Path("descendant.pending").write_text(str(os.getpid()), encoding="utf-8")\n'
+                   '    os.replace("descendant.pending", "descendant.txt")\n'
+                   '    signal.pause()\n'
+                   'signal.pause()\n')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True), \
+                patch.object(node_tty_pty, 'PTY_WATCHDOG_SECONDS', .75):
+            result = node_tty_pty.run([sys.executable, '-c', program], log, 'host', cwd=self.directory)
+
+        pid, sid, _, _ = self.session_ids()
+        descendant = int((self.directory / 'descendant.txt').read_text(encoding='utf-8'))
+        try:
+            endpoint = os.pidfd_open(descendant)
+        except ProcessLookupError:
+            pass
+        else:
+            try:
+                self.assertTrue(select.select([endpoint], [], [], 2)[0], 'same-group descendant survived watchdog')
+            finally:
+                if not select.select([endpoint], [], [], 0)[0]:
+                    signal.pidfd_send_signal(endpoint, signal.SIGKILL)
+                os.close(endpoint)
+        self.assertTrue(result['checks']['process_reaped'])
+        self.assertEqual(result['exit_code'], -signal.SIGKILL)
+        self.assertEqual(result['forced_group_actions'],
+                         [{'operation': 'killpg', 'pgid': sid, 'signal': 'SIGKILL', 'result': 0}])
+        self.assert_retired(pid, sid)
+
     def test_closing_the_observer_endpoint_reaps_a_still_blocked_application(self):
         import pty
 
@@ -344,6 +377,9 @@ class PtySessionRetirementTests(unittest.TestCase):
             self.assertIsNone(child.poll())
         finally:
             child.close()
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertEqual(child.forced_group_actions,
+                         [{'operation': 'killpg', 'pgid': sid, 'signal': 'SIGKILL', 'result': 0}])
         self.assert_retired(pid, sid)
 
     @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'requires a Linux pidfd for stable orphan observation')
@@ -368,6 +404,10 @@ class PtySessionRetirementTests(unittest.TestCase):
             self.assertTrue(select.select([app], [], [], 2)[0], 'application survived the holder')
             self.assertIn('holder', cleanup['error'])
             self.assertIsNone(terminal.child.returncode)
+            self.assertFalse(cleanup['process_reaped'])
+            self.assertTrue(cleanup['supervisor_killed'])
+            self.assertEqual(cleanup['forced_group_actions'],
+                             [{'operation': 'killpg', 'pgid': sid, 'signal': 'SIGKILL', 'result': 0}])
             self.assert_retired(sid)
 
 

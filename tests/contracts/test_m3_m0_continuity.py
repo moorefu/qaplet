@@ -5,10 +5,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from uuid import uuid4
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from evidence_m3_m0_continuity import verify_m0_continuity
+import core_gate
+from evidence_m3_m0_continuity import ROOT, verify_m0_continuity
+from workflow_support import identity
 
 SOURCE = "a" * 40
 RUN = 101
@@ -63,22 +66,59 @@ class M0Continuity(unittest.TestCase):
         self.selection.write_text(json.dumps(selection), encoding="utf-8")
         self.write_original(raw_inner)
 
-    def write_original(self, inner):
+    def write_original(self, inner, *, duplicate=None):
+        manifest = json.dumps(self.manifest)
+        catalogue = json.dumps({"total_count": 1, "artifacts": [self.inner]})
+        if duplicate == "embedded-manifest":
+            manifest = manifest.replace('"profile":', '"profile": "wrong", "profile":')
+        if duplicate == "embedded-catalogue":
+            catalogue = catalogue.replace('"name":', '"name": "wrong", "name":')
         with zipfile.ZipFile(self.full, "w") as bundle:
-            bundle.writestr("manifest.json", json.dumps(self.manifest))
-            bundle.writestr("archives/provider-catalog.json", json.dumps({"total_count": 1, "artifacts": [self.inner]}))
+            bundle.writestr("manifest.json", manifest)
+            bundle.writestr("archives/provider-catalog.json", catalogue)
             if inner is not None:
                 bundle.writestr("archives/2.zip", inner)
         external = provider_row(1, f"m0-full-core-{SOURCE}", self.full.read_bytes())
         self.catalogue.write_text(json.dumps({"total_count": 1, "artifacts": [external]}), encoding="utf-8")
 
     def verify(self):
-        return verify_m0_continuity(self.selection, self.catalogue, self.full, self.m3)
+        return verify_m0_continuity(self.selection, self.catalogue, self.full, self.m3, product_source=ROOT)
 
     def test_source_join_rejects_a_different_m3_commit(self):
         self.m3["provider"]["source_commit"] = "b" * 40
         with self.assertRaisesRegex(ValueError, "M0 Full.*same product source"):
             self.verify()
+
+    def test_rejects_duplicate_keys_in_selected_and_embedded_json(self):
+        for original, key in (("external-catalogue", "name"), ("selected-manifest", "profile"),
+                              ("embedded-manifest", "profile"), ("embedded-catalogue", "name")):
+            with self.subTest(original=original):
+                self.write_original(self.inner_archive.read_bytes(), duplicate=original)
+                path = self.catalogue if original == "external-catalogue" else self.selection
+                clean = path.read_text(encoding="utf-8")
+                if original in ("external-catalogue", "selected-manifest"):
+                    path.write_text(clean.replace(f'"{key}":', f'"{key}": "wrong", "{key}":', 1), encoding="utf-8")
+                try:
+                    with self.assertRaisesRegex(ValueError, "Duplicate JSON key: " + key):
+                        self.verify()
+                finally:
+                    path.write_text(clean, encoding="utf-8")
+
+    def test_core_guest_uses_selected_product_source(self):
+        source = self.root / "product"
+        lock = source / "guests/arm64.lock.json"
+        lock.parent.mkdir(parents=True)
+        lock.write_bytes(b"{}")
+        guest = self.root / "guest.json"
+        guest.write_text(json.dumps({"schema_version": 1, "report_kind": "arm64-guest", "status": "pass",
+                                     "report_id": str(uuid4()), "host": {}, "guest": {"page_size": 8192}, "qemu": {},
+                                     "guest_lock": identity(lock), "started_at": "2026-12-02T00:00:00Z",
+                                     "finished_at": "2026-12-02T00:00:01Z"}), encoding="utf-8")
+        manifest = {key: value for key, value in self.manifest.items() if key != "transports"}
+        with self.assertRaisesRegex(ValueError, "Guest lock identity mismatch"):
+            core_gate.Gate(manifest, self.root, {}).guest(identity(guest))
+        with self.assertRaisesRegex(ValueError, "Wrong guest page configuration"):
+            core_gate.Gate(manifest, self.root, {}, product_source=source).guest(identity(guest))
 
     def test_m3_job_summary_cannot_supply_the_product_identity(self):
         self.m3 = {"status": "pass", "scope": "native-summary", "source": SOURCE}
@@ -135,13 +175,13 @@ class M0Continuity(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "M0 Full Core replay failed"):
                     self.verify()
                 with self.assertRaisesRegex(ValueError, "path/name alias or mismatch"):
-                    verify_m0_continuity(self.selection, self.catalogue, older, self.m3)
+                    verify_m0_continuity(self.selection, self.catalogue, older, self.m3, product_source=ROOT)
 
     def test_current_full_breaks_timestamp_ties_by_provider_id(self):
         current, old, new = self.retry_originals("2026-12-02T11:00:00Z", "2026-12-02T11:00:00+00:00")
         self.write_catalogue([old, new])
         with self.assertRaisesRegex(ValueError, "M0 Full Core replay failed"):
-            verify_m0_continuity(self.selection, self.catalogue, current, self.m3)
+            verify_m0_continuity(self.selection, self.catalogue, current, self.m3, product_source=ROOT)
 
     def test_invalid_current_full_does_not_fall_back_to_older_original(self):
         _, old, current = self.retry_originals("2026-12-02T11:00:00Z", "2026-12-02T11:01:00Z")

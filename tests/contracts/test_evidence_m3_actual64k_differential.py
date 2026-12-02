@@ -36,9 +36,9 @@ class Actual64kDifferentialSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             lanes = {lane: {"manifest": original(root / lane / "manifest.json", {"lane": lane}),
-                            "guest_report": original(root / lane / "guest.json", {"report_id": lane})}
+                            "guest_report": original(root / lane / "guest.json", {"report_id": str(uuid4())})}
                      for lane in ("public", "signed-node")}
-            original(root / "signed-node/guest.json", {"report_id": "signed_node"})
+            original(root / "signed-node/guest.json", {"report_id": str(uuid4())})
             with self.assertRaisesRegex(ValueError, "original SHA-256/size mismatch: guest.json"):
                 self.verify({"lanes": lanes, "inputs": {}}, root)
 

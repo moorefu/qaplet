@@ -14,10 +14,10 @@ import subprocess
 import zipfile
 import zlib
 
-from ci_evidence import members, selection
+from ci_evidence import members, selection, unpack
 from evidence_store import metadata, physical
 from node_oracle import TARGETS
-from workflow_support import identity, normalized_evidence_path, read_json
+from workflow_support import identity, normalized_evidence_path, parse_evidence_json, read_json
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/m3-acceptance.yml"
@@ -108,11 +108,28 @@ def checked_identity(path, expected):
     return actual
 
 
+def freeze_source(repository, commit, output):
+    archive = output / "product-source.zip"
+    with archive.open("xb") as stream:
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "-c", "safe.directory=" + str(repository),
+             "-C", str(repository), "archive", "--format=zip", commit],
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
+            stdout=stream, stderr=subprocess.PIPE, timeout=60,
+        )
+    require(result.returncode == 0, "Could not read the exact product source from local Git")
+    source = output / "product"
+    unpack(archive, source, 8 * 1024**3)
+    return source
+
+
 def catalogue_rows(reference, base, *, allow_repeated_names=False):
     path = selected_file(reference["path"], base)
     original = checked_identity(path, reference)
-    catalogue = read_json(path)
-    require(identity(path) == original, "Provider catalogue changed during verification")
+    raw = path.read_bytes()
+    require(len(raw) == original["size_bytes"] and hashlib.sha256(raw).hexdigest() == original["sha256"],
+            "Provider catalogue changed during verification")
+    catalogue = parse_evidence_json(raw)
     rows = catalogue["artifacts"]
     require(isinstance(rows, list) and type(catalogue["total_count"]) is int
             and len(rows) == catalogue["total_count"], "Provider catalogue is incomplete")

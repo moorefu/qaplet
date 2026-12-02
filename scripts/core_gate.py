@@ -24,7 +24,8 @@ from foundation import ROOT, decode, now
 from native_io import REQUIRED as IO_REQUIRED, matches_contract
 from pages64k import REQUIRED as DEEP_REQUIRED
 from startup import CASES as STARTUP_CASES, evaluate_case, target_key, check_ci_commit
-from workflow_support import EvidencePaths, guard_evidence_outputs, normalized_evidence_path as normalized, write_evidence_report
+from workflow_support import (EvidencePaths, guard_evidence_outputs, normalized_evidence_path as normalized,
+                              parse_evidence_json, write_evidence_report)
 
 
 def require(condition, reason):
@@ -34,16 +35,6 @@ def require(condition, reason):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def parse_evidence_json(raw):
-    def unique_keys(pairs):
-        result = {}
-        for key, value in pairs:
-            require(key not in result, "Duplicate JSON key: " + key)
-            result[key] = value
-        return result
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
 
 
 def same(left, right):
@@ -436,12 +427,13 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
 
 
 class Gate:
-    def __init__(self, manifest, base, report):
+    def __init__(self, manifest, base, report, *, product_source=ROOT):
         require(isinstance(manifest, dict), "Evidence manifest must be an object")
         required = {"schema_version", "profile", "producers", "startup_reports", "io_reports", "pages64k_reports", "offline_report", "offline_recipe_comparison"}
         require(required <= set(manifest) <= required | {"transports", "path_mappings", "svc_reports"}, "Manifest has missing/unknown evidence selections")
         require(manifest.get("schema_version") == 1 and manifest.get("profile") == "full", "Full versioned evidence profile required")
         self.manifest, self.output = manifest, report
+        self.product_source = product_source
         self.evidence = Evidence(manifest, base)
         self.producers, self.artifacts, self.guests = {}, {}, {}
         self.coverage = {key: {"target": key, "startup": [], "io": []} for key in
@@ -724,7 +716,7 @@ class Gate:
             return self.guests[key]
         item = self.evidence.report(reference, "arm64-guest")
         self.ci(item, item["host"])
-        files, cases = verify_guest_transport(self.evidence, item, self.output)
+        files, cases = verify_guest_transport(self.evidence, item, self.output, product_source=self.product_source)
         facts = item["guest"]
         page = facts["page_size"]
         for family in guest_requirements(page)["families"]:
@@ -978,7 +970,7 @@ class Gate:
                      "Independent CI helper identities remain distinct."}
 
 
-def evaluate(input_manifest, guest_report=None):
+def evaluate(input_manifest, guest_report=None, *, product_source=ROOT):
     report = {"schema_version": 1, "report_kind": "m0-core-gate", "report_id": str(uuid.uuid4()), "scope": "full",
               "started_at": now(), "finished_at": None,
               "core": {"status": "fail", "errors": []}, "svc": {"status": "not_run", "reports": []}}
@@ -992,7 +984,7 @@ def evaluate(input_manifest, guest_report=None):
     try:
         manifest = read_json(Path(input_manifest))
         report["selected_inputs"] = manifest
-        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict)
+        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict, product_source=product_source)
         if guest_report is None:
             gate.run()
         else:

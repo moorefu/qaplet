@@ -117,6 +117,22 @@ class EnduranceTiming(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
             verify_endurance_source(producer)
 
+    def test_selected_workload_source_does_not_depend_on_the_live_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            host = source / SOURCE.relative_to(ROOT)
+            fixture = source / FIXTURE.relative_to(ROOT)
+            host.parent.mkdir(parents=True)
+            host.write_bytes(b"frozen Host source")
+            fixture.write_bytes(b"frozen JavaScript workload")
+            producer = {'source': 'a' * 40, 'host_source': identity(host), 'fixture': identity(fixture)}
+            verify_endurance_source(producer, product_source=source)
+            with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
+                verify_endurance_source(producer)
+            fixture.write_bytes(b"replaced JavaScript workload")
+            with self.assertRaisesRegex(ValueError, 'reviewed endurance'):
+                verify_endurance_source(producer, product_source=source)
+
     def test_retained_workload_pairs_are_scoped_to_the_original_supply(self):
         for source, files in (
             ('5fb8cacba47ee68d1279b97fccd84b6641831004', (

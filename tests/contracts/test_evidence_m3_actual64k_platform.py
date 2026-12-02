@@ -6,10 +6,14 @@ from pathlib import Path, PurePosixPath
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from evidence_m3_actual64k import LaneOriginals
+import evidence_m3_actual64k_platform as platform
 from evidence_m3_actual64k_platform import bind_transport_inputs, verify_platform
 from foundation import ROOT
 from m3_guest_node import LOADER, payload
@@ -21,7 +25,7 @@ def selected_pair(directory, lane):
     directory.mkdir()
     paths = {"manifest": directory / "manifest.json", "guest_report": directory / "guest.json"}
     for path in paths.values():
-        path.write_text(json.dumps({"report_id": lane}), encoding="utf-8")
+        path.write_text(json.dumps({"report_id": str(uuid4()), "lane": lane}), encoding="utf-8")
     return {key: identity(path) for key, path in paths.items()}
 
 
@@ -81,6 +85,49 @@ class Actual64kPlatformSelection(unittest.TestCase):
             lanes["platform-oracle"]["guest_report"] = lanes["platform-product"]["guest_report"]
             with self.assertRaisesRegex(ValueError, "from one original lane"):
                 self.verify(lanes, root)
+
+    def test_sidecar_replaced_after_identity_check_cannot_supply_semantics(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source, supply, oracle = (root / name for name in ("product", "supply", "oracle"))
+            for path in (oracle / platform.ORACLE_RECEIPT, supply / "tty-c/build.json",
+                         source / platform.guest_node.ORACLE_LIBRARY_LOCK.relative_to(ROOT),
+                         source / platform.platform.PYTHON_LOCK.relative_to(ROOT),
+                         source / platform.npm_inputs.LOCK.relative_to(ROOT), source / "guests/arm64.lock.json",
+                         source / "ubuntu-keyring.gpg", root / "input.orig"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"original")
+            args = SimpleNamespace(hosted_lineage=supply / "lineage.json", supplier=supply / "sdk/build.json")
+            lanes = {lane: selected_pair(root / lane, lane) for lane in platform.LANES}
+            ref = {**identity(root / "input.orig"), "path": "/original/input.orig"}
+            receipts = {
+                "python_report": {"metadata": [], "packages": [], "bundle": ref, "source": ref},
+                "oracle_libraries": {"packages": {}, "members": [], "metadata": {"release": ref, "index": ref}},
+                "npm_report": {"source_commit": "source"},
+            }
+            for replaced in receipts:
+                with self.subTest(replaced=replaced):
+                    inputs = {cache: str(root) for cache in platform.CACHES}
+                    for name, receipt in receipts.items():
+                        path = root / (name + ".json")
+                        path.write_text(json.dumps(receipt), encoding="utf-8")
+                        inputs[name] = identity(path)
+
+                    original_check = platform.checked_identity
+
+                    def replace_after_check(path, expected):
+                        result = original_check(path, expected)
+                        if path.name == replaced + ".json":
+                            path.write_text(json.dumps({**receipts[replaced], "changed": True}), encoding="utf-8")
+                        return result
+
+                    with patch.object(platform, "hosted_supplier", return_value=(args, {})), \
+                            patch.object(platform, "checked_identity", side_effect=replace_after_check), \
+                            patch.object(platform.platform, "UBUNTU_KEYRING", Path("ubuntu-keyring.gpg")):
+                        with self.assertRaisesRegex(ValueError, "Evidence SHA-256/size mismatch: .*" + replaced):
+                            verify_platform({"lanes": lanes, "inputs": inputs}, root, supply_root=supply,
+                                            product_source=source, supply_refs={}, handoff={"source": "source"},
+                                            provider={}, toolchain_archive=None, oracle_root=oracle)
 
     def test_rejects_changed_selected_guest_bytes(self):
         with TemporaryDirectory() as directory:

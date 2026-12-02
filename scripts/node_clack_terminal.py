@@ -12,7 +12,7 @@ from tempfile import TemporaryFile
 import time
 
 from foundation import host_facts
-from node_tty_pty import (PtySessionChild, capture_pty, drain_pty, launch_pty, observe_retired_terminal,
+from node_tty_pty import (PtySessionChild, capture_pty, drain_pty, kill_pty_group, launch_pty, observe_retired_terminal,
                           terminal_mode, write_pty)
 from workflow_support import identity, write_json
 
@@ -147,10 +147,9 @@ class PosixTerminal:
         self.actions.append({'operation': 'kill', 'pid': self.child.pid, 'signal': signum.name})
 
     def finish(self):
-        import signal
-
         killed = False
         held_session = isinstance(self.child, PtySessionChild)
+        forced_group_actions = self.child.forced_group_actions if held_session else []
         deadline = time.monotonic() + PTY_REAP_SECONDS
         after = flags = error = None
         usable = False
@@ -159,9 +158,7 @@ class PosixTerminal:
                 if held_session:
                     killed = self.child.kill()
                 else:
-                    with suppress(ProcessLookupError):
-                        os.killpg(self.child.pid, signal.SIGKILL)
-                        killed = True
+                    killed = kill_pty_group(self.child.pid, forced_group_actions)
             self.child.wait(timeout=max(0, deadline - time.monotonic()))
             after, flags, usable, error = observe_retired_terminal(
                 self.master, self.slave, self.output, b'CLACK-BORROWER\n', deadline)
@@ -184,7 +181,10 @@ class PosixTerminal:
                 finally:
                     os.close(self.master)
                     os.close(self.slave)
-        cleanup = {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
+        killed |= any(action['result'] == 0 for action in forced_group_actions)
+        cleanup = {'supervisor_killed': killed, 'forced_group_actions': forced_group_actions,
+                   'process_reaped': self.child.returncode is not None,
+                   'modes_before_raw_after': [self.before, self.raw, after],
                    'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
                    'borrower_usable': usable}
         if error is not None:

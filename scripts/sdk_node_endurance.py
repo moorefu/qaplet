@@ -119,10 +119,11 @@ def values(row, keys):
     return tuple(row[key] for key in keys)
 
 
-def verify_endurance_source(producer):
-    expected = tuple(values(identity(path), ('sha256', 'size_bytes')) for path in (SOURCE, FIXTURE))
+def verify_endurance_source(producer, *, product_source=None):
+    root = ROOT if product_source is None else product_source
+    expected = tuple(values(identity(root / path.relative_to(ROOT)), ('sha256', 'size_bytes')) for path in (SOURCE, FIXTURE))
     supplied = tuple(values(producer[name], ('sha256', 'size_bytes')) for name in ('host_source', 'fixture'))
-    require(supplied == expected or supplied == HISTORICAL_WORKLOADS.get(producer['source']),
+    require(supplied == expected or (product_source is None and supplied == HISTORICAL_WORKLOADS.get(producer['source'])),
             'Producer must use the reviewed endurance Host source and JavaScript fixture')
 
 

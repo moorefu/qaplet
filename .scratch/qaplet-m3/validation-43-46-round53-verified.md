@@ -18,6 +18,8 @@ Linux ARM64 通过 Commander Host 的栈预算用例。两种 x64 主机的 `20-
 
 两个 macOS 的已签名 Node 在独立根内执行探针及 `--version` 时均以 `SIGKILL` 结束，stdout 与 stderr 均为空。相同的复制 Node 在根外正常输出 `v24.21.0`。根内的两个应用合同均未启动，保留 `not_run`。本轮保留了 cache 的实际所有者、保护标志和系统日志。[原件定位记录](F:/qaplet-m3-build-work-20261201/out/m3-r53-darwin-owned-root-exploration/evidence.md)
 
+独立 Useful CLI 本地回读通过。Commander 在 Ubuntu x64 与 Windows x64 各通过 12 项，Clack 在 Ubuntu PTY 通过 9 项、Windows Console 通过 8 项。回执保留负向场景。聚合读取器的 Useful CLI 仍为 `not_evaluated`。[本地回读原件](F:/qaplet-m3-build-work-20261201/out/r53-local-useful-cli-readback/verified.json)
+
 ## 第 44 票
 
 五个原生目标各完成 229 项旧 SDK 和 14 项公开示例，三种适用目标的 C9 各完成 1,000 次生命周期和 100 次混合。M0 首轮缺 Apple Silicon 原件，重跑补齐后 GitHub 的启动矩阵、完整 Core 和总门禁均通过。独立回读核对了第二次官方原件中的六个 Core 目标、235 项、13 个原始 transport、241 项 64 KiB 来宾 SDK，以及五个原生 SDK。历史 M2 正式欠项仍保持原判定。[M0 GitHub 重跑](https://github.com/moorefu/qaplet/actions/runs/46859268748/attempts/2) · [M0 官方重跑原件回读](F:/qaplet-m3-build-work-20261201/m0-native-replay-46859268748/attempt2-official-replay/verified.json) · [旧 SDK 和 C9 回执](F:/qaplet-m3-build-work-20261201/archive-replay-46859268583/m3-legacy-continuity-verified.json)

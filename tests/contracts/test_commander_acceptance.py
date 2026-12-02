@@ -76,6 +76,18 @@ class CommanderFileFieldsContract(unittest.TestCase):
                                                  stdout, '', None, True, True)
         self.assertFalse(observed['checks']['stdout'], observed)
 
+    def test_file_rejection_rejects_duplicate_observation_keys(self):
+        case = next(case for case in commander.file_field_cases() if case.name == 'missing-file')
+        command = dict(cwd=r'F:\retained\product', exit_code=0, supervisor_reason=None)
+        fields = dict(code='ENOENT', errno=-4058, syscall='open', path=r'F:\retained\product\missing.txt')
+        original = json.dumps(dict(errorClass='Error', name='Error', present=list(fields), fields=fields))
+        for stdout in (original.replace('"name":', '"name": "Other", "name":'),
+                       original.replace('"code":', '"code": "EISDIR", "code":')):
+            with patch.object(commander.os, 'name', 'nt'):
+                observed = commander.evaluate_output(case, 'product', command, commander.FILE_ERRORS,
+                                                     stdout, '', None, True, True)
+            self.assertFalse(observed['checks']['stdout'], observed)
+
     def test_windows_file_rejection_retains_failed_completion_checks(self):
         case = next(case for case in commander.file_field_cases() if case.name == 'missing-file')
         fields = dict(code='ENOENT', errno=-4058, syscall='open', path=r'F:\retained\product\missing.txt')

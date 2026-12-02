@@ -17,7 +17,7 @@ INPUTS = {"oracle_cache", "oracle_libraries", "oracle_library_cache", "guest_inp
 
 
 def bind_oracle_libraries(args, evidence, library_lock):
-    receipt = evidence.json(guest_node.checked(args.oracle_libraries))
+    receipt = evidence.json(evidence.reference(args.oracle_libraries))
     guest_node.verify_oracle_library_inventory(receipt, library_lock)
     metadata = receipt["metadata"]
     for name, filename in (("release", "noble-updates-InRelease"), ("index", "noble-updates-main-arm64-Packages.xz")):
@@ -104,8 +104,8 @@ def verify_differential(selection, base, *, supply_root, product_source, supply_
     bindings["oracle_libraries"] = checked_identity(args.oracle_libraries, inputs["oracle_libraries"])
     for name in INPUTS - {"oracle_libraries"}:
         setattr(args, name, selected_directory(inputs[name], base))
-    for path in (args.oracle_libraries, library_lock):
-        evidence.bind_selected(path)
+    evidence.bind_selected(args.oracle_libraries, bindings["oracle_libraries"])
+    evidence.bind_selected(library_lock)
 
     public_files, producer = guest_node.contract_inputs(args)
     _, _, product_manifest, product_guest = originals["public"]

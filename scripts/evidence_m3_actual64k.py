@@ -31,39 +31,37 @@ def original_path(reference):
     return path
 
 
-def selected_lanes(selection, base, lanes, description):
-    require(isinstance(selection, dict) and set(selection) == set(lanes),
-            "Select " + description + " originals explicitly")
-    pairs = {}
-    for lane in lanes:
-        pair = selection[lane]
-        require(isinstance(pair, dict) and set(pair) == {"manifest", "guest_report"},
-                "Select a manifest and guest report for " + lane)
-        manifest = selected_file(pair["manifest"]["path"], base, basename="manifest.json")
-        report = selected_file(pair["guest_report"]["path"], base, basename="guest.json")
-        require(manifest.parent == report.parent, "Select each guest and manifest from one original lane")
-        pairs[lane] = (manifest, report)
-    require(len({path.parent for path, _ in pairs.values()}) == len(lanes),
-            "Duplicate actual 64 KiB lane directory")
-    return pairs
-
-
 def read_lanes(selection, base, lanes, description, *, selected_reports=None):
-    pairs = selected_lanes(selection, base, lanes, description)
-    originals = {}
-    for lane, (manifest_path, guest_path) in pairs.items():
-        record = selection[lane]
-        manifest, manifest_body = selected_json(manifest_path, record["manifest"])
-        guest, guest_body = selected_json(guest_path, record["guest_report"])
-        originals[lane] = (manifest, guest, manifest_body, guest_body)
+    require(isinstance(selection, dict), "Select " + description + " originals explicitly")
+    originals, directories = {}, []
+    error = None
+    for lane in lanes:
+        if lane not in selection:
+            continue
+        try:
+            pair = selection[lane]
+            require(isinstance(pair, dict) and set(pair) == {"manifest", "guest_report"},
+                    "Select a manifest and guest report for " + lane)
+            manifest_path = selected_file(pair["manifest"]["path"], base, basename="manifest.json")
+            guest_path = selected_file(pair["guest_report"]["path"], base, basename="guest.json")
+            require(manifest_path.parent == guest_path.parent, "Select each guest and manifest from one original lane")
+            directories.append(manifest_path.parent)
+            manifest, manifest_body = selected_json(manifest_path, pair["manifest"])
+            guest, guest_body = selected_json(guest_path, pair["guest_report"])
+            report_id = guest_body["report_id"]
+            require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
+            if selected_reports is not None:
+                selected_reports.setdefault(report_id, set()).add((guest["sha256"], guest["size_bytes"]))
+            originals[lane] = (manifest, guest, manifest_body, guest_body)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as failure:
+            error = error or failure
+    require(set(selection) == set(lanes), "Select " + description + " originals explicitly")
+    require(len(set(directories)) == len(directories), "Duplicate actual 64 KiB lane directory")
+    if error is not None:
+        raise error
     require(len({guest["report_id"] for _, _, _, guest in originals.values()}) == len(lanes) and
             len({manifest["sha256"] for manifest, _, _, _ in originals.values()}) == len(lanes),
             "Duplicate or conflicting actual 64 KiB originals")
-    for _, reference, _, guest in originals.values():
-        report_id = guest["report_id"]
-        require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
-        if selected_reports is not None:
-            selected_reports[report_id] = reference
     return originals
 
 
@@ -153,6 +151,15 @@ class LaneOriginals(Evidence):
         require(path in self.selected, "Guest transport requires a selected identity: " + str(path))
         return self.selected[path]
 
+    def read(self, reference):
+        info = reference if isinstance(reference, dict) else {"path": str(reference)}
+        original = info["path"]
+        selected = self.selected.get(self.allowed.get(original))
+        if selected is not None:
+            require("sha256" not in info or same(info, selected), "Evidence SHA-256/size mismatch: " + original)
+            reference = {**selected, "path": original}
+        return super().read(reference)
+
     def resolve(self, value):
         require(value in self.allowed, "Guest original is outside selected evidence: " + value)
         path = self.allowed[value]
@@ -235,9 +242,10 @@ def lane_originals(args, product_source, originals, case_name):
     return evidence, lane
 
 
-def verify_endurance(selection, base, *, supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
+def verify_endurance(selection, base, *, supply_root, product_source, supply_refs, handoff, provider, toolchain_archive,
+                     selected_reports=None):
     """Replay required #45 endurance originals from the authenticated hosted Ubuntu M3 supply."""
-    originals = read_lanes(selection, base, LANES, "single-lifecycle and mixed")
+    originals = read_lanes(selection, base, LANES, "single-lifecycle and mixed", selected_reports=selected_reports)
 
     supply, bindings = hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
     lanes = {}

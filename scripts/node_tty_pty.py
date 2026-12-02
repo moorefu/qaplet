@@ -58,6 +58,19 @@ def read_session_message(channel, pending, timeout):
     return message
 
 
+def kill_pty_group(pgid, actions):
+    result = 0
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError as failure:
+        result = failure.errno
+        if result != errno.ESRCH:
+            raise
+    finally:
+        actions.append({'operation': 'killpg', 'pgid': pgid, 'signal': 'SIGKILL', 'result': result})
+    return result == 0
+
+
 class PtySessionChild:
     """Observe the actual application through its controlling session's owner."""
 
@@ -65,6 +78,8 @@ class PtySessionChild:
         self.command = command
         self.pid = self.returncode = self.startup_error = None
         self.incoming = bytearray()
+        self.forced_group_actions = []
+        self.startup_rejected = False
         self.channel, peer = socket.socketpair()
         try:
             with peer:
@@ -82,6 +97,7 @@ class PtySessionChild:
                 raise RuntimeError('PTY session holder timed out before launching the application')
             kind, value = message
             if kind in SESSION_SETUP:
+                self.startup_rejected = True
                 raise RuntimeError(f'PTY session holder could not {SESSION_SETUP[kind]}: {os.strerror(value)}')
             if kind != SESSION_PID or value <= 0:
                 raise RuntimeError('PTY session holder did not report a valid application PID')
@@ -151,10 +167,17 @@ class PtySessionChild:
     def close(self):
         if self.channel.fileno() == -1:
             return
+        group_killed = False
         try:
-            self.request(SESSION_RETIRE, 0)
+            if not self.startup_rejected:
+                forced = self.request(SESSION_RETIRE, 0)
+                if forced not in (0, 1):
+                    raise RuntimeError('PTY session holder sent an invalid retirement status')
+                if forced:
+                    group_killed = self.kill_unreaped_group()
         except (OSError, RuntimeError):
-            self.kill_unreaped_group()
+            if not self.forced_group_actions:
+                self.kill_unreaped_group()
             self.holder.wait(timeout=PTY_REAP_SECONDS)
             raise
         finally:
@@ -165,15 +188,14 @@ class PtySessionChild:
             self.kill_unreaped_group()
             self.holder.wait(timeout=PTY_REAP_SECONDS)
             raise
-        if status != 0:
+        if status != 0 and not (group_killed and status == -signal.SIGKILL):
             raise RuntimeError(f'PTY session holder exited with status {status}')
 
     def kill_unreaped_group(self):
         # The holder leads the private foreground group. Its unreaped PID still
         # owns that number even after holder death. Never poll the holder before
         # this fallback and never signal the cached application PID here.
-        with suppress(ProcessLookupError):
-            os.killpg(self.holder.pid, signal.SIGKILL)
+        return kill_pty_group(self.holder.pid, self.forced_group_actions)
 
 
 def hold_pty_session(fd, budget, command):
@@ -186,10 +208,13 @@ def hold_pty_session(fd, budget, command):
         pass
 
     def retire(child):
-        if child.returncode is None:
+        killed = False
+        if child.poll() is None:
             with suppress(ProcessLookupError):
                 os.kill(child.pid, signal.SIGKILL)
+                killed = True
         child.wait(timeout=PTY_REAP_SECONDS)
+        return killed
 
     deadline = time.monotonic() + budget
     with socket.socket(fileno=fd) as channel:
@@ -213,9 +238,9 @@ def hold_pty_session(fd, budget, command):
                 reply(stage, getattr(failure, 'errno', None) or errno.EINVAL)
                 return 1
 
+            forced = reported = retiring = False
             try:
                 reply(SESSION_PID, child.pid)
-                reported = False
                 while time.monotonic() < deadline:
                     status = child.poll()
                     if status is not None and not reported:
@@ -226,6 +251,7 @@ def hold_pty_session(fd, budget, command):
                         continue
                     kind, signum = request
                     if kind == SESSION_RETIRE:
+                        retiring = True
                         break
                     if kind != SESSION_SIGNAL:
                         raise RuntimeError('PTY observer sent an unexpected request')
@@ -239,12 +265,27 @@ def hold_pty_session(fd, budget, command):
                             error = failure.errno
                         else:
                             error = 0
+                    forced |= error == 0 and signum == signal.SIGKILL
                     reply(SESSION_SIGNAL, error)
-                else:
-                    return 1
             finally:
-                retire(child)
-            reply(SESSION_RETIRE, 0)
+                try:
+                    forced = retire(child) or forced
+                finally:
+                    if not retiring:
+                        # The observer is gone or the holder's watchdog expired.
+                        # Give waitpid its bounded chance before killing our group.
+                        os.killpg(os.getpgrp(), signal.SIGKILL)
+            try:
+                if not reported:
+                    reply(SESSION_EXIT, child.returncode)
+                reply(SESSION_RETIRE, int(forced))
+                if forced:
+                    # Keep the group anchored while the observer performs its cleanup.
+                    read_session_message(channel, pending, PTY_REAP_SECONDS)
+            finally:
+                if forced:
+                    # If the channel disappears first, retire the group here.
+                    os.killpg(os.getpgrp(), signal.SIGKILL)
             return 0
         except (EOFError, BrokenPipeError, ConnectionResetError):
             return 0
@@ -460,6 +501,8 @@ def run(command, log, case, cwd=None, *, env=None):
                 child.close()
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
                 error = error or str(failure)
+        forced_group_actions = child.forced_group_actions if isinstance(child, PtySessionChild) else []
+        killed |= any(action['result'] == 0 for action in forced_group_actions)
         if error is not None:
             with suppress(OSError):
                 drain_pty(master, transcript, time.monotonic() + PTY_REAP_SECONDS,
@@ -509,7 +552,8 @@ def run(command, log, case, cwd=None, *, env=None):
                 'busy_gate': identity(busy_gate) if signal_case and busy_gate.is_file() else None,
                 'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
-                'timed_out_and_killed': killed, 'exit_code': child.returncode, 'checks': checks,
+                'timed_out_and_killed': killed, 'forced_group_actions': forced_group_actions,
+                'exit_code': child.returncode, 'checks': checks,
                 'transcript': identity(log), 'status': 'pass' if error is None and all(checks.values()) else 'fail'}
         if error is not None:
             result['error'] = error

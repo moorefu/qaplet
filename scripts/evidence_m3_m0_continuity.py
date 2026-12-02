@@ -7,15 +7,18 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import zipfile
 
 import core_gate
 from ci_evidence import members
 from ci_identity import validate_ci_identity
 from core_gate import require
-from evidence_m3_native_provider import ROOT, catalogue_rows, checked_identity, positive, selected_file, verify_native_provider
+from evidence_m3_native_provider import (
+    ROOT, catalogue_rows, checked_identity, freeze_source, positive, selected_file, verify_native_provider,
+)
 from evidence_store import metadata
-from workflow_support import identity
+from workflow_support import identity, parse_evidence_json
 
 SCOPE = "m3-m0-full-continuity"
 MAX_ARCHIVE = 8 * 1024**3
@@ -58,7 +61,7 @@ def original_transports(bundle, selected, run, repository):
     require({"manifest.json", "archives/provider-catalog.json"} <= entries.keys(),
             "M0 Full is missing the original manifest or provider catalogue")
     manifest_raw = bundle.read(entries["manifest.json"])
-    original = json.loads(manifest_raw)
+    original = parse_evidence_json(manifest_raw)
     location_fields = {"transports", "path_mappings"}
     fields = original.keys() - location_fields
     require(isinstance(selected, dict) and selected.get("profile") == "full"
@@ -72,7 +75,7 @@ def original_transports(bundle, selected, run, repository):
     # The full-core job retained its own GitHub artifact API response inside the
     # externally verified Full ZIP. Each inner ZIP must be present there as well.
     catalogue_raw = bundle.read(entries["archives/provider-catalog.json"])
-    catalogue = json.loads(catalogue_raw)
+    catalogue = parse_evidence_json(catalogue_raw)
     provider_rows = core_gate.unique(catalogue["artifacts"], "id")
     require(type(catalogue["total_count"]) is int and len(provider_rows) == catalogue["total_count"],
             "Incomplete original M0 provider catalogue")
@@ -98,8 +101,8 @@ def original_transports(bundle, selected, run, repository):
     }
 
 
-def replay_originals(input_manifest, selected, transports, run):
-    result = core_gate.evaluate(input_manifest)
+def replay_originals(input_manifest, selected, transports, run, *, product_source):
+    result = core_gate.evaluate(input_manifest, product_source=product_source)
     core = result["core"]
     require(core["status"] == "pass", "M0 Full Core replay failed: " + "; ".join(core["errors"]))
     require(result["selected_inputs"] == selected, "M0 Full replay selection changed during verification")
@@ -116,7 +119,7 @@ def replay_originals(input_manifest, selected, transports, run):
         raw = Path(entry["resolved_path"]).read_bytes()
         require(core_gate.digest(raw) == entry["sha256"] and len(raw) == entry["size_bytes"],
                 "M0 execution record changed during replay")
-        report = json.loads(raw)
+        report = parse_evidence_json(raw)
         identities = [report["ci"]]
         if report.get("validation_ci") is not None:
             identities.append(report["validation_ci"])
@@ -146,7 +149,7 @@ def replay_originals(input_manifest, selected, transports, run):
             "transported_evidence_count": len(result["evidence_index"]), "producers": producers}
 
 
-def verify_m0_continuity(input_manifest, provider_catalog, full_archive, m3_provider):
+def verify_m0_continuity(input_manifest, provider_catalog, full_archive, m3_provider, *, product_source):
     """Join M0 Full originals using the in-process result of verify_native_provider."""
     require(m3_provider.get("scope") == "m3-native-provider-originals" and m3_provider.get("status") == "verified",
             "Verified M3 native provider originals required")
@@ -172,12 +175,12 @@ def verify_m0_continuity(input_manifest, provider_catalog, full_archive, m3_prov
 
     input_manifest = selected_file(str(input_manifest), Path.cwd())
     selected_raw = input_manifest.read_bytes()
-    selected = json.loads(selected_raw)
+    selected = parse_evidence_json(selected_raw)
     with zipfile.ZipFile(archive) as bundle:
         transports, retained = original_transports(bundle, selected, run, repository)
     require(metadata(archive) == before, "M0 Full provider archive changed during verification")
 
-    core = replay_originals(input_manifest, selected, transports, run)
+    core = replay_originals(input_manifest, selected, transports, run, product_source=product_source)
     require(input_manifest.read_bytes() == selected_raw, "M0 Full replay selection changed during verification")
     return {"schema_version": 1, "scope": SCOPE, "status": "pass", "product_source": source, "m3_run_id": m3["run_id"],
             "m0_provider": {"repository": repository, "run": run, "id": number, "name": full_name,
@@ -198,7 +201,10 @@ def main():
     args = parser.parse_args()
     try:
         provider = verify_native_provider(args.m3_provider_manifest, args.repo, args.source_commit)
-        result = verify_m0_continuity(args.m0_input_manifest, args.m0_provider_catalog, args.m0_full_archive, provider)
+        with TemporaryDirectory(prefix="qaplet-m0-product-") as output:
+            source = freeze_source(args.repo, args.source_commit, Path(output))
+            result = verify_m0_continuity(args.m0_input_manifest, args.m0_provider_catalog, args.m0_full_archive, provider,
+                                          product_source=source)
     except (OSError, AttributeError, KeyError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired,
             zipfile.BadZipFile) as error:
         print(json.dumps({"status": "fail", "scope": SCOPE, "reason": str(error)}))

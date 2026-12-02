@@ -348,7 +348,8 @@ class NativeProviderSelection(unittest.TestCase):
                     self.assertEqual(report["actual_64k_endurance"]["status"], "pass" if guest_valid else "invalid")
                     if guest_valid:
                         evidence_m3_native.verify_endurance.assert_called_once_with(
-                            {"selected": "pair"}, guest.parent, supply_root=supply_root, product_source=source,
+                            {"selected": "pair"}, guest.parent, selected_reports={},
+                            supply_root=supply_root, product_source=source,
                             supply_refs=refs, handoff=handoff, provider=provider_run, toolchain_archive=compiler,
                         )
                     else:
@@ -427,7 +428,7 @@ class NativeProviderSelection(unittest.TestCase):
                 public_check.assert_called_once_with(public["lanes"], cases.parent, selected_reports={}, **inputs)
                 differential_check.assert_called_once_with(differential, cases.parent, oracle_root=roots["m3-oracle-inputs"],
                                                            selected_reports={}, **inputs)
-                m0_check.assert_called_once_with(*m0_files, provider)
+                m0_check.assert_called_once_with(*m0_files, provider, product_source=source)
                 self.assertEqual(report["actual_64k_public"], passed)
                 self.assertEqual(report["actual_64k_differential"], passed)
                 self.assertEqual(report["m0_full_continuity"], passed)
@@ -442,7 +443,7 @@ class NativeProviderSelection(unittest.TestCase):
 
     def test_guest_id_conflicts_invalidate_only_the_groups_sharing_it(self):
         manifest = self.root / "cases.json"
-        args = SimpleNamespace(actual_64k_cases_manifest=manifest)
+        args = SimpleNamespace(actual_64k_cases_manifest=manifest, actual_64k_manifest=self.root / "endurance.json")
         roots = {"m3-ubuntu-supply": self.root, "m3-oracle-inputs": self.root}
         shared_id = str(uuid4())
 
@@ -461,22 +462,38 @@ class NativeProviderSelection(unittest.TestCase):
 
         public = pair(self.root / "public", shared_id, "public")
         platform = pair(self.root / "platform", str(uuid4()), "platform")
-        for mode in ("identical", "distinct", "conflict"):
+        for mode in ("identical", "distinct", "conflict", "malformed-sibling", "duplicate-sibling",
+                     "endurance-conflict", "endurance-malformed-sibling"):
             with self.subTest(mode=mode):
                 differential = pair(self.root / "differential", str(uuid4()) if mode == "distinct" else shared_id,
                                     "public" if mode == "identical" else "different")
+                lanes = {"public": differential}
+                if mode == "malformed-sibling":
+                    lanes["sibling"] = {"manifest": {}}
+                if mode == "duplicate-sibling":
+                    lanes["sibling"] = pair(self.root / "sibling", shared_id, "different")
+                endurance_lanes = {"endurance": platform}
+                if mode.startswith("endurance-"):
+                    endurance_lanes = {"endurance": differential}
+                    lanes = {"public": platform}
+                if mode == "endurance-malformed-sibling":
+                    endurance_lanes = {"bad": {"manifest": {}}, **endurance_lanes}
+                write(args.actual_64k_manifest, {"schema_version": 1, "lanes": endurance_lanes})
                 write(manifest, {"schema_version": 1, "public": {"lanes": {"public": public}},
-                                 "platform": {"lanes": {"tty": platform}},
-                                 "differential": {"lanes": {"public": differential}}})
+                                 "platform": {"lanes": {"tty": platform}}, "differential": {"lanes": lanes}})
                 report = {}
-                with patch.multiple(evidence_m3_native, verify_public_contracts=score,
+                with patch.multiple(evidence_m3_native, verify_public_contracts=score, verify_endurance=score,
                                     verify_platform=score, verify_differential=score):
                     evidence_m3_native.replay_case_and_continuity_supplements(
                         args, report, self.root, roots, {}, {}, {"provider": {}}, None)
                 self.assertEqual(report["actual_64k_platform"]["status"], "pass")
-                for scope in ("actual_64k_public", "actual_64k_differential"):
-                    self.assertEqual(report[scope]["status"], "invalid" if mode == "conflict" else "pass")
-                    if mode == "conflict":
+                conflicting = set()
+                if mode not in ("identical", "distinct"):
+                    contested = "actual_64k_endurance" if mode.startswith("endurance-") else "actual_64k_differential"
+                    conflicting = {"actual_64k_public", contested}
+                for scope in ("actual_64k_public", "actual_64k_differential", "actual_64k_endurance"):
+                    self.assertEqual(report[scope]["status"], "invalid" if scope in conflicting else "pass")
+                    if scope in conflicting:
                         self.assertIn(shared_id, report[scope]["reason"])
 
     def test_additional_supplement_paths_are_protected_before_any_output(self):

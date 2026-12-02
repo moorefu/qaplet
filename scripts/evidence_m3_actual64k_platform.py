@@ -61,15 +61,15 @@ def frozen_file(product_source, current):
 
 
 def verify_signed_node(args, evidence, product_source, oracle_root, acquisition_ref, provider, lock):
-    checked_identity(args.oracle_acquisition, acquisition_ref)
-    acquired = read_json(args.oracle_acquisition)
+    acquisition = checked_identity(args.oracle_acquisition, acquisition_ref)
+    evidence.bind_selected(args.oracle_acquisition, acquisition)
+    acquired = evidence.json(acquisition)
     original_oracle = original_root(acquisition_ref, ORACLE_RECEIPT)
     signed = acquired["signature"]
     ci = acquired["ci"]
     require((acquired["schema"], acquired["action"], acquired["status"], ci["commit"], ci["run_id"], ci["run_attempt"]) ==
             ("qaplet.node-oracle.v1", "acquire", "pass", provider["source_commit"], str(provider["run_id"]), str(provider["attempt"])),
             "Signed Node acquisition belongs to a different provider run")
-    evidence.bind_selected(args.oracle_acquisition)
     frozen_lock = frozen_file(product_source, node_oracle.LOCK)
     evidence.bind_selected(frozen_lock)
     evidence.bind(acquired["lock"], frozen_lock,
@@ -112,10 +112,8 @@ def verify_signed_node(args, evidence, product_source, oracle_root, acquisition_
 def bind_locked_inputs(args, evidence, product_source, source):
     for path in (guest_node.ORACLE_LIBRARY_LOCK, platform.PYTHON_LOCK, npm_inputs.LOCK, ROOT / "guests/arm64.lock.json"):
         evidence.bind_selected(frozen_file(product_source, path))
-    for name in REPORTS:
-        evidence.bind_selected(getattr(args, name))
-    python = read_json(args.python_report)
-    libs = read_json(args.oracle_libraries)
+    python = evidence.json(evidence.reference(args.python_report))
+    libs = evidence.json(evidence.reference(args.oracle_libraries))
     for reference in (*[row["archive"] for row in libs["packages"].values()], *libs["members"]):
         path = original_path(reference)
         cache = args.guest_input_cache if path.parent.name == "inputs" else args.oracle_library_cache
@@ -130,7 +128,7 @@ def bind_locked_inputs(args, evidence, product_source, source):
     evidence.bind(python_source, args.python_report.parent / original_path(python_source).name)
     args.ubuntu_keyring = selected_file(platform.UBUNTU_KEYRING.as_posix(), product_source)
     evidence.bind_selected(args.ubuntu_keyring)
-    npm = read_json(args.npm_report)
+    npm = evidence.json(evidence.reference(args.npm_report))
     require(npm["source_commit"] == source, "npm materialization belongs to a different product source")
     npm_recipe = frozen_file(product_source, ROOT / "scripts/npm_inputs.py")
     require(guest_node.checked(npm_recipe)["sha256"] == npm["recipe"]["sha256"],
@@ -225,14 +223,15 @@ def verify_platform(selection, base, *, supply_root, product_source, supply_refs
     oracle_root = selected_directory(oracle_root, base)
     args.oracle_acquisition = selected_file(ORACLE_RECEIPT, oracle_root)
     args.tty_host = selected_file("tty-c/build.json", supply_root)
+    evidence = LaneOriginals(base)
     for name in REPORTS:
         path = selected_file(inputs[name]["path"], base)
         bindings[name] = checked_identity(path, inputs[name])
+        evidence.bind_selected(path, bindings[name])
         setattr(args, name, path)
     for name in CACHES:
         setattr(args, name, selected_directory(inputs[name], base))
     source = handoff["source"]
-    evidence = LaneOriginals(base)
     evidence.bind_selected(args.supplier)
     bind_locked_inputs(args, evidence, product_source, source)
     lock = read_json(frozen_file(product_source, node_oracle.LOCK))

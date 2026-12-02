@@ -71,9 +71,10 @@ class Actual64kEnduranceSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             selection = {}
+            report_id = str(uuid4())
             for lane in ("single-lifecycle", "mixed"):
                 manifest = fixture(root / lane / "manifest.json", {"lane": lane})
-                guest = fixture(root / lane / "guest.json", {"report_id": "same-execution", "lane": lane})
+                guest = fixture(root / lane / "guest.json", {"report_id": report_id, "lane": lane})
                 selection[lane] = {"manifest": manifest, "guest_report": guest}
             with self.assertRaisesRegex(ValueError, "Duplicate or conflicting actual 64 KiB originals"):
                 self.verify(selection, root)
@@ -84,7 +85,7 @@ class Actual64kEnduranceSelection(unittest.TestCase):
             selection = {}
             for lane in ("single-lifecycle", "mixed"):
                 manifest = fixture(root / lane / "manifest.json", {"lane": lane, "page_size": 65536})
-                guest = fixture(root / lane / "guest.json", {"report_id": lane})
+                guest = fixture(root / lane / "guest.json", {"report_id": str(uuid4())})
                 selection[lane] = {"manifest": manifest, "guest_report": guest}
             fixture(root / "mixed" / "manifest.json", {"lane": "mixed", "page_size": 40960})
             with self.assertRaisesRegex(ValueError, "original SHA-256/size mismatch"):

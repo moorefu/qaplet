@@ -21,7 +21,7 @@ from evidence_m3_actual64k_public import verify_public_contracts
 from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
 from evidence_m3_m0_continuity import verify_m0_continuity
-from evidence_m3_native_provider import ORACLE_LOCK, selected_file, verify_native_provider
+from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, verify_native_provider
 from input_lock import InputLock, check_loader_bundle
 import m3_application_evidence
 import m3_native_matrix as matrix
@@ -56,21 +56,6 @@ RAW_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexErr
 ACTUAL_64K_CASE_SCOPES = {"public": "actual_64k_public", "platform": "actual_64k_platform",
                           "differential": "actual_64k_differential"}
 M0_CONTINUITY_FILES = ("input_manifest", "provider_catalog", "full_archive")
-
-
-def freeze_source(repository, commit, output):
-    archive = output / "product-source.zip"
-    with archive.open("xb") as stream:
-        result = subprocess.run(
-            ["git", "--no-replace-objects", "-c", "safe.directory=" + str(repository),
-             "-C", str(repository), "archive", "--format=zip", commit],
-            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
-            stdout=stream, stderr=subprocess.PIPE, timeout=60,
-        )
-    require(result.returncode == 0, "Could not read the exact product source from local Git")
-    source = output / "product"
-    ci_evidence.unpack(archive, source, LIMIT)
-    return source
 
 
 def stage_supplies(provider, output):
@@ -519,8 +504,13 @@ def guard_replay_output(args, output):
         else:
             require(isinstance(selection["lanes"], dict), "Expected a mapping of actual 64 KiB supplement lanes")
             for pair in selection["lanes"].values():
+                if not isinstance(pair, dict):
+                    continue
                 for key in ("manifest", "guest_report"):
-                    path = paths.local(pair[key]["path"])
+                    reference = pair.get(key)
+                    if not isinstance(reference, dict) or not isinstance(reference.get("path"), str):
+                        continue
+                    path = paths.local(reference["path"])
                     files.append(path)
                     roots.append(path.parent)
     guard_evidence_outputs(
@@ -530,7 +520,7 @@ def guard_replay_output(args, output):
     guard_case_and_continuity_inputs(args, output)
 
 
-def replay_supplements(args, report, source, supply_root, supply, handoff, provider, compiler):
+def replay_local_full(args, report, source, supply_root, supply, handoff):
     if args.local_full_manifest is not None:
         try:
             selection, base = supplement_manifest(args.local_full_manifest, {"runs", "path_mappings"})
@@ -544,18 +534,21 @@ def replay_supplements(args, report, source, supply_root, supply, handoff, provi
             )
         except RAW_ERRORS as error:
             report["linux_windows_full"] = {"status": "invalid", "reason": str(error)}
-    if args.actual_64k_manifest is not None:
-        try:
-            selection, base = supplement_manifest(args.actual_64k_manifest, {"lanes"})
-            report["actual_64k_endurance"] = verify_endurance(
-                selection["lanes"], base, supply_root=supply_root, product_source=source,
-                supply_refs=supply, handoff=handoff, provider=provider, toolchain_archive=compiler,
-            )
-        except RAW_ERRORS as error:
-            report["actual_64k_endurance"] = {"status": "invalid", "reason": str(error)}
 
 
 def replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler):
+    inputs = dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=supply,
+                  handoff=handoff, provider=provider["provider"], toolchain_archive=compiler)
+    selected_reports = {}
+    if args.actual_64k_manifest is not None:
+        scope = "actual_64k_endurance"
+        try:
+            selection, base = supplement_manifest(args.actual_64k_manifest, {"lanes"})
+            originals = selected_reports.setdefault(scope, {})
+            report[scope] = verify_endurance(selection["lanes"], base, selected_reports=originals, **inputs)
+        except RAW_ERRORS as error:
+            report[scope] = {"status": "invalid", "reason": str(error)}
+
     cases_path = getattr(args, "actual_64k_cases_manifest", None)
     if cases_path is not None:
         try:
@@ -564,15 +557,12 @@ def replay_case_and_continuity_supplements(args, report, source, roots, supply, 
             for scope in ACTUAL_64K_CASE_SCOPES.values():
                 report[scope] = {"status": "invalid", "reason": str(error)}
         else:
-            inputs = dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=supply,
-                          handoff=handoff, provider=provider["provider"], toolchain_archive=compiler)
-            selected_reports = {}
             for name, verify in (("public", verify_public_contracts), ("platform", verify_platform),
                                  ("differential", verify_differential)):
                 if name not in selection:
                     continue
                 scope = ACTUAL_64K_CASE_SCOPES[name]
-                originals = selected_reports[name] = {}
+                originals = selected_reports.setdefault(scope, {})
                 try:
                     group = selection[name]
                     if name == "public":
@@ -584,23 +574,21 @@ def replay_case_and_continuity_supplements(args, report, source, roots, supply, 
                     report[scope] = result
                 except RAW_ERRORS as error:
                     report[scope] = {"status": "invalid", "reason": str(error)}
-            by_id = {}
-            for name, originals in selected_reports.items():
-                for report_id, reference in originals.items():
-                    by_id.setdefault(report_id, {})[name] = reference["sha256"], reference["size_bytes"]
-            for report_id, groups in by_id.items():
-                if len(set(groups.values())) > 1:
-                    for name in groups:
-                        report[ACTUAL_64K_CASE_SCOPES[name]] = {
-                            "status": "invalid", "reason": "Conflicting actual 64 KiB report identity: " + report_id,
-                        }
+    by_id = {}
+    for scope, originals in selected_reports.items():
+        for report_id, references in originals.items():
+            by_id.setdefault(report_id, {})[scope] = references
+    for report_id, scopes in by_id.items():
+        if len(set().union(*scopes.values())) > 1:
+            for scope in scopes:
+                report[scope] = {"status": "invalid", "reason": "Conflicting actual 64 KiB report identity: " + report_id}
 
     continuity_path = getattr(args, "m0_continuity_manifest", None)
     if continuity_path is not None:
         try:
             selection, base = supplement_manifest(continuity_path, set(M0_CONTINUITY_FILES))
             files = [selected_file(selection[name], base) for name in M0_CONTINUITY_FILES]
-            result = verify_m0_continuity(*files, provider)
+            result = verify_m0_continuity(*files, provider, product_source=source)
             require(result["status"] == "pass", "M0 Full Core continuity readback did not pass")
             report["m0_full_continuity"] = result
         except RAW_ERRORS as error:
@@ -616,7 +604,7 @@ def evaluate(args, output, report):
     supply, handoff, compiler, product = supply_selection(args, provider, roots, source, oracle_lock)
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
                          "shared_selection": supply, "oracle_lock": identity(oracle_lock), **product}
-    replay_supplements(args, report, source, roots["m3-ubuntu-supply"], supply, handoff, provider["provider"], compiler)
+    replay_local_full(args, report, source, roots["m3-ubuntu-supply"], supply, handoff)
     replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler)
     rows = report["native_evidence"]["targets"]
     continuity = []
