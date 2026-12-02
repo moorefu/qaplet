@@ -58,3 +58,5 @@
 2026-12-01，第九轮 `1f92e84` 的 M0 Full 235/235、五原生 SDK、实际 ARM64 64 KiB SDK 241/241、独立 M2 后端与聚合门禁均取得原件并复核。第九轮 M3 供应另有五原生旧模式通过及三个适用原生 C9 通过，SDK 与 APE 按各自供应绑定。第十轮 `0536911` 继续刷新适用原件，本票保留 `in_progress`。[第九轮原件复核](../validation-44-round9-verified.md)
 
 2026-12-01，第十轮固定源码 `0536911` 的五原生、实际 ARM64 64 KiB、Full Core、受控故障和包外旧 SDK 行为均取得并回读原件。本票在该固定供应范围内为 `completed`。下一轮 URL 解析、引擎或发布字节变更需重取受影响的旧回归，第 43 票继续跟踪 Intel Node 路线。[第十轮验收及原件](../validation-44-round10-verified.md)
+
+2026-12-02，第 52 轮固定源码 `e0791fc` 的 M0 Full、五原生 SDK、实际 ARM64 64 KiB SDK 及最终门槛通过并已回读原件。[第 52 轮回归连续性与原件](../validation-44-45-round52-verified.md)
