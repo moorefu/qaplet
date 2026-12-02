@@ -373,6 +373,10 @@ def guard_replay_output(args, output):
                              (args.actual_64k_manifest, {"lanes"})):
         if manifest is None:
             continue
+        manifest = selected_file(str(manifest), Path.cwd(), allow_missing=True)
+        files.append(manifest)
+        if not manifest.is_file():
+            continue
         selection, base = supplement_manifest(manifest, fields)
         paths = EvidencePaths(selection, base)
         if "runs" in fields:

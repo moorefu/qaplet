@@ -229,6 +229,57 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertIn("Ambiguous source-root mappings", result.stderr)
         self.assertFalse(output.exists())
 
+    def test_missing_supplement_manifest_preserves_independent_readback(self):
+        self.fixture()
+        full = self.root / "local-full.json"
+        write(full, {"schema_version": 1, "runs": [], "path_mappings": []})
+        output = self.repo / "out/replay"
+        guest = self.repo / "out/missing-guest.json"
+        source = self.root / "frozen"
+        driver = source / "scripts/sdk_node_endurance.py"
+        driver.parent.mkdir(parents=True)
+        driver.write_bytes(b"frozen driver")
+        provider = {"provider": {}, "workflow": {"oracle_lock_uploaded": True}, "native": {"linux-x64": []}}
+        command = [
+            "evidence_m3_native.py", "--repo", str(self.repo), "--manifest", str(self.manifest),
+            "--source-commit", self.commit, "--local-full-manifest", str(full),
+            "--actual-64k-manifest", str(guest), "--output-dir", str(output),
+        ]
+
+        with (patch.object(sys, "argv", command), patch.multiple(
+            evidence_m3_native, verify_native_provider=Mock(return_value=provider),
+            stage_supplies=Mock(return_value={"m3-ubuntu-supply": self.root}),
+            freeze_source=Mock(return_value=source), bind_oracle_lock=Mock(return_value=driver),
+            supply_selection=Mock(return_value=({"handoff": {}, "endurance_producer": {}}, {}, None, {})),
+            replay_target=Mock(return_value={"status": "pass", "replay_errors": {}}),
+            verify_local_full=Mock(return_value={"status": "pass"}), verify_endurance=Mock(),
+        )):
+            def freeze(repo, commit, destination):
+                (destination / "product-source.zip").write_bytes(b"frozen product")
+                return source
+
+            evidence_m3_native.freeze_source.side_effect = freeze
+            self.assertEqual(evidence_m3_native.main(), 1)
+            evidence_m3_native.verify_endurance.assert_not_called()
+        report = json.loads((output / "native-evidence.json").read_bytes())
+        self.assertEqual(report["native_evidence"]["status"], "replayed")
+        self.assertEqual(report["native_acceptance"]["status"], "pass")
+        self.assertEqual(report["linux_windows_full"]["status"], "pass")
+        self.assertEqual(report["actual_64k_endurance"]["status"], "invalid")
+        self.assertIn(guest.name, report["actual_64k_endurance"]["reason"])
+        self.assertFalse(guest.exists())
+
+        missing_parent = self.repo / "out/guest-originals"
+        write(guest, {"schema_version": 1, "lanes": {"single-lifecycle": {
+            "manifest": {"path": str(missing_parent / "manifest.json")},
+            "guest_report": {"path": str(missing_parent / "report.json")},
+        }}})
+        with patch.object(sys, "argv", [*command, "--output-dir", str(missing_parent / "unsafe-replay")]):
+            with self.assertRaises(SystemExit) as result:
+                evidence_m3_native.main()
+            self.assertEqual(result.exception.code, 1)
+        self.assertFalse(missing_parent.exists())
+
     def rejects(self, phrase, *, source=None):
         process = self.verify(source)
         self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)

@@ -792,8 +792,9 @@ def collect_oracle(args):
 
 
 class Originals:
-    def __init__(self, maps, *, product_checkout=ROOT):
-        self.product_checkout = product_checkout
+    def __init__(self, maps, *, product_checkout=None):
+        self.frozen_product_checkout = product_checkout is not None
+        self.product_checkout = product_checkout if self.frozen_product_checkout else ROOT
         self.maps = []
         for mapping in maps:
             source, separator, destination = mapping.partition("=")

@@ -228,9 +228,10 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     verify_staged_oracle_host(lane['oracle'], lane['host'], target)
     for key, source in (('collector', __file__), ('os_collector', m3_package_os.__file__)):
         collector = lane[key]
-        selected_file(originals, collector, root / Path(source).name)
-        accepted = [fingerprint(identity(source))]
-        if key == 'collector':
+        name = Path(source).name
+        selected_file(originals, collector, root / name)
+        accepted = [fingerprint(identity(originals.product_checkout / 'scripts' / name))]
+        if key == 'collector' and not originals.frozen_product_checkout:
             accepted.extend(PREVIOUS_COLLECTORS)
         require(fingerprint(collector) in accepted, 'Package file collector differs: ' + key)
     audited, = [row for row in producer['artifacts'] if row['name'] == 'qaplet']

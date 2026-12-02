@@ -73,7 +73,7 @@ def workflow_roles(repository, commit):
     return SUPPLIES + required_inputs, hashlib.sha256(result.stdout).hexdigest(), lock_uploaded
 
 
-def selected_file(value, base, *, basename=None):
+def selected_file(value, base, *, basename=None, allow_missing=False):
     string = normalized_evidence_path(value)
     spelling = value.replace("\\", "/")
     require(spelling == string and not spelling.startswith("//") and
@@ -87,7 +87,12 @@ def selected_file(value, base, *, basename=None):
     path = physical(candidate)
     require(path.parts == candidate.absolute().parts and (basename is None or path.name == basename),
             "Provider input path/name alias or mismatch: " + str(candidate))
-    info = path.lstat()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if allow_missing:
+            return path
+        raise
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
             "Provider input requires an unaliased regular file: " + str(path))
     return path

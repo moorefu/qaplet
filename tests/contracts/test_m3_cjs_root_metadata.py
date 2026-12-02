@@ -21,7 +21,7 @@ from workflow_support import identity
 
 
 class NativeCjsRootMetadata(unittest.TestCase):
-    def test_replay_checks_failed_probe_originals_and_preserves_the_outcome(self):
+    def test_failed_root_probe_requires_both_published_payloads_and_linux_runtime(self):
         root = PurePosixPath('/runner/cjs-root-metadata')
         directory = root / root_metadata.CASE
         work = directory / 'root-probe'
@@ -62,30 +62,19 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 return root_metadata.replay_case(originals, {'root_observations': ref}, root, 'linux-x64',
                                                  [], supplied, None)
 
-            result = replay(record)
-            self.assertEqual((result['status'], result['reason']), ('not_run', 'root probe failed'))
-            self.assertEqual(result['probe']['logs'], logs)
-            executable = base / directory.relative_to(root) / 'product/qaplet.com'
-            executable.write_bytes(b'forgery')
-            with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+            with self.assertRaisesRegex(ValueError, 'Both owned-root payloads must precede setup'):
                 replay(record)
-            executable.unlink()
-            with self.assertRaises(FileNotFoundError):
-                replay(record)
-            executable.write_bytes(b'product')
-            command['logs'] = {**logs, 'stderr': logs['stdout']}
-            command['stderr_log'] = logs['stdout']['path']
-            with self.assertRaisesRegex(ValueError, 'Unexpected original path'):
-                replay(record)
-            command['logs'] = logs
-            command['stderr_log'] = logs['stderr']['path']
-            old_stderr = base / captures.relative_to(root) / 'stderr.log'
-            old_stderr.write_bytes(b'x' * logs['stderr']['size_bytes'])
-            with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
-                replay(record)
-            old_stderr.unlink()
-            with self.assertRaises(FileNotFoundError):
-                replay(record)
+            node = original(directory / 'oracle/node', b'node')
+            record['sides']['oracle'] = {'before': {'node': node}, 'after': {'node': node}}
+
+            ref = original(PurePosixPath(receipt), json.dumps(record).encode())
+            originals = Originals([f'{root}={base}'])
+            with self.assertRaisesRegex(ValueError, 'Linux root probe requires a complete runtime'):
+                root_metadata.replay_case(originals, {'root_observations': ref, 'oracle': {'executable': node}},
+                                          root, 'linux-x64', [], supplied, None)
+
+            (base / directory.relative_to(root) / 'oracle/node').unlink()
+            del record['sides']['oracle']
             record['commands'] = {}
             record['details'] = {'failure': 'could not provision the owned root'}
             with self.assertRaisesRegex(ValueError, 'Unrecorded owned-root capture'):
@@ -95,6 +84,70 @@ class NativeCjsRootMetadata(unittest.TestCase):
             (base / captures.relative_to(root)).rmdir()
             (base / work.relative_to(root) / root_metadata.CONTROL_MARKER).unlink()
             self.assertEqual(replay(record), {'status': 'not_run', 'reason': 'could not provision the owned root'})
+            executable = base / directory.relative_to(root) / 'product/qaplet.com'
+            executable.write_bytes(b'forgery')
+            with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+                replay(record)
+            executable.unlink()
+            with self.assertRaises(FileNotFoundError):
+                replay(record)
+            executable.write_bytes(b'product')
+            (executable.parent / 'extra').touch()
+            with self.assertRaisesRegex(ValueError, 'Unexpected retained owned root member'):
+                replay(record)
+
+    def test_darwin_partial_retention_is_scoped_before_its_source_hash(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            directory = root / root_metadata.CASE
+            copied = directory / root_metadata.DARWIN_INPUTS
+            retained = {}
+            payloads = {}
+            for side, name in (('product', 'qaplet.com'), ('oracle', 'node')):
+                path = directory / side / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(name.encode())
+                payloads[side] = {name: identity(path)}
+            dyld = root_metadata.DYLD
+            system = root_metadata.CACHE_DIRECTORY
+            cache = system + '/dyld_shared_cache_arm64e'
+            runtime = {}
+            for name in (dyld, cache):
+                path = copied / name.lstrip('/')
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+                ref = identity(path)
+                retained[name] = ref
+                runtime[name] = {'source': {**ref, 'path': name}, 'before': {
+                    side: {**ref, 'path': str(directory / side / name.lstrip('/'))}
+                    for side in payloads
+                }}
+            record = {'status': 'not_run', 'commands': {}, 'sides': {
+                side: {'before': files, 'after': files} for side, files in payloads.items()
+            }, 'details': {
+                'failure': 'could not finish copying cache input', 'runtime': runtime,
+                'privilege': {'mode': 'sudo-drop', 'uid': 501, 'gid': 20},
+                'cache_source_directory': system, 'retained_runtime': {dyld: retained[dyld]}
+            }}
+            file = directory / 'root-observations.json'
+
+            def replay():
+                file.write_text(json.dumps(record), encoding='utf-8')
+                lane = {'root_observations': identity(file),
+                        'oracle': {'executable': payloads['oracle']['node'], 'probe': {}}}
+                return root_metadata.replay_case(Originals([]), lane, recorded_path(root), 'darwin-arm64',
+                                                 [], payloads['product']['qaplet.com'], None)
+
+            Path(retained[cache]['path']).write_bytes(b'partially copied')
+            self.assertEqual(replay(), {'status': 'not_run', 'reason': 'could not finish copying cache input'})
+            extra = copied / 'unselected'
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, 'Unexpected retained Darwin runtime member'):
+                replay()
+            extra.unlink()
+            record['commands'][root_metadata.DARWIN_HASH] = {}
+            with self.assertRaisesRegex(ValueError, 'Darwin retained runtime source inventory differs'):
+                replay()
 
     def test_darwin_failed_root_probe_retains_both_copied_node_launches(self):
         with tempfile.TemporaryDirectory() as temporary:

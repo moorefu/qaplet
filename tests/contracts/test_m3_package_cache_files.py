@@ -20,6 +20,54 @@ from workflow_support import identity, write_json
 
 
 class NativePackageOracleSelection(unittest.TestCase):
+    def test_package_lane_binds_collectors_to_the_selected_frozen_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            frozen = root / 'frozen'
+            scripts = frozen / 'scripts'
+            scripts.mkdir(parents=True)
+            lane_root = root / 'lane'
+            lane_root.mkdir()
+            provider, staged = root / 'acquisition.json', lane_root / 'acquisition.json'
+            write_json(provider, {'ci': None})
+            staged.write_bytes(provider.read_bytes())
+            lineage = root / 'lineage.json'
+            lineage.touch()
+            product = lane_root / 'qaplet.com'
+            product.write_bytes(b'not the audited image')
+            supply = root / package.CLI
+            supply.parent.mkdir(parents=True)
+            supply.touch()
+            handoff = {'source': 'a' * 40, 'recipe': 'recipe', 'sdk': 'sdk',
+                       'primary_artifacts': [identity(supply)],
+                       'supplier': {'path': str(supply.parent.parent / 'build.json')}}
+            receipt = dict(handoff, schema='qaplet-m3-ci-lane.v1', scope=package.SCOPE, target='win-x64',
+                           formal_m3=False, lineage=identity(lineage), ci=None,
+                           consumer={'commit': handoff['source'], 'working_tree_dirty': False},
+                           oracle={'acquisition': identity(staged)}, evidence_directory=str(lane_root),
+                           workspace=str(root), host={}, product=identity(product))
+            for key, module in (('collector', package), ('os_collector', package.m3_package_os)):
+                path = lane_root / Path(module.__file__).name
+                path.write_bytes(b'frozen ' + key.encode())
+                (scripts / path.name).write_bytes(path.read_bytes())
+                receipt[key] = identity(path)
+            producer = {'ci': None, 'artifacts': [{'name': 'qaplet', 'audit': {'status': 'pass'}, **identity(supply)}],
+                        'package': {'members': [{'file': 'qaplet.com', **identity(supply)}]}}
+
+            def replay():
+                package.replay(Originals([], product_checkout=frozen), receipt, identity(lineage), handoff,
+                               'win-x64', acquisition=identity(provider))
+
+            with (patch.object(package, 'checked_sdk', return_value=(producer, None)),
+                  patch.object(package, 'verify_host'), patch.object(package, 'verify_staged_oracle_host')):
+                with self.assertRaisesRegex(ValueError, 'Executed product differs from the audited package CLI'):
+                    replay()
+                collector = Path(receipt['collector']['path'])
+                collector.write_bytes(Path(package.__file__).read_bytes())
+                receipt['collector'] = identity(collector)
+                with self.assertRaisesRegex(ValueError, 'Package file collector differs: collector'):
+                    replay()
+
     def test_matrix_binds_the_selected_original_to_the_supply_and_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
