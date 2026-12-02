@@ -43,6 +43,7 @@ import m3_json_c
 import m3_numeric_nan_profile
 import m3_package_c
 import m3_package_cli
+import m3_module_format_cli
 import m3_path_url_c
 import m3_path_url_engine_c
 import m3_process_diagnostics
@@ -260,6 +261,10 @@ def catalog():
         for case in definitions_for_suite:
             require(case["id"] not in oracle_cases, f"Duplicate Oracle case: {case['id']}")
             oracle_cases[case["id"]] = {"suite": suite, "cases": [case["id"]]}
+    for case_id, observations in m3_module_format_cli.ROUTES.items():
+        require(case_id not in oracle_cases and case_id in definitions,
+                f"Unknown or duplicate supplemental module format CLI route: {case_id}")
+        oracle_cases[case_id] = {"suite": MODULE_FORMAT, "cases": observations}
     for case_id, case in m3_package_cli.CASES.items():
         require(case_id not in oracle_cases and definitions[case_id]["source"] == case.source,
                 f"Wrong or duplicate supplemental package CLI route: {case_id}")
@@ -623,6 +628,11 @@ def collect_oracle(args):
                 m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
                                         [executable, *result["flags"]], command[:-1], args.target,
                                         timeout, args.max_output_bytes)
+            if name == MODULE_FORMAT and result["status"] in ("pass", "mismatch"):
+                executable = result["oracle"]["executable"]["path"]
+                m3_module_format_cli.collect(result, report.with_name(report.stem + "-module-format-cli"),
+                                             [executable, *result["flags"]], command[:-1], args.target,
+                                             timeout, args.max_output_bytes)
             if name == PACKAGE_RESOLUTION and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
@@ -1457,6 +1467,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             if historical_builtin and suite_name == m3_builtin_capabilities.SUITE:
                 outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
+    if suite_name == MODULE_FORMAT and "module_format_cli" in receipt:
+        directory = report_path.with_name(report_path.stem + "-module-format-cli")
+        try:
+            supplement = m3_module_format_cli.replay(originals, receipt, frozen_files, directory, target,
+                                                     oracle_route, route, [oracle["probe"], *commands])
+        except CASE_REPLAY_ERRORS as error:
+            supplement = {name: {"status": "invalid", "reason": str(error)}
+                          for name in m3_module_format_cli.applicable(target)}
+        outcomes.update(supplement)
     if suite_name == PACKAGE_RESOLUTION and "package_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-package-cli")
         try:
@@ -2254,6 +2273,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES) and case_id not in cases:
             # Historical or partial receipts can lack these supplemental executions.
             continue
+        if case_id in m3_module_format_cli.ROUTES and all(name not in cases for name in route["cases"]):
+            # Historical receipts attest their original module format cases.
+            continue
         results = {name: cases[name] for name in route["cases"]}
         statuses = {item["status"] for item in results.values()}
         if (route["suite"] == m3_stream_oracle.SUITE or case_id in m3_directory_os.CASES) and (
@@ -2272,6 +2294,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                         if "warning" in item}
     if package_warnings:
         row["oracle"]["package_warnings"] = package_warnings
+    format_warnings = {name: item["warning"] for name, item in suites.get(MODULE_FORMAT, {}).items()
+                       if "warning" in item}
+    if format_warnings:
+        row["oracle"]["module_format_warnings"] = format_warnings
     expected_differences = {name: item for cases in suites.values() for name, item in cases.items()
                             if item.get("comparison_status") == "expected_difference"}
     if expected_differences:

@@ -940,12 +940,15 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_directory_os.collect") as collect_directory_os, \
+                        patch("m3_native_matrix.m3_module_format_cli.collect") as collect_formats, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.Originals.read", return_value={}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
+                collect_formats.assert_called_once()
+                self.assertEqual(collect_formats.call_args.args[4], target)
                 collect_packages.assert_called_once()
                 collect_directory_os.assert_called_once()
                 self.assertEqual(collect_directory_os.call_args.args[4], target)
@@ -1189,15 +1192,23 @@ class ModuleFormatRouteContract(unittest.TestCase):
                     "12-format-warnings", "12-format-warning-order"}
         defaults = {case_id for case_id, case in cases.items()
                     if case["route"] and case["route"]["suite"] == suite}
-        self.assertEqual(defaults, expected)
+        supplemental = {
+            "12-body-boundary": ["12-body-boundary", "12-body-boundary-observed"],
+            "12-unhandled-evaluation": ["12-unhandled-evaluation"],
+            "12-default-format-warnings": ["12-default-format-typeless", "12-default-format-commonjs"],
+            "12-captured-url-service": ["12-captured-url-service"],
+        }
+        self.assertEqual(defaults, expected | supplemental.keys())
+        for name, observations in supplemental.items():
+            self.assertEqual(cases[name]["route"]["cases"], observations)
+        self.assertEqual(set(cases["12-captured-url-service"]["applicable"]), {"linux-x64", "win-x64"})
         inventory = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         for case_id in expected:
             case = cases[case_id]
             self.assertEqual(case["route"]["cases"], [case_id])
             self.assertEqual(case["source"], "tests/fixtures/node-format/" + inventory[case_id]["fixture"])
             self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
-        for case_id in ("12-body-boundary", "12-unhandled-evaluation", "12-default-format-warnings",
-                        "12-captured-url-service", "12-os-alias", "12-os-permission", "12-c-stop"):
+        for case_id in ("12-os-alias", "12-os-permission", "12-c-stop"):
             self.assertIsNone(cases[case_id]["route"])
 
 
