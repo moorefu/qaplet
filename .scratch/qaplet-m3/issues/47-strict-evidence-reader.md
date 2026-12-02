@@ -39,3 +39,5 @@
 第 52 轮的 [五原生](../validation-43-round52-verified.md)、[连续性和实际 64 KiB](../validation-44-45-round52-verified.md)
 及 [本地 Full](../validation-46-round52-verified.md) 保留原产品身份。五原生合同仍有缺项或失败，
 第 44 票全部连续性输入及正式全范围判定仍待严格接入。第 47 票保持 `in_progress`。
+
+2026-12-02，第 53 轮记录同源原生、M0 Core 与旧 SDK／C9 连续性、实际 64 KiB 和双宿主长测的独立回读。正式全范围判定仍为 `incomplete`，本票保持 `in_progress`。[第 53 轮原件和回读](../validation-43-46-round53-verified.md)
