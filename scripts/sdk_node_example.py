@@ -126,7 +126,7 @@ def run_cases(report, directory, relocated, host, loader, timeout, inputs):
     report['relocated'] = {name: verify_bytes(path, inputs[name]) for name, path in paths.items()}
     if os.name == 'posix':
         mode = cli.lstat()
-        if cli.resolve() != cli or not stat.S_ISREG(mode.st_mode) or mode.st_nlink != 1:
+        if not stat.S_ISREG(mode.st_mode) or mode.st_nlink != 1:
             raise ValueError('Relocated CLI must be a private package file')
         # ZIP extraction leaves the portable image non-executable.
         cli.chmod(mode.st_mode | 0o111)

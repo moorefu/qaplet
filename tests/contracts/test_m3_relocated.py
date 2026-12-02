@@ -56,7 +56,7 @@ class RelocationCaptureContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             archive = root / 'qaplet-sdk.zip'
-            work = root / 'qaplet SDK relocated'
+            work = root / 'real parent' / 'qaplet SDK relocated'
             logs = root / 'logs'
             logs.mkdir()
             posix = os.name == 'posix'
@@ -87,6 +87,11 @@ class RelocationCaptureContract(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     subprocess.run([cli, 'capabilities', '--json'], check=True, capture_output=True)
                 host.chmod(0o755)
+                alias = root / 'package parent alias'
+                alias.symlink_to(work.parent, target_is_directory=True)
+                work = alias / work.name
+                host = work / HOST
+                cli = work / entry.filename
             package = {'members': members}
             # Python is an executable transport for the script fixture on Windows.
             # The Windows product route itself supplies an empty launcher prefix.
