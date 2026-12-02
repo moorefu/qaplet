@@ -42,5 +42,6 @@ await closed;
 expectError('EBADF', 'write', () => fs.writeSync(fd, 'x'));
 
 const reader = fs.openSync('mixed-close.fifo', 'r');
+expectError('ERR_QAPLET_LIMIT', undefined, () => fs.openSync('mixed.txt', 'r'));
 observe(reader);
 fs.closeSync(reader);

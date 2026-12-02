@@ -330,7 +330,7 @@ def catalog():
     for case_id, (acceptance, seam) in SUPPLEMENT.items():
         linux_fifo = case_id in (m3_async_files_c.HELD, m3_async_files_c.BUDGET)
         cases[case_id] = {"id": case_id, "acceptance": acceptance, "seam": seam,
-                          "applicable": list(m3_async_files_c.TARGETS if linux_fifo else TARGETS),
+                          "applicable": list(m3_async_files_c.LINUX_TARGETS if linux_fifo else TARGETS),
                           "applicability": "Actual Linux FIFO" if linux_fifo else "All native targets",
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
@@ -394,7 +394,9 @@ def catalog():
     }
     for case_id in m3_async_files_c.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
-        cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
+        routes = [target for target in TARGETS if case_id in m3_async_files_c.cases_for(target)]
+        require(routes == cases[case_id]["applicable"], f"Async file evidence route omits an applicable host: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": routes}
     for case_id in m3_tty.CASES:
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == list(m3_tty.TARGETS),
                 f"Wrong or overlapping native TTY evidence route: {case_id}")
@@ -2362,7 +2364,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 result["ci"] = lane.get("ci")
             if consumer is m3_format_c:
                 result["cases"] = outcomes
-            elif consumer is m3_checkpoint_c:
+            elif consumer in (m3_checkpoint_c, m3_async_files_c):
                 result.update(outcomes)
                 outcomes = outcomes["ordinary"] | outcomes["controlled"]
             else:

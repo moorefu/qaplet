@@ -814,8 +814,6 @@ def main():
             parser.error('The reviewed NaN representation profile requires Linux or Windows x64')
         if args.lane == m3_typed_capabilities.SCOPE and not (args.typescript_receipt and args.typescript_archive):
             parser.error('Typed capability acceptance requires the fixed TypeScript acquisition and original archive')
-        if args.lane == m3_async_files_c.SCOPE and args.target not in m3_async_files_c.TARGETS:
-            parser.error('Async file FIFO acceptance requires native Linux')
         if args.lane == m3_commander_host.SCOPE and not args.npm_cache:
             parser.error('Commander Host requires the original offline npm archive cache')
         if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):

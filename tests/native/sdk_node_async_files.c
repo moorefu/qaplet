@@ -1,14 +1,22 @@
 /* SPDX-License-Identifier: MIT */
-/* Public SDK consumer. The FIFO is a real OS fixture on an Ubuntu filesystem. */
+/* Public SDK consumer. FIFO fixtures are supplied by the native POSIX host. */
+#define _COSMO_SOURCE 1
 #include "qaplet.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdbool.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "libc/dce.h"
+#include "libc/nt/createfile.h"
+#include "libc/nt/enum/accessmask.h"
+#include "libc/nt/enum/creationdisposition.h"
+#include "libc/nt/runtime.h"
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"async file C line %d: %s\n",__LINE__,#test); return 1; } } while (0)
 
@@ -278,13 +286,22 @@ static int whole_fifo(const char *path){
   return 0;
 }
 
-static int mixed_io(const char *path){
-  int writer=open("mixed-close.fifo",O_RDWR|O_NONBLOCK);
+static int mixed_io(const char *path, bool posix_guard){
+  /* On Darwin, use the POSIX reader/writer pairing. O_RDWR on a FIFO is unspecified. */
+  int anchor=-1;
+  if(posix_guard){
+    anchor=open("mixed-close.fifo",O_RDONLY|O_NONBLOCK);
+    CHECK(anchor>=0);
+  }
+  int writer=open("mixed-close.fifo",(posix_guard ? O_WRONLY : O_RDWR)|O_NONBLOCK);
+  if(posix_guard)CHECK(close(anchor)==0);
   struct stat fixture;
   CHECK(writer>=0 && fstat(writer,&fixture)==0 && S_ISFIFO(fixture.st_mode));
   qaplet_m3_config config=settings();
+  qaplet_node_resource_limits limits=QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  limits.file_descriptors=1;
   qaplet_runtime *runtime=NULL;
-  CHECK(qaplet_create_m3(&config,&runtime,NULL)==QAPLET_OK);
+  CHECK(qaplet_create_m3_with_resources(&config,&limits,&runtime,NULL,NULL)==QAPLET_OK);
   observation state={.writers=&writer,.writer_count=1};
   CHECK(register_host(runtime,&state,0)==QAPLET_OK);
   qaplet_progress progress=QAPLET_PROGRESS_INIT;
@@ -299,6 +316,12 @@ static int mixed_io(const char *path){
   if(writer>=0)CHECK(close(writer)==0);
   CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
   CHECK(qaplet_quiesce(runtime,1000,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_QUIESCENT);
+  qaplet_resource_snapshot resources=QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(qaplet_get_resource_snapshot(runtime,&resources,NULL)==QAPLET_OK &&
+        !resources.operations && !resources.operation_data_bytes);
+  qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m2_snapshot(runtime,&native,NULL)==QAPLET_OK &&
+        native.native_state==QAPLET_NATIVE_QUIESCENT && !native.native_handles);
   CHECK(qaplet_destroy(runtime,NULL)==QAPLET_OK);
   CHECK(unlink("mixed.txt")==0 && unlink("mixed-close.fifo")==0);
   CHECK(result==QAPLET_OK && state.calls==1 && physically_closed);
@@ -307,10 +330,148 @@ static int mixed_io(const char *path){
   return 0;
 }
 
+enum { gate_output = 4096, mixed_data_limit = 8192, win32_sharing_violation = 32 };
+
+typedef struct {
+  pthread_mutex_t mutex;
+  pthread_cond_t condition;
+  bool entered, release, returned, cancelled, data_valid;
+} worker_gate;
+
+static qaplet_code held_executor(qaplet_work_context *context, const void *input, size_t size,
+                                 qaplet_work_output *output, void *opaque) {
+  worker_gate *gate = opaque;
+  pthread_mutex_lock(&gate->mutex);
+  gate->entered = true;
+  pthread_cond_broadcast(&gate->condition);
+  while (!gate->release) pthread_cond_wait(&gate->condition, &gate->mutex);
+  gate->cancelled = qaplet_work_cancelled(context);
+  gate->data_valid = size == 1 && *(const unsigned char *)input == 17 && output->capacity == gate_output;
+  if (gate->data_valid) {
+    memset(output->data, 42, output->capacity);
+    output->length = output->capacity;
+  }
+  gate->returned = true;
+  pthread_mutex_unlock(&gate->mutex);
+  return gate->data_valid ? QAPLET_OK : QAPLET_HOST_ERROR;
+}
+
+static int exclusive_reopen(bool held) {
+  int64_t handle = CreateFile(u"mixed.txt", kNtGenericRead, 0, NULL, kNtOpenExisting, 0, 0);
+  if (held) {
+    CHECK(handle == -1 && GetLastError() == win32_sharing_violation);
+  } else {
+    CHECK(handle != -1 && CloseHandle(handle));
+  }
+  return 0;
+}
+
+static int mixed_windows(const char *path, bool close_pending) {
+  worker_gate gate = {.mutex=PTHREAD_MUTEX_INITIALIZER, .condition=PTHREAD_COND_INITIALIZER};
+  qaplet_m3_config config = settings();
+  config.native.limits.worker_threads = 1;
+  config.native.limits.operations = 4;
+  config.native.limits.operation_data_bytes = mixed_data_limit;
+  config.native.limits.io_block_bytes = mixed_data_limit;
+  qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
+  limits.file_descriptors = 1;
+  qaplet_runtime *runtime = NULL;
+  CHECK(qaplet_create_m3_with_resources(&config, &limits, &runtime, NULL, NULL) == QAPLET_OK);
+  observation state = {0};
+  CHECK(register_host(runtime, &state, 0) == QAPLET_OK);
+  qaplet_work_handler handler = QAPLET_WORK_HANDLER_INIT;
+  handler.name = "gate";
+  handler.name_length = 4;
+  handler.function = held_executor;
+  handler.userdata = &gate;
+  handler.input_bytes = 1;
+  handler.output_bytes = gate_output;
+  CHECK(qaplet_register_work_handler(runtime, &handler, NULL) == QAPLET_OK);
+  qaplet_work_task task = QAPLET_WORK_TASK_INIT;
+  unsigned char input = 17;
+  CHECK(qaplet_work_submit(runtime, "gate", 4, &input, 1, &task, NULL) == QAPLET_OK);
+  input = 0;
+
+  struct timespec deadline;
+  CHECK(clock_gettime(CLOCK_REALTIME, &deadline) == 0);
+  deadline.tv_sec += 5;
+  CHECK(pthread_mutex_lock(&gate.mutex) == 0);
+  while (!gate.entered) CHECK(pthread_cond_timedwait(&gate.condition, &gate.mutex, &deadline) == 0);
+  CHECK(pthread_mutex_unlock(&gate.mutex) == 0);
+
+  qaplet_progress progress = QAPLET_PROGRESS_INIT;
+  CHECK(qaplet_run_entry(runtime, path, strlen(path), &progress, NULL) == QAPLET_OK);
+  qaplet_work_snapshot work = QAPLET_WORK_SNAPSHOT_INIT;
+  qaplet_resource_snapshot resources = QAPLET_RESOURCE_SNAPSHOT_INIT;
+  CHECK(progress.phase == QAPLET_PHASE_PENDING && state.calls == 1);
+  CHECK(qaplet_get_work_snapshot(runtime, &work, NULL) == QAPLET_OK && work.running == 1 && work.queued == 2);
+  CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK &&
+        resources.operations == 3 && resources.operation_data_bytes >= gate_output + 3 &&
+        resources.operation_data_bytes <= mixed_data_limit);
+  qaplet_work_task rejected = QAPLET_WORK_TASK_INIT;
+  input = 17;
+  CHECK(qaplet_work_submit(runtime, "gate", 4, &input, 1, &rejected, NULL) == QAPLET_RESOURCE_LIMIT);
+  CHECK(!rejected.runtime_id && !rejected.slot && !rejected.generation);
+  CHECK(!exclusive_reopen(true));
+  printf("controlled host executor %s: running=%llu queued=%llu operations=%llu data=%llu sharing=32 limit=refused\n",
+         close_pending ? "pending-close" : "complete", (unsigned long long)work.running,
+         (unsigned long long)work.queued, (unsigned long long)resources.operations,
+         (unsigned long long)resources.operation_data_bytes);
+
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  if (close_pending) {
+    CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
+    CHECK(qaplet_quiesce(runtime, 0, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_WAIT_TIMEOUT);
+    CHECK(qaplet_destroy(runtime, NULL) == QAPLET_BUSY);
+    CHECK(qaplet_get_work_snapshot(runtime, &work, NULL) == QAPLET_OK && work.running == 1 && !work.queued);
+    CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK &&
+          resources.operations >= 1 && resources.operations <= 3 && resources.operation_data_bytes >= gate_output + 1 &&
+          resources.operation_data_bytes <= mixed_data_limit && state.calls == 1);
+    printf("closed wait_timeout busy: running=%llu operations=%llu data=%llu owner=%u\n",
+           (unsigned long long)work.running, (unsigned long long)resources.operations,
+           (unsigned long long)resources.operation_data_bytes, state.calls);
+  }
+
+  CHECK(pthread_mutex_lock(&gate.mutex) == 0);
+  CHECK(!gate.returned);
+  gate.release = true;
+  CHECK(pthread_cond_signal(&gate.condition) == 0);
+  CHECK(pthread_mutex_unlock(&gate.mutex) == 0);
+  if (!close_pending) {
+    int stale = state.descriptor;
+    CHECK(qaplet_run(runtime, &drive, NULL) == QAPLET_OK && state.calls == 2 && state.descriptor != stale);
+    CHECK(qaplet_work_release(runtime, &task, NULL) == QAPLET_OK);
+    CHECK(!exclusive_reopen(false));
+    puts("regular file exclusive reopen before Runtime close; read then close; fd budget recovered");
+    CHECK(qaplet_close(runtime, NULL) == QAPLET_OK);
+  }
+
+  CHECK(qaplet_quiesce(runtime, 5000, &drive, NULL) == QAPLET_OK && drive.reason == QAPLET_DRIVE_QUIESCENT);
+  CHECK(qaplet_get_work_snapshot(runtime, &work, NULL) == QAPLET_OK &&
+        !work.running && !work.worker_threads && !work.worker_stack_bytes);
+  CHECK(qaplet_get_resource_snapshot(runtime, &resources, NULL) == QAPLET_OK &&
+        !resources.operations && !resources.operation_data_bytes);
+  qaplet_m2_snapshot native=QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(qaplet_get_m2_snapshot(runtime,&native,NULL)==QAPLET_OK &&
+        native.native_state==QAPLET_NATIVE_QUIESCENT && !native.native_handles);
+  CHECK(gate.returned && gate.data_valid && gate.cancelled == close_pending);
+  CHECK(state.calls == (close_pending ? 1u : 2u) && !exclusive_reopen(false));
+  CHECK(qaplet_destroy(runtime, NULL) == QAPLET_OK);
+  CHECK(pthread_cond_destroy(&gate.condition) == 0 && pthread_mutex_destroy(&gate.mutex) == 0);
+  printf("quiescent destroyed: operations=0 data=0 handles=0 workers=0 owner=%u cancelled=%d\n",
+         state.calls, gate.cancelled);
+  return 0;
+}
+
 int main(int argc,char **argv){
   CHECK(argc==3 || argc==4);
   if(argc==3 && !strcmp(argv[1],"whole-fifo"))return whole_fifo(argv[2]);
-  if(argc==3 && !strcmp(argv[1],"mixed"))return mixed_io(argv[2]);
+  if(argc==3 && !strcmp(argv[1],"mixed"))return mixed_io(argv[2],false);
+  if(argc==3 && !strcmp(argv[1],"mixed-posix"))return mixed_io(argv[2],true);
+  if(argc==3 && !strcmp(argv[1],"mixed-windows")){
+    CHECK(IsWindows() && !mixed_windows(argv[2],false) && !mixed_windows(argv[2],true));
+    return 0;
+  }
   int foreign=0;
   CHECK(held_read(argv[1],&foreign)==0);
   CHECK(admission(argv[2],foreign)==0);

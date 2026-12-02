@@ -239,7 +239,7 @@
           "run": "python scripts/m3_ci.py build-sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
-          "name": "Build the package-external Linux async FIFO consumer",
+          "name": "Build the package-external native async file consumer",
           "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py build-async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
@@ -720,8 +720,8 @@
           "run": "python scripts/m3_ci.py run --lane sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/sync-files-c"
         },
         {
-          "name": "Run the package-external Linux async FIFO contracts",
-          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}",
+          "name": "Run the package-external native async file contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/async-files-c"
         },
         {

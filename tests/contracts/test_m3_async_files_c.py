@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Verify the Linux async-file C route at the formal matrix boundary."""
+"""Verify native async file C routes at the formal matrix boundary."""
 import json
 import os
 from pathlib import Path
@@ -41,18 +41,19 @@ ROUTES = {
 
 
 class AsyncFilesCatalog(unittest.TestCase):
-    def test_native_fifo_routes_and_remaining_cross_platform_gap(self):
+    def test_mixed_route_on_five_native_targets_and_linux_only_fifo_routes(self):
         cases = catalog()['cases']
         mixed = cases['27-mixed-logical-fd']
         self.assertEqual(set(mixed['applicable']),
                          {'linux-x64', 'linux-arm64', 'win-x64', 'darwin-x64', 'darwin-arm64'})
-        for case in (mixed, cases['27-held-read-abort-write'], cases['27-whole-fifo-budget']):
-            self.assertEqual(case['native_route']['lane'], 'async_files_c')
-            self.assertEqual(case['native_route']['targets'], ['linux-x64', 'linux-arm64'])
-        for name in ('27-held-read-abort-write', '27-whole-fifo-budget'):
+        self.assertEqual(mixed['native_route']['lane'], 'async_files_c')
+        self.assertEqual(mixed['native_route']['targets'], mixed['applicable'])
+        for name in (HELD, BUDGET):
             self.assertEqual(cases[name]['applicable'], ['linux-x64', 'linux-arm64'])
+            self.assertEqual(cases[name]['native_route'],
+                             {'lane': 'async_files_c', 'targets': ['linux-x64', 'linux-arm64']})
 
-    def test_workflow_builds_after_seal_and_executes_both_linux_targets(self):
+    def test_workflow_builds_after_seal_and_executes_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']['steps']
         build, = [step for step in supply if 'build-async-files-c ' in step.get('run', '')]
@@ -60,8 +61,7 @@ class AsyncFilesCatalog(unittest.TestCase):
         self.assertLess(supply.index(build), next(i for i, step in enumerate(supply) if step.get('id') == 'upload-supply'))
         self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
         run, = [step for step in jobs['native']['steps'] if '--lane async-files-c ' in step.get('run', '')]
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                    "&& (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64') }}")
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertIn('--output out/m3-ci/results/async-files-c', run['run'])
 
 
@@ -147,7 +147,7 @@ class AsyncFilesReplay(unittest.TestCase):
         write_json(lane, self.lane)
         write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(self.handoff),
                                'native': {target: {'async_files_c': identity(lane)}}})
-        report = self.root / 'matrix.json'
+        report = self.root / f'matrix-{target}.json'
         args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
         with patch('m3_async_files_c.verify_build', return_value=(
                 {'ci': None}, {'qaplet-node-async-files': self.image}, self.fixtures)), patch(
@@ -180,8 +180,24 @@ class AsyncFilesReplay(unittest.TestCase):
     def test_windows_cannot_claim_fifo_credit(self):
         self.lane['target'] = 'win-x64'
         row = self.replay('win-x64')
-        self.assertIn('native Linux', row['async_files_c']['error'])
+        self.assertIn('Unexpected async file case inventory for target', row['async_files_c']['error'])
         self.assertIn(MIXED, row['cases']['not_run'])
+
+    def test_windows_mixed_case_cannot_reuse_the_posix_fixture(self):
+        self.lane['target'] = 'win-x64'
+        self.lane['cases'] = {MIXED: self.lane['cases'][MIXED]}
+        row = self.replay('win-x64')
+        self.assertEqual(row['async_files_c']['ordinary'], {})
+        self.assertIn('Unexpected checkpoint original path', row['cases']['nonpassing'][MIXED]['reason'])
+
+    def test_missing_darwin_mixed_case_stays_not_run(self):
+        self.lane['cases'] = {}
+        for target in ('darwin-x64', 'darwin-arm64'):
+            with self.subTest(target=target):
+                self.lane['target'] = target
+                row = self.replay(target)
+                self.assertEqual(row['async_files_c']['ordinary'][MIXED]['status'], 'not_run')
+                self.assertIn(MIXED, row['cases']['not_run'])
 
     def test_refuses_rehashed_stdout_without_worker_in_pipe_write(self):
         self.replace_stdout(HELD, HELD_STDOUT.replace(b'pipe_write aborted:', b'file_write aborted:'))
