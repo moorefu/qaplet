@@ -29,6 +29,8 @@ PERMISSIONS = ('permission.cjs', 'permission.mjs')
 CONFIG = 'node_modules/denied/package.json'
 READY = 'permission-ready'
 RECOVERED = 'restored-package.json'
+CWD_MARKER = 'cwd.marker'
+CWD_BYTES = b'Owned native package command directory\n'
 LINKS = {
     'node_modules/alias': 'real',
     'node_modules/broken': 'absent-target',
@@ -68,7 +70,11 @@ def capture(directory, argv):
     from m3_package_cache_files import LIMIT, TIMEOUT
 
     directory.mkdir(parents=True)
-    return supervised(argv, directory, TIMEOUT, node_environment(), LIMIT, 'regular-files')
+    # Artifact transport omits empty working directories.
+    marker = directory / CWD_MARKER
+    marker.write_bytes(CWD_BYTES)
+    return {**supervised(argv, directory, TIMEOUT, node_environment(), LIMIT, 'regular-files'),
+            'cwd_marker': identity(marker)}
 
 
 def require_exit(command):
@@ -293,11 +299,16 @@ def replay(originals, row, root, target, launchers, files):
     def tool(label, filename, args):
         command = tools[label]
         exe = windows_tool(command, filename)
-        stdout, stderr = replay_command(originals, command, root, here / 'tools' / label, target,
-                                        [exe, *args], files)
+        stdout, stderr = replay_child(command, here / 'tools' / label, [exe, *args])
         require(stdout and not stderr, 'Missing native Windows tool result: ' + label)
         used.add(label)
         return stdout
+
+    def replay_child(command, cwd, argv):
+        actual = owned_directory(originals, root, local_root, cwd)
+        require(read_leaf(originals, command['cwd_marker'], cwd / CWD_MARKER, actual / CWD_MARKER, files,
+                          len(CWD_BYTES)) == CWD_BYTES, 'Owned native package command directory marker differs')
+        return replay_command(originals, command, root, cwd, target, argv, files)
 
     sid = sid_from_stdout(tool('whoami', 'whoami.exe', ['/user', '/fo', 'csv', '/nh'])) if windows else None
     for name, dest in LINKS.items():
@@ -309,8 +320,7 @@ def replay(originals, row, root, target, launchers, files):
         require(sides.keys() == launchers.keys(), 'Missing native OS package product or Node result')
         for side, launcher in launchers.items():
             command = sides[side]
-            stdout, stderr = replay_command(originals, command, root, here / variant / side, target,
-                                            [*launcher, str(live / variant)], files)
+            stdout, stderr = replay_child(command, here / variant / side, [*launcher, str(live / variant)])
             require(stdout == stderr == b'', 'Original OS package assertion failed: ' + variant + ' ' + side)
             if variant not in PERMISSIONS:
                 continue
