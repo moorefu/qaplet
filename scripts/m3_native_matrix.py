@@ -58,6 +58,7 @@ import m3_signals_cli
 import m3_product_cli
 import m3_readline_c
 import m3_readline_terminal
+import m3_resource_termination_c
 import m3_relocated
 import m3_stdio_c
 import m3_stream_budget_c
@@ -318,6 +319,7 @@ def catalog():
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
                             ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
                             ("exception_c", m3_exception_c.CONTRACTS),
+                            ("resource_termination_c", m3_resource_termination_c.CONTRACTS),
                             ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
                             ("relocated", m3_relocated.CONTRACTS),
                             ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
@@ -2159,6 +2161,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("path_url_engine_c", m3_path_url_engine_c),
                           ("path_url_intrinsics", m3_path_url_cli),
                           ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
+                          ("resource_termination_c", m3_resource_termination_c),
                           ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("abort_engine_c", m3_abort_engine_c),
@@ -2212,6 +2215,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
                                                      m3_readline_terminal, m3_execution_c, m3_exception_c,
+                                                     m3_resource_termination_c,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
                                                            m3_path_url_engine_c, m3_path_url_cli,

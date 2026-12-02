@@ -85,3 +85,13 @@ Ubuntu 复跑 `python3 -B scripts/sdk_node_mixed.py --supplier SEALED/sdk-build.
 | `tests/native/sdk_node_mixed.c` | `e9847f59b1a05a0cd97cb16a485876459111463d58b25d2ec5a46e35842d5313` |
 | `tests/fixtures/modules/node-mixed-sdk.mjs` | `380ed24c51e537b9621bdf8293901424b8935934f2009c010ca62bc1b8ae1d8b` |
 | `scripts/sdk_node_mixed.py` | `c9bcc8d73865c85e190930ee75cf48dd202ffd99fb505f18fb846a0f1d74e71f` |
+
+## 第 43 票 · 原生 CI 组合验收
+
+目录项 `38-resource-termination` 对应 AC-M3-08，适用于五个原生目标。Ubuntu 供应作业在 SDK 包外链接并审计公开 C Host，验证公开头文件和两架构静态归档。各目标消费同一个 Host 和包内原有的 `node-mixed-sdk.mjs`。POSIX 主机和其测试子进程都使用适用的同一加载器，Windows 直接运行同一 PE。工作流保留普通文件的 stdin、stdout、stderr 和独立的 owner 观察。
+
+八种模式全部进入该目录项。读取器逐项核对真实命令、原始文件、宿主及监督器原件。五种终止模式先记录仍存活的直接子进程，再核对规定阶段的同一 PID 退役。强退出的应用码为 7，真实期限失败的核心首因为 17，两个 stop 的首因为 23。关闭后，三次 `0/10/10 ms` 检查记录 `WAIT_TIMEOUT` 和 `BUSY`，并核对仍被执行者占用的操作、数据和栈。释放后记录 worker 已返回且仍能读取所持数据，核对操作、数据、端点、线程、栈及 native 句柄均已退役，最终执行 destroy。自然路径还检查事件交付和文件、stdout 的逐字结果，两个共享额度模式检查拒绝及释放后写入。读取器拒绝摘要更新后内容仍有偏差的原件，缺少模式时保留 `not_run`。
+
+本机使用 Ubuntu WSL x64 编译，并在 Ubuntu WSL x64 和 Windows x64 各运行八项。两端 `pending-close` 的三次检查均观测到一项操作、4,097 字节和 1 MiB worker 栈。两端都在 close 后核对仍被跟踪的子进程已退役，释放 worker 后核对上述计数归零。冻结供件为 `93dc8bf145eae88d0050cd2349c64a35b6b2777d`，配方为 `ad7a688f564edf2b1317067bf0abc2adef94dfe405e24b8ade52cbd09f803b5a`，两端本机 Host SHA-256 为 `cc6826ee2f60531a7f49f3624892c6e7bd0d5725f6dc210719b920f22dcbd0bb`。Linux ARM64、macOS x64 和 macOS ARM64 等待 CI 实跑。独立受控故障、真实 TTY／Console、CLI 五秒和实际 64 KiB 保持各自的证据路线。
+
+[封存原件](F:/qaplet-m3-build-work-20261201/m3-combined-resource-close-ci-proof/originals.zip) · [SDK 与编译输入身份](F:/qaplet-m3-build-work-20261201/m3-combined-resource-close-ci-proof/source-and-payload-identity.json) · [Ubuntu 原件](F:/qaplet-m3-build-work-20261201/m3-combined-resource-close-ci-proof/linux-x64/resource-termination-c/lane.json) · [Windows 原件](F:/qaplet-m3-build-work-20261201/m3-combined-resource-close-ci-proof/win-x64/resource-termination-c/lane.json)
