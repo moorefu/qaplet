@@ -41,3 +41,5 @@ OPEN 应用上实际运行 3,601.122 秒与 3,600.386 秒的 idle/load/cancel。
 旧供应的完整边界、输入身份和原件链接见 [46 本地验证](../46-node-endurance-validation.md)。
 
 2026-11-29，固定 `48b9423` 重新验收本地 Full 工作负载。Ubuntu WSL2 和 Windows x64 各实际完成 10,000 次混合，两个单应用 OPEN 长测实耗 3,601.149 秒与 3,600.391 秒。四份原件均在两端通过只读复核，独立停止、失败和五秒清理到期场景也已实跑。第 46 票执行状态为 `completed`，正式 Cross／Full CI 仍待验。[当前供件和原件](../validation-48b9423-platform.md)
+
+2026-12-02，Ubuntu WSL2 x64 和 Windows x64 各用第 52 轮冻结供应完成 10,000 次混合和至少一小时的单应用 OPEN 长测。四份原件已由两端独立回读。[第 52 轮供件及原件](../validation-46-round52-verified.md)

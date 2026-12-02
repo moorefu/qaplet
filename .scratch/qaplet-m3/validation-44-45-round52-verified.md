@@ -6,6 +6,8 @@ M0 Full、五目标原生 SDK 和最终门槛均通过。Windows 原生 SDK 的 
 
 M3 使用第 52 轮相同的 Ubuntu 供件。SDK ZIP 的 SHA-256 为 `c8b125b17aefd969c317d93ba11e2ec1d52471936c7bdf00d6b2bd92448a3fae`。回读核对 1,232 个 Git 配方文件、包内 958 个成员，以及原签名 Node、npm 和 TypeScript 档案。[供应校验](F:/qaplet-m3-build-work-20261201/archive-replay-46827333798/verified-provider-supply.json)
 
+来自这份 M3 供应的五目标旧 SDK 各通过 229 项，全部读回原始 stdout、stderr 和退出状态。Linux x64、Windows x64、Linux ARM64 的原 C9 各通过 1,000 次生命周期和 100 次混合，Windows 的原始 Console 记录也通过既有物理回收断言。旧宿主混合测试的原始等待请求均为 `[0,5,5]` 毫秒，保留未退休执行者的负向场景。[M3 旧 SDK 和 C9 回读](F:/qaplet-m3-build-work-20261201/archive-replay-46827333798/m3-legacy-continuity-verified.json)
+
 M3 的完整系统 QEMU 来宾使用锁定的 ARM64 内核 `6.8.0-147-generic-64k`。两个页大小 API 均为 65,536，`smaps` 核对为 64 KiB。单进程实际完成 1,000 次生命周期，用时 1,242.401 秒。独立混合进程完成 100 次，用时 150.982 秒。两组独立热身后均固定为 6 个文件描述符和 1 个线程，最终退出及资源退休已回读。[生命周期](F:/qaplet-m3-build-work-20261201/m3-r52-actual64k-e0791fc/single-lifecycle/verified.json) · [混合资源](F:/qaplet-m3-build-work-20261201/m3-r52-actual64k-e0791fc/mixed/verified.json)
 
 同份 SDK 的公开 CLI 和包外 C、19 项检查点、8 项混合资源、两种真实终端及 21 项原版 Node 同夹具均通过。实际后端通过 12 项原版 Commander、9 项 Clack、6 项 PTY／信号和 2 项权限合同。两份早期应用运行在导入宿主模块时失败，原始报告已保留。仅修订来宾观察器的输入后，以原 SDK、原 Node 和原 npm 制品重跑通过。丢失或改写日志、超时、外部强杀四种反例均被拒绝。[验证索引](F:/qaplet-m3-build-work-20261201/m3-r52-actual64k-e0791fc/validation-index.json) · [观察器补丁](F:/qaplet-m3-build-work-20261201/m3-r52-actual64k-e0791fc/platform-reader-fix.patch)

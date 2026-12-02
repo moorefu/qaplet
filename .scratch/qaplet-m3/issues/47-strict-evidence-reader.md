@@ -5,7 +5,7 @@
 **Blocked by:** [43 五原生合同与生命周期验收](43-native-platform-matrix.md)、[44 新输入的 M0/M1/M2 回归连续性](44-new-input-regression-continuity.md)、[45 实际 ARM64 64K 验收](45-arm64-64k-validation.md)、[46 Linux/Windows 混合长测](46-linux-windows-soak.md)
 
 **Status:** ready-for-agent
-**Execution state:** not_started
+**Execution state:** in_progress
 **Parent:** [正式 M3 规格](../spec.md)
 **Decision coverage:** Q47、Q49、Q52
 **User stories:** US-135、US-136、US-138、US-140
@@ -33,3 +33,9 @@
 ## Comments
 
 2026-11-08：恢复因磁盘空间中断的已确认48票发布；本票仅创建为ready-for-agent，尚未领取、实现或取得新增产品验收。
+
+2026-12-02，严格入口接入同供应的五原生原件，以及显式选择的 Linux／Windows 本地 Full
+与实际 ARM64 64 KiB 两组耐久记录。补充项在供应验证后独立回读，按各自范围报告。
+第 52 轮的 [五原生](../validation-43-round52-verified.md)、[连续性和实际 64 KiB](../validation-44-45-round52-verified.md)
+及 [本地 Full](../validation-46-round52-verified.md) 保留原产品身份。五原生合同仍有缺项或失败，
+第 44 票全部连续性输入及正式全范围判定仍待严格接入。第 47 票保持 `in_progress`。

@@ -89,3 +89,5 @@
 2026-12-02，第 50 轮 `f51280e0ef6db2e5b0b1474fa3ce5ff519d75296` 的五个 GitHub 原生目标均完成 1,000 次生命周期和 100 次混合周期。九份提供者 ZIP 已逐一复核，两种 ARM64 的监听器 GC 用例和 Intel Mac 的活跃期限用例各保留一项未通过。严格矩阵为 `incomplete`，第 43 票继续为 `in_progress`。[第 50 轮原件和回读](../validation-43-round50-verified.md)
 
 2026-12-02，第 51 轮 `923caf0` 的五个原生目标均完成 1,000 次生命周期和 100 次混合资源。十五份原始归档已复核，两种 ARM64 各有一项 Path 堆预检失败，两种 macOS 的包与模块 Oracle 用例保留待运行。M0 的 64 KiB 来宾和 Full Core 独立回读通过，M0 总门槛保留 Windows 原生回收失败。第 43 票继续为 `in_progress`。[第 51 轮原件和回读](../validation-43-round51-verified.md)
+
+2026-12-02，第 52 轮五个原生目标各完成 1,000 次生命周期及 100 次混合。16 份原 ZIP 已独立回读，两种 macOS 各有 132 项缺项，其他未通过项也保留各自结论。本票保持 `in_progress`。[第 52 轮原件和回读](../validation-43-round52-verified.md)
