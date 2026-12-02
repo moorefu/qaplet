@@ -38,6 +38,7 @@ import m3_numeric_nan_profile
 import m3_package_c
 import m3_package_cache_files
 import m3_path_url_c
+import m3_path_url_cli
 import m3_path_url_engine_c
 import m3_process_diagnostics
 import m3_event_c
@@ -101,6 +102,7 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c,
             m3_relocated.SCOPE: m3_relocated, m3_child_sdk_c.SCOPE: m3_child_sdk_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli,
+                       m3_path_url_cli.SCOPE: m3_path_url_cli,
                        m3_package_cache_files.SCOPE: m3_package_cache_files}
 
 

@@ -940,6 +940,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.verify_child", return_value=windows_child), \
                         patch("m3_native_matrix.m3_checkpoint_cli.comparison", return_value={"status": "match"}), \
                         patch("m3_native_matrix.m3_directory_os.collect") as collect_directory_os, \
+                        patch("m3_native_matrix.m3_path_url_cli.collect_windows") as collect_windows_path_url, \
                         patch("m3_native_matrix.m3_module_format_cli.collect") as collect_formats, \
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
@@ -947,6 +948,7 @@ class OracleInvocationContract(unittest.TestCase):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
+                self.assertEqual(collect_windows_path_url.call_count, int(target == "win-x64"))
                 collect_formats.assert_called_once()
                 self.assertEqual(collect_formats.call_args.args[4], target)
                 collect_packages.assert_called_once()
@@ -1225,7 +1227,7 @@ class PathURLRouteContract(unittest.TestCase):
                     "08-path-normalize", "08-path-resolution", "08-url-construction", "08-url-errors",
                     "08-url-mutators", "08-url-representative"}
         self.assertEqual({case_id for case_id, case in cases.items()
-                          if case["route"] and case["route"]["suite"] == suite}, expected)
+                          if case["route"] and case["route"]["suite"] == suite}, expected | {"08-windows-current"})
         entries = {entry["id"]: entry for entry in json.loads((ROOT / suite).read_bytes())["cases"]}
         self.assertEqual(set(entries), expected)
         for case_id in expected:
@@ -1236,8 +1238,14 @@ class PathURLRouteContract(unittest.TestCase):
                 self.assertEqual(set(case["applicable"]), {row["target"] for row in catalog["native"]})
                 self.assertEqual(entry["stdio"], "regular-files")
                 self.assertEqual(entry["contract"], {"exit_code": 0, "stdout": "empty", "stderr": "empty"})
-        self.assertEqual(cases["08-windows-current"]["applicable"], ["win-x64"])
-        for case_id in cases.keys() - expected:
+        windows = cases["08-windows-current"]
+        self.assertEqual(windows["applicable"], ["win-x64"])
+        self.assertEqual(windows["route"], {"suite": suite, "cases": ["08-windows-current"]})
+        intrinsics = cases["08-controlled-intrinsics"]
+        self.assertEqual(intrinsics["applicable"], [row["target"] for row in catalog["native"]])
+        self.assertEqual(intrinsics["native_route"], {"lane": "path_url_intrinsics", "targets": intrinsics["applicable"],
+                                                      "kind": "controlled-public-intrinsic-hardening"})
+        for case_id in cases.keys() - expected - {"08-windows-current"}:
             if case_id.startswith("08-"):
                 self.assertIsNone(cases[case_id]["route"], case_id)
 

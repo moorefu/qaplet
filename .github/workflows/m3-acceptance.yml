@@ -465,6 +465,11 @@
           "if": "${{ !cancelled() && needs.oracle-inputs.outputs.artifact-id != '' }}"
         },
         {
+          "name": "Run the controlled Path/URL intrinsic hardening fixture",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-intrinsics --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-intrinsics"
+        },
+        {
           "name": "Run oracle",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"

@@ -146,6 +146,20 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(set(cases[case_id]['applicable']), targets)
                 self.assertEqual(cases[case_id]['c_route']['lane'], 'path_url_engine_c')
 
+    def test_path_url_intrinsics_are_archived_as_a_product_only_native_lane(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        native = workflow['jobs']['native']['steps']
+        run, = [step for step in native if '--lane path-url-intrinsics ' in step.get('run', '')]
+        results, = [step for step in native if step.get('with', {}).get('name', '').startswith('m3-native-')]
+        self.assertLess(native.index(run), native.index(results))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-intrinsics '
+                                     '--supply out/m3-ci/supply --commit ${{ github.sha }} '
+                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                     '--output out/m3-ci/results/path-url-intrinsics')
+        self.assertNotIn('continue-on-error', run)
+        self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
+
     def test_stream_c_routes_an_ubuntu_link_to_all_five_native_targets(self):
         for lane in ('stream-c', 'stream-budget-c'):
             with self.subTest(lane=lane):

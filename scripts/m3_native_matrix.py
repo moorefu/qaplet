@@ -47,6 +47,7 @@ import m3_package_c
 import m3_package_cache_files
 import m3_package_cli
 import m3_path_url_c
+import m3_path_url_cli
 import m3_path_url_engine_c
 import m3_process_diagnostics
 import m3_event_c
@@ -221,7 +222,7 @@ BACKENDS = {
     **{name: ({"win-x64"}, "Controlled Windows x64 NTSTATUS provider")
        for name in m3_process_diagnostics.WIN_CASES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
-    "08-windows-current": ({"win-x64"}, "Actual Windows current directory and drive-relative paths"),
+    m3_path_url_cli.WINDOWS: ({m3_path_url_cli.WINDOWS_TARGET}, "Actual Windows drive and localhost UNC cwd"),
     "26-windows-filemap": ({"win-x64"}, "Actual Windows mapped file"),
     "26-windows-public-flags": ({"win-x64"}, "Actual Windows file flags"),
     "28-metadata-permissions": ({"linux-x64", "linux-arm64"}, "Linux filesystem DAC"),
@@ -293,6 +294,7 @@ def catalog():
         "suite": m3_stream_oracle.SUITE,
         "cases": [case["id"] for case in m3_stream_oracle.cases() if case["api"] == "Writable"],
     }
+    oracle_cases[m3_path_url_cli.WINDOWS] = {"suite": PATH_URL, "cases": [m3_path_url_cli.WINDOWS]}
     oracle_cases["19-exit-listeners"]["cases"] = m3_exit_finish.LISTENER_CASES
     oracle_cases["19-strong-exit"] = {
         "suite": m3_exit_finish.STRONG_SUITE,
@@ -348,6 +350,16 @@ def catalog():
     for case_id in m3_readline_terminal.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping Readline terminal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "readline_terminal", "targets": list(m3_readline_terminal.TARGETS)}
+    windows = cases[m3_path_url_cli.WINDOWS]
+    require(windows["source"] == m3_path_url_cli.SOURCES[m3_path_url_cli.WINDOWS]
+            and windows["applicable"] == [m3_path_url_cli.WINDOWS_TARGET],
+            "Windows Path/URL route differs from the capability declaration")
+    intrinsics = cases[m3_path_url_cli.INTRINSICS]
+    require(intrinsics["route"] is None and intrinsics["source"] == m3_path_url_cli.SOURCES[m3_path_url_cli.INTRINSICS]
+            and intrinsics["applicable"] == list(TARGETS),
+            "Intrinsic Path/URL route differs from the capability declaration")
+    intrinsics["native_route"] = {"lane": "path_url_intrinsics", "targets": list(TARGETS),
+                                  "kind": "controlled-public-intrinsic-hardening"}
     profile = cases[m3_numeric_nan_profile.CASE]
     require(profile["route"] is None and profile["source"] == m3_numeric_nan_profile.SOURCE,
             "Wrong or overlapping numeric NaN profile evidence route")
@@ -629,6 +641,11 @@ def collect_oracle(args):
                 retain_mutation_trees(result)
             if name == m3_stream_oracle.SUITE:
                 m3_stream_oracle.finish_collection(result, m3_stream_oracle.cases(), args.target)
+            if (name == PATH_URL and args.target == m3_path_url_cli.WINDOWS_TARGET
+                    and result["status"] in ("pass", "mismatch")):
+                executable = result["oracle"]["executable"]["path"]
+                m3_path_url_cli.collect_windows(result, report.with_name(report.stem + "-windows"),
+                                                [executable, *result["flags"]], command[:-1])
             if name == DIRECTORY_METADATA and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),
@@ -1473,6 +1490,20 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
             if historical_builtin and suite_name == m3_builtin_capabilities.SUITE:
                 outcomes[name]["historical_builtin"] = True
     outcomes.update(directory_outcomes)
+    if suite_name == PATH_URL and "path_url_windows" in receipt:
+        directory = report_path.with_name(report_path.stem + "-windows")
+        try:
+            require(same_actual_leaf(originals.file(index["handoff"]), originals.file(handoff_ref)),
+                    "Windows Path/URL used a different selected supply")
+            cli = m3_checkpoint_c.selected_file(
+                originals, index["cli"], recorded_path(index["handoff"]["path"]).parent / m3_path_url_cli.CLI)
+            require(cli.samefile(originals.file(handoff["primary_artifacts"][0])),
+                    "Windows Path/URL used a different sealed product")
+            outcomes[m3_path_url_cli.WINDOWS] = m3_path_url_cli.replay_windows(
+                originals, receipt, handoff, supplier, directory, target, oracle_route, route,
+                [oracle["probe"], *commands])
+        except CASE_REPLAY_ERRORS as error:
+            outcomes[m3_path_url_cli.WINDOWS] = {"status": "invalid", "reason": str(error)}
     if suite_name == MODULE_FORMAT and "module_format_cli" in receipt:
         directory = report_path.with_name(report_path.stem + "-module-format-cli")
         try:
@@ -2095,6 +2126,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("event_warning_retirement", m3_event_c.WARNING_RETIREMENT),
                           ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
                           ("path_url_engine_c", m3_path_url_engine_c),
+                          ("path_url_intrinsics", m3_path_url_cli),
                           ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
                           ("format_c", m3_format_c),
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
@@ -2149,7 +2181,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                                                      m3_readline_terminal, m3_execution_c, m3_exception_c,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
-                                                           m3_path_url_engine_c) else "ordinary")
+                                                           m3_path_url_engine_c, m3_path_url_cli) else "ordinary")
                 outcomes = outcomes[group]
             required = row["cases"]
             for case_id, outcome in outcomes.items():
@@ -2280,7 +2312,8 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         if route["suite"] == CHECKPOINTS_ORACLE and case_id not in cases:
             # The byte-bound original seven-case suite cannot attest the additions.
             continue
-        if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES) and case_id not in cases:
+        if (case_id in m3_package_cli.CASES or case_id in m3_directory_os.CASES
+                or case_id == m3_path_url_cli.WINDOWS) and case_id not in cases:
             # Historical or partial receipts can lack these supplemental executions.
             continue
         if case_id in m3_module_format_cli.ROUTES and all(name not in cases for name in route["cases"]):
