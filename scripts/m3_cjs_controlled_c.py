@@ -38,7 +38,7 @@ REVIEWED = {
     'sdk/m3-cjs-faults.c': 'bf4a25c28a1d544b8dc8c8d23ab5d4e550c81f846a0f5461f33b3555261a090f',
     'sdk/m3-cjs-close-faults.c': 'f40a1beafac6a0275500ece931b8b47ba6d1f177213ae7c2583baa65fd19f485',
     f'{FIXTURES}/cjs-allocation-fault.cjs': '226b1048a61167b6d49802663ec0d6e1ff796d28d9ab3b5da1998d9664e18076',
-    f'{FIXTURES}/cjs-close-fault.cjs': '13e398390b55ab8478a91af94fc0fcef999bf60643c009028fcb35321c992c60',
+    f'{FIXTURES}/cjs-close-fault.cjs': '152e566c0c46c12659dd0f1fd33aecbbfa5f723169ddc45615ab6d8947ded44f',
     f'{FIXTURES}/{CHILD}': 'd278ab4649e7de2cbd76778492826ad79c02723b40953f9d889f312d3a628ed3',
 }
 CWD_ANCHOR = 'cwd.anchor'
