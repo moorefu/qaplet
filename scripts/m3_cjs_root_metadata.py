@@ -39,17 +39,39 @@ CRYPTEX_PREFIXES = ('/System/Volumes/Preboot/Cryptexes/OS', '/private/preboot/Cr
 DARWIN_CACHE_LIMIT = 6 << 30
 ENVIRONMENT = {'cleared': list(NODE_ENVIRONMENT_VARIABLES), 'cleared_prefixes': ['LD_', 'DYLD_'],
                'overrides': {'LC_ALL': 'C', 'LANG': 'C'}}
+CONTROL_MARKER = 'control-cwd.txt'
 PROBE = ("JSON.stringify({cwd:process.cwd(),uid:process.geteuid(),"
          "paths:['/entry.cjs','/cjs-root-child.cjs'].map(p=>require('node:fs').realpathSync(p))})")
 
 
 def capture(directory, argv, *, cwd=None):
+    marker = None
     if cwd is None:
         directory.mkdir()
+        marker = directory / CONTROL_MARKER
+        marker.write_bytes(str(directory).encode('utf-8'))
     env = {key: value for key, value in node_environment().items()
            if not key.startswith(tuple(ENVIRONMENT['cleared_prefixes']))}
     env.update(ENVIRONMENT['overrides'])
-    return node_oracle.supervised(argv, directory, TIMEOUT, env, LIMIT, 'regular-files', cwd=cwd)
+    command = node_oracle.supervised(argv, directory, TIMEOUT, env, LIMIT, 'regular-files', cwd=cwd)
+    if marker is not None:
+        command['control_cwd'] = identity(marker)
+    return command
+
+
+def check_control_cwd(originals, command, root, cwd, target, files):
+    from m3_native_matrix import owned_directory
+
+    local = owned_directory(originals, root, originals.path(str(root)), cwd)
+    expected = native_name(cwd, target).encode('utf-8')
+    actual = read_leaf(originals, command['control_cwd'], cwd / CONTROL_MARKER,
+                       local / CONTROL_MARKER, files, len(expected))
+    require(actual == expected, 'Retained control working directory differs')
+
+
+def replay_control(originals, command, root, cwd, target, argv, files):
+    check_control_cwd(originals, command, root, cwd, target, files)
+    return replay_command(originals, command, root, cwd, target, argv, files)
 
 
 def read_capture(command):
@@ -480,7 +502,7 @@ def replay_windows(originals, root, directory, target, cwd, row, expected, files
         command = row[action]
         commands.append(command)
         executable = windows_tool(command, 'subst.exe')
-        observed = replay_command(originals, command, root, directory / (cwd.name + '-' + action), target,
+        observed = replay_control(originals, command, root, directory / (cwd.name + '-' + action), target,
                                   [executable, *arguments], files)
         require(observed == (b'', b''), 'Windows drive mapping command must finish silently')
     require(interval(commands[0])[1] <= interval(row['command'])[0]
@@ -498,23 +520,23 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
         argv = [*USER_NAMESPACE, '/usr/bin/true']
         work = directory / 'namespace'
         if privilege['mode'] == 'user-namespace':
-            observed = replay_command(originals, namespace, root, work, target, argv, files)
+            observed = replay_control(originals, namespace, root, work, target, argv, files)
             require(observed == (b'', b''), 'Linux mapped namespace preflight must be silent')
         else:
-            replay_namespace_rejection(originals, namespace, root, work, target, argv)
+            replay_namespace_rejection(originals, namespace, root, work, target, argv, files)
     else:
         verify_darwin_runtime(directory, target, detail)
     probe = controls['root-probe']
     commands.append(probe)
     argv = [*chroot_prefix(target, privilege), str(directory / 'oracle'), '/node', *flags, '-p', PROBE]
-    output, errors = replay_command(originals, probe, root, directory / 'root-probe', target, argv, files)
+    output, errors = replay_control(originals, probe, root, directory / 'root-probe', target, argv, files)
     require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
     require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),
             'Owned root assertions ran before runtime provisioning preflight')
     return commands
 
 
-def replay_namespace_rejection(originals, command, root, work, target, argv):
+def replay_namespace_rejection(originals, command, root, work, target, argv, files):
     from m3_native_matrix import (check_command, check_invocation, preflight_complete_capture,
                                   preflight_regular_capture, verify_bounded_leader_exit)
 
@@ -522,6 +544,7 @@ def replay_namespace_rejection(originals, command, root, work, target, argv):
             and type(command['exit_code']) is int and command['exit_code'] != 0
             and command['timeout_seconds'] == TIMEOUT and command['max_output_bytes'] == LIMIT,
             'Linux privileged fallback requires an actual namespace rejection')
+    check_control_cwd(originals, command, root, work, target, files)
     preflight_regular_capture(originals, root, originals.path(str(root)), work, command, target, LIMIT)
     check_invocation(originals, command, {'stdio': 'regular-files'}, target, work)
     check_command(originals, command, passed=True)
@@ -533,7 +556,7 @@ def verify_linux_runtime(originals, root, directory, target, detail, commands, f
     row = detail['dependencies']
     commands.append(row)
     node = directory / 'oracle/node'
-    data, errors = replay_command(originals, row, root, directory / 'dependencies', target, [LINUX_LDD, str(node)], files)
+    data, errors = replay_control(originals, row, root, directory / 'dependencies', target, [LINUX_LDD, str(node)], files)
     require(not errors and set(linux_runtime(data)) == detail['runtime'].keys(), 'ELF dependency inspection differs')
     for name, item in detail['runtime'].items():
         source = record_path(item['source']['path'])
