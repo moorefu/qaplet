@@ -305,7 +305,7 @@ def replay_command(originals, command, root, cwd, target, argv, files):
     capture = cwd.with_name(side + '-capture')
     local_capture = owned_directory(originals, root, local_root, capture)
     preflight_capture(originals, command, cwd.parent, local_capture.parent, side, target)
-    expected_cwd = str(PureWindowsPath(cwd)) if target == 'win-x64' else str(cwd)
+    expected_cwd = str(PureWindowsPath(cwd.as_posix())) if target == 'win-x64' else str(cwd)
     require(command['argv'] == argv and command['cwd'] == expected_cwd,
             'Package public file command or working directory differs')
     require(command['timeout_seconds'] == TIMEOUT and command['max_output_bytes'] == LIMIT and

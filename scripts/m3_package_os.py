@@ -278,7 +278,8 @@ def replay(originals, row, root, target, launchers, files):
     live_path = PureWindowsPath if windows else PurePosixPath
     live = live_path(evidence['live'])
     require(live.is_absolute() and '..' not in live.parts and live.name.startswith('qaplet-package-os-') and
-            (str(live.parent) == str(live_path(here)) if windows else str(live.parent) in ('/tmp', '/private/tmp')),
+            (str(live.parent) == str(live_path(here.as_posix())) if windows
+             else str(live.parent) in ('/tmp', '/private/tmp')),
             'OS package fixture root differs')
     require(evidence['uid'] is None if windows else type(evidence['uid']) is int and evidence['uid'] > 0,
             'Actual OS permission checks require a native Windows or unprivileged POSIX user')
