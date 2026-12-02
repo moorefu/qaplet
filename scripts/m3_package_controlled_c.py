@@ -123,9 +123,9 @@ def verify_case(originals, row, directory, native_build, launcher, target):
             and type(command['max_output_bytes']) is int and command['max_output_bytes'] == package.OUTPUT_LIMIT,
             'Controlled package invocation, bounds or exit differs')
     verify_bounded_leader_exit(command, 'Controlled package Host')
+    require(command['logs'].keys() == {'stdout', 'stderr'}, 'Unexpected controlled package stream inventory')
     preflight_complete_capture(command)
     refs = {'stdin': command['stdin'], **command['logs']}
-    require(set(refs) == set(package.STREAMS), 'Unexpected controlled package stream inventory')
     expected = {'stdin': b'', 'stdout': package.SUCCESS, 'stderr': b''}
     for stream, filename in package.STREAMS.items():
         case_file(originals, refs[stream], capture / filename, raw / filename,
