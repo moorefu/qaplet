@@ -20,6 +20,23 @@ from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 class M3WorkflowContract(unittest.TestCase):
 
+    def test_package_file_cache_runs_with_same_target_signed_node(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane package-cache-files ' in step.get('run', '')]
+        oracle = next(step for step in native if step.get('id') == 'download-oracle')
+        self.assertLess(native.index(oracle), native.index(run))
+        self.assertNotIn('continue-on-error', run)
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane package-cache-files '
+                                    '--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files '
+                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
+                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
+        case = m3_ci.catalog()['cases']['13-cache-files']
+        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
+
     def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_x64(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
