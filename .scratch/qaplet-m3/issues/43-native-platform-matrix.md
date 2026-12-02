@@ -84,3 +84,5 @@
 2026-12-02，第 38 轮五个 GitHub 原生目标均完成 1,000 次生命周期和 100 次混合资源。八份原始 ZIP 已独立回读，两种 macOS 各保留 `26-options` 与 `26-numeric-flags` 失败。修复后的新配方待五个目标实跑。第 43 票继续为 `in_progress`。[第 38 轮原件和回读](../validation-43-round38-verified.md)
 
 2026-12-02，R41 补充验收在 Ubuntu WSL2 x64 的独立网络命名空间中使用 `240d7f0` 封存供件，实际仅有回环接口，进程有效 capability 为零。`43-same-supply-relocated` 和 `03-sdk-entry-boundary` 均通过。[网络隔离和执行原件](F:/qaplet-m3-build-work-20261201/r41-relocated-offline-verified/namespace-result.json)
+2026-12-02，`21-exception-public-c` 接入五个 GitHub 原生目标。Ubuntu 在 SDK 包外编译并审计同一份公开 C Host。本地 Ubuntu WSL x64 和 Windows x64 使用 `93dc8bf` 密封 SDK 和同一 Host，各执行并回读十种场景。两端的 `held-close` 都保留 `first` 轨迹，关闭时观察到一项操作、两个数据字节和一个 worker，实际静止后计数均为零，worker 已取消且 Runtime 已销毁。离线回读拒绝重新计算摘要的轨迹、静止计数、取消状态和错误命令，也拒绝缺少原始观察或出现禁止事件文件。缺少用例时保留 `not_run`，即使收集摘要仍为通过。Linux ARM64 和两种 macOS 等待 GitHub 实跑，受控故障探针继续各自留证。第 43 票继续为 `in_progress`。[原始证据 ZIP](F:/qaplet-m3-build-work-20261201/m3-exception-public-c-proof/originals.zip) · [归档身份](F:/qaplet-m3-build-work-20261201/m3-exception-public-c-proof/archive-identity.json) · [供件及源码身份](F:/qaplet-m3-build-work-20261201/m3-exception-public-c-proof/source-and-payload-identity.json)
+
