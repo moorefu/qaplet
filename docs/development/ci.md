@@ -165,6 +165,9 @@ C 镜像、公开头／库和五份 JS 夹具，逐项核对直接执行的参�
 普通项覆盖配置路径额度、紧原生额度下的实例路径查询、cwd 隔离、pending URL 图保留至关闭，
 以及构造参数转换期间的 stop 首因。受控有限堆预检、实际引擎堆拒绝和 GC 独立留证。
 真实 Windows 按盘符和 UNC 访问继续使用各自的原生夹具。
+Windows Path/URL 的独立 `oracle --suite tests/fixtures/node-path-url/oracle-suite.json`
+保留普通差分结果。缺少与 SystemRoot 不同的实际盘符或同目录 localhost UNC 共享时，
+`08-windows-current` 独立记录为 `not_run`。当前 CI 仍要求两个后端的实际原件。
 
 Abort／EventTarget C 通过选择中的 `abort_c` 回读八个独立用例的原始执行记录。Ubuntu 从密封
 SDK 的公开头、静态库和 C 源码链接一份消费 APE，五个目标使用同一镜像及八份 JS 夹具。
@@ -199,6 +202,31 @@ PR API head 与实际 merge commit 分别保留，消费者仍绑定实际测试
 降权运行实际构建，原报告由 root 写入。随后非 root seal 可在该 runner-owned 父目录新建 receipt
 与 transport，避免对仓库/缓存做递归 chown/chmod。可用 `QAPLET_CI_POSIX_UID` / `_GID` 在 Ubuntu
 root controller 显式运行对应 CLI 合同：实际 namespace preflight 与 `setpriv` 非 root receipt writer。
+
+### 分区原件的本地回读
+
+按原 provider catalog 选择同一 run ID、目标、提交和 attempt 的
+`m3-native-<target>-<sha>-<attempt>` 与 `m3-native-oracle-<target>-<sha>-<attempt>`。
+在上述本地归档 manifest 中填写两个原 artifact ID、全名、本地原 ZIP 路径和 provider 摘要及长度。
+先保留对应的 provider catalog 和原 ZIP，再建立单个原生物理回读目录。
+
+```sh
+python scripts/ci_evidence.py stage-m3-native --manifest out/native-archives.json \
+  --output-dir out/native-replay --report out/native-staging.json \
+  --max-unpacked-bytes 1073741824
+```
+
+主 ZIP 按原相对路径展开。补充 ZIP 的 `package-cache-files/oracle/` 与
+`module-format-os/oracle/` 归入同一物理目录的 `out/m3-ci/results/`。工具逐件核对原 ZIP
+摘要、长度和成员 CRC，拒绝目录别名、重叠和已有回读目标，保留输入 ZIP 和原始收据路径。
+运行 `m3_native_matrix.py evaluate` 时，将原生收据的 `out/m3-ci/results` 和本地 Node
+可执行缓存路径映射到此目录的对应子目录。目录归属检查需要回读树里的物理子目录。
+
+独立的 `m3-oracle-inputs-<sha>-<attempt>` 提供签名获取收据、校验原件、原版 Node 归档和
+生产者 checkout 中的 `toolchains/node-oracle.lock.json`。选择中的 `oracle_acquisition`
+指向独立签名收据，并将该收据的原 producer 路径映射到此归档中的对应成员，包含锁文件。
+两个分区路线各自的 acquisition 副本随原生分区恢复。Buffer NaN 路线同样复核独立签名原件。老归档缺少新成员时保留原 ZIP，
+按原收据摘要复核对应冻结源码提交中的锁文件。暂存收据只记录归档传输。
 
 ## 显式固定 guest 输入供给
 

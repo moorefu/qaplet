@@ -149,11 +149,15 @@ def replay(originals, lane, handoff_ref, handoff, target):
     return {"controlled": {INTRINSICS: result}}
 
 
+class WindowsBackendUnavailable(ValueError):
+    """This host cannot run the drive and UNC observation."""
+
+
 def unc_path(cwd, system):
-    require(cwd.is_absolute() and len(cwd.drive) == 2 and cwd.drive[0].isascii() and
+    if not (cwd.is_absolute() and len(cwd.drive) == 2 and cwd.drive[0].isascii() and
             cwd.drive[0].isalpha() and system.is_absolute() and len(system.drive) == 2 and
-            system.drive[0].isascii() and system.drive[0].isalpha() and system.drive.lower() != cwd.drive.lower(),
-            "Windows Path/URL needs a drive cwd distinct from the system drive")
+            system.drive[0].isascii() and system.drive[0].isalpha() and system.drive.lower() != cwd.drive.lower()):
+        raise WindowsBackendUnavailable("Windows Path/URL needs a drive cwd distinct from the system drive")
     return str(PureWindowsPath("//localhost/" + cwd.drive[0] + "$", *cwd.parts[1:]))
 
 
@@ -161,12 +165,23 @@ def collect_windows(report, directory, oracle, product):
     node_oracle.require_native_host(report["host"], WINDOWS_TARGET)
     require(os.name == "nt", "Windows Path/URL requires an actual Windows runner")
     environment = node_environment()
-    system = Path(environment.get("SystemRoot") or r"C:\Windows").resolve(strict=True)
-    require(system.is_dir(), "Windows SystemRoot is not a directory")
+    try:
+        system = Path(environment.get("SystemRoot") or r"C:\Windows").resolve(strict=True)
+        system_directory = system.is_dir()
+    except OSError as error:
+        raise WindowsBackendUnavailable("Windows SystemRoot is unavailable: " + str(error)) from error
+    if not system_directory:
+        raise WindowsBackendUnavailable("Windows SystemRoot is not a directory")
     environment["SystemRoot"] = str(system)
     directory.mkdir()
     alias = Path(unc_path(PureWindowsPath(directory), PureWindowsPath(system)))
-    require(alias.is_dir() and alias.samefile(directory), "Windows drive cwd has no matching localhost UNC share")
+    share_error = "Windows drive cwd has no matching localhost UNC share"
+    try:
+        share_matches = alias.is_dir() and alias.samefile(directory)
+    except OSError as error:
+        raise WindowsBackendUnavailable(share_error + ": " + str(error)) from error
+    if not share_matches:
+        raise WindowsBackendUnavailable(share_error)
     source = ROOT / SOURCES[WINDOWS]
     probe = directory / PLATFORM_PROBE
     probe.write_bytes(PLATFORM_SOURCE)
@@ -196,6 +211,10 @@ def replay_windows(originals, receipt, handoff, supplier, directory, target, ora
 
     require(target == WINDOWS_TARGET, "Windows Path/URL observation is out of scope for this target")
     evidence = receipt["path_url_windows"]
+    if evidence.get("status") == "not_run":
+        require(evidence.keys() == {"status", "reason"} and isinstance(evidence["reason"], str)
+                and evidence["reason"], "Unrun Windows Path/URL observation requires a reason")
+        return evidence
     acquisitions = originals.read(receipt["acquisition"]["report"])
     check_ci(evidence, supplier, acquisitions)
     workspace = record_path(receipt["supervisor_inputs"][0]["path"]).parent.parent

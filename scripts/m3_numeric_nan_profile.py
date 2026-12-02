@@ -7,7 +7,7 @@ import node_oracle
 from core_gate import interval
 from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, record_path, require, selected_file,
                              verify_host, verify_receipt_lineage)
-from m3_signals_cli import preflight_oracle_profile, stage_oracle, verify_oracle
+from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
 from node_buffer_acceptance import node_environment
 from startup import check_ci_commit
 from workflow_support import identity
@@ -75,7 +75,7 @@ def verified_oracle(originals, lane, directory, target, acquisition):
         require(acquired['ci']['run_id'] == lane['ci']['run_id'],
                 'NaN profile used a different workflow acquisition')
     preflight_oracle_profile(originals, oracle, directory, target)
-    return verify_oracle(originals, oracle, directory / 'oracle', target)
+    return verify_oracle(originals, oracle, directory / 'oracle', target, independent_acquisition=acquisition)
 
 
 def run(args, output, supply, loader, report, lineage, originals):
@@ -85,6 +85,7 @@ def run(args, output, supply, loader, report, lineage, originals):
     if loader:
         cli.chmod(cli.stat().st_mode | 0o111)
     report['oracle'] = stage_oracle(args, output / 'oracle', report['target'], report['host'])
+    map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
     acquisition = identity(args.oracle_receipt)
     oracle = verified_oracle(originals, report, record_path(output), report['target'], acquisition)
     launch = {'product': [*loader, str(cli), 'run', '--compat=node'], 'oracle': oracle}

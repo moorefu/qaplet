@@ -602,6 +602,28 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertIs(report['formal_m3'], False)
             self.assertIn('startup.json', report['reason'])
 
+    def test_signed_oracle_upload_preserves_the_original_checkout_lock(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        producer = jobs['oracle-inputs']
+        upload, = (step for step in producer['steps'] if step.get('id') == 'upload-oracle')
+        self.assertEqual(upload['with']['path'].splitlines(), [
+            'out/m3-ci/oracle/',
+            '.cache/node-oracle/v24.21.0/node-*.tar.xz',
+            '.cache/node-oracle/v24.21.0/node-*.zip',
+            '.cache/node-oracle/v24.21.0/SHASUMS256.txt',
+            '.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig',
+            '.cache/node-oracle/v24.21.0/*.asc',
+            'toolchains/node-oracle.lock.json',
+        ])
+        self.assertEqual(upload['with']['name'], 'm3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}')
+        self.assertIs(upload['with']['include-hidden-files'], True)
+        self.assertEqual(producer['outputs']['artifact-id'], '${{ steps.upload-oracle.outputs.artifact-id }}')
+        download, = (step for step in jobs['native']['steps'] if step.get('id') == 'download-oracle')
+        self.assertEqual(download['with'], {
+            'artifact-ids': '${{ needs.oracle-inputs.outputs.artifact-id }}',
+            'path': '.',
+        })
+
     def test_commander_uses_the_same_original_npm_transport_on_every_native_target(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         producer = jobs['oracle-inputs']

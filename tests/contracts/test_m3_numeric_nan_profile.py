@@ -153,12 +153,13 @@ class NaNProfileReplay(unittest.TestCase):
             self.lane['cases'][side] = dict(status='executed', pid=pid, inputs={}, files={}, fixture=identity(fixture),
                                             fixture_after=identity(fixture), command=command)
 
-    def read_profile(self, *, acquisition=None):
+    def read_profile(self, *, acquisition=None, verify_oracle=None):
         receipt = self.root / 'lane.json'
         write_json(receipt, self.lane)
         row = {'cases': {'pass': [], 'not_run': [CASE], 'nonpassing': {}}}
         with (patch('m3_numeric_nan_profile.checked_sdk', return_value=(self.producer, self.archive)),
-              patch('m3_numeric_nan_profile.verify_oracle', return_value=self.launch['oracle'])):
+              patch('m3_numeric_nan_profile.verify_oracle', return_value=self.launch['oracle'],
+                    side_effect=verify_oracle)):
             replay_public_cases(Originals([]), {'numeric_nan_profile': identity(receipt)}, 'win-x64',
                                 self.lineage, self.handoff, row,
                                 oracle_acquisition=acquisition or identity(self.acquisition))
@@ -199,6 +200,29 @@ class NaNProfileReplay(unittest.TestCase):
         row = self.read_profile(acquisition=identity(different))
         self.assertEqual(row['cases']['pass'], [])
         self.assertIn('independently selected', row['numeric_nan_profile']['error'])
+
+    def test_missing_signed_provider_original_rejects_the_staged_copy(self):
+        original = self.acquisition.with_name('SHASUMS256.txt')
+        original.write_bytes(b'signed checksum bytes')
+        staged = self.staged.with_name(original.name)
+        staged.write_bytes(original.read_bytes())
+        write_json(self.acquisition, {'ci': self.ci, 'checksums': identity(original)})
+        self.staged.write_bytes(self.acquisition.read_bytes())
+        self.lane['oracle']['acquisition'] = identity(self.staged)
+
+        def verify(originals, oracle, directory, target, *, independent_acquisition=None):
+            if independent_acquisition:
+                originals.file(originals.read(independent_acquisition)['checksums'])
+            else:
+                self.assertEqual(originals.path(str(directory / original.name)).read_bytes(), b'signed checksum bytes')
+            return self.launch['oracle']
+
+        self.assertEqual(self.read_profile(verify_oracle=verify)['cases']['pass'], [CASE])
+        original.unlink()
+        self.assertEqual(staged.read_bytes(), b'signed checksum bytes')
+        row = self.read_profile(verify_oracle=verify)
+        self.assertEqual(row['cases']['pass'], [])
+        self.assertIn(original.name, row['numeric_nan_profile']['error'])
 
     def test_native_acquisition_cannot_satisfy_the_independent_selection(self):
         row = self.read_profile(acquisition=identity(self.staged))

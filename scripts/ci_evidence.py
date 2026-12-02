@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -44,6 +45,8 @@ def guard_report_target(args):
         if any(target == path.resolve() for path in sources):
             raise ValueError("Report target collides with its source input")
         return
+    if args.operation == "stage-m3-native" and (target.exists() or args.report.is_symlink()):
+        raise ValueError("Use a new native staging report; original evidence is immutable")
     if target == args.manifest.resolve() or target.is_relative_to(args.output_dir.resolve()):
         raise ValueError("Report target collides with input or extracted evidence; use a separate report file")
     ctx = workspace(args.repo)
@@ -336,6 +339,64 @@ def collect(args):
         result["local_manifest"] = {"schema_version": 1, "artifacts": [
             {k: r[k] for k in ("id", "name", "archive")} for r in records]}
     return result
+
+
+def stage_m3_native(args):
+    """Reconstruct the physical native lane tree from two immutable local ZIPs."""
+    items = sorted(selected(args), key=lambda item: item["name"].startswith("m3-native-oracle-"))
+    if len(items) != 2:
+        raise ValueError("Select exactly one native archive and its Oracle partition")
+    primary, supplement = items
+    suffix = primary["name"].removeprefix("m3-native-")
+    if (primary["name"] != "m3-native-" + suffix
+            or not re.fullmatch(r"(linux-x64|win-x64|darwin-x64|darwin-arm64|linux-arm64)-[0-9a-f]{40}-[1-9][0-9]*", suffix)
+            or supplement["name"] != "m3-native-oracle-" + suffix):
+        raise ValueError("Native partitions must have the same target, commit and run attempt")
+    output = args.output_dir.resolve()
+    out = (Path(workspace(args.repo)["checkout"]) / "out").resolve()
+    if not output.is_relative_to(out) or output == out:
+        raise ValueError("Native replay root must be below checkout out/")
+    if output.exists() or args.output_dir.is_symlink():
+        raise ValueError("Use a new native replay directory")
+    if not 0 < args.max_unpacked_bytes <= 8 * 1024**3:
+        raise ValueError("Invalid archive expansion bound")
+
+    results = PurePosixPath("out/m3-ci/results")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    artifacts = []
+    with tempfile.TemporaryDirectory(prefix=".m3-native-", dir=output.parent) as directory:
+        native, oracle = (Path(directory) / name for name in ("native", "oracle"))
+        for item, stage, prefix in ((primary, native, "."), (supplement, oracle, results.as_posix())):
+            expected = item["archive"]
+            archive = local_path(expected["path"], args.manifest.resolve().parent)
+            actual = identity(archive)
+            if any(actual[key] != expected[key] for key in ("sha256", "size_bytes")):
+                raise ValueError("Native partition archive identity mismatch: " + item["name"])
+            files = unpack(archive, stage, args.max_unpacked_bytes)
+            if not files or not matches(archive, expected):
+                raise ValueError("Native partition is empty or changed during staging: " + item["name"])
+            artifacts.append({"id": item["id"], "name": item["name"], "archive": actual,
+                              "prefix": prefix, "file_count": len(files)})
+
+        for lane in oracle.iterdir():
+            if (lane.name not in {"package-cache-files", "module-format-os"} or not lane.is_dir()
+                    or {child.name for child in lane.iterdir()} != {"oracle"} or not (lane / "oracle").is_dir()):
+                raise ValueError("Unexpected native Oracle partition member: " + lane.name)
+            destination = native
+            for part in (*results.parts, lane.name):
+                matches_by_case = [child for child in destination.iterdir() if child.name.casefold() == part]
+                if any(child.name != part or not child.is_dir() for child in matches_by_case):
+                    raise ValueError("Native partition overlap or path alias: " + part)
+                destination /= part
+                destination.mkdir(exist_ok=True)
+            if any(child.name.casefold() == "oracle" for child in destination.iterdir()):
+                raise ValueError("Native partition overlap: " + lane.name + "/oracle")
+            (lane / "oracle").rename(destination / "oracle")
+
+        if output.exists() or args.output_dir.is_symlink():
+            raise ValueError("Use a new native replay directory")
+        native.rename(output)
+    return {"status": "pass", "scope": "m3-native-archive-staging", "root": str(output), "artifacts": artifacts}
 
 
 def summarize(path):
@@ -756,7 +817,7 @@ def efficiency_actions(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
-    for name in ("fetch", "verify", "fetch-actions"):
+    for name in ("fetch", "verify", "fetch-actions", "stage-m3-native"):
         child = commands.add_parser(name)
         child.add_argument("--repo", type=Path, default=ROOT)
         child.add_argument("--manifest", type=Path, required=True)
@@ -809,6 +870,8 @@ def main():
         if args.operation in ('status', 'select-artifacts', 'finalize'):
             from ci_observation import execute
             result = execute(args)
+        elif args.operation == "stage-m3-native":
+            result = stage_m3_native(args)
         elif args.operation == "summarize":
             result = summarize(args.input_report)
         elif args.operation == "runs":

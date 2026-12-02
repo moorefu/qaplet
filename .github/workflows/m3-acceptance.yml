@@ -351,7 +351,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/oracle/\n.cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc",
+            "path": "out/m3-ci/oracle/\n.cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc\ntoolchains/node-oracle.lock.json",
             "if-no-files-found": "error",
             "retention-days": 7,
             "compression-level": 0,

@@ -663,8 +663,13 @@ def collect_oracle(args):
             if (name == PATH_URL and args.target == m3_path_url_cli.WINDOWS_TARGET
                     and result["status"] in ("pass", "mismatch")):
                 executable = result["oracle"]["executable"]["path"]
-                m3_path_url_cli.collect_windows(result, report.with_name(report.stem + "-windows"),
-                                                [executable, *result["flags"]], command[:-1])
+                try:
+                    m3_path_url_cli.collect_windows(result, report.with_name(report.stem + "-windows"),
+                                                    [executable, *result["flags"]], command[:-1])
+                except m3_path_url_cli.WindowsBackendUnavailable as error:
+                    result["path_url_windows"] = {"status": "not_run", "reason": str(error)}
+                    if current_ci:
+                        result["status"] = "mismatch"
             if name == DIRECTORY_METADATA and result["status"] in ("pass", "mismatch"):
                 executable = result["oracle"]["executable"]["path"]
                 m3_directory_os.collect(result, report.with_name(report.stem + "-directory-os"),

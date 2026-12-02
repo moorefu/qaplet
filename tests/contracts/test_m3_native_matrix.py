@@ -1436,6 +1436,59 @@ class ModuleFormatRouteContract(unittest.TestCase):
 
 
 class PathURLRouteContract(unittest.TestCase):
+    def test_windows_backend_prerequisites_preserve_the_standalone_differential(self):
+        from pathlib import PureWindowsPath
+        from m3_native_matrix import PATH_URL
+        from m3_path_url_cli import unc_path
+
+        target = 'win-x64'
+        host = dict(os='Windows', cpu='x86_64', execution_arch='x86_64', execution_mode='native',
+                    kernel='test', page_size=4096)
+        case_ids = {case['id'] for case in json.loads((ROOT / PATH_URL).read_bytes())['cases']}
+
+        def differential(args, result):
+            self.assertEqual(args.suite, ROOT / PATH_URL)
+            result.update(status='pass', host=host, oracle={'executable': {'path': 'node.exe'}}, flags=[],
+                          cases=[{'id': case, 'status': 'match'} for case in sorted(case_ids)])
+
+        def on_system_drive(cwd, system):
+            return unc_path(PureWindowsPath('C:/src/out'), PureWindowsPath('C:/Windows'))
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            handoff, cli = root / 'handoff.json', root / 'qaplet.com'
+            cli.touch()
+            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], 'supplier': {}})
+            for current_ci in (False, True):
+                for label, unavailable, reason in (
+                    ('system-drive', on_system_drive, 'distinct from the system drive'),
+                    ('missing-share', lambda cwd, system: str(root / 'missing-share'), 'no matching localhost UNC share'),
+                ):
+                    with (
+                        self.subTest(current_ci=current_ci, reason=reason),
+                        patch('m3_native_matrix.node_oracle.measured_host', return_value=host),
+                        patch('m3_native_matrix.validate_loader'),
+                        patch('m3_native_matrix.current_ci_suites', return_value=[PATH_URL]),
+                        patch('m3_native_matrix.node_oracle.differential', side_effect=differential),
+                        patch('m3_path_url_cli.os', SimpleNamespace(name='nt')),
+                        patch('m3_path_url_cli.node_environment', return_value={'SystemRoot': str(root)}),
+                        patch('m3_path_url_cli.unc_path', side_effect=unavailable),
+                    ):
+                        output = root / f'{current_ci}-{label}'
+                        args = SimpleNamespace(target=target, handoff=handoff, cli=cli, loader=None,
+                                               loader_manifest=None, output_dir=output, current_ci=current_ci,
+                                               suite=None if current_ci else [PATH_URL], acquisition=None, cache=None,
+                                               timeout=30, max_output_bytes=1024 * 1024)
+                        exit_code = collect_oracle(args)
+                    index = json.loads((output / 'index.json').read_bytes())
+                    report = json.loads(Path(index['suites'][PATH_URL]['path']).read_bytes())
+                    self.assertEqual(exit_code, int(current_ci), report.get('error'))
+                    self.assertEqual(report['status'], 'mismatch' if current_ci else 'pass')
+                    self.assertEqual({case['id'] for case in report['cases'] if case['status'] == 'match'},
+                                     case_ids)
+                    self.assertEqual(report['path_url_windows']['status'], 'not_run')
+                    self.assertIn(reason, report['path_url_windows']['reason'])
+
     def test_invalid_windows_supplement_ci_preserves_ordinary_results(self):
         from m3_native_matrix import MATRIX, PATH_URL, oracle_suite
         from m3_path_url_cli import WINDOWS
@@ -1480,24 +1533,25 @@ class PathURLRouteContract(unittest.TestCase):
                            cases=[{'id': row['id'], 'oracle': {}, 'product': {}} for row in cases],
                            oracle={'archive': archive, 'executable': {'path': 'node'}, 'probe': {}},
                            product_launcher=index['cli'], product_command=[str(cli), 'run', '--compat=node', '{fixture}'])
-            for broken_ci, message in (
-                ({}, 'requires complete'),
-                ({**ci, 'commit': 'b' * 40}, 'CI consumer commit differs'),
+            for evidence, expected_status, message in (
+                ({'ci': {}}, 'invalid', 'requires complete'),
+                ({'ci': {**ci, 'commit': 'b' * 40}}, 'invalid', 'CI consumer commit differs'),
+                ({'status': 'not_run', 'reason': 'Drive cwd has no matching UNC share'}, 'not_run', 'UNC share'),
             ):
                 with (
-                    self.subTest(ci=broken_ci),
+                    self.subTest(evidence=evidence),
                     patch('m3_native_matrix.verify_signed_acquisition', return_value=archive),
                     patch.object(Originals, 'oracle_executable'),
                     patch('m3_native_matrix.verify_profile_probe'),
                     patch('m3_native_matrix.replay_oracle_case', return_value={'status': 'pass'}),
                 ):
-                    receipt['path_url_windows'] = {'ci': broken_ci}
+                    receipt['path_url_windows'] = evidence
                     write_json(report, receipt)
                     outcomes = oracle_suite(Originals([]), identity(report), PATH_URL, target, handoff_ref,
                                             handoff, index, selected_acquisition)
                     self.assertEqual({key for key, value in outcomes.items() if value['status'] == 'pass'},
                                      {row['id'] for row in cases})
-                    self.assertEqual(outcomes[WINDOWS]['status'], 'invalid')
+                    self.assertEqual(outcomes[WINDOWS]['status'], expected_status)
                     self.assertIn(message, outcomes[WINDOWS]['reason'])
 
     def test_catalog_routes_the_ordinary_path_url_assertions(self):

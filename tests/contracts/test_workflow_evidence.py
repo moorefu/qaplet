@@ -290,6 +290,62 @@ class EvidenceSelection(unittest.TestCase):
             self.assertFalse((root / "invalid").exists())
 
 
+class NativeArchiveStaging(unittest.TestCase):
+    def test_stages_original_native_partitions_without_overwriting_or_accepting_changed_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            native, oracle = (repo / name for name in ("native.zip", "native-oracle.zip"))
+            manifest = repo / "selection.json"
+            original_path = "out/m3-ci/results/package-cache-files"
+            with zipfile.ZipFile(native, "w") as bundle:
+                bundle.writestr(original_path + "/lane.json", b"original receipt")
+                bundle.writestr(".cache/node-oracle/v24.21.0/executables/linux-x64/node", b"original node")
+            with zipfile.ZipFile(oracle, "w") as bundle:
+                bundle.writestr("package-cache-files/oracle/observe.json", b"original observation")
+            suffix = "-linux-x64-" + "a" * 40 + "-2"
+
+            def select():
+                write(manifest, {"schema_version": 1, "artifacts": [
+                    {"id": number, "name": name + suffix, "archive": {
+                        "path": archive.name, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                        "size_bytes": archive.stat().st_size,
+                    }}
+                    for number, name, archive in ((151, "m3-native", native), (152, "m3-native-oracle", oracle))
+                ]})
+
+            def stage(label):
+                destination = repo / "out" / label
+                report = destination.with_suffix(".json")
+                process = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                              "--output-dir", destination, "--report", report)
+                return process, destination, report
+
+            select()
+            result, destination, report = stage("replay")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((destination / original_path / "lane.json").read_bytes(), b"original receipt")
+            self.assertEqual((destination / original_path / "oracle/observe.json").read_bytes(), b"original observation")
+            self.assertEqual([row["id"] for row in json.loads(report.read_bytes())["artifacts"]], [151, 152])
+
+            result, _, _ = stage("replay")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((destination / original_path / "oracle/observe.json").read_bytes(), b"original observation")
+
+            with zipfile.ZipFile(native, "a") as bundle:
+                bundle.writestr(original_path + "/ORACLE/observe.json", b"duplicate")
+            result, destination, report = stage("changed")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("identity mismatch", json.loads(report.read_bytes())["reason"])
+            self.assertFalse(destination.exists())
+
+            select()
+            result, destination, report = stage("overlap")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("overlap", json.loads(report.read_bytes())["reason"])
+            self.assertFalse(destination.exists())
+
+
 class FreshDownloads(unittest.TestCase):
     def test_reference_then_immediate_download_refresh_and_offline_cache(self):
         with tempfile.TemporaryDirectory() as temp:
