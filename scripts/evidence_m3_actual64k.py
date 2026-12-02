@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Join the two actual ARM64 64 KiB endurance runs to an authenticated M3 supply."""
+"""Bind actual ARM64 64 KiB guest originals to an authenticated M3 supply."""
 
 from pathlib import Path, PurePosixPath
 import re
@@ -31,11 +31,11 @@ def original_path(reference):
     return path
 
 
-def selected(selection, base):
-    require(isinstance(selection, dict) and set(selection) == LANES.keys(),
-            "Select single-lifecycle and mixed originals explicitly")
+def selected_lanes(selection, base, lanes, description):
+    require(isinstance(selection, dict) and set(selection) == set(lanes),
+            "Select " + description + " originals explicitly")
     pairs = {}
-    for lane in LANES:
+    for lane in lanes:
         pair = selection[lane]
         require(isinstance(pair, dict) and set(pair) == {"manifest", "guest_report"},
                 "Select a manifest and guest report for " + lane)
@@ -43,49 +43,73 @@ def selected(selection, base):
         report = selected_file(pair["guest_report"]["path"], base, basename="guest.json")
         require(manifest.parent == report.parent, "Select each guest and manifest from one original lane")
         pairs[lane] = (manifest, report)
-    require(len({path.parent for path, _ in pairs.values()}) == len(LANES),
+    require(len({path.parent for path, _ in pairs.values()}) == len(lanes),
             "Duplicate actual 64 KiB lane directory")
     return pairs
 
 
-def hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
+def read_lanes(selection, base, lanes, description):
+    pairs = selected_lanes(selection, base, lanes, description)
+    originals = {}
+    for lane, (manifest_path, guest_path) in pairs.items():
+        record = selection[lane]
+        manifest = checked_identity(manifest_path, record["manifest"])
+        guest = checked_identity(guest_path, record["guest_report"])
+        originals[lane] = (manifest, guest, read_json(manifest_path), read_json(guest_path))
+    require(len({guest["report_id"] for _, _, _, guest in originals.values()}) == len(lanes) and
+            len({manifest["sha256"] for manifest, _, _, _ in originals.values()}) == len(lanes),
+            "Duplicate or conflicting actual 64 KiB originals")
+    return originals
+
+
+def hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
     # The caller has already authenticated these identities against the provider archives and exact Git source.
-    lineage_path, supplier_path, host_path = (supply_root / name for name in
-                                               ("lineage.json", "sdk/build.json", "endurance/report.json"))
+    lineage_path = selected_file((supply_root / "lineage.json").as_posix(), supply_root)
+    supplier_path = selected_file((supply_root / "sdk/build.json").as_posix(), supply_root)
     lineage = checked_identity(lineage_path, supply_refs["handoff"])
     supplier = checked_identity(supplier_path, handoff["supplier"])
-    endurance = checked_identity(host_path, supply_refs["endurance_producer"])
     require(read_json(lineage_path) == handoff, "Staged Ubuntu supply lineage changed")
     producer = read_json(supplier_path)
-    claim = read_json(host_path)
     recipe, ci = producer["sdk_recipe"], producer["ci"]
-    require((handoff["schema"], producer["host"]["os"], producer["controlled_probe"], recipe["working_tree_dirty"]) ==
-            ("qaplet-m3-ci-supply.v1", "Linux", False, False) and
+    require((handoff["schema"], handoff["status"], producer["status"], producer["host"]["os"],
+             producer["controlled_probe"], recipe["working_tree_dirty"]) ==
+            ("qaplet-m3-ci-supply.v1", "pass", "pass", "Linux", False, False) and
             recipe["git_commit"] == handoff["source"] == provider["source_commit"] == ci["commit"] and
             (ci["run_id"], ci["run_attempt"]) == (str(provider["run_id"]), str(provider["attempt"])) and
             recipe["sha256"] == handoff["recipe"] == producer["sdk"]["recipe_id"] and
             producer["sdk"]["sha256"] == handoff["sdk"], "Ubuntu supply provenance differs from selected hosted run")
+    distribution = supplier_path.parent / "artifacts"
+    archive_path = selected_file((distribution / "qaplet-sdk.zip").as_posix(), supply_root)
+    archive = checked_identity(archive_path, handoff["archive"])
+    require(same(archive, producer["package"]), "SDK ZIP differs from Ubuntu producer")
+    lock_path = product_source / "toolchains/qaplet.lock.json"
+    lock_ref = checked_identity(lock_path, handoff["input_lock"])
+    lock = InputLock(lock_path)
+    provider_zip = checked_identity(toolchain_archive, handoff["provider_zip"])
+    require(lock.identity() == producer["input_lock"] and same(provider_zip, producer["toolchain"]["archive"]) and
+            same(provider_zip, lock.component("cosmocc")["archive"]), "Toolchain differs from locked Ubuntu supply")
+    args = SimpleNamespace(supplier=supplier_path, distribution=distribution, hosted_lineage=lineage_path)
+    bindings = {"lineage": lineage, "supplier": supplier, "archive": archive, "input_lock": lock_ref,
+                "provider_zip": {**provider_zip, "original_path": handoff["provider_zip"]["path"]}}
+    return args, bindings
+
+
+def hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
+    args, bindings = hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
+    host_path = supply_root / "endurance/report.json"
+    endurance = checked_identity(host_path, supply_refs["endurance_producer"])
+    claim = read_json(host_path)
     cli, = handoff["primary_artifacts"]
     require(claim["schema"] == "qaplet-node-endurance-build.v1" and
             (claim["source"], claim["recipe"], claim["sdk"]) == (handoff["source"], handoff["recipe"], handoff["sdk"]) and
             (claim["handoff"], claim["supplier"], claim["archive"], claim["cli"]) ==
             (supply_refs["handoff"], handoff["supplier"], handoff["archive"], cli),
             "Endurance Host belongs to a different Ubuntu supply")
-    distribution = supplier_path.parent / "artifacts"
-    archive = checked_identity(distribution / "qaplet-sdk.zip", handoff["archive"])
-    require(same(archive, producer["package"]), "Endurance SDK ZIP differs from Ubuntu producer")
-    lock_path = product_source / "toolchains/qaplet.lock.json"
-    lock_ref = checked_identity(lock_path, handoff["input_lock"])
-    lock = InputLock(lock_path)
-    provider_zip = checked_identity(toolchain_archive, handoff["provider_zip"])
-    require(lock.identity() == producer["input_lock"] and same(provider_zip, producer["toolchain"]["archive"]) and
-            same(provider_zip, lock.component("cosmocc")["archive"]), "Endurance toolchain differs from locked Ubuntu supply")
     for key, product_file in (("host_source", SOURCE), ("fixture", FIXTURE)):
         relative = product_file.relative_to(guest_node.ROOT)
         checked_identity(product_source / relative, claim[key])
-    args = SimpleNamespace(supplier=supplier_path, distribution=distribution, endurance=host_path)
-    return args, {"lineage": lineage, "supplier": supplier, "endurance_producer": endurance, "archive": archive,
-                  "input_lock": lock_ref, "provider_zip": {**provider_zip, "original_path": handoff["provider_zip"]["path"]}}
+    args.endurance = host_path
+    return args, {**bindings, "endurance_producer": endurance}
 
 
 class LaneOriginals(Evidence):
@@ -112,7 +136,7 @@ class LaneOriginals(Evidence):
         return selected_file(path.as_posix(), self.base)
 
 
-def lane_originals(args, product_source, manifest, guest, case_name):
+def transport_originals(args, product_source, guest, expected_cases):
     evidence = LaneOriginals(args.manifest.parent)
     evidence.bind_selected(args.manifest)
     evidence.bind_selected(args.guest_report)
@@ -124,16 +148,19 @@ def lane_originals(args, product_source, manifest, guest, case_name):
     raw = lane / "evidence" / report_id
     raw_local = args.manifest.parent / "evidence" / report_id
     qemu = guest["qemu"]
-    case, = guest["cases"]
-    require(case["case_id"] == "m3-" + case_name, "Guest original belongs to a different endurance lane")
+    cases = unique(guest["cases"])
+    require(set(cases) == set(expected_cases), "Guest original belongs to a different contract lane")
     for reference, filename in ((qemu["init"], "init"), (qemu["protocol"]["log"], "qemu-evidence.log"),
-                                (qemu["serial_log"], "qemu-serial.stdout.log"), (qemu["stderr_log"], "qemu-serial.stderr.log"),
-                                (case["stdout_log"], f"m3-{case_name}.stdout.log"),
-                                (case["stderr_log"], f"m3-{case_name}.stderr.log")):
+                                (qemu["serial_log"], "qemu-serial.stdout.log"), (qemu["stderr_log"], "qemu-serial.stderr.log")):
         evidence.bind(reference, raw_local / filename, raw / filename)
     launch, = [command for command in guest["commands"] if "-accel" in command["argv"]]
-    require((launch["stdout_log"], launch["stderr_log"]) == (qemu["serial_log"]["path"], qemu["stderr_log"]["path"]) and
-            case["serial_log"] == qemu["serial_log"], "Guest execution refers to different serial originals")
+    require((launch["stdout_log"], launch["stderr_log"]) == (qemu["serial_log"]["path"], qemu["stderr_log"]["path"]),
+            "Guest launch refers to different serial originals")
+    for name, case in cases.items():
+        require(case["serial_log"] == qemu["serial_log"], "Guest case refers to different serial originals")
+        for stream in ("stdout", "stderr"):
+            filename = f"{name}.{stream}.log"
+            evidence.bind(case[stream + "_log"], raw_local / filename, raw / filename)
 
     rootfs = original_path(qemu["rootfs"])
     require(rootfs.parts[-5:] == (".cache", "guests", "build", report_id, "initramfs.cpio.gz"),
@@ -163,7 +190,11 @@ def lane_originals(args, product_source, manifest, guest, case_name):
                 path.name in required_inputs - inputs.keys(), "Unknown, duplicate, or out-of-scope guest input")
         inputs[path.name] = evidence.bind(reference, Path(str(path)))
     require(set(inputs) == required_inputs, "Missing required signed guest inputs")
+    return evidence, lane
 
+
+def lane_originals(args, product_source, manifest, guest, case_name):
+    evidence, lane = transport_originals(args, product_source, guest, {"m3-" + case_name})
     capture = product_source / "tests/fixtures/sdk/m3-guest-node.sh"
     files = {guest_node.CAPTURE: capture, guest_node.LOADER: args.distribution / "ape-aarch64.elf",
              guest_node.ENDURANCE: args.endurance.parent / (HOST + ".com"),
@@ -180,24 +211,15 @@ def lane_originals(args, product_source, manifest, guest, case_name):
 
 def verify_endurance(selection, base, *, supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
     """Replay required #45 endurance originals from the authenticated hosted Ubuntu M3 supply."""
-    pairs = selected(selection, base)
-    originals = {}
-    for lane, (manifest_path, guest_path) in pairs.items():
-        record = selection[lane]
-        manifest = checked_identity(manifest_path, record["manifest"])
-        guest = checked_identity(guest_path, record["guest_report"])
-        originals[lane] = (manifest, guest, read_json(manifest_path), read_json(guest_path))
-    require(len({guest["report_id"] for _, _, _, guest in originals.values()}) == len(LANES) and
-            len({manifest["sha256"] for manifest, _, _, _ in originals.values()}) == len(LANES),
-            "Duplicate or conflicting actual 64 KiB originals")
+    originals = read_lanes(selection, base, LANES, "single-lifecycle and mixed")
 
     supply, bindings = hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
     lanes = {}
     original_lanes = set()
-    for lane, (manifest_path, guest_path) in pairs.items():
+    for lane, (manifest_ref, guest_ref, manifest, guest) in originals.items():
         case_name, minimum = LANES[lane]
-        manifest_ref, guest_ref, manifest, guest = originals[lane]
-        args = SimpleNamespace(**vars(supply), lane=lane, manifest=manifest_path, guest_report=guest_path)
+        args = SimpleNamespace(**vars(supply), lane=lane, manifest=Path(manifest_ref["path"]),
+                               guest_report=Path(guest_ref["path"]))
         evidence, original_lane = lane_originals(args, product_source, manifest, guest, case_name)
         require(original_lane not in original_lanes, "Duplicate original guest lane")
         original_lanes.add(original_lane)

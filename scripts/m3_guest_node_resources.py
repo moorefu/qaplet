@@ -148,8 +148,9 @@ def export(args, seed):
                              **resource_selection(args, producer)})
 
 
-def replay(args, seed, report):
-    evidence = replay_evidence(args.paths)
+def replay(args, seed, report, *, evidence=None):
+    if evidence is None:
+        evidence = replay_evidence(args.paths)
     try:
         if args.profile == 'checkpoint':
             files, commands, producer, host = checkpoint_inputs(args)
