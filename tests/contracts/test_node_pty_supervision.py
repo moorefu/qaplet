@@ -195,7 +195,7 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.directory = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.session = self.directory / 'session.txt'
 
-    def test_readline_waits_for_resize_and_line_before_sending_followup_input(self):
+    def observe_readline(self):
         payload = node_tty_pty.READLINE_PAYLOAD[:-1]
         script = fr"""
 import fcntl, os, select, struct, termios, tty
@@ -221,9 +221,52 @@ os.write(1, b'readline:restored\n')
         fixture = self.directory / 'readline.py'
         fixture.write_text(script, encoding='utf-8')
         result = node_tty_pty.run([sys.executable, str(fixture)], log, 'readline', cwd=self.directory)
-        self.assertEqual(result['status'], 'pass', (result, log.read_bytes()))
-        self.assertEqual([action['byte'] for action in result['actions'] if 'byte' in action],
-                         list(node_tty_pty.READLINE_PAYLOAD))
+        return result, log.read_bytes()
+
+    def test_readline_waits_for_resize_and_line_before_sending_followup_input(self):
+        result, display = self.observe_readline()
+        self.assertEqual(result['status'], 'pass', (result, display))
+        if sys.platform == 'linux':
+            self.assertEqual(result['actions'][2:], [
+                {'operation': 'write PTY master', 'byte': byte, 'written': 1}
+                for byte in node_tty_pty.READLINE_PAYLOAD
+            ])
+
+    def test_darwin_readline_writes_escape_tokens_together_and_splits_unicode(self):
+        native_write = os.write
+        writes = []
+
+        def observe_write(fd, data):
+            if os.isatty(fd) and data != b'tty:borrower\n':
+                writes.append(data)
+            return native_write(fd, data)
+
+        with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'write', observe_write):
+            result, display = self.observe_readline()
+
+        self.assertEqual(result['status'], 'pass', (result, display))
+        text = [bytes((byte,)) for byte in '\u4e2de\u0301\U0001f642'.encode()]
+        self.assertEqual(writes, [*text, b'\x1b[D', b'Z', b'\x1b[200~', *text, b'\x1b[201~', b'\x1b[C', b'\r', b'\x03'])
+        self.assertEqual([action['bytes'] for action in result['actions'] if 'bytes' in action],
+                         ['1b5b44', '1b5b3230307e', '1b5b3230317e', '1b5b43'])
+
+    def test_darwin_readline_records_and_stops_after_a_short_escape_write(self):
+        native_write = os.write
+        writes = []
+
+        def short_write(fd, data):
+            if os.isatty(fd) and data != b'tty:borrower\n':
+                writes.append(data)
+            return native_write(fd, data[:2] if data == b'\x1b[D' else data)
+
+        with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'write', short_write):
+            result, display = self.observe_readline()
+
+        self.assertEqual(result['status'], 'fail', (result, display))
+        self.assertEqual(result['error'], 'PTY master accepted a partial Readline escape token')
+        self.assertEqual(result['actions'][-1], {'operation': 'write PTY master', 'bytes': '1b5b', 'written': 2})
+        self.assertEqual(writes[-1], b'\x1b[D')
+        self.assertTrue(result['checks']['process_reaped'])
 
     def session_ids(self):
         return tuple(map(int, self.session.read_text(encoding='utf-8').split()))

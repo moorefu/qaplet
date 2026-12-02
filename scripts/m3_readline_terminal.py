@@ -19,7 +19,8 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, Pac
 from m3_format_c import compile_consumer
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 from node_oracle import supervised
-from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, READLINE_ROUTES, posix_status_flags_restored
+from node_tty_evidence import (READLINE_DARWIN_INPUT, READLINE_OUTPUT, READLINE_ROUTES, posix_status_flags_restored,
+                               readline_pty_writes)
 from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS
 from startup import check_ci_commit
 from workflow_support import identity, write_json
@@ -48,10 +49,16 @@ WINDOWS_DRIVERS = (console.DRIVER, *classic.DRIVERS)
 POSIX_ENVIRONMENT_DRIVER = 'scripts/node_buffer_acceptance.py'
 PTY_COMMON_CHECKS = {'mode_restored', 'flags_restored', 'borrower_usable', 'process_reaped', 'exit_ok'}
 PTY_INTERACTIVE_CHECKS = {'resize_observed', 'raw_observed', 'terminal_payload_observed', 'raw_ctrl_c', 'readline_closed'}
-# This frozen driver first waits for the resize line before sending edit input.
-SEQUENCED_PTY_DRIVER = {
-    'sha256': 'c4e61e2a10bb4cc28e4c4275cb2d50aeeb303e3325d36f7cd44b7bdfa0213022',
-    'size_bytes': 27370,
+# Archived drivers originally wrote every byte separately, including the escape tokens.
+# R55 added the resize-before-edit gate and still used that transport.
+UNSEQUENCED_PTY_DRIVERS = {
+    '672f116160ea6d247d2c4a7605ebd45a71944aab1efa094ba1eaf6e6c35bbd4a',
+    'dd134895e46bac505e17414bb9e996613d78030186e8466992cbb4e24883fa54',
+    'd4e511f18510659b55641136aef8c4f58792c70b6c428afa46862ab9809f851a',
+    'b5f34dda44bccccbd94a3fe7bbc218beb3afb5ae48b6ac7406722b71279be6ce',
+}
+PER_BYTE_PTY_DRIVERS = UNSEQUENCED_PTY_DRIVERS | {
+    'c4e61e2a10bb4cc28e4c4275cb2d50aeeb303e3325d36f7cd44b7bdfa0213022',
 }
 # The outer measurement includes PTY setup, capture polling and evidence writes.
 PTY_INTERVAL_SECONDS = PTY_WATCHDOG_SECONDS + PTY_REAP_SECONDS + 1
@@ -249,8 +256,7 @@ def preflight(originals, directory, cases, windows):
     return case_preflights(terminal_cases, inventory, check)
 
 
-def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, target, *,
-               driver=SEQUENCED_PTY_DRIVER):
+def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, target, *, driver):
     command = read_json(paths[PTY_OBSERVATION])
     require(classic.same_typed(command, observed), 'Readline PTY native capture differs from the command')
     checks = command['checks']
@@ -269,9 +275,15 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
             'Readline PTY monotonic interval or watchdog differs')
     require(classic.same_typed(command['environment'], pty_environment_profile()),
             'Readline PTY environment profile differs')
+    driver_digest = fingerprint(driver)['sha256']
+    whole_escape_tokens = (side != console.SDK and target.startswith('darwin-')
+                           and driver_digest not in PER_BYTE_PTY_DRIVERS)
+    profile = {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+    if whole_escape_tokens:
+        profile['readline_input'] = READLINE_DARWIN_INPUT
     require(command['argv'] == argv and record_path(command['cwd']) == here
             and command['case'] == ('host' if side == console.SDK else 'readline')
-            and command['profile'] == {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+            and classic.same_typed(command['profile'], profile)
             and command['timed_out_and_killed'] is False and type(command['exit_code']) is int
             and command['exit_code'] == 0
             and command['exit_hook'] is None and command['busy_gate'] is None,
@@ -296,7 +308,9 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
         return display, before, flags[0]
     require(tty.raw_posix_mode(active, target), 'Readline PTY raw mode differs')
     actions = [{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows} for columns, rows in classic.DIMENSIONS[1:]]
-    actions.extend({'operation': 'write PTY master', 'byte': byte, 'written': 1} for byte in READLINE_PAYLOAD)
+    for chunk in readline_pty_writes(whole_escape_tokens=whole_escape_tokens):
+        write = {'byte': chunk[0]} if len(chunk) == 1 else {'bytes': chunk.hex()}
+        actions.append({'operation': 'write PTY master', 'written': len(chunk), **write})
     require(classic.same_typed(command['actions'], actions), 'Readline PTY split UTF-8, key or resize actions differ')
     ready, resized = b'tty:ready\n', b'tty:resized 100x33\n'
     require(display.count(ready) == 1 and display.count(resized) == 1,
@@ -305,7 +319,7 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
     require(all(display.count(marker) == 1 for marker in markers)
             and list(map(display.index, markers)) == sorted(map(display.index, markers)),
             'Readline PTY edited Unicode line, raw Ctrl+C or restored output differs')
-    if fingerprint(driver) == SEQUENCED_PTY_DRIVER:
+    if driver_digest not in UNSEQUENCED_PTY_DRIVERS:
         require(display.index(ready) < display.index(resized) < display.index(markers[0]),
                 'Readline PTY resize transcript order differs')
 

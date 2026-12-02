@@ -15,7 +15,8 @@ import time
 from pathlib import Path
 
 from foundation import host_facts
-from node_tty_evidence import READLINE_OUTPUT, READLINE_PAYLOAD, posix_status_flags_restored
+from node_tty_evidence import (READLINE_DARWIN_INPUT, READLINE_OUTPUT, READLINE_PAYLOAD, posix_status_flags_restored,
+                               readline_pty_writes)
 from workflow_support import identity, now, write_json
 
 PTY_WATCHDOG_SECONDS = 10
@@ -423,6 +424,12 @@ def run(command, log, case, cwd=None, *, env=None):
     child = None
     transcript = bytearray()
     actions = []
+    profile = {'term': 'xterm-256color', 'columns': 80, 'rows': 24}
+    # Darwin Readline receives each escape token in one write, without a forced gap
+    # inside the token. Linux still exercises paced split keys.
+    darwin_readline = case == 'readline' and sys.platform == 'darwin'
+    if darwin_readline:
+        profile['readline_input'] = READLINE_DARWIN_INPUT
     signal_case = SIGNAL_CASES.get(case)
     if signal_case:
         name, route, default = signal_case
@@ -443,6 +450,12 @@ def run(command, log, case, cwd=None, *, env=None):
     def write_byte(byte):
         for accepted in write_pty(master, bytes((byte,)), transcript, deadline):
             actions.append({'operation': 'write PTY master', 'byte': byte, 'written': len(accepted)})
+
+    def write_escape_token(token):
+        for accepted in write_pty(master, token, transcript, deadline):
+            actions.append({'operation': 'write PTY master', 'bytes': accepted.hex(), 'written': len(accepted)})
+            if accepted != token:
+                raise RuntimeError('PTY master accepted a partial Readline escape token')
 
     def observed_line(marker):
         return marker + b'\n' in transcript or marker + b'\r\n' in transcript
@@ -501,8 +514,12 @@ def run(command, log, case, cwd=None, *, env=None):
                     # Let the application observe resize before editing. If it exits
                     # before submitting the line, another Ctrl+C could flush its diagnostics.
                     if not readline_input_sent and observed_line(b'tty:resized 100x33'):
-                        for byte in READLINE_PAYLOAD[:-1]:
-                            write_byte(byte)
+                        chunks = tuple(readline_pty_writes(whole_escape_tokens=darwin_readline))
+                        for chunk in chunks[:-1]:
+                            if len(chunk) == 1:
+                                write_byte(chunk[0])
+                            else:
+                                write_escape_token(chunk)
                             time.sleep(0.01)
                         readline_input_sent = True
                     elif readline_input_sent and not readline_ctrl_c_sent and observed_line(READLINE_OUTPUT):
@@ -579,7 +596,7 @@ def run(command, log, case, cwd=None, *, env=None):
                 'inputs': inputs, 'host': host_facts(), 'cwd': str(cwd or Path.cwd()),
                 'actions': actions, 'exit_hook': identity(exit_hook) if signal_case and exit_hook.is_file() else None,
                 'busy_gate': identity(busy_gate) if signal_case and busy_gate.is_file() else None,
-                'profile': {'term': 'xterm-256color', 'columns': 80, 'rows': 24},
+                'profile': profile,
                 'terminal_mode_before_raw_after': modes, 'flags_before_after': [shared_flags, after_flags],
                 'timed_out_and_killed': killed, 'forced_group_actions': forced_group_actions,
                 'exit_code': child.returncode, 'checks': checks,

@@ -10,6 +10,17 @@ READLINE_OUTPUT = 'readline:line=中e\u0301Z中e\u0301🙂🙂'.encode()
 READLINE_ROUTES = {'natural', 'raw-rollback', 'exception', 'exit', 'stop', 'failed', 'close'}
 READLINE_RECORDS = 'readline:console-records=中e\u0301🙂'.encode()
 
+READLINE_DARWIN_INPUT = 'whole-escape-tokens'
+
+
+def readline_pty_writes(*, whole_escape_tokens):
+    for chunk in READLINE_CHUNKS:
+        encoded = chunk.encode()
+        if whole_escape_tokens and encoded.startswith(b'\x1b'):
+            yield encoded
+        else:
+            yield from (bytes((byte,)) for byte in encoded)
+
 
 def posix_status_flags_restored(before, after, *, darwin):
     # XNU exposes FWASWRITTEN in F_GETFL after the first successful write.
