@@ -13,7 +13,8 @@ from core_gate import interval
 from m3_builtin_capabilities import ANCHOR, DISCOVERY, sealed_matrix
 from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, host_logs, record_path, require,
                              verify_host, verify_receipt_lineage)
-from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
+from m3_signals_cli import (map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle,
+                            verify_staged_oracle_host)
 from m3_sync_files import owned_directory as owned_leaf
 from node_buffer_acceptance import node_environment
 from startup import check_ci_commit, ci_facts
@@ -295,6 +296,7 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition, typesc
     directory = record_path(lane['evidence_directory'])
     owned_leaf(originals, directory, originals.path(str(directory.parent)) / directory.name)
     verify_host(originals, lane, directory, record_path(lane['workspace']), target)
+    verify_staged_oracle_host(lane['oracle'], lane['host'], target)
     oracle = verified_node(originals, lane, directory, target, acquisition)
     sdk = sdk_files(originals, handoff, lane)
     compiler = selected_compiler(originals, typescript_acquisition, typescript_archive, lane)

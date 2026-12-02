@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_module_format_os as module_format
 import m3_package_cache_files as package
+import m3_typed_capabilities as typed
 from m3_native_matrix import CI_SUPPLY, Originals, recorded_path, replay_public_cases
 from node_oracle import supervised
 from workflow_support import identity, write_json
@@ -71,7 +72,7 @@ class NativePackageOracleSelection(unittest.TestCase):
 
 
 class NativeDarwinOracleSelection(unittest.TestCase):
-    def test_package_and_module_replay_require_both_native_host_observations(self):
+    def test_native_oracle_lane_replay_requires_both_darwin_host_observations(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             provider, staged = root / 'provider.json', root / 'acquisition.json'
@@ -84,6 +85,11 @@ class NativeDarwinOracleSelection(unittest.TestCase):
             write_json(supply_file, handoff)
             supply = identity(supply_file)
             lane_file = root / 'lane.json'
+            typescript = {}
+            for key in ('typescript_acquisition', 'typescript_archive'):
+                path = root / key
+                path.touch()
+                typescript[key] = identity(path)
             for target, arch, page_size in (('darwin-arm64', 'aarch64', 16384), ('darwin-x64', 'x86_64', 4096)):
                 facts = dict(os='Darwin', cpu=arch, execution_arch=arch, execution_mode='native',
                              kernel='24.6.0', page_size=page_size)
@@ -106,16 +112,20 @@ class NativeDarwinOracleSelection(unittest.TestCase):
                     commands.append(command)
                 host = dict(facts, translation=measured)
                 key = 'sysctl.proc_translated'
-                for lane_key, consumer in (('package_cache_files', package), ('module_format_os', module_format)):
+                lanes = (('package_cache_files', package), ('module_format_os', module_format),
+                         ('typed_capabilities', typed))
+                for lane_key, consumer in lanes:
                     original = dict(handoff, schema='qaplet-m3-ci-lane.v1', scope=consumer.SCOPE, target=target,
                                     formal_m3=False, lineage=supply, ci=None,
                                     consumer={'commit': source, 'working_tree_dirty': False},
                                     evidence_directory=str(root), workspace=str(root), host_logs=logs, commands=commands,
                                     host=dict(facts, translation=startup),
                                     oracle={'acquisition': identity(staged), 'host': host},
-                                    collector={'path': 'foreign-collector.py'})
+                                    collector={'path': 'foreign-collector.py'}, **typescript)
+                    next_check = ("'probe'" if consumer is typed else
+                                  'Unexpected checkpoint original path: foreign-collector.py')
                     for name, observation, reason in (
-                        ('native', host, 'Unexpected checkpoint original path: foreign-collector.py'),
+                        ('native', host, next_check),
                         ('absent', None, 'Missing in-process Darwin Oracle host evidence'),
                         ('subprocess representation', original['host'], 'native Apple CPU and translation readback'),
                         ('foreign', dict(host, kernel='25.0.0'), 'Oracle host differs from the selected lane'),
@@ -139,10 +149,12 @@ class NativeDarwinOracleSelection(unittest.TestCase):
                             if name == 'rehash translated raw':
                                 receipt['host']['translation'][key]['stdout'] = '1\n'
                             write_json(lane_file, receipt)
-                            row = {'cases': {'pass': [], 'not_run': list(consumer.CASES), 'nonpassing': {}}}
+                            cases = [typed.CASE] if consumer is typed else list(consumer.CASES)
+                            row = {'cases': {'pass': [], 'not_run': cases, 'nonpassing': {}}}
                             with patch.object(consumer, 'checked_sdk', return_value=({'ci': None}, None)):
                                 replay_public_cases(Originals([]), {lane_key: identity(lane_file)}, target,
-                                                    supply, handoff, row, oracle_acquisition=acquisition)
+                                                    supply, handoff, row, oracle_acquisition=acquisition,
+                                                    typescript_inputs=typescript)
                             raw.write_bytes(startup[key]['stdout'].encode())
                             self.assertIn(reason, row[lane_key]['error'])
 
