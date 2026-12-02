@@ -23,6 +23,9 @@ FIXTURE = {'sha256': '51a1bd850823ad72fa9b8a26891092cc572b3f636674faa41bbf415aca
 STDIO = {'stdio': 'regular-files'}
 TIMEOUT = 30
 LIMIT = 4096
+# These budgets come from the reviewed configured_oracle() probe.
+ORACLE_PROBE_TIMEOUT = 30
+ORACLE_PROBE_LIMIT = 8 * 1024 * 1024
 SIDES = ('product', 'oracle')
 # The fixture checks both Number.isNaN and these literal output encodings.
 PROFILES = (
@@ -64,14 +67,27 @@ def verified_supply(originals, lane, handoff):
 
 
 def verified_oracle(originals, lane, directory, target, acquisition):
+    from m3_native_matrix import observed_leader_running_time, preflight_complete_capture
+
     oracle = lane['oracle']
-    require(acquisition and fingerprint(oracle['acquisition']) == fingerprint(acquisition),
+    staged = oracle['acquisition']
+    require(acquisition and fingerprint(staged) == fingerprint(acquisition) and
+            not originals.file(acquisition).samefile(originals.file(staged)),
             'NaN profile requires the independently selected signed Oracle acquisition')
     acquired = originals.read(acquisition)
     check_ci_commit(acquired, lane)
     if lane['ci'] is not None:
         require(acquired['ci']['run_id'] == lane['ci']['run_id'],
                 'NaN profile used a different workflow acquisition')
+    probe = oracle['probe']
+    require(type(probe['pid']) is int and probe['pid'] > 0 and
+            type(probe['timeout_seconds']) is int and probe['timeout_seconds'] == ORACLE_PROBE_TIMEOUT and
+            type(probe['max_output_bytes']) is int and probe['max_output_bytes'] == ORACLE_PROBE_LIMIT,
+            'NaN Oracle profile probe PID or finite budget differs')
+    require(observed_leader_running_time(probe) <= ORACLE_PROBE_TIMEOUT and
+            probe['leader_observation']['exited_by_seconds'] > 0,
+            'NaN Oracle profile probe ran outside the watchdog bound')
+    preflight_complete_capture(probe)
     return verify_oracle(originals, oracle, directory / 'oracle', target)
 
 

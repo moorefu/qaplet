@@ -16,7 +16,8 @@ CASE = '10-numeric-nan-profile'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from m3_native_matrix import CI_SUPPLY, Originals, replay_public_cases
-from m3_numeric_nan_profile import CLI, FIXTURE, LIMIT, MEMBER, SOURCE, TIMEOUT
+from m3_numeric_nan_profile import (CLI, FIXTURE, LIMIT, MEMBER, ORACLE_PROBE_LIMIT, ORACLE_PROBE_TIMEOUT,
+                                    SOURCE, TIMEOUT)
 from workflow_support import identity, write_json
 
 
@@ -95,7 +96,16 @@ class NaNProfileReplay(unittest.TestCase):
                                    kernel='10', page_size=4096),
                          loader={'status': 'not_applicable', 'route': 'Windows PE CreateProcess'},
                          product=identity(product), cases={},
-                         oracle={'acquisition': identity(self.staged), 'probe': {'started_at': time, 'finished_at': time}})
+                         oracle={'acquisition': identity(self.staged)})
+        self.probe = self.lane['oracle']['probe'] = {
+            'started_at': time, 'finished_at': time, 'pid': 3, 'exit_code': 0,
+            'timed_out': False, 'supervisor_reason': None, 'timeout_seconds': ORACLE_PROBE_TIMEOUT,
+            'max_output_bytes': ORACLE_PROBE_LIMIT,
+            'leader_observation': {'running_at_seconds': 0.01, 'exited_by_seconds': 0.02},
+            'logs': {'stdout': {'size_bytes': 137}, 'stderr': {'size_bytes': 0}},
+            'capture': {'truncated': False, 'retained_budget_bytes': ORACLE_PROBE_LIMIT,
+                        'observed_temporary_bytes': {'stdout': 137, 'stderr': 0}, 'observed_overshoot_bytes': 0},
+        }
         for pid, (side, argv) in enumerate(self.launch.items(), 1):
             here = self.root / 'cases' / side
             here.mkdir(parents=True)
@@ -171,6 +181,42 @@ class NaNProfileReplay(unittest.TestCase):
         row = self.read_profile(acquisition=identity(different))
         self.assertEqual(row['cases']['pass'], [])
         self.assertIn('independently selected', row['numeric_nan_profile']['error'])
+
+    def test_native_acquisition_cannot_satisfy_the_independent_selection(self):
+        row = self.read_profile(acquisition=identity(self.staged))
+        self.assertEqual(row['cases']['pass'], [])
+        self.assertIn('independently selected', row['numeric_nan_profile']['error'])
+
+    def test_hardlink_cannot_satisfy_the_independent_selection(self):
+        alias = self.acquisition.with_name('acquisition-alias.json')
+        alias.hardlink_to(self.staged)
+        row = self.read_profile(acquisition=identity(alias))
+        self.assertEqual(row['cases']['pass'], [])
+        self.assertIn('independently selected', row['numeric_nan_profile']['error'])
+
+    def test_oracle_profile_probe_requires_a_positive_pid_and_fixed_budgets(self):
+        for field, value in (('pid', 0), ('timeout_seconds', TIMEOUT + 1), ('max_output_bytes', LIMIT)):
+            with self.subTest(field=field):
+                original = self.probe[field]
+                self.probe[field] = value
+                row = self.read_profile()
+                self.assertEqual(row['cases']['pass'], [])
+                self.assertIn('probe PID or finite budget', row['numeric_nan_profile']['error'])
+                self.probe[field] = original
+
+    def test_oracle_profile_probe_requires_successful_bounded_observation(self):
+        self.probe['leader_observation'] = {'running_at_seconds': 29, 'exited_by_seconds': 60}
+        self.assertEqual(self.read_profile()['cases']['pass'], [CASE])
+        self.probe['leader_observation']['running_at_seconds'] = 31
+        row = self.read_profile()
+        self.assertEqual(row['cases']['pass'], [])
+        self.assertIn('profile probe ran outside the watchdog bound', row['numeric_nan_profile']['error'])
+
+    def test_oracle_profile_probe_requires_complete_capture(self):
+        self.probe['capture']['observed_overshoot_bytes'] = 1
+        row = self.read_profile()
+        self.assertEqual(row['cases']['pass'], [])
+        self.assertIn('capture counters', row['numeric_nan_profile']['error'])
 
     def test_zero_pid_is_not_a_supervised_execution(self):
         observed = self.lane['cases']['oracle']

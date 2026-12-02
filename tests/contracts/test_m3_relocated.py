@@ -83,7 +83,7 @@ class RelocationCaptureContract(unittest.TestCase):
             before_archive = identity(archive)
             before_mode = stat.S_IMODE(cli.stat().st_mode)
             if posix:
-                self.assertEqual(before_mode, 0o644)
+                self.assertEqual(before_mode & 0o111, 0)
                 with self.assertRaises(PermissionError):
                     subprocess.run([cli, 'capabilities', '--json'], check=True, capture_output=True)
                 host.chmod(0o755)

@@ -158,7 +158,7 @@ class EventLane:
 
     def replay(self, originals, lane, handoff_ref, handoff, target):
         from m3_native_matrix import (CASE_REPLAY_ERRORS, Originals, case_capture_paths, case_file_ids,
-                                      case_preflights, owned_directory)
+                                      case_preflights, observed_leader_running_time, owned_directory)
 
         require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', self.scope, target)
                 and lane['formal_m3'] is False, 'Select the matching native EventEmitter lane')
@@ -184,8 +184,12 @@ class EventLane:
                 return None
             row, case, here = recorded[name], cases[name], directory / 'cases' / name
             require(row['kind'] == case.kind, 'EventEmitter case scope differs')
+            command = row['command']
+            require(observed_leader_running_time(command) <= TIMEOUT and
+                    command['leader_observation']['exited_by_seconds'] > 0,
+                    'EventEmitter case ran outside the watchdog bound')
             owned_directory(originals, directory, local, here)
-            return preflight_command(originals, row['command'], directory, local, here, target,
+            return preflight_command(originals, command, directory, local, here, target,
                                      case.arguments(launcher, row), 0,
                                      {'stdin': 0, 'stdout': max(map(len, case.stdout)), 'stderr': OUTPUT_LIMIT if case.warnings else 0})
 
