@@ -89,9 +89,10 @@ def workspace(path):
 class StagedOriginals(matrix.Originals):
     """Resolve recorded paths using only the selected source and archive mounts."""
 
-    def __init__(self, staged, source):
+    def __init__(self, staged, source, reader_directories):
         super().__init__([], product_checkout=source)
         self.maps = sorted(staged.items(), key=lambda pair: len(pair[0]), reverse=True)
+        self.reader_directories = reader_directories
 
     def path(self, original):
         normalized = normalized_evidence_path(str(original))
@@ -103,6 +104,13 @@ class StagedOriginals(matrix.Originals):
                 path = candidate.resolve(strict=True)
                 require(path.parts == candidate.absolute().parts and
                         (path == root or path.is_relative_to(root)), "Original path alias: " + normalized)
+                if root in self.reader_directories:
+                    frozen = self.product_checkout / path.relative_to(ROOT)
+                    if path.is_file() and frozen.is_file() and matrix.same(identity(path), identity(frozen)):
+                        return path
+                    if path.is_dir() and frozen.is_dir():
+                        return path
+                    return frozen.resolve(strict=True)
                 return path
         raise ValueError("Original path is outside selected evidence: " + normalized)
 
@@ -121,23 +129,25 @@ def mounts(roots, source, producer, native=None, native_workspace=None, compiler
             if role in roots:
                 for path in paths:
                     staged[reported_path(prefix, path)] = roots[role] / path
-    # Some readers require the reviewed fixture leaf itself. Bind each such
-    # leaf only after establishing equality to the selected Git bytes.
-    fixtures = {case.source for case in m3_product_cli.CASES.values()}
-    fixtures.update(path.relative_to(ROOT).as_posix() for path in
-                    (commander_acceptance.APP, commander_acceptance.IMPORTS))
-    for path in sorted(fixtures):
-        reader_file = ROOT / path
-        if (source / path).is_file() and matrix.same(identity(source / path), identity(reader_file)):
+    # Some replayers bind a fixture to its physical parent and compare it to
+    # the reader's leaf. Permit those leaves only when the selected Git bytes agree.
+    directories = {PurePosixPath(case.source).parent for case in m3_product_cli.CASES.values()}
+    directories.update(path.parent.relative_to(ROOT) for path in
+                       (commander_acceptance.APP, commander_acceptance.IMPORTS))
+    reader_directories = set()
+    for path in sorted(directories, key=str):
+        reader = ROOT / path
+        if reader.is_dir() and (source / path).is_dir():
+            reader_directories.add(reader)
             for prefix in prefixes:
-                staged[reported_path(prefix, path)] = reader_file
+                staged[reported_path(prefix, path.as_posix())] = reader
     if native is not None:
         staged[reported_path(native_workspace, RESULTS)] = native / RESULTS
         staged[reported_path(native_workspace, ORACLE_CACHE + "/executables")] = (
             native / (ORACLE_CACHE + "/executables"))
     if compiler is not None:
         staged[normalized_evidence_path(compiler_original)] = compiler
-    return StagedOriginals(staged, source)
+    return StagedOriginals(staged, source, reader_directories)
 
 
 def reference(originals, path):
