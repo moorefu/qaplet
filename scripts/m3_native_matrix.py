@@ -25,6 +25,7 @@ import m3_buffer_c
 import m3_builtin_capabilities
 import m3_application_evidence
 import m3_checkpoint_c
+import m3_cjs_interop_c
 import m3_child_sdk_c
 import m3_checkpoint_cli
 import m3_directory_os
@@ -320,6 +321,10 @@ def catalog():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
                 f"Wrong or overlapping system signal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "signals_cli", "target": target, "driver": driver}
+    for case_id in m3_cjs_interop_c.CASES:
+        require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == list(TARGETS),
+                f"Wrong or overlapping CJS/interop resource evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "cjs_interop_c", "targets": list(TARGETS)}
     for case_id in m3_async_files_c.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
@@ -2055,7 +2060,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                           ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
                           ("package_c", m3_package_c),
                           ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
-                          ("async_files_c", m3_async_files_c),
+                          ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
                           ("buffer_c", m3_buffer_c),
                           ("stream_c", m3_stream_c), ("stream_budget_c", m3_stream_budget_c),
                           ("product_cli", m3_product_cli),
