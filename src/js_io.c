@@ -142,16 +142,18 @@ void qaplet_js_io_poll(qaplet_runtime *r) {
     int pending=endpoint_physical_pending(r,e,&status);
     e->control=status.ended ? (!pending && !status.pending_handoffs ? 1 : (e->terminal || e->node_standard) ? 3 : 0) : 0;
   }
-  /* A Readable can ask for its next block while consuming this block. The
-   * previous record remains charged through checkpoint and physical join. */
+  /* Read demand can wait for the prior checkpoint or a completed Windows
+   * child reader to release its native helper capacity. */
   for(js_io_task *t=r->js_io_tasks;t;t=t->next)if(t->waiting_read==1){
     qaplet_io_status previous=QAPLET_IO_STATUS_INIT;
-    if(!qaplet_get_io_status(r,&t->previous_read,&previous,NULL))continue;
+    if(t->previous_read.generation && !qaplet_get_io_status(r,&t->previous_read,&previous,NULL))continue;
     if(t->endpoint->closed)t->code=QAPLET_CANCELLED;
     else {
+      int retry;
       r->bridge_active=1;
-      t->code=qaplet_io_read(r,&t->endpoint->token,t->read_size,&t->token,NULL);
+      t->code=qaplet_io_read_node(r,&t->endpoint->token,t->read_size,&t->token,&retry);
       r->bridge_active=0;
+      if(retry)continue;
     }
     if(t->code==QAPLET_IO_ERROR){
       qaplet_io_snapshot status=QAPLET_IO_SNAPSHOT_INIT;
@@ -283,14 +285,22 @@ static JSValue endpoint_operation(JSContext *c,JSValueConst self,int argc,JSValu
   if(!code && prepared && JS_DefinePropertyValueStr(c,object,"start",JS_NewCFunction(c,task_start,"",0),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code && e->node_standard && !writing){
     for(js_io_task *previous=r->js_io_tasks;previous;previous=previous->next){
-      if(previous->endpoint==e && previous->checkpoint && previous->token.generation){
+      if(previous->endpoint!=e)continue;
+      if(previous->waiting_read && !previous->terminal){code=QAPLET_BUSY;break;}
+      if(previous->checkpoint && previous->token.generation){
         t->waiting_read=1;t->previous_read=previous->token;t->read_size=length;break;
       }
     }
   }
   if(!code && !t->waiting_read){
     r->bridge_active=1;
-    code=prepared ? qaplet_io_prepare_standard_write(r,&e->token,bytes,length,&t->token) : writing ? qaplet_io_write(r,&e->token,bytes,length,&t->token,NULL) : qaplet_io_read(r,&e->token,length,&t->token,NULL);
+    if(prepared)code=qaplet_io_prepare_standard_write(r,&e->token,bytes,length,&t->token);
+    else if(writing)code=qaplet_io_write(r,&e->token,bytes,length,&t->token,NULL);
+    else if(e->node_standard){
+      int retry;
+      code=qaplet_io_read_node(r,&e->token,length,&t->token,&retry);
+      if(retry){t->waiting_read=1;t->read_size=length;code=QAPLET_OK;}
+    }else code=qaplet_io_read(r,&e->token,length,&t->token,NULL);
     r->bridge_active=0;
   }
   JS_FreeValue(c,buffer);

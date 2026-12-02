@@ -79,7 +79,7 @@ struct io_operation {
   io_endpoint *native_endpoint;
   /* Immutable stream/route identity survives logical detach, endpoint slot
    * reuse and JS handoff. A retained helper need not have a pending request. */
-  int standard;
+  int standard, node_child_read;
   const char *standard_backend;
   uint64_t generation;
   unsigned char *data;
@@ -528,7 +528,7 @@ static void *terminal_joiner(void *opaque) {
   for(;;){
     io_operation *selected=NULL;int pending=0;
     if(p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){io_operation *o=&p->operations[i];
-      if(!o->active || !o->helper || !o->native_endpoint->terminal)continue;
+      if(!o->active || !o->helper || o->node_child_read || !o->native_endpoint->terminal)continue;
       pending=1;if(o->exited && !o->join_attempted){selected=o;break;}
     }
     if(!selected){
@@ -984,12 +984,15 @@ static int operation_helper_room(qaplet_runtime *r,io_endpoint *e) {
   return r->helper_threads<r->m2_limits.helper_threads &&
     (!IsWindows() || qaplet_native_handles_room_locked(r,1+operation_needs_event(e)+e->sync_pipe));
 }
-static int operation_helper_can_wait(qaplet_runtime *r,io_endpoint *e) {
+static int operation_retiring_node_child_read(const io_operation *o) {
+  return o->node_child_read && o->helper && !o->physical && o->state!=QAPLET_IO_PENDING && !o->join_attempted;
+}
+static int operation_helper_can_wait(qaplet_runtime *r,io_endpoint *e,int retiring_child_reads) {
   qaplet_io_pool *p=r->io_pool;
   uint64_t helpers=0,handles=0;
   if(p && p->operations)for(uint64_t i=0;i<r->m2_limits.operations;++i){
     io_operation *o=&p->operations[i];
-    if(!o->active || !o->helper)continue;
+    if(!o->active || !o->helper || (retiring_child_reads && !operation_retiring_node_child_read(o)))continue;
     ++helpers;handles+=1+(o->overlapped.hEvent!=0)+o->sync_counted;
   }
   if(!helpers || r->helper_threads-helpers>=r->m2_limits.helper_threads)return 0;
@@ -1034,7 +1037,7 @@ typedef enum io_submission {
   IO_SUBMIT_HELD_OWNED_WRITE,
   IO_SUBMIT_PREPARED_WRITE,
 } io_submission;
-static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,io_submission mode,qaplet_io_operation *output,qaplet_diagnostic *d) {
+static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,const void *input,size_t n,io_submission mode,qaplet_io_operation *output,int *retry,qaplet_diagnostic *d) {
   int writing=mode!=IO_SUBMIT_READ;
   int owned=mode==IO_SUBMIT_OWNED_WRITE || mode==IO_SUBMIT_HELD_OWNED_WRITE;
   int prepared=mode==IO_SUBMIT_PREPARED_WRITE;
@@ -1058,7 +1061,12 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   size_t metadata=r->io_pool && r->io_pool->operations ? 0 : r->m2_limits.operations>SIZE_MAX/sizeof(io_operation) ? SIZE_MAX : r->m2_limits.operations*sizeof(io_operation);
   size_t additional=owned ? 0 : n;
   if(!code && (metadata>SIZE_MAX-additional || !fits(r,metadata+additional)))code=QAPLET_RESOURCE_LIMIT;
-  if(!code && operation_needs_helper(e) && !operation_helper_room(r,e) && (!prepared || !operation_helper_can_wait(r,e)))code=QAPLET_RESOURCE_LIMIT;
+  if(!code && operation_needs_helper(e) && !operation_helper_room(r,e) && (!prepared || !operation_helper_can_wait(r,e,0))){
+    code=QAPLET_RESOURCE_LIMIT;
+    /* A completed Windows child read may still own a helper and its event.
+     * Only those retiring reservations can justify deferring this admission. */
+    if(retry && IsWindows() && e->child)*retry=operation_helper_can_wait(r,e,1);
+  }
   pthread_mutex_unlock(&r->mutex);if(code)return qaplet_report(d,code);
   code=storage(r,1);if(code){if(qaplet_get_lifecycle(r)==QAPLET_FAILED)qaplet_process_shutdown(r);return qaplet_report(d,code);}
   unsigned char *data=owned ? (unsigned char *)input : qaplet_native_alloc(r,n);if(!data){qaplet_process_shutdown(r);return qaplet_report(d,QAPLET_MEMORY_LIMIT);}
@@ -1070,19 +1078,23 @@ static qaplet_code submit(qaplet_runtime *r,const qaplet_io_endpoint *token,cons
   int reserved=0;
   if(!code){code=qaplet_operation_reserve_locked(r,owned ? 0 : n);reserved=!code;}
   if(!code){
-    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.enabled=enabled,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
+    uint64_t generation=o->generation+1;*o=(io_operation){.runtime=r,.endpoint=e,.native_endpoint=e,.standard=e->standard,.node_child_read=retry && IsWindows() && e->child,.standard_backend=endpoint_backend(e),.generation=generation,.data=data,.size=n,.writing=writing,.prepared=prepared,.enabled=enabled,.console_write=IsWindows() && e->terminal && writing,.state=QAPLET_IO_PENDING};
     if(!prepared)code=start_operation_helper_locked(r,o);
     if(!code){o->active=1;o->handoff=1;if(prepared)++e->prepared_writes;else e->pending=o;++e->handoffs;++p->snapshot.operations;p->snapshot.data_bytes+=n;peak(p->snapshot.operations,&r->io_operations_peak);peak(p->snapshot.data_bytes,&r->io_data_bytes_peak);++p->snapshot.pending_handoffs;increment(&p->snapshot.accepted);output->runtime_id=r->runtime_id;output->slot=index;output->generation=generation;qaplet_wake_locked(r);notification=qaplet_notify_prepare_locked(r);}
   }
   if(code && reserved)qaplet_operation_retire_locked(r,owned ? 0 : n);
   pthread_mutex_unlock(&r->mutex);qaplet_notify_dispatch(r,notification);if(code && !owned)qaplet_native_free(r,data,n);return qaplet_report(d,code);
 }
-qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,IO_SUBMIT_READ,o,d);}
-qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,IO_SUBMIT_WRITE,o,d);}
-qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,int enabled,qaplet_io_operation *o){
-  return submit(r,e,p,n,enabled ? IO_SUBMIT_OWNED_WRITE : IO_SUBMIT_HELD_OWNED_WRITE,o,NULL);
+qaplet_code qaplet_io_read(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,NULL,n,IO_SUBMIT_READ,o,NULL,d);}
+qaplet_code qaplet_io_read_node(qaplet_runtime *r,const qaplet_io_endpoint *e,size_t n,qaplet_io_operation *o,int *retry){
+  *retry=0;
+  return submit(r,e,NULL,n,IO_SUBMIT_READ,o,retry,NULL);
 }
-qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,IO_SUBMIT_PREPARED_WRITE,o,NULL);}
+qaplet_code qaplet_io_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o,qaplet_diagnostic *d){return submit(r,e,p,n,IO_SUBMIT_WRITE,o,NULL,d);}
+qaplet_code qaplet_io_write_owned(qaplet_runtime *r,const qaplet_io_endpoint *e,unsigned char *p,size_t n,int enabled,qaplet_io_operation *o){
+  return submit(r,e,p,n,enabled ? IO_SUBMIT_OWNED_WRITE : IO_SUBMIT_HELD_OWNED_WRITE,o,NULL,NULL);
+}
+qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *r,const qaplet_io_endpoint *e,const void *p,size_t n,qaplet_io_operation *o){return submit(r,e,p,n,IO_SUBMIT_PREPARED_WRITE,o,NULL,NULL);}
 static qaplet_code start_write(qaplet_runtime *r,const qaplet_io_operation *token,int prepared) {
   pthread_mutex_lock(&r->mutex);
   io_operation *o=operation_locked(r,token);
@@ -1097,7 +1109,7 @@ qaplet_code qaplet_io_start_standard_write(qaplet_runtime *r,const qaplet_io_ope
 static int prepared_ready(qaplet_runtime *r,io_operation *o) {
   io_endpoint *e=o->endpoint;
   return (!e->pending || e->pending==o) &&
-    (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e) || !operation_helper_can_wait(r,e));
+    (e->ended || !operation_needs_helper(e) || o->helper || operation_helper_room(r,e) || !operation_helper_can_wait(r,e,0));
 }
 static int pending_issue(const io_operation *o) {
   return o->active && o->enabled && o->state==QAPLET_IO_PENDING && !o->physical;
@@ -1210,7 +1222,10 @@ int qaplet_io_cancel_retry_locked(qaplet_runtime *r) {
     io_operation *o=&p->operations[i];
     if(!o->active)continue;
     if(o->state==QAPLET_IO_CANCELLED && o->physical && o->native_endpoint->sync_pipe && !o->sync_cancel_sent)return 1;
-    if(r->node_enabled && o->standard && o->helper && o->exited && !o->join_attempted)return 1;
+    /* The exit wake may precede a successful tryjoin. Recheck boundedly
+     * even when there are no more pending Win32 reads to wake the owner. */
+    if(r->node_enabled && o->helper && o->exited && !o->join_attempted &&
+       (o->standard || operation_retiring_node_child_read(o)))return 1;
   }
   return 0;
 }
@@ -1288,11 +1303,13 @@ void qaplet_io_collect(qaplet_runtime *r) {
         if(ok || error!=996)complete_locked(r,o,n,error==109 && !o->writing ? 0 : error,QAPLET_ERROR_DOMAIN_WIN32,error==109 && !o->writing);
       }else if(waited!=258)cleanup_locked(r,GetLastError(),QAPLET_ERROR_DOMAIN_WIN32);
     }
-    if(o->helper && !o->native_endpoint->terminal && o->exited && !o->join_attempted){
+    /* A retained child reader may outlive the logical endpoint slot. Its
+     * immutable route still selects the ordinary join after slot reuse. */
+    if(o->helper && (o->node_child_read || !o->native_endpoint->terminal) && o->exited && !o->join_attempted){
       o->join_attempted=1;pthread_mutex_unlock(&r->mutex);int error=pthread_tryjoin_np(o->thread,NULL);pthread_mutex_lock(&r->mutex);
       if(error==EBUSY)o->join_attempted=0;
       else if(error)cleanup_locked(r,error,QAPLET_ERROR_DOMAIN_ERRNO);
-      else {o->helper=0;if(o->native_endpoint->terminal)--o->native_endpoint->terminal_helpers;--r->native_retained;if(IsWindows())--r->native_handles;--r->helper_threads;r->helper_stack_bytes-=r->m2_limits.helper_stack_bytes;--p->snapshot.helper_threads;p->snapshot.helper_stack_bytes-=r->m2_limits.helper_stack_bytes;}
+      else {o->helper=0;--r->native_retained;if(IsWindows())--r->native_handles;--r->helper_threads;r->helper_stack_bytes-=r->m2_limits.helper_stack_bytes;--p->snapshot.helper_threads;p->snapshot.helper_stack_bytes-=r->m2_limits.helper_stack_bytes;}
     }
     if(!o->helper && !o->physical)handle_closed_locked(r,&o->overlapped.hEvent);
     if((o->released || p->closing) && !o->physical && !o->helper && !o->handoff)retire_operation_locked(r,o);

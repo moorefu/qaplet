@@ -26,6 +26,9 @@ qaplet_code qaplet_io_write_owned(qaplet_runtime *,const qaplet_io_endpoint *,un
 qaplet_code qaplet_io_start_owned_write(qaplet_runtime *,const qaplet_io_operation *);
 /* Issue only this approved write with the caller's remaining pump budget. */
 void qaplet_io_pump_owned_write(qaplet_runtime *,const qaplet_io_operation *,uint64_t *);
+/* A Node child read can defer when completed helpers still hold capacity.
+ * A retry has no native admission, token, or data reservation yet. */
+qaplet_code qaplet_io_read_node(qaplet_runtime *,const qaplet_io_endpoint *,size_t,qaplet_io_operation *,int *retry);
 qaplet_code qaplet_io_prepare_standard_write(qaplet_runtime *,const qaplet_io_endpoint *,const void *,size_t,qaplet_io_operation *);
 qaplet_code qaplet_io_start_standard_write(qaplet_runtime *,const qaplet_io_operation *);
 /* Finish one internally owned write before exceptional application teardown.
