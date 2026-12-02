@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Join a GitHub M0 Full Core original to its authenticated M3 product source."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +19,18 @@ from workflow_support import identity
 
 SCOPE = "m3-m0-full-continuity"
 MAX_ARCHIVE = 8 * 1024**3
+
+
+def provider_creation(row):
+    reason = "M0 Full provider creation timestamp must include a timezone"
+    raw = row.get("created_at")
+    require(isinstance(raw, str), reason)
+    try:
+        created = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        require(created.tzinfo is not None, reason)
+        return created.astimezone(timezone.utc), row["id"]
+    except (ValueError, OverflowError) as error:
+        raise ValueError(reason) from error
 
 
 def provider_artifact(row, number, name, run, repository):
@@ -142,9 +155,10 @@ def verify_m0_continuity(input_manifest, provider_catalog, full_archive, m3_prov
     full_name = "m0-full-core-" + source
 
     catalog_path = selected_file(str(provider_catalog), Path.cwd())
-    external, catalogue_identity = catalogue_rows(identity(catalog_path), catalog_path.parent)
-    row = next((item for item in external.values() if item["name"] == full_name), None)
-    require(row is not None, "M0 Full provider original must name the same product source as M3")
+    external, catalogue_identity = catalogue_rows(identity(catalog_path), catalog_path.parent, allow_repeated_names=True)
+    matching = [item for item in external.values() if item["name"] == full_name]
+    require(matching, "M0 Full provider original must name the same product source as M3")
+    row = matching[0] if len(matching) == 1 else max(matching, key=provider_creation)
     actual_run = row["workflow_run"]
     require(positive(actual_run["id"]) and isinstance(actual_run["head_branch"], str) and actual_run["head_branch"],
             "M0 Full provider run/ref required")

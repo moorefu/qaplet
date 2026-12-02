@@ -108,7 +108,7 @@ def checked_identity(path, expected):
     return actual
 
 
-def catalogue_rows(reference, base):
+def catalogue_rows(reference, base, *, allow_repeated_names=False):
     path = selected_file(reference["path"], base)
     original = checked_identity(path, reference)
     catalogue = read_json(path)
@@ -116,13 +116,15 @@ def catalogue_rows(reference, base):
     rows = catalogue["artifacts"]
     require(isinstance(rows, list) and type(catalogue["total_count"]) is int
             and len(rows) == catalogue["total_count"], "Provider catalogue is incomplete")
-    ids, names = {}, set()
+    ids, names = {}, {}
+    reason = "Duplicate or invalid provider catalogue identity"
     for row in rows:
         number, name = row["id"], row["name"]
-        require(positive(number) and number not in ids and isinstance(name, str) and name
-                and name.casefold() not in names, "Duplicate or invalid provider catalogue identity")
+        require(positive(number) and number not in ids and isinstance(name, str) and name, reason)
+        folded = name.casefold()
+        require(folded not in names or (allow_repeated_names and names[folded] == name), reason)
         ids[number] = row
-        names.add(name.casefold())
+        names[folded] = name
     return ids, original
 
 

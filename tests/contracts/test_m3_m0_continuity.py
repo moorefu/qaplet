@@ -115,6 +115,50 @@ class M0Continuity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "M0 Full Core replay failed"):
             self.verify()
 
+    def retry_originals(self, first_created, second_created):
+        raw = self.full.read_bytes()
+        name = f"m0-full-core-{SOURCE}"
+        retry_archive = self.root / f"3-{name}.zip"
+        retry_archive.write_bytes(raw)
+        first = {**provider_row(1, name, raw), "created_at": first_created}
+        second = {**provider_row(3, name, raw), "created_at": second_created}
+        return retry_archive, first, second
+
+    def write_catalogue(self, originals):
+        self.catalogue.write_text(json.dumps({"total_count": len(originals), "artifacts": originals}), encoding="utf-8")
+
+    def test_current_full_is_selected_by_utc_creation_time_in_both_catalogue_orders(self):
+        older, current, old = self.retry_originals("2026-12-02T11:00:00Z", "2026-12-02T18:59:00+08:00")
+        for rows in ([old, current], [current, old]):
+            with self.subTest(first=rows[0]["id"]):
+                self.write_catalogue(rows)
+                with self.assertRaisesRegex(ValueError, "M0 Full Core replay failed"):
+                    self.verify()
+                with self.assertRaisesRegex(ValueError, "path/name alias or mismatch"):
+                    verify_m0_continuity(self.selection, self.catalogue, older, self.m3)
+
+    def test_current_full_breaks_timestamp_ties_by_provider_id(self):
+        current, old, new = self.retry_originals("2026-12-02T11:00:00Z", "2026-12-02T11:00:00+00:00")
+        self.write_catalogue([old, new])
+        with self.assertRaisesRegex(ValueError, "M0 Full Core replay failed"):
+            verify_m0_continuity(self.selection, self.catalogue, current, self.m3)
+
+    def test_invalid_current_full_does_not_fall_back_to_older_original(self):
+        _, old, current = self.retry_originals("2026-12-02T11:00:00Z", "2026-12-02T11:01:00Z")
+        self.write_catalogue([old, {**current, "expired": True}])
+        with self.assertRaisesRegex(ValueError, "Expired M0 provider original"):
+            self.verify()
+
+    def test_duplicate_full_names_require_valid_timezone_aware_timestamps(self):
+        for incomplete in (None, "2026-12-02T11:00:01", "invalid"):
+            with self.subTest(created_at=incomplete):
+                _, first, second = self.retry_originals("2026-12-02T11:00:00Z", incomplete)
+                if incomplete is None:
+                    second.pop("created_at")
+                self.write_catalogue([second, first])
+                with self.assertRaisesRegex(ValueError, "M0 Full provider creation timestamp"):
+                    self.verify()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -136,7 +136,8 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
 - `--m0-continuity-manifest FILE` 使用 `{schema_version: 1, input_manifest, provider_catalog, full_archive}`。
   后三个字段是文件路径，依次选择 M0 Full Core 重放清单、M0 的 GitHub artifact 原目录和外层
   `<id>-m0-full-core-<source>.zip`。重放验证源提交一致并绑定内层原 ZIP。结果写入
-  `m0_full_continuity`，仅覆盖本次 M0 Full Core。
+  `m0_full_continuity`，仅覆盖本次 M0 Full Core。重试产生同名 Full 原件时，选择 UTC 创建时间
+  最新的原件。时间相同时采用较大的 artifact ID。
 
 各补充项在供应校验后独立回读，未选时为 `not_evaluated`。任何显式选择无效均返回非零。
 实际 64 KiB 用例组可以共用字节完全相同的来宾报告。同一 `report_id` 出现不同报告字节时，
