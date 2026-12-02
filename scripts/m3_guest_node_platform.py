@@ -18,6 +18,7 @@ from build_ape import BuildError
 from commander_acceptance import selected_cases
 from core_gate import require, same
 from foundation import ROOT, now
+from m3_guest_hosted_supply import hosted_supply_roots, verify_hosted_build
 from m3_guest_node import (CLI, FIXTURES, LOADER, checked, command, oracle_inputs, payload, replay_evidence,
                            replay_transport, require_distinct_export_output)
 from m3_guest_node_resources import TTY_HOST, TTY_SOURCE
@@ -172,6 +173,28 @@ def verified_python_runtime(evidence, python_report, keyring=UBUNTU_KEYRING):
     return bundle
 
 
+def terminal_host_inputs(args, producer, members, evidence):
+    name = TTY_HOST + '.com'
+    fixture = 'sdk/node-tty/tty-sdk.mjs'
+    if getattr(args, 'hosted_lineage', None):
+        import m3_tty
+
+        _, hosts, retained = verify_hosted_build(args, args.tty_host, m3_tty.verify_build)
+        artifact = checked(hosts[TTY_HOST])
+        general = checked(retained[fixture])
+    else:
+        host = evidence.json(checked(args.tty_host))
+        require(host['status'] == 'pass' and host['external_directory_removed'] is True and host['host_artifact']['audit']['status'] == 'pass' and
+                same(host['host_source'], members[TTY_SOURCE]) and same(host['supplier'], checked(args.supplier)) and
+                same(host['archive'], producer['package']), 'Audited external terminal Host did not use the selected SDK')
+        artifact = checked(args.tty_host.parent / name, host['host_artifact'])
+        general = checked(args.distribution / fixture, members[fixture])
+    held = 'sdk/node-readline/sdk-terminal-held.mjs'
+    return [payload('/payload/platform/' + name, artifact),
+            payload('/payload/platform/' + Path(fixture).name, general),
+            payload('/payload/platform/' + Path(held).name, checked(args.distribution / held, members[held]))]
+
+
 def selected_inputs(args, bundle, evidence, *, allow_extract=False):
     producer = evidence.json(checked(args.supplier))
     require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
@@ -185,15 +208,8 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
              payload(APPS, checked(bundle)),
              payload('/payload/test-tools/m3-guest-node-platform.py', checked(FIXTURES / 'sdk' / observer))]
     if args.side == 'sdk':
-        host = evidence.json(checked(args.tty_host))
-        require(host['status'] == 'pass' and host['external_directory_removed'] is True and host['host_artifact']['audit']['status'] == 'pass' and
-                same(host['host_source'], members[TTY_SOURCE]) and same(host['supplier'], checked(args.supplier)) and
-                same(host['archive'], producer['package']), 'Audited external terminal Host did not use the selected SDK')
-        name = TTY_HOST + '.com'
-        files.extend((payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
-                      payload('/payload/platform/' + name, checked(args.tty_host.parent / name, host['host_artifact']))))
-        for member in ('sdk/node-tty/tty-sdk.mjs', 'sdk/node-readline/sdk-terminal-held.mjs'):
-            files.append(payload('/payload/platform/' + Path(member).name, checked(args.distribution / member, members[member])))
+        files.append(payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])))
+        files.extend(terminal_host_inputs(args, producer, members, evidence))
     elif args.side != 'oracle':
         files.extend((payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
                       payload(CLI, checked(args.distribution / 'qaplet.com', members['qaplet.com'])),
@@ -207,8 +223,12 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
 
 
 def platform_selection(args, producer):
-    return {'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
-            'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']}
+    selection = {'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
+                 'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']}
+    if getattr(args, 'hosted_lineage', None):
+        selection.update(hosted_lineage=checked(args.hosted_lineage), tty_host=checked(args.tty_host),
+                         recipe=producer['sdk_recipe']['sha256'])
+    return selection
 
 
 def export(args, bundle, evidence):
@@ -300,6 +320,8 @@ def replay(args, bundle, evidence, report):
         report.update(status='pass', evidence_verified=True, product_guest=guest, source=producer['sdk_recipe']['git_commit'],
                       recipe=producer['sdk_recipe']['sha256'], cases=observed, tty_host=checked(args.tty_host),
                       guest_report=checked(args.guest_report))
+        if 'hosted_lineage' in selections:
+            report['hosted_supply'] = selections
         return
     oracle_guest = guest
     if args.side == 'product':
@@ -344,9 +366,12 @@ def main():
     parser.add_argument('--oracle-manifest', type=Path)
     parser.add_argument('--oracle-guest-report', type=Path)
     parser.add_argument('--tty-host', type=Path)
+    parser.add_argument('--hosted-lineage', type=Path, help='Original Ubuntu supply lineage.json for a hosted TTY build')
     parser.add_argument('--paths', type=Path)
     parser.add_argument('--ubuntu-keyring', type=Path, default=UBUNTU_KEYRING)
     args = parser.parse_args()
+    if args.hosted_lineage and args.side != 'sdk':
+        parser.error('--hosted-lineage requires --side sdk')
     if args.operation == 'verify' and not (args.manifest and args.guest_report):
         parser.error('verify requires --manifest and --guest-report')
     if args.operation == 'verify' and args.side == 'oracle':
@@ -355,7 +380,8 @@ def main():
         parser.error('SDK terminal validation requires the audited --tty-host receipt')
     guard_evidence_outputs([args.output], [args.supplier, args.npm_report, args.python_report, args.oracle_libraries,
                                           args.oracle_acquisition, args.manifest, args.guest_report, args.oracle_manifest,
-                                          args.oracle_guest_report, args.paths], [args.distribution], files=[args.ubuntu_keyring])
+                                          args.oracle_guest_report, args.tty_host, args.paths],
+                           [args.distribution, *hosted_supply_roots(args)], files=[args.ubuntu_keyring])
     require(not args.output.exists(), 'Choose a new POSIX guest output')
     bundle = (args.output if args.operation == 'export' else args.manifest).parent / 'apps.tar.gz'
     evidence = replay_evidence(args.paths)

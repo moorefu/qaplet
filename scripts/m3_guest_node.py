@@ -16,6 +16,7 @@ from arm64_guest import LONG_LIFECYCLE_TIMEOUT
 from build_ape import BuildError, identity
 from core_gate import Evidence, interval, require, same, verify_guest_transport
 from foundation import ROOT, now
+from m3_guest_hosted_supply import hosted_supply_roots, verify_hosted_build
 from node_oracle import LOCK as ORACLE_LOCK, oracle_binary
 from sdk import check_package
 from sdk_node_example import ENTRY, MATRIX, MARKER, DATA, EVENT
@@ -154,7 +155,7 @@ def contract_commands():
     return [capabilities, *examples, *(case for _, case in public_cli_cases())]
 
 
-def contract_inputs(args):
+def legacy_example_inputs(args):
     producer = json.loads(args.supplier.read_bytes())
     example = json.loads(args.example_report.read_bytes())
     require(producer['status'] == 'pass' and producer['host']['os'] == 'Linux' and
@@ -167,12 +168,27 @@ def contract_inputs(args):
     require(host['audit']['status'] == 'pass', 'An audited package-external example is required')
     check_package(producer, args.distribution)
     members = {member['file']: member for member in producer['package']['members']}
+    return producer, checked(args.example_host, host), checked(args.distribution / ENTRY, members[ENTRY])
+
+
+def contract_inputs(args):
+    if getattr(args, 'hosted_lineage', None):
+        import m3_relocated
+
+        producer, hosts, fixtures = verify_hosted_build(args, args.example_report, m3_relocated.verify_build)
+        host_path = hosts[m3_relocated.HOST]
+        require(host_path == args.example_host.resolve(strict=True),
+                'Select the audited example Host from the same hosted build')
+        host, entry = checked(host_path), checked(fixtures[ENTRY])
+    else:
+        producer, host, entry = legacy_example_inputs(args)
+    members = {member['file']: member for member in producer['package']['members']}
     files = [payload(CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node.sh')),
              payload(CLI_CAPTURE, checked(FIXTURES / 'sdk/m3-guest-node-cli.sh')),
              payload(LOADER, checked(args.distribution / 'ape-aarch64.elf', producer['portable_helpers']['loader'])),
              payload(CLI, checked(args.distribution / 'qaplet.com', members['qaplet.com'])),
-             payload(EXAMPLE, checked(args.example_host, host)),
-             payload(EXAMPLE_ENTRY, checked(args.distribution / ENTRY, members[ENTRY]))]
+             payload(EXAMPLE, host),
+             payload(EXAMPLE_ENTRY, entry)]
     files.extend(fixture_inputs())
     return files, producer
 
@@ -198,12 +214,20 @@ def oracle_selection(args):
             'oracle_libraries': checked(args.oracle_libraries)}
 
 
+def contract_selection(args, producer):
+    selected = supplier_selection(args, producer, example_report=args.example_report)
+    if getattr(args, 'hosted_lineage', None):
+        selected.update(hosted_lineage=checked(args.hosted_lineage), example_host=checked(args.example_host))
+    return selected
+
+
 def export_contracts(args):
-    guard_evidence_outputs([args.output], [args.supplier, args.example_report, args.example_host], [args.distribution])
+    guard_evidence_outputs([args.output], [args.supplier, args.example_report, args.example_host],
+                           [args.distribution, *hosted_supply_roots(args)])
     require(not args.output.exists(), 'Choose a fresh guest manifest path')
     files, producer = contract_inputs(args)
     write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': contract_commands(),
-                             **supplier_selection(args, producer, example_report=args.example_report)})
+                             **contract_selection(args, producer)})
 
 
 def cached_oracle_binary(cache, target):
@@ -503,8 +527,11 @@ def verify_lifecycle_batches(args, evidence, report):
 
 def verify_contracts(args, evidence, report):
     files, producer = contract_inputs(args)
+    selections = contract_selection(args, producer)
     report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files, contract_commands(),
-                                               selections=supplier_selection(args, producer, example_report=args.example_report))
+                                               selections=selections)
+    if 'hosted_lineage' in selections:
+        report['hosted_supply'] = selections
     matrix_file = next(item for item in producer['package']['members'] if item['file'] == MATRIX)
     expected = {**evidence.json(checked(args.distribution / MATRIX, matrix_file)), 'matrix_sha256': matrix_file['sha256']}
     require(json.loads(evidence.read(cases['m3-cli-capabilities']['stdout_log'])) == expected,
@@ -544,7 +571,8 @@ def verify_differential(args, evidence, report):
 def replay(args, verify):
     guard_evidence_outputs([args.output], [args.supplier, args.endurance, args.example_report, args.example_host,
                                           args.manifest, args.guest_report, args.oracle_acquisition, args.oracle_libraries,
-                                          args.product_manifest, args.product_report, args.paths], [args.distribution],
+                                          args.product_manifest, args.product_report, args.paths],
+                           [args.distribution, *hosted_supply_roots(args)],
                            [path for lane in LIFECYCLE_LANES for path in (
                                args.batch_root / lane / 'manifest.json', args.batch_root / lane / 'guest.json')]
                            if args.batch_root else ())
@@ -585,7 +613,10 @@ def main():
     for name in ('supplier', 'distribution', 'endurance', 'example-report', 'example-host', 'manifest', 'guest-report',
                  'oracle-cache', 'oracle-acquisition', 'oracle-libraries', 'product-manifest', 'product-report', 'batch-root', 'paths'):
         parser.add_argument('--' + name, type=Path)
+    parser.add_argument('--hosted-lineage', type=Path, help='Original Ubuntu supply lineage.json for a hosted example build')
     args = parser.parse_args()
+    if args.hosted_lineage and not args.operation.endswith(('contracts', 'differential')):
+        parser.error('--hosted-lineage requires a contract operation')
     if args.operation != 'export-oracle' and not (args.supplier and args.distribution):
         parser.error('Product operations require --supplier and --distribution')
     if args.operation in ('export-oracle', 'verify-differential') and not (args.oracle_cache and args.oracle_acquisition and args.oracle_libraries):
