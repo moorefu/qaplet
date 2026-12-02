@@ -20,7 +20,7 @@ from m3_format_c import compile_consumer
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 from node_oracle import supervised
 from node_tty_evidence import (READLINE_DARWIN_INPUT, READLINE_OUTPUT, READLINE_ROUTES, posix_status_flags_restored,
-                               readline_pty_writes)
+                               pty_write_action, readline_pty_writes)
 from node_tty_pty import PTY_REAP_SECONDS, PTY_WATCHDOG_SECONDS
 from startup import check_ci_commit
 from workflow_support import identity, write_json
@@ -308,9 +308,8 @@ def verify_pty(originals, observed, argv, here, lane_host, raw, paths, side, tar
         return display, before, flags[0]
     require(tty.raw_posix_mode(active, target), 'Readline PTY raw mode differs')
     actions = [{'operation': 'TIOCSWINSZ', 'columns': columns, 'rows': rows} for columns, rows in classic.DIMENSIONS[1:]]
-    for chunk in readline_pty_writes(whole_escape_tokens=whole_escape_tokens):
-        write = {'byte': chunk[0]} if len(chunk) == 1 else {'bytes': chunk.hex()}
-        actions.append({'operation': 'write PTY master', 'written': len(chunk), **write})
+    actions.extend(pty_write_action(chunk, chunk)
+                   for chunk in readline_pty_writes(whole_escape_tokens=whole_escape_tokens))
     require(classic.same_typed(command['actions'], actions), 'Readline PTY split UTF-8, key or resize actions differ')
     ready, resized = b'tty:ready\n', b'tty:resized 100x33\n'
     require(display.count(ready) == 1 and display.count(resized) == 1,

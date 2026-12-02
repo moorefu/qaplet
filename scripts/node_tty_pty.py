@@ -16,7 +16,7 @@ from pathlib import Path
 
 from foundation import host_facts
 from node_tty_evidence import (READLINE_DARWIN_INPUT, READLINE_OUTPUT, READLINE_PAYLOAD, posix_status_flags_restored,
-                               readline_pty_writes)
+                               pty_write_action, readline_pty_writes)
 from workflow_support import identity, now, write_json
 
 PTY_WATCHDOG_SECONDS = 10
@@ -447,14 +447,10 @@ def run(command, log, case, cwd=None, *, env=None):
         child.send_signal(signum)
         actions.append({'operation': 'kill', 'pid': child.pid, 'signal': name, 'result': 0})
 
-    def write_byte(byte):
-        for accepted in write_pty(master, bytes((byte,)), transcript, deadline):
-            actions.append({'operation': 'write PTY master', 'byte': byte, 'written': len(accepted)})
-
-    def write_escape_token(token):
-        for accepted in write_pty(master, token, transcript, deadline):
-            actions.append({'operation': 'write PTY master', 'bytes': accepted.hex(), 'written': len(accepted)})
-            if accepted != token:
+    def write_input(chunk):
+        for accepted in write_pty(master, chunk, transcript, deadline):
+            actions.append(pty_write_action(chunk, accepted))
+            if accepted != chunk:
                 raise RuntimeError('PTY master accepted a partial Readline escape token')
 
     def observed_line(marker):
@@ -488,7 +484,7 @@ def run(command, log, case, cwd=None, *, env=None):
                         if route in ('raw', 'default-raw'):
                             raw = terminal_mode(slave)
                         if route == 'raw':
-                            write_byte(3)
+                            write_input(b'\x03')
                         elif signum:
                             send()
                             sent += 1
@@ -507,7 +503,7 @@ def run(command, log, case, cwd=None, *, env=None):
                         if case != 'readline':
                             payload = UNICODE_PAYLOAD if case == 'unicode' else b'\x03'
                             for byte in payload:
-                                write_byte(byte)
+                                write_input(bytes((byte,)))
                                 if case == 'unicode':
                                     time.sleep(0.01)
                 elif case == 'readline' and ready:
@@ -516,14 +512,11 @@ def run(command, log, case, cwd=None, *, env=None):
                     if not readline_input_sent and observed_line(b'tty:resized 100x33'):
                         chunks = tuple(readline_pty_writes(whole_escape_tokens=darwin_readline))
                         for chunk in chunks[:-1]:
-                            if len(chunk) == 1:
-                                write_byte(chunk[0])
-                            else:
-                                write_escape_token(chunk)
+                            write_input(chunk)
                             time.sleep(0.01)
                         readline_input_sent = True
                     elif readline_input_sent and not readline_ctrl_c_sent and observed_line(READLINE_OUTPUT):
-                        write_byte(READLINE_PAYLOAD[-1])
+                        write_input(READLINE_PAYLOAD[-1:])
                         readline_ctrl_c_sent = True
                 if child.poll() is not None:
                     break

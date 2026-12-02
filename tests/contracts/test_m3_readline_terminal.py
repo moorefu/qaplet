@@ -87,16 +87,25 @@ class ReadlineTerminalCatalog(unittest.TestCase):
     def test_darwin_pty_replay_requires_the_original_escape_token_boundaries(self):
         edited = terminal.READLINE_OUTPUT + b'\n'
         display = b'tty:ready\ntty:resized 100x33\n' + edited + b'readline:raw-ctrl-c\nreadline:restored\ntty:borrower\n'
-        text = [bytes((byte,)) for byte in '\u4e2de\u0301\U0001f642'.encode()]
-        chunks = [*text, b'\x1b[D', b'Z', b'\x1b[200~', *text, b'\x1b[201~', b'\x1b[C', b'\r', b'\x03']
-        actions = [{'operation': 'write PTY master', 'written': len(chunk),
-                    **({'byte': chunk[0]} if len(chunk) == 1 else {'bytes': chunk.hex()})}
-                   for chunk in chunks]
+        text = [{'operation': 'write PTY master', 'byte': byte, 'written': 1}
+                for byte in '\u4e2de\u0301\U0001f642'.encode()]
+        paste_start = {'operation': 'write PTY master', 'bytes': '1b5b3230307e', 'written': 6}
+        actions = [
+            *text,
+            {'operation': 'write PTY master', 'bytes': '1b5b44', 'written': 3},
+            {'operation': 'write PTY master', 'byte': 90, 'written': 1},
+            paste_start,
+            *text,
+            {'operation': 'write PTY master', 'bytes': '1b5b3230317e', 'written': 6},
+            {'operation': 'write PTY master', 'bytes': '1b5b43', 'written': 3},
+            {'operation': 'write PTY master', 'byte': 13, 'written': 1},
+            {'operation': 'write PTY master', 'byte': 3, 'written': 1},
+        ]
         driver = identity(ROOT / 'scripts' / 'node_tty_pty.py')
         for target in ('darwin-x64', 'darwin-arm64'):
             with self.subTest(target=target):
                 self.replay_pty(display, actions, driver, target=target, readline_input='whole-escape-tokens')
-                paste = chunks.index(b'\x1b[200~')
+                paste = actions.index(paste_start)
                 split_paste = [
                     {'operation': 'write PTY master', 'bytes': '1b5b', 'written': 2},
                     {'operation': 'write PTY master', 'bytes': '3230307e', 'written': 4},

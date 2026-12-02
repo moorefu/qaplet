@@ -252,21 +252,26 @@ os.write(1, b'readline:restored\n')
 
     def test_darwin_readline_records_and_stops_after_a_short_escape_write(self):
         native_write = os.write
-        writes = []
+        for accepted, expected in (
+            (b'\x1b', {'operation': 'write PTY master', 'bytes': '1b', 'written': 1}),
+            (b'\x1b[', {'operation': 'write PTY master', 'bytes': '1b5b', 'written': 2}),
+        ):
+            with self.subTest(accepted=accepted):
+                writes = []
 
-        def short_write(fd, data):
-            if os.isatty(fd) and data != b'tty:borrower\n':
-                writes.append(data)
-            return native_write(fd, data[:2] if data == b'\x1b[D' else data)
+                def short_write(fd, data):
+                    if os.isatty(fd) and data != b'tty:borrower\n':
+                        writes.append(data)
+                    return native_write(fd, accepted if data == b'\x1b[D' else data)
 
-        with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'write', short_write):
-            result, display = self.observe_readline()
+                with patch.object(sys, 'platform', 'darwin'), patch.object(os, 'write', short_write):
+                    result, display = self.observe_readline()
 
-        self.assertEqual(result['status'], 'fail', (result, display))
-        self.assertEqual(result['error'], 'PTY master accepted a partial Readline escape token')
-        self.assertEqual(result['actions'][-1], {'operation': 'write PTY master', 'bytes': '1b5b', 'written': 2})
-        self.assertEqual(writes[-1], b'\x1b[D')
-        self.assertTrue(result['checks']['process_reaped'])
+                self.assertEqual(result['status'], 'fail', (result, display))
+                self.assertEqual(result['error'], 'PTY master accepted a partial Readline escape token')
+                self.assertEqual(result['actions'][-1], expected)
+                self.assertEqual(writes[-1], b'\x1b[D')
+                self.assertTrue(result['checks']['process_reaped'])
 
     def session_ids(self):
         return tuple(map(int, self.session.read_text(encoding='utf-8').split()))

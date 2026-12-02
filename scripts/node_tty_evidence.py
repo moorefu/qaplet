@@ -22,6 +22,12 @@ def readline_pty_writes(*, whole_escape_tokens):
             yield from (bytes((byte,)) for byte in encoded)
 
 
+def pty_write_action(attempted, accepted):
+    # A partial escape write keeps the multi-byte record shape even if only one byte was accepted.
+    payload = {'byte': accepted[0]} if len(attempted) == 1 else {'bytes': accepted.hex()}
+    return {'operation': 'write PTY master', **payload, 'written': len(accepted)}
+
+
 def posix_status_flags_restored(before, after, *, darwin):
     # XNU exposes FWASWRITTEN in F_GETFL after the first successful write.
     # F_SETFL cannot clear it. Only its addition is compatible with restoration.
