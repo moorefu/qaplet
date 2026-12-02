@@ -43,7 +43,7 @@ class TypedCapabilities(unittest.TestCase):
                 self.assertTrue(config['compilerOptions']['noEmit'])
                 self.assertEqual(config['compilerOptions']['types'], [])
                 self.assertEqual(config['files'], ['../../inputs/' + path for path in (fixture, *declarations)])
-                for ref in re.findall(r'reference path="([^"]+)"', (ROOT / fixture).read_text()):
+                for ref in re.findall(r'reference path="([^"]+)"', (ROOT / fixture).read_text(encoding='utf-8')):
                     resolved = posixpath.normpath(str(PurePosixPath(fixture).parent / ref))
                     self.assertIn(resolved, declarations)
 
