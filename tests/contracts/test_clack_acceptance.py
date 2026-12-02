@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Read native PTY observations through Clack case replay."""
+"""Read native terminal observations through Clack case replay."""
 
 import errno
 import json
@@ -16,7 +16,7 @@ from m3_native_matrix import Originals
 from workflow_support import identity
 
 
-class ClackPTYReplayContract(unittest.TestCase):
+class ClackTerminalReplayContract(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -48,12 +48,12 @@ class ClackPTYReplayContract(unittest.TestCase):
         path.write_bytes(data)
         return identity(path)
 
-    def replay(self, *, report_bytes=None, **kwargs):
+    def replay(self, *, target='linux-x64', report_bytes=None, **kwargs):
         if report_bytes is None:
             report_bytes = json.dumps(self.result).encode()
         self.observation['report'] = self.raw_file('report.json', report_bytes)
         return replay_case(Originals([]), self.observation, self.path, self.path, 'eof', self.launch,
-                           self.host, 'linux-x64', [], **kwargs)
+                           self.host, target, [], **kwargs)
 
     def test_natural_pty_reap_requires_explicit_raw_reap(self):
         cleanup = self.result['cleanup']
@@ -73,9 +73,30 @@ class ClackPTYReplayContract(unittest.TestCase):
                 del cleanup['process_reaped'], cleanup['forced_group_actions']
             self.assertEqual(self.replay(legacy_posix_cleanup=legacy), self.checks)
             cleanup['error'] = 'PTY retirement failed'
-            with self.subTest(legacy=legacy), self.assertRaisesRegex(ValueError, 'PTY cleanup error'):
+            with self.subTest(legacy=legacy), self.assertRaisesRegex(ValueError, 'cleanup error'):
                 self.replay(legacy_posix_cleanup=legacy)
             del cleanup['error']
+
+    def test_console_cleanup_error_contradicts_successful_eof(self):
+        self.host.update(os='Windows', kernel='Windows')
+        self.result['actions'][0] = {'operation': 'resize Console buffer and window', 'columns': 80, 'rows': 24,
+                                     'window_readback': [80, 24]}
+        mode = [7, 3, 3, 65001, 65001]
+        self.result['cleanup'] = {'modes_before_raw_after': [mode, None, mode], 'processes_after': [42],
+                                  'terminal_restored': True, 'borrower_usable': True, 'supervisor_killed': False}
+        line = 'Config label CLACK-CANCEL EOF CLACK-BORROWER'
+        frame = {'size': [80, 24], 'rows': [line] + [''] * 23}
+        self.result['transcript'] = self.raw_file('terminal.log', line.encode() + b'\n' * 25)
+        self.result['evidence'] = {'console_frames': self.raw_file('console-frames.json', json.dumps([frame]).encode())}
+        job = {'timed_out': False, 'budget_seconds': 55, 'launcher_exit': 0, 'held_prompt': False,
+               'job': {'created_suspended': True, 'assigned_before_resume': True, 'active_processes': 0,
+                       'retained_processes_before_cleanup': 0, 'complete': True}}
+        self.observation['console_job'] = self.raw_file('report.job.json', json.dumps(job).encode())
+
+        self.assertEqual(self.replay(target='win-x64'), self.checks)
+        self.result['cleanup']['error'] = 'Console retirement failed'
+        with self.assertRaisesRegex(ValueError, 'cleanup error'):
+            self.replay(target='win-x64')
 
     def test_successful_forced_group_signal_contradicts_natural_reap(self):
         cleanup = self.result['cleanup']

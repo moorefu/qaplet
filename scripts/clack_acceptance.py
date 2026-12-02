@@ -123,7 +123,6 @@ def replay_file_error(originals, result, path, config_operand, windows):
 
 
 def check_posix_reap(cleanup, legacy):
-    require('error' not in cleanup, 'Clack PTY cleanup error contradicts natural reap')
     if legacy and not {'process_reaped', 'forced_group_actions'} & cleanup.keys():
         return
     require(cleanup.get('process_reaped') is True, 'Missing successful Clack PTY child reap')
@@ -165,6 +164,7 @@ def replay_case(originals, observation, path, raw, case, launch, host, target, c
         require((path / 'empty-input').is_file() and (path / 'empty-input').stat().st_size == 0,
                 'The terminal EOF source is not an empty file')
     cleanup = result['cleanup']
+    require('error' not in cleanup, 'Clack terminal cleanup error contradicts natural reap')
     before, raw_mode, after = cleanup['modes_before_raw_after']
     if windows:
         raw_ready = isinstance(raw_mode, list) and len(raw_mode) == 5 and not raw_mode[0] & 7
