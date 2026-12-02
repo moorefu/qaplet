@@ -13,6 +13,7 @@ from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, PackageBuild
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
 from m3_format_c import compile_consumer
+from node_oracle import TARGETS as NATIVE_TARGETS
 from node_tty_evidence import native_handle_limit_proven, restoration_proven
 from workflow_support import identity, write_json
 
@@ -24,7 +25,12 @@ FIXTURE = 'tty-sdk.mjs'
 HOLDER = 'sdk/node-tty/' + FIXTURE
 HOST_CASE = '32-tty-sdk-restoration'
 CLI = 'sdk/artifacts/qaplet.com'
-TARGETS = ('linux-x64', 'win-x64')
+TARGETS = tuple(NATIVE_TARGETS)
+POSIX_MODE = {
+    # Native NCCS and ECHO | ICANON | ISIG from the Linux and XNU termios ABIs.
+    'Linux': (32, 0x0b),
+    'Darwin': (20, 0x188),
+}
 FIXTURES = Path('tests/fixtures/node-oracle')
 SOURCE = str(FIXTURES / FIXTURE).replace('\\', '/')
 RAW, RESIZE, UNICODE, CLOSE = ('32-tty-' + mode for mode in ('raw', 'resize', 'unicode', 'stream-close'))
@@ -191,6 +197,17 @@ def raw_names(case_id, target, classic=False):
     return (*base, CONSOLE_MODES) if target == 'win-x64' else base
 
 
+def run_posix_pty(argv, log, mode, *, cwd, env=None):
+    from node_oracle import measured_host
+    from node_tty_pty import run as run_pty
+
+    capture = run_pty(argv, log, mode, cwd=cwd, env=env)
+    if capture['host']['os'] == 'Darwin':
+        # The Python process that controlled the PTY can measure its own Rosetta state.
+        capture['host'] = measured_host()
+    return capture
+
+
 def execute(case_id, side, target, here, command, bridge, classic):
     mode = 'host' if case_id == HOST_CASE else case_id.removeprefix('32-tty-')
     if target == 'win-x64':
@@ -203,15 +220,14 @@ def execute(case_id, side, target, here, command, bridge, classic):
                 command = bridge_arguments(bridge, case_id, command)
             capture, _ = conpty(command, here, 15, node_input=payload(case_id, side) or None)
     else:
-        from sdk_node_tty import run_pty
-        capture = run_pty(command, here / PTY_LOG, mode, cwd=here)
+        capture = run_posix_pty(command, here / PTY_LOG, mode, cwd=here)
     return capture, {name: identity(here / name) for name in raw_names(case_id, target, classic is not None)
                      if (here / name).is_file()}
 
 
 def run(args, output, supply, loader, report, lineage, originals):
     target = report['target']
-    require(target in TARGETS, 'The terminal lane currently runs on Ubuntu and Windows x64')
+    require(target in TARGETS, 'Select a native PTY or Windows Console target')
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']),
@@ -322,9 +338,22 @@ def int_words(value, length):
     return isinstance(value, list) and len(value) == length and all(type(item) is int and item >= 0 for item in value)
 
 
-def linux_mode(mode):
+def posix_mode(mode, target):
+    count, _ = POSIX_MODE[NATIVE_TARGETS[target][0]]
     return (isinstance(mode, list) and len(mode) == 7 and int_words(mode[:6], 6)
-            and int_words(mode[6], 32))
+            and int_words(mode[6], count))
+
+
+def posix_raw_mask(target):
+    return POSIX_MODE[NATIVE_TARGETS[target][0]][1]
+
+
+def raw_posix_mode(mode, target):
+    return posix_mode(mode, target) and not mode[3] & posix_raw_mask(target)
+
+
+def linux_mode(mode):
+    return posix_mode(mode, 'linux-x64')
 
 
 def sdk_mode(mode, windows):
@@ -388,12 +417,12 @@ def verify_terminal(originals, command, case_id, side, target, lane_host, here, 
         require(all(host[field] == lane_host[field] for field in ('kernel', 'cpu', 'page_size', 'execution_arch')),
                 'Controlling PTY host differs from the measured lane')
         before, active, after = command['terminal_mode_before_raw_after']
-        require(linux_mode(before) and before == after and linux_mode(after)
+        require(posix_mode(before, target) and before == after and posix_mode(after, target)
                 and int_words(command['flags_before_after'], 2)
                 and command['flags_before_after'][0] == command['flags_before_after'][1],
                 'Controlling PTY mode or shared flags were not restored')
         if case_id in (RAW, UNICODE):
-            require(linux_mode(active) and before != active and not active[3] & 0x0b, 'Controlling PTY raw mode differs')
+            require(before != active and raw_posix_mode(active, target), 'Controlling PTY raw mode differs')
         else:
             require(active is None, 'Unexpected raw-input event on the controlling PTY')
         profile = command['profile']
@@ -443,7 +472,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
 
     require((lane['schema'], lane['scope'], lane['target'], lane['formal_m3'], lane['npm']) ==
             ('qaplet-m3-ci-lane.v1', SCOPE, target, False, None) and target in TARGETS,
-            'Select the x64 native terminal lane')
+            'Select the native standard-terminal lane')
     verify_receipt_lineage(lane, handoff_ref, handoff)
     producer, artifacts, fixtures = verify_build(originals, lane['build'], handoff_ref, handoff)
     check_ci_commit(producer, lane)
@@ -462,6 +491,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
         require(fingerprint(identity(ROOT / name)) == fingerprint(ref) == recipe[name],
                 'Terminal driver differs from the sealed SDK recipe: ' + name)
     bridge = lane.get('bridge')
+    if target != 'win-x64':
+        require(bridge is None, 'POSIX TTY received a Windows Console bridge')
     if target == 'win-x64':
         require(fingerprint(bridge['driver']) == fingerprint(identity(ROOT / BRIDGE))
                 and record_path(bridge['driver']['path']) == record_path(lane['workspace']) / BRIDGE,

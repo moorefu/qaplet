@@ -384,6 +384,10 @@ def catalog():
     for case_id in m3_async_files_c.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping async file evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "async_files_c", "targets": list(m3_async_files_c.TARGETS)}
+    for case_id in m3_tty.CASES:
+        require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == list(m3_tty.TARGETS),
+                f"Wrong or overlapping native TTY evidence route: {case_id}")
+        cases[case_id]["native_route"] = {"lane": "tty_c", "targets": list(m3_tty.TARGETS)}
     for case_id in m3_readline_terminal.CASES:
         require(cases[case_id]["route"] is None, f"Overlapping Readline terminal evidence route: {case_id}")
         cases[case_id]["native_route"] = {"lane": "readline_terminal", "targets": list(m3_readline_terminal.TARGETS)}

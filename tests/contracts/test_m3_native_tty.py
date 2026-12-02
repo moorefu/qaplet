@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from m3_native_matrix import Originals, catalog
 from m3_tty import (CONSOLE_LOGS, PTY_LOG, RAW, RAW_LIMITS, RESIZE, UNICODE, preflight, raw_names, record_path,
-                    source_fixture)
+                    posix_mode, raw_posix_mode, source_fixture)
 from m3_tty_classic_console import LOGS as CLASSIC_LOGS, READY as CLASSIC_READY
 from workflow_support import identity
 
@@ -18,6 +18,25 @@ class NativeTtyTests(unittest.TestCase):
     def test_raw_remains_required_on_all_five_platforms(self):
         self.assertEqual(set(catalog()['cases'][RAW]['applicable']),
                          {'linux-x64', 'linux-arm64', 'win-x64', 'darwin-x64', 'darwin-arm64'})
+
+    def test_native_pty_modes_follow_the_selected_host_abi(self):
+        darwin_cooked = [0, 0, 0, 0x188, 9600, 9600, [0] * 20]
+        darwin_raw = [0, 0, 0, 0x02, 9600, 9600, [0] * 20]
+        linux_cooked = [0, 0, 0, 0x0b, 15, 15, [0] * 32]
+        linux_raw = [0, 0, 0, 0x80, 15, 15, [0] * 32]
+        for target in ('darwin-arm64', 'darwin-x64'):
+            self.assertTrue(posix_mode(darwin_cooked, target))
+            self.assertTrue(raw_posix_mode(darwin_raw, target))
+            self.assertFalse(raw_posix_mode(darwin_cooked, target))
+            self.assertFalse(posix_mode(linux_raw, target))
+            for flag in (0x100, 0x80, 0x08):
+                with self.subTest(target=target, flag=flag):
+                    self.assertFalse(raw_posix_mode([*darwin_raw[:3], flag, *darwin_raw[4:]], target))
+        for target in ('linux-arm64', 'linux-x64'):
+            self.assertTrue(posix_mode(linux_cooked, target))
+            self.assertTrue(raw_posix_mode(linux_raw, target))
+            self.assertFalse(raw_posix_mode(linux_cooked, target))
+            self.assertFalse(posix_mode(darwin_raw, target))
 
     def test_command_references_are_bound_during_preflight_for_both_sides(self):
         routes = (('linux-x64', RAW, False), ('win-x64', RAW, False), ('win-x64', RESIZE, True))

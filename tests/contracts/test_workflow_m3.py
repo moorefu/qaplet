@@ -43,7 +43,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIsNone(case['route'])
         self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
 
-    def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_x64(self):
+    def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
         build, = [step for step in supply['steps'] if 'build-tty-c ' in step.get('run', '')]
@@ -62,15 +62,17 @@ class M3WorkflowContract(unittest.TestCase):
         oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
         self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                    "&& steps.download-oracle.outcome == 'success' "
-                                    "&& (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+                                    "&& steps.download-oracle.outcome == 'success' }}")
         self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply '
                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c '
                                     '--oracle-cache .cache/node-oracle/v24.21.0 '
                                     '--oracle-receipt out/m3-ci/oracle/acquisition.json')
         self.assertNotIn('continue-on-error', run)
-        self.assertEqual(set(m3_ci.catalog()['cases']['32-tty-raw']['applicable']), set(m3_ci.TARGETS))
+        for case_id in m3_ci.m3_tty.CASES:
+            case = m3_ci.catalog()['cases'][case_id]
+            self.assertEqual(case['applicable'], list(m3_ci.TARGETS))
+            self.assertEqual(case['native_route'], {'lane': 'tty_c', 'targets': list(m3_ci.TARGETS)})
 
     def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']

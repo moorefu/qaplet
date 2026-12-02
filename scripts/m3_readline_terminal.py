@@ -27,7 +27,7 @@ from workflow_support import identity, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = 'readline-terminal'
-TARGETS = tty.TARGETS
+TARGETS = ('linux-x64', 'win-x64')
 INTERACTIVE, LIMITS, RESTORATION = ('34-readline-' + name for name in (
     'pty-console', 'terminal-limits', 'terminal-restoration'))
 CASES = (INTERACTIVE, LIMITS, RESTORATION)
