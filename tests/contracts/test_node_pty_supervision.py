@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -241,8 +242,8 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.assertEqual(after_reap, [True])
         self.assertTrue(log.endswith(b'tty:borrower\r\n'))
         pid, sid, pgid, foreground = self.session_ids()
-        self.assertEqual(pid, pgid)
-        self.assertEqual(pid, foreground)
+        self.assertEqual(sid, pgid)
+        self.assertEqual(sid, foreground)
         self.assertNotEqual(pid, sid)
         self.assert_retired(pid, sid)
 
@@ -252,8 +253,8 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.assertEqual(after_reap, [True])
         self.assertEqual(log, b'Config label\r\nCLACK-CANCEL EOF\r\nCLACK-BORROWER\r\n')
         pid, sid, pgid, foreground = self.session_ids()
-        self.assertEqual(pid, pgid)
-        self.assertEqual(pid, foreground)
+        self.assertEqual(sid, pgid)
+        self.assertEqual(sid, foreground)
         self.assertNotEqual(pid, sid)
         self.assert_retired(pid, sid)
 
@@ -291,8 +292,8 @@ class PtySessionRetirementTests(unittest.TestCase):
         self.assertEqual(result['status'], 'pass', result)
         self.assertIn(b'tty:resized 100x33\r\n', log.read_bytes())
         pid, sid, pgid, foreground = self.session_ids()
-        self.assertEqual(pid, pgid)
-        self.assertEqual(pid, foreground)
+        self.assertEqual(sid, pgid)
+        self.assertEqual(sid, foreground)
         self.assertNotEqual(pid, sid)
         self.assert_retired(pid, sid)
 
@@ -344,3 +345,133 @@ class PtySessionRetirementTests(unittest.TestCase):
         finally:
             child.close()
         self.assert_retired(pid, sid)
+
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'requires a Linux pidfd for stable orphan observation')
+    def test_killed_holder_retires_application_that_ignores_hangup(self):
+        program = (SESSION_PROBE + 'import signal; signal.signal(signal.SIGHUP, signal.SIG_IGN); '
+                   'print("holding", flush=True); signal.pause()')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            terminal = node_clack_terminal.PosixTerminal([sys.executable, '-c', program], self.directory, False)
+        node_clack_terminal.wait_for(terminal, b'holding', time.monotonic() + 3)
+        pid, sid, _, _ = self.session_ids()
+        with ExitStack() as resources:
+            app = os.pidfd_open(pid)
+            resources.callback(os.close, app)
+
+            def retire_if_alive():
+                if not select.select([app], [], [], 0)[0]:
+                    signal.pidfd_send_signal(app, signal.SIGKILL)
+
+            resources.callback(retire_if_alive)
+            os.kill(sid, signal.SIGKILL)
+            cleanup = terminal.finish()
+            self.assertTrue(select.select([app], [], [], 2)[0], 'application survived the holder')
+            self.assertIn('holder', cleanup['error'])
+            self.assertIsNone(terminal.child.returncode)
+            self.assert_retired(sid)
+
+
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'requires Linux pidfds for stable process observation')
+    def test_observer_process_death_closes_the_channel_and_retires_the_blocked_application(self):
+        program = (SESSION_PROBE + 'import signal; signal.signal(signal.SIGHUP, signal.SIG_IGN); '
+                   'signal.pause()')
+        observer = (
+            'import os, pty, sys, time; from pathlib import Path; import node_tty_pty; '
+            'node_tty_pty.PTY_SESSION_HOLDER = True; master, slave = pty.openpty(); '
+            'child = node_tty_pty.launch_pty([sys.executable, "-c", sys.argv[1]], cwd=Path.cwd(), '
+            'slave=slave, budget=15, env=os.environ); print(child.pid, flush=True); time.sleep(20)'
+        )
+        with subprocess.Popen([sys.executable, '-B', '-c', observer, program], cwd=self.directory,
+                              env={**os.environ, 'PYTHONPATH': str(Path(node_tty_pty.__file__).resolve().parent)},
+                              stdout=subprocess.PIPE) as process, ExitStack() as resources:
+            resources.callback(lambda: process.kill() if process.returncode is None else None)
+            self.assertTrue(select.select([process.stdout], [], [], 3)[0], 'observer did not launch')
+            launched = int(process.stdout.readline())
+            deadline = time.monotonic() + 3
+            while not self.session.is_file() and time.monotonic() < deadline:
+                time.sleep(.01)
+            pid, sid, _, _ = self.session_ids()
+            self.assertEqual(launched, pid)
+            app, holder = os.pidfd_open(pid), os.pidfd_open(sid)
+            resources.callback(os.close, app)
+            resources.callback(os.close, holder)
+            process.kill()
+            self.assertEqual(process.wait(timeout=3), -signal.SIGKILL)
+            self.assertTrue(select.select([app], [], [], 3)[0], 'application did not retire')
+            self.assertTrue(select.select([holder], [], [], 3)[0], 'holder did not retire')
+
+    def test_terminal_interrupt_reaches_application_while_holder_keeps_the_terminal(self):
+        program = ('import signal; print("holding", flush=True); signal.pause()')
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            terminal = node_clack_terminal.PosixTerminal([sys.executable, '-c', program], self.directory, False)
+        try:
+            node_clack_terminal.wait_for(terminal, b'holding', time.monotonic() + 3)
+            terminal.send('\x03')
+            self.assertEqual(terminal.child.wait(timeout=3), -signal.SIGINT)
+        finally:
+            cleanup = terminal.finish()
+        self.assertTrue(cleanup['borrower_usable'], cleanup)
+        self.assertNotIn('error', cleanup)
+
+    def test_signaling_a_reaped_application_gets_no_delivery_acknowledgment(self):
+        import pty
+
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+            child = node_tty_pty.launch_pty([sys.executable, '-c', 'raise SystemExit(17)'], cwd=self.directory,
+                                           slave=slave, env=os.environ, budget=5)
+        try:
+            self.assertEqual(child.wait(timeout=3), 17)
+            with patch.object(os, 'kill', side_effect=AssertionError('observer signaled the cached application PID')):
+                with self.assertRaises(ProcessLookupError):
+                    child.send_signal(signal.SIGTERM)
+        finally:
+            child.close()
+
+    def assert_startup_failure(self, stage, marker):
+        for route in ('tty', 'clack'):
+            with self.subTest(route=route):
+                directory = self.directory / route
+                directory.mkdir()
+                log = directory / 'terminal.log'
+                command = [str(directory / 'missing-application')]
+                with patch.object(node_tty_pty, 'PTY_SESSION_HOLDER', True):
+                    result = (node_tty_pty.run(command, log, 'host', cwd=directory) if route == 'tty'
+                              else node_clack_terminal.run(command, directory, 'host-stop'))
+                self.assertEqual(result['status'], 'fail', result)
+                self.assertIn(stage, result['error'])
+                self.assertIsNone(result['exit_code'])
+                self.assertEqual(result['argv'][:1], command)
+                self.assertIn(marker, log.read_bytes())
+                self.assertEqual(result['transcript']['size_bytes'], log.stat().st_size)
+                self.assertFalse(result['checks']['borrower_usable'])
+                if route == 'tty':
+                    self.assertFalse(result['checks']['process_reaped'])
+                    self.assertFalse(result['timed_out_and_killed'])
+                else:
+                    self.assertFalse(result['checks']['natural_reap'])
+                    self.assertFalse(result['cleanup']['supervisor_killed'])
+
+    def test_exec_failure_keeps_its_pty_diagnostic_and_failed_report(self):
+        self.assert_startup_failure('exec application', b'missing-application')
+
+    def test_controlling_terminal_setup_failure_keeps_its_pty_diagnostic_and_failed_report(self):
+        import pty
+
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        # A different live session owns this same slave. TIOCSCTTY must refuse it.
+        program = ('import fcntl, signal, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); '
+                   'print("ready", flush=True); signal.pause()')
+        with subprocess.Popen([sys.executable, '-c', program], stdin=slave, stdout=subprocess.PIPE,
+                              start_new_session=True) as owner:
+            try:
+                self.assertTrue(select.select([owner.stdout], [], [], 3)[0], 'terminal owner did not launch')
+                self.assertEqual(owner.stdout.readline(), b'ready\n')
+                with patch.object(pty, 'openpty', side_effect=lambda: (os.dup(master), os.dup(slave))):
+                    self.assert_startup_failure('acquire controlling terminal', b'controlling terminal: [Errno')
+            finally:
+                owner.kill()

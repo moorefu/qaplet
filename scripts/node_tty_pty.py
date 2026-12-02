@@ -3,6 +3,7 @@
 """Run a public terminal fixture on a POSIX controlling PTY."""
 import argparse
 from contextlib import suppress
+import errno
 import os
 import select
 import signal
@@ -21,7 +22,13 @@ PTY_WATCHDOG_SECONDS = 10
 PTY_REAP_SECONDS = 5
 PTY_TRANSCRIPT_LIMIT = 65536
 PTY_SESSION_HOLDER = sys.platform == 'darwin'
-SESSION_WORD = struct.Struct('!i')
+SESSION_MESSAGE = struct.Struct('!ci')
+SESSION_PID = b'P'
+SESSION_EXIT = b'X'
+SESSION_SIGNAL = b'S'
+SESSION_RETIRE = b'R'
+SESSION_SETUP = {b'T': 'acquire controlling terminal', b'G': 'set foreground process group',
+                 b'E': 'exec application'}
 UNICODE_PAYLOAD = '中e\u0301🙂\x1b[A\x03'.encode()
 UNICODE_OUTPUT = 'tty:text=中e\u0301🙂'.encode()
 SIGNAL_CASES = {
@@ -37,12 +44,26 @@ SIGNAL_CASES = {
 }
 
 
+def read_session_message(channel, pending, timeout):
+    deadline = time.monotonic() + timeout
+    while len(pending) < SESSION_MESSAGE.size:
+        if not select.select([channel], [], [], max(0, deadline - time.monotonic()))[0]:
+            return None
+        data = channel.recv(SESSION_MESSAGE.size - len(pending))
+        if not data:
+            raise EOFError
+        pending.extend(data)
+    message = SESSION_MESSAGE.unpack(pending)
+    pending.clear()
+    return message
+
+
 class PtySessionChild:
     """Observe the actual application through its controlling session's owner."""
 
     def __init__(self, command, *, cwd, stdin, slave, env, budget):
         self.command = command
-        self.pid = self.returncode = None
+        self.pid = self.returncode = self.startup_error = None
         self.incoming = bytearray()
         self.channel, peer = socket.socketpair()
         try:
@@ -56,63 +77,103 @@ class PtySessionChild:
             self.channel.close()
             raise
         try:
-            self.pid = self.receive(PTY_REAP_SECONDS)
-            if self.pid is None or self.pid <= 0:
-                raise RuntimeError('PTY session holder did not launch the application')
+            message = self.receive(PTY_REAP_SECONDS)
+            if message is None:
+                raise RuntimeError('PTY session holder timed out before launching the application')
+            kind, value = message
+            if kind in SESSION_SETUP:
+                raise RuntimeError(f'PTY session holder could not {SESSION_SETUP[kind]}: {os.strerror(value)}')
+            if kind != SESSION_PID or value <= 0:
+                raise RuntimeError('PTY session holder did not report a valid application PID')
+            self.pid = value
+        except (OSError, RuntimeError) as failure:
+            # Keep the endpoint and original PTY available to the caller for cleanup and diagnostics.
+            self.startup_error = failure
         except BaseException:
-            self.close()
+            with suppress(OSError, RuntimeError, subprocess.TimeoutExpired):
+                self.close()
             raise
 
     def receive(self, timeout):
-        deadline = time.monotonic() + timeout
-        while len(self.incoming) < SESSION_WORD.size:
-            if not select.select([self.channel], [], [], max(0, deadline - time.monotonic()))[0]:
-                return None
-            data = self.channel.recv(SESSION_WORD.size - len(self.incoming))
-            if not data:
-                raise RuntimeError('PTY session holder closed before reporting application status')
-            self.incoming.extend(data)
-        value, = SESSION_WORD.unpack(self.incoming)
-        self.incoming.clear()
-        return value
+        try:
+            return read_session_message(self.channel, self.incoming, timeout)
+        except (EOFError, ConnectionError) as failure:
+            raise RuntimeError('PTY session holder closed before reporting application status or retirement') from failure
+
+    def request(self, kind, value):
+        try:
+            self.channel.sendall(SESSION_MESSAGE.pack(kind, value))
+        except ConnectionError as failure:
+            raise RuntimeError('PTY session holder closed before accepting the request') from failure
+        deadline = time.monotonic() + PTY_REAP_SECONDS
+        while True:
+            message = self.receive(max(0, deadline - time.monotonic()))
+            if message is None:
+                raise RuntimeError('PTY session holder timed out before acknowledging the request')
+            reply, status = message
+            if reply == kind:
+                return status
+            if reply != SESSION_EXIT or self.returncode is not None:
+                raise RuntimeError('PTY session holder sent an unexpected response')
+            self.returncode = status
 
     def poll(self):
-        if self.returncode is None:
-            try:
-                self.returncode = self.receive(0)
-            except RuntimeError:
-                # wait() reports a missing exit status as a supervision error.
-                pass
-        return self.returncode
+        try:
+            return self.wait(0)
+        except subprocess.TimeoutExpired:
+            return None
 
     def wait(self, timeout):
+        if self.startup_error is not None:
+            raise self.startup_error
         if self.returncode is None:
-            self.returncode = self.receive(timeout)
-        if self.returncode is None:
-            raise subprocess.TimeoutExpired(self.command, timeout)
+            message = self.receive(timeout)
+            if message is None:
+                raise subprocess.TimeoutExpired(self.command, timeout)
+            kind, status = message
+            if kind != SESSION_EXIT:
+                raise RuntimeError('PTY session holder did not report application exit')
+            self.returncode = status
         return self.returncode
 
     def send_signal(self, signum):
-        os.kill(self.pid, signum)
+        error = self.request(SESSION_SIGNAL, signum)
+        if error:
+            raise OSError(error, os.strerror(error))
 
     def kill(self):
-        self.channel.sendall(b'K')
+        try:
+            self.send_signal(signal.SIGKILL)
+        except ProcessLookupError:
+            return False
+        return True
 
     def close(self):
         if self.channel.fileno() == -1:
             return
-        self.channel.close()
+        try:
+            self.request(SESSION_RETIRE, 0)
+        except (OSError, RuntimeError):
+            self.kill_unreaped_group()
+            self.holder.wait(timeout=PTY_REAP_SECONDS)
+            raise
+        finally:
+            self.channel.close()
         try:
             status = self.holder.wait(timeout=PTY_REAP_SECONDS)
         except subprocess.TimeoutExpired:
-            if self.returncode is None and self.pid is not None:
-                with suppress(ProcessLookupError):
-                    os.killpg(self.pid, signal.SIGKILL)
-            self.holder.kill()
+            self.kill_unreaped_group()
             self.holder.wait(timeout=PTY_REAP_SECONDS)
             raise
         if status != 0:
             raise RuntimeError(f'PTY session holder exited with status {status}')
+
+    def kill_unreaped_group(self):
+        # The holder leads the private foreground group. Its unreaped PID still
+        # owns that number even after holder death. Never poll the holder before
+        # this fallback and never signal the cached application PID here.
+        with suppress(ProcessLookupError):
+            os.killpg(self.holder.pid, signal.SIGKILL)
 
 
 def hold_pty_session(fd, budget, command):
@@ -120,45 +181,73 @@ def hold_pty_session(fd, budget, command):
     import fcntl
     import termios
 
-    def foreground():
-        os.setpgid(0, 0)
-        # Block SIGTTOU while the application moves its group to the foreground.
-        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
-        os.tcsetpgrp(1, os.getpgrp())
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+    def handle_terminal_signal(signum, frame):
+        # Caught dispositions become defaults in the exec'd application.
+        pass
 
     def retire(child):
-        if child.poll() is None:
+        if child.returncode is None:
             with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGKILL)
-        return child.wait(timeout=PTY_REAP_SECONDS)
+                os.kill(child.pid, signal.SIGKILL)
+        child.wait(timeout=PTY_REAP_SECONDS)
 
     deadline = time.monotonic() + budget
     with socket.socket(fileno=fd) as channel:
-        fcntl.ioctl(1, termios.TIOCSCTTY, 0)
-        child = subprocess.Popen(command, preexec_fn=foreground)
-        reported = False
+        pending = bytearray()
+
+        def reply(kind, value):
+            channel.sendall(SESSION_MESSAGE.pack(kind, value))
+
         try:
-            # The first word identifies the application; the second is its
-            # native return code after waitpid. The holder's status is separate.
-            channel.sendall(SESSION_WORD.pack(child.pid))
-            while time.monotonic() < deadline:
-                status = child.poll()
-                if status is not None and not reported:
-                    channel.sendall(SESSION_WORD.pack(status))
-                    reported = True
-                wait = min(.025, max(0, deadline - time.monotonic()))
-                if select.select([channel], [], [], wait)[0]:
-                    request = channel.recv(1)
-                    if not request:
-                        return 0
-                    if request == b'K':
-                        retire(child)
-            return 1
-        except (BrokenPipeError, ConnectionResetError):
+            for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGTTOU):
+                signal.signal(signum, handle_terminal_signal)
+            stage = b'T'
+            try:
+                fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+                stage = b'G'
+                os.tcsetpgrp(1, os.getpgrp())
+                stage = b'E'
+                child = subprocess.Popen(command)
+            except (OSError, ValueError) as failure:
+                print(f'PTY session holder could not {SESSION_SETUP[stage]}: {failure}', file=sys.stderr, flush=True)
+                reply(stage, getattr(failure, 'errno', None) or errno.EINVAL)
+                return 1
+
+            try:
+                reply(SESSION_PID, child.pid)
+                reported = False
+                while time.monotonic() < deadline:
+                    status = child.poll()
+                    if status is not None and not reported:
+                        reply(SESSION_EXIT, status)
+                        reported = True
+                    request = read_session_message(channel, pending, min(.025, max(0, deadline - time.monotonic())))
+                    if request is None:
+                        continue
+                    kind, signum = request
+                    if kind == SESSION_RETIRE:
+                        break
+                    if kind != SESSION_SIGNAL:
+                        raise RuntimeError('PTY observer sent an unexpected request')
+                    error = errno.ESRCH
+                    if child.returncode is None:
+                        try:
+                            # This process owns waitpid. An exited child still owns
+                            # its PID until we reap it, so this kill cannot race PID reuse.
+                            os.kill(child.pid, signum)
+                        except OSError as failure:
+                            error = failure.errno
+                        else:
+                            error = 0
+                    reply(SESSION_SIGNAL, error)
+                else:
+                    return 1
+            finally:
+                retire(child)
+            reply(SESSION_RETIRE, 0)
             return 0
-        finally:
-            retire(child)
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            return 0
 
 
 def launch_pty(command, *, cwd, slave, env, budget, stdin=None):
@@ -315,6 +404,7 @@ def run(command, log, case, cwd=None, *, env=None):
         raw = None
         ready = False
         try:
+            child.poll()
             while time.monotonic() < deadline:
                 remaining = PTY_TRANSCRIPT_LIMIT - len(transcript)
                 if remaining == 0:
@@ -352,13 +442,13 @@ def run(command, log, case, cwd=None, *, env=None):
                     break
         except (OSError, RuntimeError) as failure:
             error = str(failure)
-        killed = child.poll() is None
+        killed = False
         cleanup_deadline = time.monotonic() + PTY_REAP_SECONDS
         after = after_flags = None
         usable = False
         try:
-            if killed:
-                child.kill()
+            if child.poll() is None:
+                killed = child.kill() is not False
             child.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
             after, after_flags, usable, terminal_error = observe_retired_terminal(
                 master, slave, transcript, b'tty:borrower\n', cleanup_deadline)
@@ -370,6 +460,10 @@ def run(command, log, case, cwd=None, *, env=None):
                 child.close()
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
                 error = error or str(failure)
+        if error is not None:
+            with suppress(OSError):
+                drain_pty(master, transcript, time.monotonic() + PTY_REAP_SECONDS,
+                          PTY_TRANSCRIPT_LIMIT - len(transcript))
         checks = {
             'mode_restored': before == after,
             'flags_restored': shared_flags == after_flags,

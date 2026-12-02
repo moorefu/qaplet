@@ -12,7 +12,8 @@ from tempfile import TemporaryFile
 import time
 
 from foundation import host_facts
-from node_tty_pty import PtySessionChild, capture_pty, launch_pty, observe_retired_terminal, terminal_mode, write_pty
+from node_tty_pty import (PtySessionChild, capture_pty, drain_pty, launch_pty, observe_retired_terminal,
+                          terminal_mode, write_pty)
 from workflow_support import identity, write_json
 
 LABEL = '中e\u0301🙂'
@@ -148,18 +149,19 @@ class PosixTerminal:
     def finish(self):
         import signal
 
-        killed = self.child.poll() is None
+        killed = False
         held_session = isinstance(self.child, PtySessionChild)
         deadline = time.monotonic() + PTY_REAP_SECONDS
         after = flags = error = None
         usable = False
         try:
-            if killed:
+            if self.child.poll() is None:
                 if held_session:
-                    self.child.kill()
+                    killed = self.child.kill()
                 else:
                     with suppress(ProcessLookupError):
                         os.killpg(self.child.pid, signal.SIGKILL)
+                        killed = True
             self.child.wait(timeout=max(0, deadline - time.monotonic()))
             after, flags, usable, error = observe_retired_terminal(
                 self.master, self.slave, self.output, b'CLACK-BORROWER\n', deadline)
@@ -174,8 +176,14 @@ class PosixTerminal:
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as failure:
                 error = error or str(failure)
             finally:
-                os.close(self.master)
-                os.close(self.slave)
+                try:
+                    if error is not None:
+                        with suppress(OSError):
+                            drain_pty(self.master, self.output, time.monotonic() + PTY_REAP_SECONDS,
+                                      PTY_DRAIN_LIMIT - len(self.output))
+                finally:
+                    os.close(self.master)
+                    os.close(self.slave)
         cleanup = {'supervisor_killed': killed, 'modes_before_raw_after': [self.before, self.raw, after],
                    'flags_before_after': [self.flags, flags], 'terminal_restored': self.before == after and self.flags == flags,
                    'borrower_usable': usable}
@@ -289,6 +297,7 @@ def run(command, directory, case, sdk=False, *, terminal_budget=TERMINAL_BUDGET,
         terminal = PosixTerminal(command, directory, case == 'eof', budget=terminal_budget)
     error = None
     try:
+        terminal.child.poll()
         deadline = time.monotonic() + (3 if case == HELD_TIMEOUT else terminal_budget)
         dialog(terminal, case, deadline, marker_timeout)
         if case == HELD_TIMEOUT:
@@ -320,7 +329,7 @@ def run(command, directory, case, sdk=False, *, terminal_budget=TERMINAL_BUDGET,
     if sdk:
         checks['sdk_retired'] = b'CLACK-SDK-RETIRED' in terminal.output
     checks.update(terminal_restored=cleanup['terminal_restored'], borrower_usable=cleanup['borrower_usable'],
-                  natural_reap=not cleanup['supervisor_killed'])
+                  natural_reap=terminal.child.returncode is not None and not cleanup['supervisor_killed'])
     return {'status': 'pass' if error is None and all(checks.values()) else 'fail', 'case': case,
             'argv': command, 'host': host_facts(), 'exit_code': terminal.child.returncode, 'error': error,
             'checks': checks, 'cleanup': cleanup, 'actions': terminal.actions, 'transcript': identity(log),
