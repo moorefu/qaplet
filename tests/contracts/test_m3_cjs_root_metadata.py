@@ -20,7 +20,183 @@ from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 from workflow_support import identity
 
 
+class RootReplayFixture:
+    def __init__(self, local, target):
+        self.local = local
+        self.target = target
+        self.root = PurePosixPath('C:/runner/cjs-root' if target == 'win-x64' else '/runner/cjs-root')
+        self.directory = self.root / root_metadata.CASE
+        self.product = self.write(self.directory / 'product/qaplet.com', b'product')
+        node = 'node.exe' if target == 'win-x64' else 'node'
+        self.oracle = self.write(self.directory / 'oracle' / node, b'node')
+        rows = {}
+        for side, name, executable in (('product', 'qaplet.com', self.product), ('oracle', node, self.oracle)):
+            rows[side] = {'before': {name: executable}, 'after': {name: executable}}
+        self.record = {'status': 'not_run', 'details': {'failure': 'fixture failed'}, 'commands': {}, 'sides': rows}
+
+    def write(self, path, data):
+        file = self.local / path.relative_to(self.root)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return {**identity(file), 'path': str(path)}
+
+    def capture(self, name, argv, second, *, code=0, stdout=b'', stderr=b'', reason=None, control=True):
+        cwd = self.directory / name
+        native_cwd = root_metadata.native_name(cwd, self.target)
+        raw = self.directory / (name + '-capture')
+        logs = {stream: self.write(raw / (stream + '.log'), value)
+                for stream, value in (('stdout', stdout), ('stderr', stderr))}
+        command = {'argv': argv, 'cwd': native_cwd, 'pid': 300, 'exit_code': code,
+                   'supervisor_reason': reason, 'timed_out': reason == 'timeout',
+                   'started_at': f'2026-12-02T07:11:{second:02}+00:00',
+                   'finished_at': f'2026-12-02T07:11:{second + 1:02}+00:00',
+                   'timeout_seconds': root_metadata.TIMEOUT, 'max_output_bytes': root_metadata.LIMIT,
+                   'logs': logs, 'stdout_log': logs['stdout']['path'], 'stderr_log': logs['stderr']['path'],
+                   'stdin': self.write(raw / 'stdin.bin', b''), 'product_cleanup_claimed': False,
+                   'leader_observation': {'running_at_seconds': 0.1, 'exited_by_seconds': 0.2},
+                   'stdio': {'stdin': 'empty regular file', 'stdout': 'regular file', 'stderr': 'regular file'},
+                   'parent_fstat_regular': [True, True, True],
+                   'capture': {'retained_budget_bytes': root_metadata.LIMIT,
+                               'observed_temporary_bytes': {'stdout': len(stdout), 'stderr': len(stderr)},
+                               'observed_overshoot_bytes': 0, 'truncated': False}}
+        if control:
+            command['control_cwd'] = self.write(cwd / root_metadata.CONTROL_MARKER, native_cwd.encode())
+        if reason is None:
+            cleanup = {'complete': True, 'retained_processes_before_cleanup': 0}
+            if self.target == 'win-x64':
+                cleanup.update(scope='owned non-breakaway Job', leader_pid=300, created_suspended=True,
+                               assigned_before_resume=True, terminate_owned_job=True,
+                               live_job_members_before_cleanup=[], active_processes=0)
+            else:
+                group = {'runner_pid': 200}
+                for phase in ('before', 'after'):
+                    group[phase] = {'exit_code': 0, 'argv': list(root_metadata.node_oracle.DARWIN_PS), 'logs': {
+                        stream: self.write(raw / f'group-{phase}.{stream}.log', data)
+                        for stream, data in (('stdout', b'200 200 S\n300 300 Z\n'), ('stderr', b''))
+                    }}
+                cleanup.update(scope='owned POSIX process group', group_sigkill_sent=False, group_signal_errno=None,
+                               escaped_sessions_claimed=False, descendants_reaped_by_runner=False,
+                               live_group_members_after=0, darwin_group=group)
+            command['supervisor_cleanup'] = cleanup
+        return command
+
+    def darwin_setup(self, *, hash_code=0, hash_reason=None, owner_code=0):
+        dyld = root_metadata.DYLD
+        system = root_metadata.CACHE_DIRECTORY
+        cache = system + '/dyld_shared_cache_arm64e'
+        runtime, retained = {}, {}
+        for name in (dyld, cache):
+            ref = self.write(self.directory / root_metadata.DARWIN_INPUTS / name.lstrip('/'), name.encode())
+            retained[name] = ref
+            runtime[name] = {'source': {**ref, 'path': name}, 'source_ownership': {'uid': 0, 'flags': 0},
+                             'before': {side: {**ref, 'path': str(self.directory / side / name.lstrip('/'))}
+                                        for side in root_metadata.SIDES}}
+        owner = {'uid': 501, 'flags': 0, 'device': 1, 'inode': 2}
+        members = {cache: {'before': owner}}
+        if owner_code == 0:
+            members[cache]['after'] = {**owner, 'uid': 0}
+        privilege = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+        self.record['details'].update(privilege=privilege, runtime=runtime, cache_source_directory=system,
+                                      retained_runtime=retained, cache_ownership=members)
+        output = ''.join(f"{retained[name]['sha256']}  {name}\n" for name in (dyld, cache)).encode()
+        self.record['commands'].update({
+            root_metadata.DARWIN_HASH: self.capture(root_metadata.DARWIN_HASH,
+                [root_metadata.SHASUM, '-a', '256', dyld, cache], 1, code=hash_code, reason=hash_reason,
+                stdout=output if hash_code == 0 else b'', stderr=b'shasum failed' if hash_code else b''),
+            root_metadata.DARWIN_OWNER: self.capture(root_metadata.DARWIN_OWNER,
+                root_metadata.darwin_owner_argv(self.directory / 'product', [cache]), 3, code=owner_code,
+                stderr=b'chown failed' if owner_code else b''),
+        })
+        return privilege
+
+    def replay(self):
+        ref = self.write(self.directory / 'root-observations.json', json.dumps(self.record).encode())
+        lane = {'root_observations': ref, 'oracle': {'executable': self.oracle, 'probe': {
+            'started_at': '2026-12-02T07:11:00+00:00', 'finished_at': '2026-12-02T07:11:00+00:00'}}}
+        originals = Originals([f'{self.root}={self.local}'])
+        return root_metadata.replay_case(originals, lane, self.root, self.target, [], self.product, None)
+
+
 class NativeCjsRootMetadata(unittest.TestCase):
+
+    def test_darwin_nonpassing_source_hash_requires_authentic_retained_bytes(self):
+        for code, reason, probe in ((1, None, False), (-9, 'timeout', False), (1, None, True), (0, None, False)):
+            with self.subTest(code=code, reason=reason, probe=probe), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                privilege = case.darwin_setup(hash_code=code, hash_reason=reason, owner_code=0 if probe else 1)
+                if probe:
+                    argv = root_metadata.root_probe_argv(case.directory / 'oracle', case.target, privilege, [])
+                    case.record['commands']['root-probe'] = case.capture('root-probe', argv, 5, code=-9)
+                self.assertEqual(case.replay()['status'], 'not_run')
+                hashes = case.record['commands'][root_metadata.DARWIN_HASH]
+                if code == 0:
+                    case.record['commands'][root_metadata.DARWIN_HASH] = case.capture(
+                        root_metadata.DARWIN_HASH, hashes['argv'], 1, stdout=b'wrong source hashes')
+                    with self.assertRaisesRegex(ValueError, 'Darwin system source hash observation differs'):
+                        case.replay()
+                else:
+                    hashes['argv'] = [*hashes['argv'], '/unexpected']
+                    with self.assertRaisesRegex(ValueError, 'Owned-root command or supervision bounds differ'):
+                        case.replay()
+                    hashes['argv'].pop()
+                    retained = next(iter(case.record['details']['retained_runtime'].values()))
+                    path = PurePosixPath(retained['path'])
+                    original = case.local / path.relative_to(case.root)
+                    data = original.read_bytes()
+                    case.write(path, bytes(len(data)))
+                    with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+                        case.replay()
+                    case.write(path, data)
+                    ref = hashes['logs']['stderr']
+                    case.write(PurePosixPath(ref['path']), bytes(ref['size_bytes']))
+                    with self.assertRaisesRegex(ValueError, 'Original digest or length changed'):
+                        case.replay()
+
+    def test_posix_assertion_intervals_follow_product_then_oracle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            privilege = case.darwin_setup()
+            argv = root_metadata.root_probe_argv(case.directory / 'oracle', case.target, privilege, [])
+            case.record['commands']['root-probe'] = case.capture(
+                'root-probe', argv, 5, stdout=json.dumps(root_metadata.probe_result(privilege)).encode())
+            for side, second in (('product', 7), ('oracle', 9)):
+                argv = root_metadata.root_command(side, case.target, case.directory / side, [], privilege=privilege)
+                case.record['sides'][side]['command'] = case.capture(side, argv, second, control=False)
+            case.record['status'] = 'fail'
+            self.assertEqual(case.replay()['status'], 'fail')
+            case.record['sides']['product']['command']['finished_at'] = '2026-12-02T07:11:10+00:00'
+            with self.assertRaisesRegex(ValueError, 'Oracle assertions must follow product assertions'):
+                case.replay()
+
+    def test_windows_assertion_and_drive_intervals_follow_the_owned_root_lifecycle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'win-x64')
+            product, oracle = (case.record['sides'][side] for side in root_metadata.SIDES)
+            tool = r'C:\Windows\System32\subst.exe'
+            cwd = case.directory / 'product'
+            argv = root_metadata.root_command('product', case.target, cwd, [], drive='Z:')
+            product.update(drive='Z:', absent_before=True, absent_after=True,
+                           command=case.capture('product', argv, 5, control=False))
+            identities = {'.': [1, 20], 'qaplet.com': [1, 21]}
+            product['mapped_before'] = product['mapped_after'] = {'alias': identities, 'owned': identities}
+            product['map'] = case.capture('product-map', [tool, 'Z:', root_metadata.native_name(cwd, case.target)], 3)
+            revoke_argv = [tool, 'Z:', '/D']
+            product['revoke'] = case.capture('product-revoke', revoke_argv, 7)
+            cwd = case.directory / 'oracle'
+            oracle.update(drive='Y:', absent_before=True, absent_after=True, map=case.capture(
+                'oracle-map', [tool, 'Y:', root_metadata.native_name(cwd, case.target)], 9, code=1))
+            case.record['status'] = 'fail'
+            self.assertEqual(case.replay()['status'], 'fail')
+
+            for second, message in (
+                (4, 'Windows drive alias execution order differs'),
+                (9, 'Windows Oracle setup must follow product drive cleanup'),
+            ):
+                with self.subTest(revoke_starts=second):
+                    product['revoke'] = case.capture('product-revoke', revoke_argv, second)
+                    with self.assertRaisesRegex(ValueError, message):
+                        case.replay()
+
     def test_failed_root_probe_requires_both_published_payloads_and_linux_runtime(self):
         root = PurePosixPath('/runner/cjs-root-metadata')
         directory = root / root_metadata.CASE

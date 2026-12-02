@@ -598,6 +598,7 @@ def replay_case(originals, lane, root, target, flags, product, loader, *, fixtur
         modes[side] = replay_assertions(originals, command, root, cwd, target, argv, files)
         require(interval(lane['oracle']['probe'])[1] <= interval(command)[0],
                 'Root fixture executed before signed Node profile verification')
+    verify_root_side_order(rows, windows=target == 'win-x64')
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *tool_commands,
                                                 *(row['command'] for row in rows.values())])
     route = 'owned drive aliases' if target == 'win-x64' else detail['privilege']['mode']
@@ -676,7 +677,8 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         owner_reached = DARWIN_OWNER in controls or 'cache_ownership' in detail
         hashes = None
         if probe is not None or DARWIN_HASH in controls or owner_reached:
-            _, hashes = verify_darwin_runtime(originals, root, directory, target, detail, controls, files, retired=False)
+            _, hashes = verify_darwin_runtime(originals, root, directory, target, detail, controls, files,
+                                             retired=False, allow_failed_hash=True)
         elif 'retained_runtime' in detail:
             verify_darwin_runtime(originals, root, directory, target, detail, controls, files,
                                   retired=False, partial_retention=True)
@@ -747,6 +749,10 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
                     else:
                         replay_observed_command(originals, command, root, work, target, argv, files, control=True)
                     commands.append(command)
+            prior = row.get('command') or row.get('map')
+            if prior is not None and 'revoke' in row:
+                require(interval(prior)[1] <= interval(row['revoke'])[0],
+                        'Windows drive alias execution order differs')
         if 'command' in row:
             command = row['command']
             if probe is not None:
@@ -758,6 +764,7 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
             else:
                 replay_observed_command(originals, command, root, cwd, target, argv, files)
             commands.append(command)
+    verify_root_side_order(rows, windows=windows)
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *commands] if 'oracle' in lane else commands)
     if probe is not None:
         result['probe'] = {key: probe[key] for key in ('exit_code', 'logs')}
@@ -765,6 +772,18 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         result['diagnostics'] = {name: {key: controls[name][key] for key in ('exit_code', 'logs')}
                                  for name in diagnostics if name in observed}
     return result
+
+
+def verify_root_side_order(rows, *, windows):
+    product, oracle = (rows.get(side, {}) for side in SIDES)
+    if windows:
+        if 'command' in product and 'map' in oracle:
+            cleanup = product.get('revoke', product['command'])
+            require(interval(cleanup)[1] <= interval(oracle['map'])[0],
+                    'Windows Oracle setup must follow product drive cleanup')
+    elif 'command' in oracle:
+        require(interval(product['command'])[1] <= interval(oracle['command'])[0],
+                'Owned root Oracle assertions must follow product assertions')
 
 
 def replay_nonpassing_linux(originals, root, directory, local, target, detail, namespace, probe, commands, files):
@@ -1016,7 +1035,7 @@ def replay_darwin_ownership(originals, root, directory, target, detail, controls
 
 
 def verify_darwin_runtime(originals, root, directory, target, detail, controls, files, *, retired=True,
-                          partial_retention=False):
+                          partial_retention=False, allow_failed_hash=False):
     from m3_native_matrix import mutation_tree_entries, owned_directory
 
     source_directory = detail['cache_source_directory']
@@ -1079,7 +1098,14 @@ def verify_darwin_runtime(originals, root, directory, target, detail, controls, 
     if command is None:
         return observed, None
     argv = darwin_hash_argv(runtime, names)
-    output, stderr = replay_control(originals, command, root, directory / DARWIN_HASH, target, argv, files)
+    cwd = directory / DARWIN_HASH
+    # Collection records the attempt and proceeds to ownership regardless of the hash exit.
+    if allow_failed_hash and (command['exit_code'] != 0 or command['supervisor_reason'] is not None):
+        replay_observed_command(originals, command, root, cwd, target, argv, files, control=True)
+        require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= LIMIT,
+                'Darwin source hash capture exceeds its output budget')
+        return observed, command
+    output, stderr = replay_control(originals, command, root, cwd, target, argv, files)
     expected = ''.join(f"{runtime[name]['source']['sha256']}  {runtime[name]['source']['path']}\n"
                        for name in names).encode('ascii')
     require(output == expected and not stderr, 'Darwin system source hash observation differs')
