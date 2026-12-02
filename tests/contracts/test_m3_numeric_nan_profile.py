@@ -106,6 +106,23 @@ class NaNProfileReplay(unittest.TestCase):
             'capture': {'truncated': False, 'retained_budget_bytes': ORACLE_PROBE_LIMIT,
                         'observed_temporary_bytes': {'stdout': 137, 'stderr': 0}, 'observed_overshoot_bytes': 0},
         }
+        profile = self.staged.parent / 'profile'
+        package = profile / 'node_modules/qaplet-oracle-profile'
+        package.mkdir(parents=True)
+        manifest = package / 'package.json'
+        manifest.write_bytes(b'{}')
+        self.lane['oracle']['profile_inputs'] = [identity(manifest)]
+        raw_profile = self.staged.parent / 'profile-capture'
+        raw_profile.mkdir()
+        for stream, filename, data in (('stdin', 'stdin.bin', b''), ('stdout', 'stdout.log', b'x' * 137),
+                                       ('stderr', 'stderr.log', b'')):
+            path = raw_profile / filename
+            path.write_bytes(data)
+            if stream == 'stdin':
+                self.probe['stdin'] = identity(path)
+            else:
+                self.probe['logs'][stream] = identity(path)
+                self.probe[stream + '_log'] = str(path)
         for pid, (side, argv) in enumerate(self.launch.items(), 1):
             here = self.root / 'cases' / side
             here.mkdir(parents=True)
@@ -217,6 +234,38 @@ class NaNProfileReplay(unittest.TestCase):
         row = self.read_profile()
         self.assertEqual(row['cases']['pass'], [])
         self.assertIn('capture counters', row['numeric_nan_profile']['error'])
+
+    def test_oracle_profile_rejects_byte_identical_hardlinked_originals(self):
+        self.assertEqual(self.read_profile()['cases']['pass'], [CASE])
+        originals = [self.probe['stdin'], *self.probe['logs'].values(), *self.lane['oracle']['profile_inputs']]
+        for original in originals:
+            path = Path(original['path'])
+            with self.subTest(path=path.name):
+                donor = self.root / ('other-run-' + path.name)
+                donor.write_bytes(path.read_bytes())
+                path.unlink()
+                path.hardlink_to(donor)
+                self.assertTrue(path.samefile(donor))
+                self.assertEqual(path.stat().st_nlink, 2)
+                row = self.read_profile()
+                self.assertEqual(row['cases']['pass'], [])
+                self.assertIn('multiple physical links', row['numeric_nan_profile']['error'])
+                path.unlink()
+                path.write_bytes(donor.read_bytes())
+        self.assertEqual(self.read_profile()['cases']['pass'], [CASE])
+
+    def test_nan_profile_rejects_unexpected_darwin_capture_on_windows(self):
+        reference = self.probe['logs']['stderr']
+        observation = {'logs': {'stdout': reference, 'stderr': reference}}
+        group = {'before': observation, 'after': observation}
+        for label, command in (('profile', self.probe), ('fixture', self.lane['cases']['product']['command'])):
+            with self.subTest(command=label):
+                cleanup = command.setdefault('supervisor_cleanup', {})
+                cleanup['darwin_group'] = group
+                row = self.read_profile()
+                self.assertEqual(row['cases']['pass'], [])
+                self.assertIn('Unexpected Darwin cleanup observations', row['numeric_nan_profile']['error'])
+                del cleanup['darwin_group']
 
     def test_zero_pid_is_not_a_supervised_execution(self):
         observed = self.lane['cases']['oracle']

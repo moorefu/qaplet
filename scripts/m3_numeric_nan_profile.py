@@ -66,8 +66,26 @@ def verified_supply(originals, lane, handoff):
     return supply, archive.parent / MEMBER
 
 
+def preflight_capture(originals, directory, local, cwd, command, target, limit):
+    from m3_native_matrix import case_file, owned_directory, preflight_case_cleanup
+
+    capture = cwd.with_name(cwd.name + '-capture')
+    physical_capture = owned_directory(originals, directory, local, capture)
+    require(set(command['logs']) == {'stdout', 'stderr'}, 'NaN profile requires exact capture streams')
+    paths = [case_file(originals, command['stdin'], capture / 'stdin.bin', physical_capture / 'stdin.bin',
+                       limit=limit, single_link=True)]
+    for stream, ref in command['logs'].items():
+        filename = stream + '.log'
+        require(command[stream + '_log'] == ref['path'], 'NaN profile capture path differs')
+        paths.append(case_file(originals, ref, capture / filename, physical_capture / filename,
+                               limit=limit, single_link=True))
+    preflight_case_cleanup(originals, command, target, capture, physical_capture, single_link=True)
+    return paths
+
+
 def verified_oracle(originals, lane, directory, target, acquisition):
-    from m3_native_matrix import observed_leader_running_time, preflight_complete_capture
+    from m3_native_matrix import (case_file, distinct_file_ids, observed_leader_running_time, owned_directory,
+                                  preflight_complete_capture)
 
     oracle = lane['oracle']
     staged = oracle['acquisition']
@@ -88,7 +106,17 @@ def verified_oracle(originals, lane, directory, target, acquisition):
             probe['leader_observation']['exited_by_seconds'] > 0,
             'NaN Oracle profile probe ran outside the watchdog bound')
     preflight_complete_capture(probe)
-    return verify_oracle(originals, oracle, directory / 'oracle', target)
+    local = originals.path(str(directory))
+    cwd = directory / 'oracle/profile'
+    paths = preflight_capture(originals, directory, local, cwd, probe, target, ORACLE_PROBE_LIMIT)
+    package = cwd / 'node_modules/qaplet-oracle-profile'
+    physical_package = owned_directory(originals, directory, local, package)
+    for ref in oracle['profile_inputs']:
+        name = record_path(ref['path']).name
+        paths.append(case_file(originals, ref, package / name, physical_package / name,
+                               limit=ORACLE_PROBE_LIMIT, single_link=True))
+    distinct_file_ids(paths)
+    return verify_oracle(originals, oracle, cwd.parent, target)
 
 
 def run(args, output, supply, loader, report, lineage, originals):
@@ -109,7 +137,7 @@ def run(args, output, supply, loader, report, lineage, originals):
                                                acquisition=acquisition))
 
 
-def preflight(originals, directory, cases):
+def preflight(originals, directory, cases, target):
     from m3_native_matrix import case_file, distinct_file_ids, owned_directory
 
     local = originals.path(str(directory))
@@ -118,22 +146,13 @@ def preflight(originals, directory, cases):
     for side in SIDES:
         row = cases[side]
         cwd = directory / 'cases' / side
-        capture = cwd.with_name(side + '-capture')
         physical_cwd = owned_directory(originals, directory, local, cwd)
-        physical_capture = owned_directory(originals, directory, local, capture)
-        command = row['command']
         fixture = cwd / Path(MEMBER).name
         require(row['fixture'] == row['fixture_after'] and fingerprint(row['fixture']) == FIXTURE and
                 row['inputs'] == row['files'] == {}, 'NaN profile fixture or companions differ')
         paths.append(case_file(originals, row['fixture'], fixture, physical_cwd / fixture.name,
                                limit=FIXTURE['size_bytes'], single_link=True))
-        require(set(command['logs']) == {'stdout', 'stderr'}, 'NaN profile requires exact capture streams')
-        for stream in ('stdin', 'stdout', 'stderr'):
-            filename = 'stdin.bin' if stream == 'stdin' else stream + '.log'
-            ref = command['stdin'] if stream == 'stdin' else command['logs'][stream]
-            require(stream == 'stdin' or command[stream + '_log'] == ref['path'], 'NaN profile capture path differs')
-            paths.append(case_file(originals, ref, capture / filename, physical_capture / filename,
-                                   limit=LIMIT, single_link=True))
+        paths.extend(preflight_capture(originals, directory, local, cwd, row['command'], target, LIMIT))
     distinct_file_ids(paths)
 
 
@@ -149,7 +168,7 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     directory = record_path(lane['evidence_directory'])
     verify_host(originals, lane, directory, record_path(lane['workspace']), target)
     cases = lane['cases']
-    preflight(originals, directory, cases)
+    preflight(originals, directory, cases, target)
     supply, _ = verified_supply(originals, lane, handoff)
     loader = lane['loader']
     manifest = lane.get('loader_manifest')
