@@ -16,11 +16,10 @@ from core_gate import interval
 from foundation import now
 from m3_checkpoint_c import (ROOT, checked_sdk, fingerprint, host_logs, record_path, require,
                              selected_file, verify_host, verify_receipt_lineage)
-from m3_package_cli import preflight_capture
 from m3_package_cache_files import CLI, checkout, read_leaf, replay_command, strict_json
 from m3_package_os import (CWD_BYTES, CWD_MARKER, LINK_KIND, acl_args, capture, observe_link,
                            require_exit, sid_from_stdout, system_tool, windows_tool)
-from m3_signals_cli import stage_oracle, verify_oracle
+from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES
 import node_oracle
 from startup import check_ci_commit
@@ -340,6 +339,7 @@ def run(args, output, supply, loader, report, lineage, originals):
     launchers = {'product': [*loader, str(product), 'run', '--compat=node'],
                  'oracle': [report['oracle']['executable']['path'], *lock['flags']]}
     report['cases'] = {case: collect(output / case, case, launchers) for case in CASES}
+    map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
     results = replay(originals, report, report['lineage'], lineage, report['target'],
                      acquisition=identity(args.oracle_receipt))
     report.update(status='pass' if all(row['status'] == 'pass' for row in results['ordinary'].values()) else 'fail',
@@ -347,9 +347,7 @@ def run(args, output, supply, loader, report, lineage, originals):
 
 
 def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
-    from m3_native_matrix import (CASE_REPLAY_ERRORS, observed_leader_running_time, owned_directory,
-                                  preflight_complete_capture, same_actual_leaf, validate_loader,
-                                  verify_suite_capture_uniqueness)
+    from m3_native_matrix import CASE_REPLAY_ERRORS, same_actual_leaf, validate_loader, verify_suite_capture_uniqueness
 
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the original native module format OS lane')
@@ -395,16 +393,9 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     else:
         validate_loader(originals, target, lane['host'], handoff, loader, lane.get('loader_manifest'))
         launch = [loader['path']]
-    oracle_dir = root / 'oracle'
-    local_oracle = owned_directory(originals, root, originals.path(str(root)), oracle_dir)
+    preflight_oracle_profile(originals, lane['oracle'], root, target)
     probe = lane['oracle']['probe']
-    preflight_capture(originals, probe, oracle_dir, local_oracle, 'profile', target)
-    preflight_complete_capture(probe)
-    require(probe['timeout_seconds'] == 30 and probe['max_output_bytes'] == 8 << 20
-            and observed_leader_running_time(probe) <= probe['timeout_seconds']
-            and probe['leader_observation']['exited_by_seconds'] > 0,
-            'Signed Oracle profile ran outside its fixed native supervision')
-    oracle = verify_oracle(originals, lane['oracle'], oracle_dir, target)
+    oracle = verify_oracle(originals, lane['oracle'], root / 'oracle', target, independent_acquisition=acquisition)
     launchers = {'product': [*launch, product['path'], 'run', '--compat=node'], 'oracle': oracle}
     expected_env = {'profile': 'node-sanitized', 'cleared': list(NODE_ENVIRONMENT_VARIABLES)}
     require(lane['environment'] == expected_env, 'Module format OS Node environment differs')
