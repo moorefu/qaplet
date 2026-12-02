@@ -8,8 +8,8 @@ import zipfile
 
 from build_ape import BuildError
 from evidence import read_json
-from input_lock import InputLock, consume_identity
-from m3_checkpoint_c import bound_file, selected_file, verify_host
+from input_lock import InputLock
+from m3_checkpoint_c import bound_file, selected_file, verified_input_lock, verify_host
 import node_oracle
 import npm_inputs
 from sdk import check_package
@@ -91,7 +91,7 @@ def read_inputs(originals, selection, supply, producer):
             and producer["sdk"]["sha256"] == supply["sdk"] and producer["sdk"]["recipe_id"] == supply["recipe"]
             and same(producer["package"], supply["archive"]),
             "Original applications require the exact clean, audited Ubuntu SDK supply")
-    consume_identity(producer, {})
+    verified_input_lock(originals, producer)
     check_package(producer, originals.file(supply["archive"]).parent)
     cli, = [artifact for artifact in producer["artifacts"] if artifact["name"] == "qaplet"]
     require(cli["audit"]["status"] == "pass" and same(cli, supply["primary_artifacts"][0]),
