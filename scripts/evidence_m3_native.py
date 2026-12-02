@@ -19,6 +19,7 @@ from input_lock import InputLock, check_loader_bundle, consume_identity
 import m3_application_evidence
 import m3_native_matrix as matrix
 from m3_native_matrix import require
+from m3_signals_cli import verify_staged_oracle_host
 import m3_typed_capabilities
 import node_oracle
 import npm_inputs
@@ -266,9 +267,12 @@ def workload_selection(originals, prefix, path, mode, target, provider, handoff)
     verified = read_json(original_at(originals, lane["result"], directory + "/verified.json"))
     observed = original_at(originals, verified["run"], directory + "/run/report.json")
     raw = read_json(observed)
-    matrix.native_host(lane["host"], target)
-    require(all(lane["host"][key] == raw["host"][key] for key in ("os", "cpu", "execution_arch", "kernel", "page_size")),
-            "Native workload lane and raw report differ on the measured host")
+    if matrix.TARGETS[target][0] == "Darwin":
+        verify_staged_oracle_host({"host": raw["host"]}, lane["host"], target)
+    else:
+        facts = ("os", "cpu", "execution_arch", "execution_mode", "kernel", "page_size")
+        require(all(lane["host"][key] == raw["host"][key] for key in facts),
+                "Native workload lane and raw report differ on the measured host")
     require((verified["scope"], verified["mode"], verified["status"]) == ("platform", mode, "pass")
             and type(verified["count"]) is int and verified["count"] == raw["requested"]
             and verified["host"] == raw["host"]
