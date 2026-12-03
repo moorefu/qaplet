@@ -746,7 +746,7 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
-        from m3_exit_finish import STRONG_SUITE, SUITE, UNSETTLED_CASE
+        from m3_exit_finish import STRONG_SUITE, SUITE, UNSETTLED_CASE, UNSETTLED_DECLARATION
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -782,9 +782,16 @@ class M3WorkflowContract(unittest.TestCase):
                     m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
                 self.assertIn(UNSETTLED_CASE, required)
                 observed = {'status': 'expected_difference', 'comparison_status': 'expected_difference',
-                            'comparison': 'mismatch', 'execution': 'fail', 'parity': False}
+                            'comparison': 'mismatch', 'execution': 'fail', 'parity': False,
+                            'differences': ['stderr'], 'signed_application_code': -1}
+                log = m3_ci.identity(root / 'index.json')
+                observed['raw'] = {role: {'exit_code': 255, 'trace': log, 'stdout': log, 'stderr': log}
+                                   for role in ('oracle', 'product')}
+                row['oracle']['unsettled_acceptance_policy'] = m3_ci.identity(Path(m3_ci.m3_exit_finish.__file__))
                 row['cases']['pass'] = [case for case in required if case != UNSETTLED_CASE]
-                row['cases']['nonpassing'] = {UNSETTLED_CASE: {UNSETTLED_CASE: observed}}
+                row['cases']['accepted_differences'] = {
+                    UNSETTLED_CASE: {'status': 'accepted_difference', 'declaration': UNSETTLED_DECLARATION},
+                }
                 row['oracle']['expected_differences'] = {UNSETTLED_CASE: observed}
                 row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
                 row['oracle']['replayed_suites'][SUITE][UNSETTLED_CASE] = 'expected_difference'
@@ -814,10 +821,22 @@ class M3WorkflowContract(unittest.TestCase):
 
                 unexpected = root / 'mismatched-custom-diagnostic'
                 unexpected.mkdir()
-                observed['status'] = 'fail'
+                for field, invalid in (('status', 'fail'), ('comparison', 'match'), ('execution', 'pass'),
+                                       ('parity', True), ('differences', ['stderr', 'stdout']),
+                                       ('signed_application_code', -1.0), ('raw', {})):
+                    with self.subTest(field=field):
+                        valid = observed[field]
+                        observed[field] = invalid
+                        with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                            m3_ci.verify_oracle_lane(args, unexpected, root, lineage, acquired, root / 'index.json', {})
+                        observed[field] = valid
+                        (unexpected / 'schema-check.json').unlink()
+                        (unexpected / 'matrix.json').unlink()
+
+                raw_product = observed['raw'].pop('product')
                 with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
                     m3_ci.verify_oracle_lane(args, unexpected, root, lineage, acquired, root / 'index.json', {})
-                observed['status'] = 'expected_difference'
+                observed['raw']['product'] = raw_product
 
                 row['oracle']['replayed_suites'][STRONG_SUITE]['19-strong-sync'] = 'invalid'
                 third = root / 'invalid-unmapped-case'

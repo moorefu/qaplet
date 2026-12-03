@@ -106,8 +106,14 @@ Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持�
 为 `not_evaluated`。各 M2 原报告的供件与范围见 [连续性记录](../../.scratch/qaplet-m3/validation-44-continuity.md#历史验收及独立欠项)。
 
 `native_evidence.status` 记录回读完整性，`native_acceptance.status` 记录五目标验收。
-缺原件、回读无效、必需合同待运行或未通过时返回非零。`20-unsettled-custom` 的精确差异原件保留
-`parity: false`、`execution: fail` 与非通过用例。Useful CLI 本地、正式 M3、历史 M2
+缺原件、回读无效、必需合同待运行或未通过时返回非零。Linux x64 与 Windows x64 的
+`20-unsettled-custom` 按固定 Node v24.21.0 profile 比对。两侧实际运行的原件必须证明
+应用码同为 −1，OS 退出码分别为 255 或 4294967295，stdout 为空，退出 trace 逐字相同，
+且监督器证实未遗留进程。唯一允许的差异是 Node stderr 为空，Qaplet stderr 只有
+`qaplet: UNSETTLED_ENTRY` 一行。原差分仍记 `comparison: mismatch`、`parity: false`、
+`execution: fail`，能力仍为 `partial`。以同源执行索引所绑定的验收规则回读成功后，
+`cases.accepted_differences` 记录该已登记差异，计入对应平台的必需合同。
+旧索引（包括第 56 轮）保留该用例的非通过判定。Useful CLI 本地、正式 M3、历史 M2
 和发布门禁各有独立字段，第 44–46 票和第 48 票需要各自的验收原件。
 
 可显式选择独立的补充原件。选项的相对路径以调用目录为基准，文件内的相对路径以该选择文件
