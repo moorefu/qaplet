@@ -2,11 +2,14 @@
 """Guard native CommonJS root metadata coverage."""
 from contextlib import contextmanager, nullcontext
 import json
+import os
 import platform
 from pathlib import Path, PurePosixPath
+import plistlib
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -16,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_cjs_root_metadata as root_metadata
+import m3_darwin_cryptex_diagnostic as cryptex
 from m3_cjs_root_metadata import capture, replay_control, verify_darwin_runtime
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 from workflow_support import identity
@@ -490,6 +494,109 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertFalse(evidence['acceptance_evidence'])
             self.assertEqual(evidence['commands'], {})
             self.assertEqual(sorted(p.name for p in base.iterdir()), ['diagnostic'])
+
+    def test_cryptex_diagnostic_retires_only_a_proven_attachment_after_capture_failure(self):
+        for outcome in ('owned', 'absent', 'ambiguous'):
+            with self.subTest(outcome=outcome):
+                self.check_cryptex_attachment_cleanup(outcome)
+
+    def test_cryptex_diagnostic_reserves_cleanup_when_work_exhausts_its_deadline(self):
+        self.check_cryptex_attachment_cleanup('deadline')
+
+    def check_cryptex_attachment_cleanup(self, outcome):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            scratch = base / 'scratch'
+            output = base / 'results' / 'diagnostic'
+            scratch.mkdir()
+            output.mkdir(parents=True)
+            args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
+            privilege = {'uid': scratch.stat().st_uid}
+            lock = {'version': 'v24.21.0'}
+            report = {'status': 'not_run', 'reason': None, 'commands': {}}
+            attached = False
+            calls = []
+            mount = None
+            image = None
+            elapsed = 0
+            timeouts = {}
+
+            def installed(_run, work, _report, *_deadline):
+                nonlocal elapsed, image
+                if outcome == 'deadline':
+                    elapsed = 450
+                image = work / 'os.dmg'
+                image.write_bytes(b'image')
+                return image
+
+            def device_names():
+                return {'/dev/disk1', '/dev/disk9'} if attached else {'/dev/disk1'}
+
+            original_stat = root_metadata.stat_identity
+
+            def mount_stat(path):
+                current = original_stat(path)
+                return [current[0] + 1, current[1]] if path == mount and attached and outcome != 'ambiguous' else current
+
+            def supervise(argv, directory, timeout, *_stdio, **_kwargs):
+                nonlocal attached, elapsed, mount
+                name = directory.name
+                calls.append(name)
+                timeouts[name] = timeout
+                if name == 'attach':
+                    mount = Path(argv[argv.index('-mountpoint') + 1])
+                    attached = outcome != 'absent'
+                    if outcome != 'deadline':
+                        raise OSError('failed to hash the attach stdout log')
+                    elapsed = 600
+                if name == 'detach':
+                    self.assertEqual(argv, [cryptex.HDIUTIL, 'detach', '/dev/disk9'])
+                    attached = False
+                if name.startswith('attachment-'):
+                    entries = [{'dev-entry': '/dev/disk9',
+                                'mount-point': str(mount if outcome != 'ambiguous' else base / 'other')}]
+                    data = plistlib.dumps({'images': [{'image-path': str(image), 'system-entities': entries}]
+                                                        if attached else []})
+                else:
+                    data = {'os-build': b'ProductVersion: 15.7.0\n',
+                            'sip-status': b'System Integrity Protection status: enabled.\n',
+                            'host-node-version': b'v24.21.0\n',
+                            'mounted-filesystems-before-detach':
+                                f'/dev/disk9 on {mount} (apfs, read-only)\n'.encode()}.get(name, b'')
+                log = directory.with_suffix('.log')
+                log.write_bytes(data)
+                return {'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True},
+                        'exit_code': 0, 'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
+
+            with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+                  patch.object(cryptex.time, 'monotonic', side_effect=lambda: elapsed),
+                  patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
+                  patch.object(cryptex.node_oracle, 'require_native_host'),
+                  patch.object(cryptex, 'prior_failure', return_value=({}, privilege, lock)),
+                  patch.object(cryptex, 'installed_image', side_effect=installed),
+                  patch.object(cryptex, 'devices', side_effect=device_names),
+                  patch.object(root_metadata, 'stat_identity', side_effect=mount_stat),
+                  patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise)):
+                cryptex.collect(args, output, report)
+
+            self.assertIn('attachment-before-cleanup', calls)
+            self.assertEqual(report['status'], 'not_run')
+            if outcome == 'ambiguous':
+                self.assertTrue(attached)
+                self.assertNotIn('detach', calls)
+                self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                self.assertTrue(image.exists())
+            else:
+                self.assertFalse(attached)
+                self.assertEqual('detach' in calls, outcome in ('owned', 'deadline'))
+                self.assertEqual(report['cleanup'], {'complete': True})
+                self.assertEqual(report['reason']['code'], 'attachment_unproven')
+                self.assertFalse(image.exists())
+            if outcome == 'deadline':
+                self.assertLess(timeouts['attach'], 150)
+                self.assertNotIn('attachment-after', calls)
+                self.assertEqual(timeouts['detach'], 30)
+                self.assertIn('attachment-after-cleanup', calls)
 
     def test_darwin_system_paths_are_exact_and_receipt_only_cache_does_not_prove_custody(self):
         directory = PurePosixPath('/runner/11-root-metadata')

@@ -1959,7 +1959,11 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
                     command = side["command"]
                     verify_bounded_leader_exit(command, "Custom unsettled case")
                     if target == "win-x64":
-                        require(command["supervisor_cleanup"]["job_process_ids_before_cleanup"] == [],
+                        pids = command["supervisor_cleanup"]["job_process_ids_before_cleanup"]
+                        pid = command["pid"]
+                        # A signalled leader can still appear in the Job's membership snapshot.
+                        require(type(pid) is int and type(pids) is list
+                                and (not pids or (len(pids) == 1 and type(pids[0]) is int and pids[0] == pid)),
                                 "Custom unsettled case retained Windows Job members")
                 else:
                     verify_differential_execution(side["command"])

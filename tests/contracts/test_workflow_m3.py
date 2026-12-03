@@ -622,6 +622,7 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertLess(steps.index(diagnostic), steps.index(primary))
                 self.assertEqual(diagnostic['if'], "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' "
                                  "&& (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}")
+                self.assertEqual(diagnostic['timeout-minutes'], 18)
                 self.assertEqual(diagnostic['run'], 'python scripts/m3_darwin_cryptex_diagnostic.py '
                                  '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
                                  '--lane out/m3-ci/results/cjs-root-metadata '

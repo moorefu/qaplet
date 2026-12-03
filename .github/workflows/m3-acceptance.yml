@@ -559,7 +559,7 @@
         {
           "name": "Diagnose the Darwin owned-root bootstrap failure",
           "if": "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' && (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}",
-          "timeout-minutes": 12,
+          "timeout-minutes": 18,
           "run": "python scripts/m3_darwin_cryptex_diagnostic.py --target ${{ matrix.target }} --runner ${{ matrix.runner }} --lane out/m3-ci/results/cjs-root-metadata --output out/m3-ci/results/darwin-cryptex-diagnostic --scratch \"$RUNNER_TEMP\""
         },
         {

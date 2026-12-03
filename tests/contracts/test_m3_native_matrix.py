@@ -1851,6 +1851,8 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             (row["product"]["command"], "product_cleanup_claimed", True),
             (row["product"]["command"]["supervisor_cleanup"], "retained_processes_before_cleanup", 1),
             (row["product"]["command"]["supervisor_cleanup"], "job_process_ids_before_cleanup", [103]),
+            (row["product"]["command"]["supervisor_cleanup"], "job_process_ids_before_cleanup", [102.0]),
+            (row["product"]["command"]["supervisor_cleanup"], "job_process_ids_before_cleanup", [102, 103]),
         ):
             with self.subTest(field=field):
                 original = record[field]
@@ -1875,6 +1877,13 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         trace.write_bytes(b"before:-1:-1\nexit:0:0\n")
         row["product"]["files"][trace.name] = identity(trace)
         self.assertEqual(replay()["status"], "invalid")
+
+    def test_custom_unsettled_replay_allows_the_signalled_leader_in_the_job_snapshot(self):
+        row, replay = self.prepare_unsettled_replay()
+        for role in ("oracle", "product"):
+            command = row[role]["command"]
+            command["supervisor_cleanup"]["job_process_ids_before_cleanup"] = [command["pid"]]
+        self.assertEqual(replay()["status"], "expected_difference")
 
     def test_matrix_scores_the_registered_difference_only_for_the_collecting_policy(self):
         from m3_exit_finish import SUITE, UNSETTLED_CASE, UNSETTLED_DECLARATION, UNSETTLED_POLICY

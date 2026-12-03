@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 """Collect hosted Darwin bootstrap observations after the owned-root lane fails."""
 import argparse
+from contextlib import nullcontext
+import hashlib
 from itertools import islice
 import os
 from pathlib import Path
@@ -15,7 +17,7 @@ from xml.parsers.expat import ExpatError
 import m3_cjs_root_metadata as root_case
 import node_oracle
 from startup import ci_facts
-from workflow_support import identity, parse_evidence_json, write_json
+from workflow_support import parse_evidence_json, write_json
 
 
 RUNNERS = {'darwin-arm64': 'macos-15', 'darwin-x64': 'macos-15-intel'}
@@ -29,6 +31,12 @@ DISKUTIL = '/usr/sbin/diskutil'
 DEVICE = r'/dev/disk[0-9]+(?:s[0-9]+)*'
 UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 IMAGE_LIMIT = 8 << 30
+# The 18-minute workflow step leaves one minute for setup and report delivery.
+WORK_SECONDS = 10 * 60
+CLEANUP_SECONDS = 7 * 60
+# Allow for the supervisor's final process-group scans and leader wait.
+COMMAND_RESERVE_SECONDS = 11
+DETACH_RETRY_SECONDS = 125
 
 
 def require(condition, message):
@@ -36,10 +44,33 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_reference(path, reference):
+def remaining(deadline, reserve=0):
+    seconds = deadline - time.monotonic() - reserve
+    if seconds <= 0:
+        raise TimeoutError('Darwin Cryptex diagnostic deadline exhausted')
+    return seconds
+
+
+def bounded_identity(path, deadline, *, copy_to=None):
+    value = hashlib.sha256()
+    destination = copy_to.open('xb') if copy_to is not None else nullcontext()
+    with destination as target, path.open('rb') as source:
+        while True:
+            remaining(deadline)
+            block = source.read(1 << 20)
+            if not block:
+                break
+            value.update(block)
+            if target is not None:
+                target.write(block)
+    remaining(deadline)
+    return {'path': str(path.resolve()), 'size_bytes': path.stat().st_size, 'sha256': value.hexdigest()}
+
+
+def read_reference(path, reference, deadline):
     require(path.is_absolute() and path.resolve(strict=True) == path and stat.S_ISREG(path.lstat().st_mode),
             f'Expected a physical regular file at {path}')
-    actual = identity(path)
+    actual = bounded_identity(path, deadline)
     require(actual == reference, f'Staged file identity changed at {path}')
     return actual
 
@@ -63,11 +94,11 @@ def stdout(command):
     return Path(command['stdout_log']).read_bytes()
 
 
-def prior_failure(lane, target, report):
+def prior_failure(lane, target, report, deadline):
     lane = lane.resolve(strict=True)
     path = lane / 'lane.json'
     receipt = parse_evidence_json(path.read_bytes())
-    report['lane'] = identity(path)
+    report['lane'] = bounded_identity(path, deadline)
     require((receipt['schema'], receipt['scope'], receipt['target'], receipt['status'], receipt['formal_m3'])
             == ('qaplet-m3-ci-lane.v1', root_case.SCOPE, target, 'fail', False)
             and report['ci'] is not None and receipt['ci'] == report['ci']
@@ -76,7 +107,7 @@ def prior_failure(lane, target, report):
     root_case.verify_staged_oracle_host(receipt['oracle'], receipt['host'], target)
     case = lane / root_case.CASE
     path = case / 'root-observations.json'
-    report['root_observations'] = read_reference(path, receipt['root_observations'])
+    report['root_observations'] = read_reference(path, receipt['root_observations'], deadline)
     observed = parse_evidence_json(path.read_bytes())
     command = observed['commands']['root-probe']
     privilege = {'mode': 'sudo-drop', 'uid': os.getuid(), 'gid': os.getgid()}
@@ -89,15 +120,15 @@ def prior_failure(lane, target, report):
             and all(command['logs'][stream]['size_bytes'] == 0 for stream in ('stdout', 'stderr')),
             'The original root probe did not record an unsupervised SIGKILL before either fixture command')
     inputs = root_case.root_payload('oracle', target, None, [], oracle / 'node')
-    retained = {name: read_reference(oracle / name, observed['sides']['oracle']['after'][name])
+    retained = {name: read_reference(oracle / name, observed['sides']['oracle']['after'][name], deadline)
                 for name in inputs}
     oracle_ref = receipt['oracle']['executable']
     executable = Path(oracle_ref['path'])
     require(executable == lane / 'oracle/cache/executables' / target / 'node',
             'Expected the existing staged signed Node executable')
-    read_reference(executable, oracle_ref)
+    read_reference(executable, oracle_ref, deadline)
     for name, source in inputs.items():
-        expected = oracle_ref if name == 'node' else identity(source)
+        expected = oracle_ref if name == 'node' else bounded_identity(source, deadline)
         require(root_case.fingerprint(retained[name]) == root_case.fingerprint(expected),
                 f'The original owned-root payload differs from its staged input at {name}')
     return {name: oracle / name for name in inputs}, privilege, lock
@@ -117,7 +148,7 @@ def native_plist(run, name, argv):
     return plistlib.loads(stdout(command))
 
 
-def installed_image(run, work, report):
+def installed_image(run, work, report, deadline):
     data = native_plist(run, 'boot-volume-group', [DISKUTIL, 'info', '-plist', '/System/Volumes/Data'])
     group = data.get('APFSVolumeGroupID', '')
     require(re.fullmatch(UUID, group), 'No current APFS volume group UUID')
@@ -141,8 +172,8 @@ def installed_image(run, work, report):
     image = work / 'os.dmg'
     # A private copy avoids reuse or detachment of the boot image. Only the
     # complete disk image is copied, preserving its internal filesystem bytes.
-    shutil.copyfile(source, image)
-    report['image'] = {'selected': str(candidate), 'original': identity(source), 'owned': identity(image)}
+    original = bounded_identity(source, deadline, copy_to=image)
+    report['image'] = {'selected': str(candidate), 'original': original, 'owned': bounded_identity(image, deadline)}
     require(unchanged_stat(source, info) and root_case.fingerprint(report['image']['original'])
             == root_case.fingerprint(report['image']['owned']), 'The private OS image differs from the installed image')
     return image
@@ -183,12 +214,14 @@ def mount_options(run, name, owned):
     return entries[0]
 
 
-def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach):
+def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach, deadline):
     try:
         entries = image_entities(run, 'attachment-before-cleanup', image)
         if entries is None:
-            require(completed(attach) and attach['exit_code'] != 0
-                    and root_case.stat_identity(mount) == baseline_mount, 'Cannot prove the attachment is absent')
+            require((attach is None or (completed(attach) and attach['exit_code'] != 0))
+                    and mount.resolve(strict=True) == mount and root_case.stat_identity(mount) == baseline_mount
+                    and not any(mount.iterdir()) and not devices() - baseline_devices,
+                    'Cannot prove the attachment is absent')
         else:
             owned = owned_mount(entries, mount, baseline_devices, baseline_mount)
             require(report.get('mount', owned) == owned, 'The owned attachment identity changed')
@@ -197,7 +230,8 @@ def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach)
             if (completed(detach) and detach['exit_code'] != 0
                     and b'Resource busy' in Path(detach['stderr_log']).read_bytes()):
                 # XNU may retain an unreferenced shared region for two minutes.
-                time.sleep(125)
+                remaining(deadline, DETACH_RETRY_SECONDS)
+                time.sleep(DETACH_RETRY_SECONDS)
                 again = image_entities(run, 'attachment-before-detach-retry', image)
                 require(owned_mount(again, mount, baseline_devices, baseline_mount) == owned,
                         'The owned attachment identity changed before retry')
@@ -223,7 +257,7 @@ def runtime_member(path, volume, file):
             'inode': info.st_ino, 'size_bytes': info.st_size}
 
 
-def verify_runtime(mount, root, target, report):
+def verify_runtime(mount, root, target, report, deadline):
     live = CRYPTEX.resolve(strict=True)
     cache, live_members = root_case.darwin_cache(target)
     actual_cache = mount / CACHE
@@ -251,8 +285,8 @@ def verify_runtime(mount, root, target, report):
     require(all(0 < sum(pair[side]['size_bytes'] for pair in files) <= root_case.DARWIN_CACHE_LIMIT
                 for side in ('original', 'mounted')), 'The Darwin runtime exceeds the bounded digest budget')
     for pair in files:
-        hash_member(pair['original'])
-        hash_member(pair['mounted'])
+        hash_member(pair['original'], deadline)
+        hash_member(pair['mounted'], deadline)
         require(root_case.fingerprint(pair['original']) == root_case.fingerprint(pair['mounted']),
                 f"The mounted runtime bytes differ at {pair['mounted']['path']}")
 
@@ -261,7 +295,7 @@ def verify_runtime(mount, root, target, report):
     loader = report['loader'] = {'original': runtime_member(original, original.stat().st_dev, True)}
     require(loader['original']['uid'] == 0 and 0 < loader['original']['size_bytes'] <= 16 << 20,
             'The original system loader ownership or size differs')
-    hash_member(loader['original'])
+    hash_member(loader['original'], deadline)
     mounted = mount / DYLD
     alias = root / DYLD
     alias.parent.mkdir(parents=True)
@@ -270,18 +304,18 @@ def verify_runtime(mount, root, target, report):
         require(loader['mounted']['uid'] == 0 and loader['mounted']['size_bytes'] == loader['original']['size_bytes']
                 and (loader['original']['flags'] & SF_RESTRICTED) == (loader['mounted']['flags'] & SF_RESTRICTED),
                 'The mounted system loader ownership, flags or size differs')
-        hash_member(loader['mounted'])
+        hash_member(loader['mounted'], deadline)
         require(root_case.fingerprint(loader['original']) == root_case.fingerprint(loader['mounted']),
                 'The mounted system loader bytes differ from the live loader')
         verified_alias(alias, mounted)
     else:
         # Some OS images supply the shared cache and leave dyld on the system volume.
         # Preserve the unchanged loader bytes and identify their separate provenance.
-        shutil.copyfile(original, alias)
+        bounded_identity(original, deadline, copy_to=alias)
         alias.chmod(0o755)
         loader.update(provenance='copied_installed_loader', reason='mounted_loader_absent',
                       copied=runtime_member(alias, root.stat().st_dev, True))
-        hash_member(loader['copied'])
+        hash_member(loader['copied'], deadline)
         require(root_case.fingerprint(loader['original']) == root_case.fingerprint(loader['copied']),
                 'The copied system loader bytes differ from the live loader')
     cache_alias = root / CACHE
@@ -289,12 +323,12 @@ def verify_runtime(mount, root, target, report):
     verified_alias(cache_alias, actual_cache)
 
 
-def hash_member(entry):
+def hash_member(entry, deadline):
     path = Path(entry['path'])
     info = path.lstat()
     require(runtime_member(path, entry['device'], True) == entry,
             f'The Darwin runtime identity changed at {path}')
-    entry['sha256'] = identity(path)['sha256']
+    entry['sha256'] = bounded_identity(path, deadline)['sha256']
     require(unchanged_stat(path, info), f'The Darwin runtime changed while hashing {path}')
 
 
@@ -334,6 +368,7 @@ def version_observed(command, lock):
 
 
 def collect(args, output, report):
+    work_deadline = time.monotonic() + WORK_SECONDS
     reason = 'unsupported_runner'
     work = None
     try:
@@ -343,10 +378,10 @@ def collect(args, output, report):
         report['host'] = host
         report['ci'] = ci_facts()
         reason = 'prior_sigkill_unproven'
-        inputs, privilege, lock = prior_failure(args.lane, args.target, report)
+        inputs, privilege, lock = prior_failure(args.lane, args.target, report, work_deadline)
 
-        def run(name, argv, timeout=30):
-            return capture(output, report, name, argv, timeout)
+        def run(name, argv, timeout=30, *, deadline=work_deadline):
+            return capture(output, report, name, argv, min(timeout, remaining(deadline, COMMAND_RESERVE_SECONDS)))
 
         reason = 'host_protection_unproven'
         version = run('os-build', ['/usr/bin/sw_vers'])
@@ -361,12 +396,13 @@ def collect(args, output, report):
                 'Expected the hosted scratch directory outside results')
         work = Path(tempfile.mkdtemp(prefix='m3-cryptex-', dir=scratch))
         root = work / 'root'
+        remaining(work_deadline)
         payload = report['payload'] = root_case.publish_payload(root, inputs)
         reason = 'host_node_control_failed'
         command = run('host-node-version', [str(root / 'node'), '--version'])
         require(version_observed(command, lock), 'The unchanged copied Node did not start on the host')
         reason = 'installed_image_unproven'
-        image = installed_image(run, work, report)
+        image = installed_image(run, work, report, work_deadline)
         mount = root / CRYPTEX.relative_to('/')
         mount.mkdir(parents=True)
         baseline_mount = root_case.stat_identity(mount)
@@ -391,15 +427,22 @@ def collect(args, output, report):
             require(options[0] == b'apfs' and b'read-only' in options and b'noowners' not in options,
                     'The exact mounted filesystem did not prove read-only APFS with owners honored')
             reason = 'mounted_runtime_unproven'
-            verify_runtime(mount, root, args.target, report)
+            verify_runtime(mount, root, args.target, report, work_deadline)
             reason = 'control_evidence_invalid'
             controls(run, root, args.target, privilege, lock, report)
             for name, reference in payload.items():
-                read_reference(root / name, reference)
+                read_reference(root / name, reference, work_deadline)
+            remaining(work_deadline)
             report.update(status='observed', reason=None)
         finally:
-            if attach is not None:
-                cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach)
+            # Capture can fail after hdiutil has already attached the image.
+            # Cleanup gets its own time even when diagnostic work exhausted its deadline.
+            cleanup_deadline = min(time.monotonic(), work_deadline) + CLEANUP_SECONDS
+
+            def run_cleanup(name, argv, timeout=30):
+                return run(name, argv, timeout, deadline=cleanup_deadline)
+
+            cleanup(run_cleanup, report, image, mount, baseline_devices, baseline_mount, attach, cleanup_deadline)
     except (ExpatError, KeyError, OSError, TypeError, ValueError) as error:
         report['reason'] = {'code': reason, 'detail': str(error)}
     finally:
