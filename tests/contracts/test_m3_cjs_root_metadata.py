@@ -123,8 +123,166 @@ class RootReplayFixture:
         originals = Originals([f'{self.root}={self.local}'])
         return root_metadata.replay_case(originals, lane, self.root, self.target, [], self.product, None)
 
+    def darwin_warm_setup(self, *, signature_code=0, retry_stdout=None):
+        privilege = self.darwin_setup()
+        detail = self.record['details']
+        owned = self.directory / 'oracle'
+        argv = root_metadata.root_probe_argv(owned, self.target, privilege, [])
+        node = {**self.oracle, 'device': 1, 'inode': 3, 'mtime_ns': 12, 'ctime_ns': 21}
+        detail['warm_node'] = {'before': dict(node)}
+        observations = [
+            ('root-probe', argv, 7, -9, b''),
+            ('root-node-signature', ['/usr/bin/codesign', '--verify', '--strict', str(owned / 'node')], 9,
+             signature_code, b''),
+        ]
+        if signature_code == 0:
+            if retry_stdout is None:
+                retry_stdout = b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}'
+            observations.extend([
+                ('root-node-host-warmup', [str(owned / 'node'), '--version'], 11, 0, b'v24.21.0\n'),
+                ('root-probe-retry', argv, 13, 0, retry_stdout),
+            ])
+            self.record['status'] = 'pass'
+            del detail['failure']
+            for member in detail['runtime'].values():
+                member['after'] = member['before']
+            for side, second in (('product', 15), ('oracle', 17)):
+                args = root_metadata.root_command(side, self.target, self.directory / side, [], privilege=privilege)
+                self.record['sides'][side]['command'] = self.capture(side, args, second, control=False)
+        for name, args, second, code, stdout in observations:
+            self.record['commands'][name] = self.capture(name, args, second, code=code, stdout=stdout)
+            detail['warm_node'][name] = dict(node)
+
 
 class NativeCjsRootMetadata(unittest.TestCase):
+
+    def test_darwin_warm_retry_still_requires_both_owned_root_assertions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_warm_setup()
+            self.assertEqual(case.replay()['status'], 'pass')
+            product = case.record['sides']['product']['command']
+            product['exit_code'] = 1
+            case.record['status'] = 'fail'
+            case.record['details']['failure'] = 'product assertion failed'
+            self.assertEqual(case.replay()['status'], 'fail')
+
+    def test_darwin_warm_retry_rejects_version_only_and_tampered_captures(self):
+        for mutation, error in (
+                ('version-only', 'require a successful Darwin warm retry'),
+                ('cold-exit', 'clean cold SIGKILL'),
+                ('cold-stderr', 'clean cold SIGKILL'),
+                ('signature-argv', 'command or working directory differs'),
+                ('reordered', 'control order differs'),
+                ('replaced-node', 'Node identity differs'),
+                ('missing-retry', 'Unrecorded owned-root capture'),
+                ('changed-output', 'Original digest or length changed'),
+                ('open-stdin', 'raw stream byte length differs'),
+                ('incomplete-retirement', 'Complete supervisor cleanup')):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                case.darwin_warm_setup(retry_stdout=b'v24.21.0\n' if mutation == 'version-only' else None)
+                controls = case.record['commands']
+                warmup, retry = (controls[name] for name in ('root-node-host-warmup', 'root-probe-retry'))
+                cold = controls['root-probe']
+                if mutation == 'cold-exit':
+                    cold['exit_code'] = -15
+                if mutation == 'cold-stderr':
+                    controls['root-probe'] = case.capture('root-probe', cold['argv'], 7, code=-9, stderr=b'error')
+                if mutation == 'signature-argv':
+                    controls['root-node-signature']['argv'].remove('--strict')
+                if mutation == 'reordered':
+                    retry['started_at'] = warmup['started_at']
+                if mutation == 'replaced-node':
+                    case.record['details']['warm_node']['root-probe-retry']['inode'] += 1
+                if mutation == 'missing-retry':
+                    del controls['root-probe-retry']
+                if mutation == 'changed-output':
+                    case.write(PurePosixPath(warmup['stdout_log']), b'v24.21.1\n')
+                if mutation == 'open-stdin':
+                    retry['stdin'] = case.write(PurePosixPath(retry['stdin']['path']), b'input')
+                if mutation == 'incomplete-retirement':
+                    retry['supervisor_cleanup']['complete'] = False
+                with self.assertRaisesRegex(ValueError, error):
+                    case.replay()
+
+    def test_darwin_signature_failure_retains_a_nonpassing_replayable_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_warm_setup(signature_code=1)
+            self.assertEqual(case.replay()['status'], 'not_run')
+            signature = case.record['commands']['root-node-signature']
+            signature['argv'][-1] = '/outside/node'
+            with self.assertRaisesRegex(ValueError, 'command or working directory differs'):
+                case.replay()
+
+    def test_darwin_warm_control_timeout_cannot_authorize_assertions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_warm_setup(signature_code=1)
+            controls = case.record['commands']
+            signature = controls['root-node-signature']
+            signature.update(exit_code=-9, timed_out=True, supervisor_reason='timeout')
+            cleanup = signature['supervisor_cleanup']
+            cleanup.update(group_sigkill_sent=True, retained_processes_before_cleanup=1)
+            logs = cleanup['darwin_group']['before']['logs']
+            logs['stdout'] = case.write(PurePosixPath(logs['stdout']['path']), b'200 200 S\n300 300 S\n')
+            self.assertEqual(case.replay()['status'], 'not_run')
+
+            case.record['status'] = 'fail'
+            argv = root_metadata.root_command('product', case.target, case.directory / 'product', [],
+                                              privilege=case.record['details']['privilege'])
+            case.record['sides']['product']['command'] = case.capture('product', argv, 11, control=False)
+            with self.assertRaisesRegex(ValueError, 'assertions require a successful Darwin warm retry'):
+                case.replay()
+
+    def test_darwin_collector_retries_exact_identity_probe_after_clean_cold_sigkill(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            owned = Path(temporary).resolve()
+            product, loader, node = (owned / name for name in ('qaplet.com', 'ape', 'node'))
+            for path in (product, loader, node):
+                path.write_bytes(path.name.encode('ascii'))
+            directory = owned / '11-root-metadata'
+            target = 'darwin-arm64'
+            privilege = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+            flags = ['--require-module', '--no-addons', '--unhandled-rejections=throw']
+            prefix = ['/usr/bin/sudo', '-n', '--', '/usr/sbin/chroot', '-u', '501', '-g', '20', '-G', '20']
+            rooted_node = [*prefix, str(directory / 'oracle'), '/node']
+            argv_probe = [*rooted_node, *flags, '-p', root_metadata.PROBE]
+            copied = str(directory / 'oracle' / 'node')
+            calls = []
+
+            def capture_native(work, argv, *, cwd=None):
+                calls.append(argv)
+                raw = work.with_name(work.name + '-capture')
+                raw.mkdir()
+                output = {'root-node-host-warmup': b'v24.21.0\n', 'root-probe-retry':
+                          b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}'}
+                stdout, stderr = raw / 'stdout.log', raw / 'stderr.log'
+                stdout.write_bytes(output.get(work.name, b''))
+                stderr.write_bytes(b'')
+                return {'argv': argv, 'exit_code': -9 if work.name == 'root-probe' else 0,
+                        'stderr_log': str(stderr), 'stdout_log': str(stdout), 'timed_out': False,
+                        'supervisor_reason': None, 'capture': {'truncated': False},
+                        'supervisor_cleanup': {'complete': True, 'group_sigkill_sent': False,
+                                               'retained_processes_before_cleanup': 0}}
+
+            with (patch.object(root_metadata, 'darwin_runtime', return_value=nullcontext()),
+                  patch.object(root_metadata, 'select_privilege', return_value=privilege),
+                  patch.object(root_metadata, 'capture', side_effect=capture_native)):
+                result = root_metadata.collect(directory, target, product, [str(loader)], node, flags)
+
+            original = json.loads(Path(result['path']).read_bytes())
+            self.assertEqual(original['status'], 'pass')
+            self.assertEqual(original['commands']['root-probe']['exit_code'], -9)
+            self.assertEqual(calls, [argv_probe, ['/usr/bin/codesign', '--verify', '--strict', copied],
+                                     [copied, '--version'], argv_probe,
+                                     [*prefix, str(directory / 'product'), '/ape', '/qaplet.com', 'run',
+                                      '--compat=node', '/entry.cjs'], [*rooted_node, *flags, '/entry.cjs']])
+            staged_node = Path(copied).stat()
+            for sample in original['details']['warm_node'].values():
+                self.assertEqual((sample['device'], sample['inode']), (staged_node.st_dev, staged_node.st_ino))
+                self.assertEqual(sample['sha256'], identity(node)['sha256'])
 
     def test_darwin_nonpassing_source_hash_requires_authentic_retained_bytes(self):
         for code, reason, probe in ((1, None, False), (-9, 'timeout', False), (1, None, True), (0, None, False)):
@@ -1127,7 +1285,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
         detail['privilege'] = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
         with self.assertRaisesRegex(ValueError, 'Missing Darwin cache ownership observations'):
             root_metadata.replay_posix(originals, directory.parent, directory, 'darwin-arm64',
-                                       detail, {}, {}, [], set())
+                                            detail, {}, {}, [], {}, set())
         runtime[dyld]['source']['path'] = '/tmp/dyld'
         with self.assertRaisesRegex(ValueError, 'Darwin dyld source differs'):
             verify_darwin_runtime(originals, directory.parent, directory, 'darwin-arm64', detail, {}, set())

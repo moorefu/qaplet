@@ -48,6 +48,12 @@ DARWIN_CUSTODY_LIMIT = 64 << 20
 DARWIN_INPUTS = 'system-runtime'
 DARWIN_HASH = 'system-runtime-source-hashes'
 DARWIN_OWNER = 'system-cache-ownership'
+DARWIN_SIGNATURE = 'root-node-signature'
+DARWIN_WARMUP = 'root-node-host-warmup'
+DARWIN_RETRY = 'root-probe-retry'
+DARWIN_WARM_CONTROLS = (DARWIN_SIGNATURE, DARWIN_WARMUP, DARWIN_RETRY)
+DARWIN_SIGKILL = 9  # Darwin receipts are also replayed on hosts without SIGKILL.
+DARWIN_NODE_STAT = ('device', 'inode', 'mtime_ns', 'ctime_ns')
 SHASUM = '/usr/bin/shasum'
 ENVIRONMENT = {'cleared': list(NODE_ENVIRONMENT_VARIABLES), 'cleared_prefixes': ['LD_', 'DYLD_'],
                'overrides': {'LC_ALL': 'C', 'LANG': 'C'}}
@@ -83,14 +89,18 @@ def check_control_cwd(originals, command, root, cwd, target, files):
     require(actual == expected, 'Retained control working directory differs')
 
 
-def replay_control(originals, command, root, cwd, target, argv, files):
+def replay_control(originals, command, root, cwd, target, argv, files, *, require_zero=True):
     check_control_cwd(originals, command, root, cwd, target, files)
-    return replay_command(originals, command, root, cwd, target, argv, files)
+    return replay_command(originals, command, root, cwd, target, argv, files, require_zero=require_zero)
 
 
 def read_capture(command):
     require(command['exit_code'] == 0 and command['timed_out'] is False,
             f"Root command failed: {command['argv']!r}. See {command['stderr_log']}")
+    return capture_streams(command)
+
+
+def capture_streams(command):
     return tuple(Path(command[stream + '_log']).read_bytes() for stream in ('stdout', 'stderr'))
 
 
@@ -348,6 +358,63 @@ def root_probe_argv(root, target, privilege, flags):
     return [*chroot_prefix(target, privilege), str(root), '/node', *flags, '-p', PROBE]
 
 
+def darwin_warm_argv(root, probe_argv):
+    node = str(root / 'node')
+    return {DARWIN_SIGNATURE: ['/usr/bin/codesign', '--verify', '--strict', node],
+            DARWIN_WARMUP: [node, '--version'], DARWIN_RETRY: probe_argv}
+
+
+def clean_capture(command):
+    cleanup = command.get('supervisor_cleanup', {})
+    return (command.get('supervisor_reason', False) is None and command.get('timed_out') is False
+            and cleanup.get('complete') is True and cleanup.get('group_sigkill_sent') is False
+            and cleanup.get('retained_processes_before_cleanup') == 0
+            and command.get('capture', {}).get('truncated') is False)
+
+
+def darwin_cold_sigkill(command):
+    return command['exit_code'] == -DARWIN_SIGKILL and clean_capture(command)
+
+
+def darwin_warm_succeeded(name, command, streams, privilege):
+    output, errors = streams
+    if command['exit_code'] != 0 or not clean_capture(command) or errors:
+        return False
+    if name == DARWIN_SIGNATURE:
+        return not output
+    if name == DARWIN_WARMUP:
+        return output == node_oracle.load(node_oracle.LOCK)['version'].encode('ascii') + b'\n'
+    try:
+        return strict_json(output) == probe_result(privilege)
+    except ValueError:
+        return False
+
+
+def warm_node_identity(root):
+    node = root / 'node'
+    before = physical_file(node, root)
+    ref = identity(node)
+    after = physical_file(node, root)
+    require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) ==
+            (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+            'Darwin staged Node changed while checking its identity')
+    return {**ref, 'device': before.st_dev, 'inode': before.st_ino,
+            'mtime_ns': before.st_mtime_ns, 'ctime_ns': before.st_ctime_ns}
+
+
+def collect_darwin_warm_retry(directory, root, privilege, probe, before, commands, detail):
+    # A clean cold SIGKILL on the signed copy can precede a successful host
+    # launch. Keep the failed probe and retry the same root identity check once.
+    samples = detail['warm_node'] = {'before': before, 'root-probe': warm_node_identity(root)}
+    require(samples['root-probe'] == before, 'Darwin warm retry Node identity differs')
+    for name, argv in darwin_warm_argv(root, probe['argv']).items():
+        command = commands[name] = capture(directory / name, argv)
+        samples[name] = warm_node_identity(root)
+        require(samples[name] == before, 'Darwin warm retry Node identity differs')
+        require(darwin_warm_succeeded(name, command, capture_streams(command), privilege),
+                f'Darwin warm retry control failed: {name}')
+
+
 def darwin_diagnostic_argv(probe, root, target, privilege):
     node = str(root / 'node')
     yield 'root-node-version', [*chroot_prefix(target, privilege), str(root), '/node', '--version']
@@ -464,20 +531,33 @@ def collect(directory, target, product, loader, oracle, flags):
 
 
 def collect_posix(directory, target, roots, rows, flags, privilege, commands, detail):
-    probe = commands['root-probe'] = root_probe(directory, roots['oracle'], target, privilege, flags)
+    darwin = target.startswith('darwin-')
+    oracle_root = roots['oracle']
+    before = warm_node_identity(oracle_root) if darwin else None
+    if darwin:
+        require(rows['oracle']['before']['node'] == {key: before[key] for key in ('path', 'size_bytes', 'sha256')},
+                'Darwin staged Node differs from the published payload')
+    probe = commands['root-probe'] = root_probe(directory, oracle_root, target, privilege, flags)
+    if darwin and darwin_cold_sigkill(probe) and capture_streams(probe) == (b'', b''):
+        collect_darwin_warm_retry(directory, oracle_root, privilege, probe, before, commands, detail)
+    else:
+        verify_initial_root_probe(directory, oracle_root, target, privilege, commands, detail)
+    for side, root in roots.items():
+        rows[side]['command'] = capture(root, root_command(side, target, root, flags, privilege=privilege), cwd=root)
+
+
+def verify_initial_root_probe(directory, root, target, privilege, commands, detail):
     try:
-        output, errors = read_capture(probe)
+        output, errors = read_capture(commands['root-probe'])
         require(not errors and strict_json(output) == probe_result(privilege),
                 'Native owned-root capability probe did not establish root paths and execution identity')
     except (OSError, ValueError):
         if target.startswith('darwin-'):
             try:
-                darwin_probe_diagnostics(directory, roots['oracle'], target, privilege, commands)
+                darwin_probe_diagnostics(directory, root, target, privilege, commands)
             except (OSError, ValueError) as error:
                 detail['diagnostic_failure'] = str(error)
         raise
-    for side, root in roots.items():
-        rows[side]['command'] = capture(root, root_command(side, target, root, flags, privilege=privilege), cwd=root)
 
 
 def probe_result(privilege):
@@ -588,9 +668,14 @@ def replay_case(originals, lane, root, target, flags, product, loader, *, fixtur
         return replay_nonpassing(originals, lane, root, directory, local_directory, target, flags,
                                  record, payloads, files, legacy_darwin)
     require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
+    require(target.startswith('darwin-') or ('warm_node' not in detail and
+            not any(name in controls for name in DARWIN_WARM_CONTROLS)), 'Unexpected Darwin warm retry observations')
     tool_commands, modes, alias_ids, provisioning = [], {}, set(), None
     if target != 'win-x64':
-        tool_commands, provisioning = replay_posix(originals, root, directory, target, detail, controls, rows, flags, files)
+        if target.startswith('darwin-'):
+            reconcile_nonpassing_captures(local_directory, target, detail, controls, rows)
+        tool_commands, provisioning = replay_posix(originals, root, directory, target, detail, controls, rows, flags,
+                                                  lane['oracle']['probe'], files)
     else:
         require(not detail and not controls and rows['product']['drive'] != rows['oracle']['drive'],
                 'Windows fixture must reserve independent drive aliases')
@@ -627,6 +712,41 @@ def replay_assertions(originals, command, root, cwd, target, argv, files):
     return {'status': status, 'exit_code': command['exit_code'], 'logs': command['logs']}
 
 
+def replay_darwin_warm_retry(originals, root, directory, target, detail, controls, rows, argv, files):
+    node = rows['oracle']['before']['node']
+    observed = [name for name in DARWIN_WARM_CONTROLS if name in controls]
+    names = ['root-probe', *observed]
+    samples = detail['warm_node']
+    require(observed == list(DARWIN_WARM_CONTROLS[:len(observed)])
+            and samples.keys() == {'before', *names}, 'Incomplete Darwin warm retry observations')
+    before = samples['before']
+    require(before.keys() == node.keys() | set(DARWIN_NODE_STAT)
+            and all(before[key] == value for key, value in node.items())
+            and all(type(before[key]) is int and before[key] > 0 for key in DARWIN_NODE_STAT)
+            and all(samples[name] == before for name in names), 'Darwin warm retry Node identity differs')
+
+    probe = controls['root-probe']
+    streams = replay_control(originals, probe, root, directory / 'root-probe', target, argv, files, require_zero=False)
+    require(darwin_cold_sigkill(probe) and streams == (b'', b''), 'Darwin warm retry requires a clean cold SIGKILL')
+    commands, succeeded = [probe], True
+    warm_argv = darwin_warm_argv(directory / 'oracle', argv)
+    for name in observed:
+        command = controls[name]
+        require(succeeded and interval(commands[-1])[1] <= interval(command)[0],
+                'Darwin warm retry control order differs')
+        work = directory / name
+        if command['supervisor_reason'] is None:
+            streams = replay_control(originals, command, root, work, target, warm_argv[name], files, require_zero=False)
+            succeeded = darwin_warm_succeeded(name, command, streams, detail['privilege'])
+        else:
+            replay_observed_command(originals, command, root, work, target, warm_argv[name], files, control=True)
+            require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= LIMIT,
+                    'Darwin warm retry capture exceeds its output budget')
+            succeeded = False
+        commands.append(command)
+    return commands, succeeded and DARWIN_RETRY in controls
+
+
 def replay_nonpassing(originals, lane, root, directory, local, target, flags, record, payloads, files, legacy_darwin):
     from m3_native_matrix import owned_directory, verify_suite_capture_uniqueness
 
@@ -642,6 +762,10 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     linux = target.startswith('linux-')
     windows = target == 'win-x64'
     darwin = target.startswith('darwin-')
+    warm = 'warm_node' in detail or any(name in controls for name in DARWIN_WARM_CONTROLS)
+    require(not warm or (darwin and probe is not None), 'Unexpected Darwin warm retry observations')
+    preflight = probe
+    warm_captures = []
     reached_setup = controls or detail.keys() - {'failure'} or any(
         row.keys() - {'before', 'after'} for row in rows.values())
     require(not reached_setup or rows.keys() == set(SIDES), 'Both owned-root payloads must precede setup')
@@ -662,17 +786,27 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     if not windows and probe is not None:
         privilege = detail['privilege']
         expected['root-probe'] = root_probe_argv(directory / 'oracle', target, privilege, flags)
-        if darwin and not asserted:
+        if warm:
+            warm_captures, succeeded = replay_darwin_warm_retry(
+                originals, root, directory, target, detail, controls, rows, expected['root-probe'], files)
+            require(not asserted or succeeded, 'Owned root assertions require a successful Darwin warm retry')
+            require(interval(lane['oracle']['probe'])[1] <= interval(probe)[0],
+                    'Darwin cold probe ran before signed Node profile verification')
+            preflight = warm_captures[-1]
+            commands.extend(warm_captures)
+            controls = {name: value for name, value in controls.items()
+                        if name not in {'root-probe', *DARWIN_WARM_CONTROLS}}
+        if darwin and not warm and not asserted:
             diagnostics = dict(darwin_diagnostic_argv(probe, directory / 'oracle', target, privilege))
             observed = [name for name in diagnostics if name in controls]
             require(observed == list(diagnostics)[:len(observed)], 'Darwin root diagnostics execution order differs')
-            prior = probe
+            prior = preflight
             for name in observed:
                 require(interval(prior)[1] <= interval(controls[name])[0],
                         'Darwin root diagnostics execution order differs')
                 prior = controls[name]
             expected.update(diagnostics)
-        if asserted:
+        if asserted and not warm:
             output, stderr = replay_control(originals, probe, root, directory / 'root-probe',
                                             target, expected['root-probe'], files)
             require(not stderr and strict_json(output) == probe_result(privilege),
@@ -764,8 +898,8 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
                         'Windows drive alias execution order differs')
         if 'command' in row:
             command = row['command']
-            if probe is not None:
-                require(interval(probe)[1] <= interval(command)[0],
+            if preflight is not None:
+                require(interval(preflight)[1] <= interval(command)[0],
                         'Owned root assertions ran before runtime provisioning preflight')
             argv = root_command(side, target, cwd, flags, drive=row.get('drive'), privilege=detail.get('privilege'))
             if command['supervisor_reason'] is None:
@@ -777,6 +911,9 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     verify_suite_capture_uniqueness(originals, [lane['oracle']['probe'], *commands] if 'oracle' in lane else commands)
     if probe is not None:
         result['probe'] = {key: probe[key] for key in ('exit_code', 'logs')}
+    if warm_captures:
+        result['warm_retry'] = [{'exit_code': command['exit_code'], 'logs': command['logs']}
+                                for command in warm_captures[1:]]
     if observed := diagnostics.keys() & controls.keys():
         result['diagnostics'] = {name: {key: controls[name][key] for key in ('exit_code', 'logs')}
                                  for name in diagnostics if name in observed}
@@ -856,7 +993,8 @@ def reconcile_nonpassing_captures(local, target, detail, controls, rows):
         if target.startswith('linux-'):
             names += ('namespace',)
         else:
-            names += (DARWIN_HASH, DARWIN_OWNER, 'root-node-version', 'host-node-version', 'root-probe-system-log')
+            names += (DARWIN_HASH, DARWIN_OWNER, *DARWIN_WARM_CONTROLS,
+                      'root-node-version', 'host-node-version', 'root-probe-system-log')
         recorded = {name: name in controls for name in names}
         if target.startswith('linux-'):
             recorded['dependencies'] = 'dependencies' in detail
@@ -952,7 +1090,7 @@ def replay_windows(originals, root, directory, target, cwd, row, expected, files
     return commands
 
 
-def replay_posix(originals, root, directory, target, detail, controls, rows, flags, files):
+def replay_posix(originals, root, directory, target, detail, controls, rows, flags, signed_probe, files):
     privilege = detail['privilege']
     commands = []
     if target.startswith('linux-'):
@@ -974,11 +1112,24 @@ def replay_posix(originals, root, directory, target, detail, controls, rows, fla
         ownership = replay_darwin_ownership(originals, root, directory, target, detail, controls, files)
         commands.append(ownership)
     probe = controls['root-probe']
-    commands.append(probe)
     argv = root_probe_argv(directory / 'oracle', target, privilege, flags)
-    output, errors = replay_control(originals, probe, root, directory / 'root-probe', target, argv, files)
-    require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
-    require(all(interval(probe)[1] <= interval(row['command'])[0] for row in rows.values()),
+    preflight = probe
+    if provisioning is not None and ('warm_node' in detail or any(name in controls for name in DARWIN_WARM_CONTROLS)):
+        warm_captures, succeeded = replay_darwin_warm_retry(
+            originals, root, directory, target, detail, controls, rows, argv, files)
+        require(succeeded, 'Owned root assertions require a successful Darwin warm retry')
+        require(interval(signed_probe)[1] <= interval(probe)[0],
+                'Darwin cold probe ran before signed Node profile verification')
+        require(controls.keys() <= {DARWIN_HASH, DARWIN_OWNER, 'root-probe', *DARWIN_WARM_CONTROLS},
+                'Unexpected Darwin controls on a successful warm retry')
+        commands.extend(warm_captures)
+        preflight = warm_captures[-1]
+        provisioning['warm_retry'] = {name: controls[name]['logs'] for name in DARWIN_WARM_CONTROLS}
+    else:
+        commands.append(probe)
+        output, errors = replay_control(originals, probe, root, directory / 'root-probe', target, argv, files)
+        require(not errors and strict_json(output) == probe_result(privilege), 'Native root provisioning probe differs')
+    require(all(interval(preflight)[1] <= interval(row['command'])[0] for row in rows.values()),
             'Owned root assertions ran before runtime provisioning preflight')
     if provisioning is not None:
         require(hashes is None or interval(hashes)[1] <= interval(ownership)[0],
