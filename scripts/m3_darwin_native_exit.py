@@ -41,7 +41,13 @@ def observe(argv, environment, proc_pidinfo):
     while True:
         event = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         if event is not None:
-            break
+            if event.si_pid != pid:
+                raise ValueError('waitid did not identify the direct child')
+            if event.si_code in (os.CLD_EXITED, os.CLD_KILLED, os.CLD_DUMPED):
+                break
+            # Darwin can report a stop even when the wait requests exit events.
+            if event.si_code == os.CLD_STOPPED:
+                os.waitid(os.P_PID, pid, os.WSTOPPED | os.WNOHANG)
         if time.monotonic() >= deadline:
             if timed_out:
                 raise TimeoutError('The native exit observer could not reap its child')
@@ -55,8 +61,6 @@ def observe(argv, environment, proc_pidinfo):
             deadline = time.monotonic() + REAP_SECONDS
         time.sleep(.01)
 
-    if event.si_pid != pid:
-        raise ValueError('waitid did not identify the direct child')
     reason = None
     identity = None
     try:

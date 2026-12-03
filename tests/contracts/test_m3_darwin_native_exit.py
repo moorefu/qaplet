@@ -2,6 +2,8 @@
 """Guard the Darwin direct child's exit-reason observation."""
 import ctypes
 import errno
+import hashlib
+import json
 from pathlib import Path
 import stat
 import sys
@@ -15,6 +17,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 
 import m3_darwin_native_exit as native_exit
 import m3_darwin_cryptex_diagnostic as cryptex
+
+
+def observer_receipt(observation):
+    return native_exit.RECORD + json.dumps(observation).encode('ascii') + b'\n'
+
+
+CHILD = {'pid': 722, 'signal': 9, 'exit_code': None, 'observer_timeout': False,
+         'reason': {'returned_bytes': 0, 'errno': errno.EPERM},
+         'identity': {'returned_bytes': 0, 'errno': errno.EPERM},
+         'dropped_node_image_observed': False, 'stdout_bytes': 0, 'stderr_bytes': 0}
+NODE = {'pid': 722, 'ppid': 721, 'node_name': True, 'uids': [501, 501, 501], 'gids': [20, 20, 20]}
+KERNEL = {'namespace': 2, 'code': 9, 'flags': 0, 'payload_size': 0}
+PRIVILEGE = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
 
 
 class DarwinNativeExit(unittest.TestCase):
@@ -95,30 +110,242 @@ class DarwinNativeExit(unittest.TestCase):
         self.assertEqual(observed, {'pid': 722, 'signal': 9, 'exit_code': None,
                                     'observer_timeout': True, 'reason': None, 'identity': None})
 
+    def test_a_stopped_child_requires_a_terminal_event_and_preserves_both_deadlines(self):
+        stopped = SimpleNamespace(si_pid=722, si_code=5, si_status=17)
+        terminal = SimpleNamespace(si_pid=722, si_code=2, si_status=9)
+        for events, ticks, outcome in (([stopped, terminal], [0, 1], 'natural'),
+                                       ([stopped, terminal], [0, 12, 12], 'killed'),
+                                       ([stopped, stopped], [0, 12, 12, 15], 'unreaped')):
+            with self.subTest(outcome=outcome):
+                events = iter(events)
+                observed_terminal = False
+
+                def waitid(kind, pid, flags):
+                    nonlocal observed_terminal
+                    self.assertEqual((kind, pid), (1, 722))
+                    if flags == 0x01000005:
+                        event = next(events)
+                        observed_terminal = event is terminal
+                        return event
+                    self.assertEqual(flags, 3)  # WSTOPPED | WNOHANG, without WEXITED
+                    return stopped
+
+                def reap(pid, flags):
+                    self.assertTrue(observed_terminal)
+                    self.assertEqual((pid, flags), (722, 0))
+                    return pid, 9
+
+                host = SimpleNamespace(P_PID=1, WEXITED=4, WNOHANG=1, WNOWAIT=0x01000000, WSTOPPED=2,
+                                       CLD_KILLED=2, CLD_DUMPED=3, CLD_EXITED=1, CLD_STOPPED=5,
+                                       posix_spawn=Mock(return_value=722), waitid=waitid, kill=Mock(),
+                                       waitpid=reap, WIFSIGNALED=lambda status: status == 9,
+                                       WTERMSIG=lambda status: status)
+                proc_pidinfo = Mock(return_value=0)
+                with (patch.object(native_exit, 'os', host),
+                      patch.object(native_exit.signal, 'SIGKILL', 9, create=True),
+                      patch.object(native_exit.time, 'monotonic', side_effect=ticks),
+                      patch.object(native_exit.time, 'sleep')):
+                    if outcome == 'unreaped':
+                        with self.assertRaisesRegex(TimeoutError, 'could not reap'):
+                            native_exit.observe(['/usr/sbin/chroot'], {}, proc_pidinfo)
+                    else:
+                        observed = native_exit.observe(['/usr/sbin/chroot'], {}, proc_pidinfo)
+                        self.assertEqual(observed['signal'], 9)
+                        self.assertIs(observed['observer_timeout'], outcome == 'killed')
+                if outcome == 'natural':
+                    host.kill.assert_not_called()
+                else:
+                    host.kill.assert_called_once_with(722, 9)
+                    proc_pidinfo.assert_not_called()
+
     def test_observer_record_requires_a_complete_matching_raw_output_boundary(self):
         with tempfile.TemporaryDirectory() as temp:
             stdout = Path(temp) / 'stdout.log'
             stderr = Path(temp) / 'stderr.log'
             child_output = b'\xffnode\n'
-            stdout.write_bytes(child_output + b'\nQAPLET_DARWIN_NATIVE_EXIT '
-                               b'{"pid":722,"signal":9,"exit_code":null,"observer_timeout":false,'
-                               b'"reason":{"namespace":2,"code":9,"flags":0,"payload_size":0},'
-                               b'"stdout_bytes":6,"stderr_bytes":2}\n')
+            stdout.write_bytes(child_output + observer_receipt(dict(CHILD, reason=KERNEL,
+                                                                     stdout_bytes=6, stderr_bytes=2)))
             stderr.write_bytes(b'\xfe\n')
             command = {'stdout_log': str(stdout), 'stderr_log': str(stderr), 'exit_code': 0,
                        'timed_out': False, 'supervisor_reason': None,
                        'supervisor_cleanup': {'complete': True}}
-            observed = cryptex.read_native_exit(command)
+            observed = cryptex.read_native_exit(command, PRIVILEGE)
             self.assertEqual(observed['stdout_bytes'], len(child_output))
             self.assertEqual(observed['reason'], {'namespace': 2, 'code': 9, 'flags': 0, 'payload_size': 0})
             self.assertFalse(observed['same_silent_sigkill'])
             stderr.write_bytes(b'\xfe')
             with self.assertRaisesRegex(ValueError, 'stream boundary'):
-                cryptex.read_native_exit(command)
+                cryptex.read_native_exit(command, PRIVILEGE)
+
+    def test_receipt_distinguishes_silent_kill_from_proven_dropped_node_and_timeout(self):
+        variants = [
+            (CHILD, True, False),
+            (dict(CHILD, reason={'returned_bytes': 23, 'errno': 0},
+                  identity={'returned_bytes': 63, 'errno': 0}), True, False),
+            (dict(CHILD, identity=NODE, dropped_node_image_observed=True), True, True),
+            (dict(CHILD, reason=KERNEL, identity=NODE, dropped_node_image_observed=True), True, True),
+            (dict(CHILD, signal=15, reason=KERNEL, identity=NODE, dropped_node_image_observed=True), False, False),
+            (dict(CHILD, signal=None, exit_code=0, identity=NODE, dropped_node_image_observed=True), False, False),
+            (dict(CHILD, observer_timeout=True, reason=None, identity=None), False, False),
+            (dict(CHILD, observer_timeout=True, reason=None, identity=None, signal=None, exit_code=0), False, False),
+        ]
+        invalid = [
+            {key: value for key, value in CHILD.items() if key != 'reason'},
+            dict(CHILD, reason=None),
+            dict(CHILD, reason=dict(KERNEL, code=True)),
+            dict(CHILD, reason={'returned_bytes': 24, 'errno': 0}),
+            dict(CHILD, identity={'returned_bytes': 64, 'errno': 0}),
+            dict(CHILD, identity=NODE, reason={'returned_bytes': -1, 'errno': 0}),
+            dict(CHILD, dropped_node_image_observed=True),
+            dict(CHILD, identity=dict(NODE, uids=[501, 501, 0]), dropped_node_image_observed=True),
+            dict(CHILD, identity=dict(NODE, node_name='node')),
+            dict(CHILD, dropped_node_image_observed=0),
+            dict(CHILD, observer_timeout=True),
+            dict(CHILD, observer_timeout=True, reason=None, identity=None, dropped_node_image_observed=True),
+            dict(CHILD, signal=0),
+            dict(CHILD, signal=None, exit_code=256),
+            dict(CHILD, extra_field=0),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            stdout, stderr = Path(temp) / 'stdout.log', Path(temp) / 'stderr.log'
+            stderr.touch()
+            command = {'stdout_log': str(stdout), 'stderr_log': str(stderr), 'exit_code': 0,
+                       'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True}}
+            for observation, silent, same in variants:
+                with self.subTest(observation=observation):
+                    stdout.write_bytes(observer_receipt(observation))
+                    self.assertEqual(cryptex.read_native_exit(command, PRIVILEGE),
+                                     dict(observation, silent_sigkill=silent, same_silent_sigkill=same))
+            for observation in invalid:
+                with self.subTest(observation=observation):
+                    stdout.write_bytes(observer_receipt(observation))
+                    with self.assertRaisesRegex(ValueError, 'receipt'):
+                        cryptex.read_native_exit(command, PRIVILEGE)
+
+    def test_live_apfs_requires_a_parsed_table_with_no_known_native_cryptex_mount_point(self):
+        known_paths = tuple(map(Path, cryptex.root_case.CRYPTEX_PREFIXES))
+        observations = [(None, None), ([], True), *[([path], False) for path in known_paths]]
+        for mounted, absent in observations:
+            with self.subTest(mounted=mounted):
+                work = Path.cwd() / 'owned-work'
+                rows = None if mounted is None else [('/dev/disk1', Path('/'), ['apfs'])]
+                if rows is not None:
+                    rows.extend(('wrong-device', path, ['wrong-type']) for path in mounted)
+                report = {}
+                with (patch.object(cryptex, 'native_mount_rows', return_value=rows,
+                                   side_effect=ValueError('Unrecognized native mount table entry')
+                                   if rows is None else None),
+                      patch.object(cryptex, 'live_cryptex_path', side_effect=FileNotFoundError)):
+                    cryptex.diagnose_live_apfs(Mock(), None, work, work / 'root', {}, {}, {}, report, 0,
+                                              run_control=Mock(), require_control_retirement=Mock())
+                self.assertIs(report['live_apfs'].get('native_cryptex_os_mount_absent'), absent)
+                self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
+
+    def test_prior_failure_retains_only_the_original_runtime_membership_and_fingerprints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lane = Path(temporary).resolve()
+            target = 'darwin-arm64'
+            case = lane / cryptex.root_case.CASE
+            case.mkdir()
+            staged = lane / 'oracle/cache/executables' / target / 'node'
+            staged.parent.mkdir(parents=True)
+            staged.write_bytes(b'node')
+            prefix = ['/usr/bin/sudo', 'chroot']
+            probe = dict(argv=['probe'], exit_code=-9, timed_out=False, supervisor_reason=None,
+                         supervisor_cleanup={'complete': True, 'group_sigkill_sent': False},
+                         logs={name: {'size_bytes': 0} for name in ('stdout', 'stderr')})
+            version = dict(probe, argv=[*prefix, str(case / 'oracle'), '/node', '--version'])
+            expected = {'/usr/lib/dyld': {'size_bytes': 4, 'sha256': '7' * 64},
+                        '/System/Library/dyld/dyld_shared_cache_arm64e': {'size_bytes': 100, 'sha256': '3' * 64}}
+            receipt = case / 'root-observations.json'
+            receipt.write_text(json.dumps({
+                'status': 'not_run', 'commands': {'root-probe': probe, 'root-node-version': version},
+                'sides': {'oracle': {}, 'product': {}},
+                'details': {'privilege': PRIVILEGE, 'runtime': {
+                    name: {'source': dict(ref, path=f'/host{name}'), 'before': {}}
+                    for name, ref in expected.items()}}}), encoding='utf-8')
+            job, runner, deadline = {'job': 61}, 'macos-15', cryptex.time.monotonic() + 30
+            (lane / 'lane.json').write_text(json.dumps({
+                'schema': 'qaplet-m3-ci-lane.v1', 'scope': cryptex.root_case.SCOPE, 'target': target,
+                'status': 'fail', 'formal_m3': False, 'ci': job, 'host': {'runner_label': runner},
+                'oracle': {'executable': cryptex.bounded_identity(staged, deadline)},
+                'root_observations': cryptex.bounded_identity(receipt, deadline),
+            }), encoding='utf-8')
+            report = {'ci': job, 'runner': runner}
+            with (patch.object(cryptex.os, 'getuid', return_value=501, create=True),
+                  patch.object(cryptex.os, 'getgid', return_value=20, create=True),
+                  patch.object(cryptex.node_oracle, 'load', return_value={'flags': []}),
+                  patch.object(cryptex.root_case, 'verify_staged_oracle_host'),
+                  patch.object(cryptex.root_case, 'root_probe_argv', return_value=['probe']),
+                  patch.object(cryptex.root_case, 'chroot_prefix', return_value=prefix),
+                  patch.object(cryptex.root_case, 'root_payload', return_value={})):
+                cryptex.prior_failure(lane, target, report, deadline)
+            self.assertIs(report['prior_root_node_version_sigkill'], True)
+            self.assertEqual(report['prior_runtime_members'], expected)
+
+    def test_runtime_staging_requires_the_prior_members_and_bytes(self):
+        dyld_name = cryptex.root_case.DYLD
+        cache_name = cryptex.root_case.CACHE_DIRECTORY + '/dyld_shared_cache_arm64e'
+        expected = {name: {'sha256': hashlib.sha256(data).hexdigest(), 'size_bytes': len(data)}
+                    for name, data in ((dyld_name, b'dyld'), (cache_name, b'shared cache'))}
+        variants = [
+            (expected, None),
+            ({dyld_name: expected[dyld_name]}, 'membership'),
+            (dict(expected, extra=expected[dyld_name]), 'membership'),
+            ({**expected, dyld_name: dict(expected[dyld_name], sha256='0' * 64)}, 'fingerprint'),
+            ({**expected, cache_name: dict(expected[cache_name], size_bytes=13)}, 'fingerprint'),
+        ]
+        for prior, failure in variants:
+            with self.subTest(prior=prior), tempfile.TemporaryDirectory() as temporary:
+                base = Path(temporary).resolve()
+                dyld, cache, root = (base / part for part in ('dyld', 'cache', 'root'))
+                cache.mkdir()
+                root.mkdir()
+                member = cache / 'dyld_shared_cache_arm64e'
+                copy = root / cache_name.lstrip('/')
+                dyld.write_bytes(b'dyld')
+                member.write_bytes(b'shared cache')
+                owned = False
+                lstat, resolve = Path.lstat, Path.resolve
+
+                def native_stat(path):
+                    info = lstat(path)
+                    if path not in (dyld, member, copy):
+                        return info
+                    fields = ('st_dev', 'st_ino', 'st_mode', 'st_size', 'st_mtime_ns', 'st_ctime_ns', 'st_nlink')
+                    return SimpleNamespace(**{key: getattr(info, key) for key in fields}, st_flags=0,
+                                           st_uid=501 if path == copy and not owned else 0)
+
+                def own(name, argv):
+                    nonlocal owned
+                    self.assertEqual(name, 'native-exit-cache-ownership')
+                    self.assertEqual(argv[-1], str(copy))
+                    self.assertEqual(copy.read_bytes(), b'shared cache')
+                    self.assertEqual((root / dyld_name.lstrip('/')).read_bytes(), b'dyld')
+                    owned = True
+                    return dict(exit_code=0, timed_out=False, supervisor_reason=None,
+                                supervisor_cleanup={'complete': True},
+                                logs={stream: {'size_bytes': 0} for stream in ('stdout', 'stderr')})
+
+                with (patch.object(Path, 'lstat', native_stat),
+                      patch.object(Path, 'resolve', lambda path, **kw:
+                                   dyld if path == Path(dyld_name) else resolve(path, **kw)),
+                      patch.object(cryptex.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 30)),
+                      patch.object(cryptex.root_case, 'DARWIN_DYLD_SOURCES', (str(dyld),)),
+                      patch.object(cryptex.root_case, 'darwin_cache', return_value=(cache, [member]))):
+                    args = root, 'darwin-arm64', PRIVILEGE, own, cryptex.time.monotonic() + 30
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, failure):
+                            cryptex.stage_native_exit_runtime(*args, prior_members=prior)
+                    else:
+                        self.assertEqual(cryptex.stage_native_exit_runtime(*args, prior_members=prior),
+                                         {'files': 2, 'bytes': 16})
+                self.assertIs(owned, failure is None)
 
     def test_collect_only_runs_after_the_same_sigkill_and_keeps_scratch_when_retirement_is_unknown(self):
-        for outcome in ('other-prior-exit', 'other-live-failure', 'ownership-incomplete', 'observer-incomplete',
-                        'observed'):
+        blocked = ('other-prior-exit', 'other-live-failure', 'native-mount-present', 'native-mount-unproven')
+        for outcome in (*blocked, 'ownership-incomplete', 'observer-incomplete',
+                        'malformed-reason', 'missing-identity', 'observed-unavailable', 'observed-kernel'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp).resolve()
                 scratch, output = base / 'tmp', base / 'results' / 'diagnostic'
@@ -130,11 +357,13 @@ class DarwinNativeExit(unittest.TestCase):
                 root = []
                 calls = []
                 report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
-                privilege = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+                privilege = PRIVILEGE
+                runtime = {'/usr/lib/dyld': {'sha256': '7' * 64, 'size_bytes': 1}}
                 args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
 
                 def prior(_lane, _target, report, _deadline):
                     report['prior_root_node_version_sigkill'] = outcome != 'other-prior-exit'
+                    report['prior_runtime_members'] = runtime
                     return {}, privilege, {}
 
                 def reject_image(_run, work, report, _deadline):
@@ -144,8 +373,12 @@ class DarwinNativeExit(unittest.TestCase):
                 def reject_live(_run, _args, _work, _root, _payload, _privilege, _lock, report, _deadline, **_):
                     code = 'mounted_runtime_unproven' if outcome == 'other-live-failure' else 'live_apfs_source_unproven'
                     report['reason'] = {'code': code}
+                    report['live_apfs'] = {}
+                    if outcome != 'native-mount-unproven':
+                        report['live_apfs']['native_cryptex_os_mount_absent'] = outcome != 'native-mount-present'
 
-                def stage(root, _target, _privilege, run_control, _deadline):
+                def stage(root, _target, _privilege, run_control, _deadline, *, prior_members):
+                    self.assertEqual(prior_members, runtime)
                     run_control('native-exit-cache-ownership', ['/usr/bin/sudo'])
                     return {'files': 2, 'bytes': 5}
 
@@ -158,9 +391,14 @@ class DarwinNativeExit(unittest.TestCase):
                     if name == 'native-exit-observer':
                         self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', str(python), '-I', '-B', '-S', str(helper),
                                                 str(scratch), str(root[0] / 'native-exit-root'), '501', '20'])
-                        data = (b'\nQAPLET_DARWIN_NATIVE_EXIT {"pid":722,"signal":9,"exit_code":null,'
-                                b'"observer_timeout":false,"reason":{"returned_bytes":0,"errno":13},'
-                                b'"stdout_bytes":0,"stderr_bytes":0}\n')
+                        child = CHILD.copy()
+                        if outcome == 'malformed-reason':
+                            child['reason'] = {'returned_bytes': '0', 'errno': errno.EPERM}
+                        if outcome == 'missing-identity':
+                            del child['identity']
+                        if outcome == 'observed-kernel':
+                            child.update(reason=KERNEL, identity=NODE, dropped_node_image_observed=True)
+                        data = observer_receipt(child)
                     logs['stdout'].write_bytes(data)
                     logs['stderr'].touch()
                     complete = not ((name == 'native-exit-cache-ownership' and outcome == 'ownership-incomplete')
@@ -191,15 +429,19 @@ class DarwinNativeExit(unittest.TestCase):
                     cryptex.collect(args, output, report)
                 self.assertIs(report['acceptance_evidence'], False)
                 self.assertEqual(report['status'], 'not_run')
-                if outcome in ('other-prior-exit', 'other-live-failure'):
+                if outcome in blocked:
                     self.assertNotIn('native_exit', report)
                     self.assertNotIn('native-exit-cache-ownership', calls)
-                elif outcome == 'observed':
-                    self.assertTrue(report['native_exit']['child']['same_silent_sigkill'])
+                elif outcome.startswith('observed-'):
+                    self.assertTrue(report['native_exit']['child']['silent_sigkill'])
+                    self.assertIs(report['native_exit']['child']['same_silent_sigkill'], outcome == 'observed-kernel')
                     self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
                 else:
                     self.assertEqual(report['native_exit']['status'], 'not_run')
                     self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
                     self.assertEqual(report['retained_scratch'], str(root[0]))
-                self.assertEqual(root[0].exists(), outcome.endswith('incomplete'))
-                self.assertEqual('native-exit-observer' in calls, outcome in ('observer-incomplete', 'observed'))
+                self.assertEqual(root[0].exists(),
+                                 outcome in ('ownership-incomplete', 'observer-incomplete',
+                                             'malformed-reason', 'missing-identity'))
+                self.assertEqual('native-exit-observer' in calls,
+                                 outcome not in (*blocked, 'ownership-incomplete'))
