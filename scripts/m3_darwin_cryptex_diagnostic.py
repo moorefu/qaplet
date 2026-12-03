@@ -1,0 +1,440 @@
+# SPDX-License-Identifier: MIT
+"""Collect hosted Darwin bootstrap observations after the owned-root lane fails."""
+import argparse
+from itertools import islice
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import stat
+import tempfile
+import time
+from xml.parsers.expat import ExpatError
+
+import m3_cjs_root_metadata as root_case
+import node_oracle
+from startup import ci_facts
+from workflow_support import identity, parse_evidence_json, write_json
+
+
+RUNNERS = {'darwin-arm64': 'macos-15', 'darwin-x64': 'macos-15-intel'}
+PREBOOT = Path('/System/Volumes/Preboot')
+CRYPTEX = PREBOOT / 'Cryptexes/OS'
+CACHE = root_case.CACHE_DIRECTORY.lstrip('/')
+DYLD = root_case.DYLD.lstrip('/')
+SF_RESTRICTED = 0x80000
+HDIUTIL = '/usr/bin/hdiutil'
+DISKUTIL = '/usr/sbin/diskutil'
+DEVICE = r'/dev/disk[0-9]+(?:s[0-9]+)*'
+UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+IMAGE_LIMIT = 8 << 30
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read_reference(path, reference):
+    require(path.is_absolute() and path.resolve(strict=True) == path and stat.S_ISREG(path.lstat().st_mode),
+            f'Expected a physical regular file at {path}')
+    actual = identity(path)
+    require(actual == reference, f'Staged file identity changed at {path}')
+    return actual
+
+
+def unchanged_stat(path, original):
+    current = path.lstat()
+    fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_flags', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+    return all(getattr(current, field) == getattr(original, field) for field in fields)
+
+
+def completed(command):
+    return (command['timed_out'] is False and command['supervisor_reason'] is None
+            and command['supervisor_cleanup']['complete'] is True)
+
+
+def succeeded(command):
+    return completed(command) and command['exit_code'] == 0
+
+
+def stdout(command):
+    return Path(command['stdout_log']).read_bytes()
+
+
+def prior_failure(lane, target, report):
+    lane = lane.resolve(strict=True)
+    path = lane / 'lane.json'
+    receipt = parse_evidence_json(path.read_bytes())
+    report['lane'] = identity(path)
+    require((receipt['schema'], receipt['scope'], receipt['target'], receipt['status'], receipt['formal_m3'])
+            == ('qaplet-m3-ci-lane.v1', root_case.SCOPE, target, 'fail', False)
+            and report['ci'] is not None and receipt['ci'] == report['ci']
+            and receipt['host']['runner_label'] == report['runner'],
+            'Expected the failed CommonJS owned-root lane from this hosted job')
+    root_case.verify_staged_oracle_host(receipt['oracle'], receipt['host'], target)
+    case = lane / root_case.CASE
+    path = case / 'root-observations.json'
+    report['root_observations'] = read_reference(path, receipt['root_observations'])
+    observed = parse_evidence_json(path.read_bytes())
+    command = observed['commands']['root-probe']
+    privilege = {'mode': 'sudo-drop', 'uid': os.getuid(), 'gid': os.getgid()}
+    lock = node_oracle.load(node_oracle.LOCK)
+    oracle = case / 'oracle'
+    require(observed['status'] == 'not_run' and observed['details']['privilege'] == privilege
+            and all('command' not in observed['sides'][side] for side in root_case.SIDES)
+            and root_case.root_probe_argv(oracle, target, privilege, lock['flags']) == command['argv']
+            and command['exit_code'] == -9 and completed(command)
+            and all(command['logs'][stream]['size_bytes'] == 0 for stream in ('stdout', 'stderr')),
+            'The original root probe did not record an unsupervised SIGKILL before either fixture command')
+    inputs = root_case.root_payload('oracle', target, None, [], oracle / 'node')
+    retained = {name: read_reference(oracle / name, observed['sides']['oracle']['after'][name])
+                for name in inputs}
+    oracle_ref = receipt['oracle']['executable']
+    executable = Path(oracle_ref['path'])
+    require(executable == lane / 'oracle/cache/executables' / target / 'node',
+            'Expected the existing staged signed Node executable')
+    read_reference(executable, oracle_ref)
+    for name, source in inputs.items():
+        expected = oracle_ref if name == 'node' else identity(source)
+        require(root_case.fingerprint(retained[name]) == root_case.fingerprint(expected),
+                f'The original owned-root payload differs from its staged input at {name}')
+    return {name: oracle / name for name in inputs}, privilege, lock
+
+
+def capture(output, report, name, argv, timeout=30):
+    command = node_oracle.supervised(argv, output / name, timeout, {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',
+                                                                  'LANG': 'C'},
+                                     256 << 10, 'regular-files', cwd=output)
+    report['commands'][name] = command
+    return command
+
+
+def native_plist(run, name, argv):
+    command = run(name, argv)
+    require(succeeded(command), f'{name} did not complete')
+    return plistlib.loads(stdout(command))
+
+
+def installed_image(run, work, report):
+    data = native_plist(run, 'boot-volume-group', [DISKUTIL, 'info', '-plist', '/System/Volumes/Data'])
+    group = data.get('APFSVolumeGroupID', '')
+    require(re.fullmatch(UUID, group), 'No current APFS volume group UUID')
+    directories = list(islice(PREBOOT.iterdir(), 65))
+    require(len(directories) <= 64, 'The direct Preboot listing exceeds the discovery budget')
+    candidates = [p / 'cryptex1' for p in directories
+                  if re.fullmatch(UUID, p.name) and p.name.casefold() == group.casefold()]
+    require(len(candidates) == 1, 'Expected one direct Preboot directory for the boot volume group')
+    cryptex, = candidates
+    current = cryptex / 'current'
+    candidate = current / 'os.dmg'
+    source = candidate.resolve(strict=True)
+    info = source.lstat()
+    require(cryptex.resolve(strict=True) == cryptex and current.lstat().st_uid == 0
+            and source.is_relative_to(cryptex) and candidate.lstat().st_ino == info.st_ino
+            and candidate.lstat().st_dev == info.st_dev and stat.S_ISREG(info.st_mode)
+            and info.st_uid == 0 and not info.st_mode & 0o022,
+            'The current boot group OS image is not a protected physical regular file')
+    require(0 < info.st_size <= IMAGE_LIMIT and shutil.disk_usage(work).free > info.st_size + (1 << 30),
+            'The current OS image exceeds the bounded workspace budget')
+    image = work / 'os.dmg'
+    # A private copy avoids reuse or detachment of the boot image. Only the
+    # complete disk image is copied, preserving its internal filesystem bytes.
+    shutil.copyfile(source, image)
+    report['image'] = {'selected': str(candidate), 'original': identity(source), 'owned': identity(image)}
+    require(unchanged_stat(source, info) and root_case.fingerprint(report['image']['original'])
+            == root_case.fingerprint(report['image']['owned']), 'The private OS image differs from the installed image')
+    return image
+
+
+def image_entities(run, name, image):
+    info = native_plist(run, name, [HDIUTIL, 'info', '-plist'])
+    matching = [item['system-entities'] for item in info['images'] if item['image-path'] == str(image)]
+    require(len(matching) <= 1, 'Multiple attachments refer to the owned image')
+    return matching[0] if matching else None
+
+
+def devices():
+    return {str(path) for path in Path('/dev').iterdir() if re.fullmatch(DEVICE, str(path))}
+
+
+def owned_mount(entities, mount, baseline_devices, baseline_mount):
+    require(entities is not None, 'The private image has no observed attachment')
+    mounted = [entry for entry in entities if 'mount-point' in entry]
+    require(len(mounted) == 1 and mounted[0]['mount-point'] == str(mount),
+            'The private image did not mount at the exact owned destination')
+    entries = {entry['dev-entry'] for entry in entities}
+    device = mounted[0]['dev-entry']
+    current = root_case.stat_identity(mount)
+    require(all(re.fullmatch(DEVICE, entry) for entry in entries)
+            and not entries & baseline_devices and entries <= devices()
+            and mount.resolve(strict=True) == mount and current[0] != baseline_mount[0],
+            'The private image does not have a distinct new mounted device')
+    return {'path': str(mount), 'device': device, 'entries': sorted(entries), 'stat': current}
+
+
+def mount_options(run, name, owned):
+    command = run(name, ['/sbin/mount'])
+    prefix = f"{owned['device']} on {owned['path']} (".encode()
+    entries = [line[len(prefix):-1].split(b', ') for line in stdout(command).splitlines()
+               if line.startswith(prefix) and line.endswith(b')')]
+    require(succeeded(command) and len(entries) == 1, 'The registered device differs from the observed mount')
+    return entries[0]
+
+
+def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach):
+    try:
+        entries = image_entities(run, 'attachment-before-cleanup', image)
+        if entries is None:
+            require(completed(attach) and attach['exit_code'] != 0
+                    and root_case.stat_identity(mount) == baseline_mount, 'Cannot prove the attachment is absent')
+        else:
+            owned = owned_mount(entries, mount, baseline_devices, baseline_mount)
+            require(report.get('mount', owned) == owned, 'The owned attachment identity changed')
+            mount_options(run, 'mounted-filesystems-before-detach', owned)
+            detach = run('detach', [HDIUTIL, 'detach', owned['device']])
+            if (completed(detach) and detach['exit_code'] != 0
+                    and b'Resource busy' in Path(detach['stderr_log']).read_bytes()):
+                # XNU may retain an unreferenced shared region for two minutes.
+                time.sleep(125)
+                again = image_entities(run, 'attachment-before-detach-retry', image)
+                require(owned_mount(again, mount, baseline_devices, baseline_mount) == owned,
+                        'The owned attachment identity changed before retry')
+                mount_options(run, 'mounted-filesystems-before-detach-retry', owned)
+                detach = run('detach-retry', [HDIUTIL, 'detach', owned['device']])
+            require(succeeded(detach), 'Normal detach did not complete')
+            require(image_entities(run, 'attachment-after-cleanup', image) is None
+                    and not set(owned['entries']) & devices()
+                    and (not mount.exists() or root_case.stat_identity(mount) == baseline_mount),
+                    'The newly attached image is still visible')
+    except (ExpatError, KeyError, OSError, TypeError, ValueError) as error:
+        report['cleanup'] = {'complete': False, 'reason': str(error)}
+    else:
+        report['cleanup'] = {'complete': True}
+
+
+def runtime_member(path, volume, file):
+    info = path.lstat()
+    require(path.resolve(strict=True) == path and info.st_dev == volume
+            and (stat.S_ISREG(info.st_mode) if file else stat.S_ISDIR(info.st_mode)),
+            f'Expected a physical runtime member inside its volume at {path}')
+    return {'path': str(path), 'uid': info.st_uid, 'flags': info.st_flags, 'device': info.st_dev,
+            'inode': info.st_ino, 'size_bytes': info.st_size}
+
+
+def verify_runtime(mount, root, target, report):
+    live = CRYPTEX.resolve(strict=True)
+    cache, live_members = root_case.darwin_cache(target)
+    actual_cache = mount / CACHE
+    require(cache == live / CACHE, 'The existing cache source differs from the installed OS Cryptex')
+    original_device = live.stat().st_dev
+    mounted_device = mount.stat().st_dev
+    runtime = report['runtime'] = {CACHE: {'original': runtime_member(cache, original_device, False),
+                                          'mounted': runtime_member(actual_cache, mounted_device, False)}}
+    names = [path.name for path in live_members]
+    mounted_names = sorted(path.name for path in actual_cache.iterdir()
+                           if root_case.darwin_cache_name(path.name, target))
+    require(names == mounted_names and 0 < len(names) < 64, 'The native shared cache set is incomplete or differs')
+    pairs = [(cache / name, actual_cache / name) for name in names]
+    for original, attached in pairs:
+        runtime[str(attached.relative_to(mount))] = {
+            'original': runtime_member(original, original_device, True),
+            'mounted': runtime_member(attached, mounted_device, True),
+        }
+    require(all(entry['uid'] == 0 for pair in runtime.values() for entry in pair.values()),
+            'The original or mounted cache directory or cache member lacks UID 0')
+    files = [runtime[str(path.relative_to(mount))] for _, path in pairs]
+    require(all(entry['flags'] & SF_RESTRICTED
+                for pair in files for entry in pair.values()),
+            'The original or mounted shared cache member lacks SF_RESTRICTED')
+    require(all(0 < sum(pair[side]['size_bytes'] for pair in files) <= root_case.DARWIN_CACHE_LIMIT
+                for side in ('original', 'mounted')), 'The Darwin runtime exceeds the bounded digest budget')
+    for pair in files:
+        hash_member(pair['original'])
+        hash_member(pair['mounted'])
+        require(root_case.fingerprint(pair['original']) == root_case.fingerprint(pair['mounted']),
+                f"The mounted runtime bytes differ at {pair['mounted']['path']}")
+
+    original = Path(root_case.DYLD).resolve(strict=True)
+    require(str(original) in root_case.DARWIN_DYLD_SOURCES, 'Unexpected original system loader path')
+    loader = report['loader'] = {'original': runtime_member(original, original.stat().st_dev, True)}
+    require(loader['original']['uid'] == 0 and 0 < loader['original']['size_bytes'] <= 16 << 20,
+            'The original system loader ownership or size differs')
+    hash_member(loader['original'])
+    mounted = mount / DYLD
+    alias = root / DYLD
+    alias.parent.mkdir(parents=True)
+    if os.path.lexists(mounted):
+        loader.update(provenance='mounted', mounted=runtime_member(mounted, mounted_device, True))
+        require(loader['mounted']['uid'] == 0 and loader['mounted']['size_bytes'] == loader['original']['size_bytes']
+                and (loader['original']['flags'] & SF_RESTRICTED) == (loader['mounted']['flags'] & SF_RESTRICTED),
+                'The mounted system loader ownership, flags or size differs')
+        hash_member(loader['mounted'])
+        require(root_case.fingerprint(loader['original']) == root_case.fingerprint(loader['mounted']),
+                'The mounted system loader bytes differ from the live loader')
+        verified_alias(alias, mounted)
+    else:
+        # Some OS images supply the shared cache and leave dyld on the system volume.
+        # Preserve the unchanged loader bytes and identify their separate provenance.
+        shutil.copyfile(original, alias)
+        alias.chmod(0o755)
+        loader.update(provenance='copied_installed_loader', reason='mounted_loader_absent',
+                      copied=runtime_member(alias, root.stat().st_dev, True))
+        hash_member(loader['copied'])
+        require(root_case.fingerprint(loader['original']) == root_case.fingerprint(loader['copied']),
+                'The copied system loader bytes differ from the live loader')
+    cache_alias = root / CACHE
+    cache_alias.parent.mkdir(parents=True)
+    verified_alias(cache_alias, actual_cache)
+
+
+def hash_member(entry):
+    path = Path(entry['path'])
+    info = path.lstat()
+    require(runtime_member(path, entry['device'], True) == entry,
+            f'The Darwin runtime identity changed at {path}')
+    entry['sha256'] = identity(path)['sha256']
+    require(unchanged_stat(path, info), f'The Darwin runtime changed while hashing {path}')
+
+
+def verified_alias(alias, mounted):
+    # The relative alias stays inside the owned root and resolves to the mounted vnode.
+    alias.symlink_to(os.path.relpath(mounted, alias.parent), target_is_directory=mounted.is_dir())
+    require(alias.resolve(strict=True) == mounted and alias.samefile(mounted), f'Unexpected alias at {alias}')
+
+
+def controls(run, root, target, privilege, lock, report):
+    prefix = [*root_case.chroot_prefix(target, privilege), str(root)]
+    command = run('root-node-version', [*prefix, '/node', '--version'])
+    report['root_node_version_observed'] = version_observed(command, lock)
+    if report['root_node_version_observed']:
+        command = run('root-probe', root_case.root_probe_argv(root, target, privilege, lock['flags']))
+        report['root_identity_observed'] = (succeeded(command)
+                                            and command['logs']['stderr']['size_bytes'] == 0
+                                            and parse_evidence_json(stdout(command)) == root_case.probe_result(privilege))
+    if completed(command):
+        true = root / 'usr/bin/true'
+        true.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile('/usr/bin/true', true)
+        true.chmod(0o755)
+        verified = run('apple-true-signature', ['/usr/bin/codesign', '--verify', '--strict', '-R=anchor apple', str(true)])
+        if succeeded(verified):
+            run('host-apple-true', [str(true)])
+            run('root-apple-true', [*prefix, '/usr/bin/true'])
+    if not report.get('root_identity_observed'):
+        for name, argv in root_case.darwin_diagnostic_argv(command, root, target, privilege):
+            if name == 'root-probe-system-log':
+                run(name, argv)
+
+
+def version_observed(command, lock):
+    return (succeeded(command) and command['logs']['stderr']['size_bytes'] == 0
+            and stdout(command) == lock['version'].encode() + b'\n')
+
+
+def collect(args, output, report):
+    reason = 'unsupported_runner'
+    work = None
+    try:
+        require(RUNNERS.get(args.target) == args.runner, 'Expected a matching Darwin target and macOS 15 runner')
+        host = node_oracle.measured_host()
+        node_oracle.require_native_host(host, args.target)
+        report['host'] = host
+        report['ci'] = ci_facts()
+        reason = 'prior_sigkill_unproven'
+        inputs, privilege, lock = prior_failure(args.lane, args.target, report)
+
+        def run(name, argv, timeout=30):
+            return capture(output, report, name, argv, timeout)
+
+        reason = 'host_protection_unproven'
+        version = run('os-build', ['/usr/bin/sw_vers'])
+        sip = run('sip-status', ['/usr/bin/csrutil', 'status'])
+        require(succeeded(version) and re.search(rb'(?m)^ProductVersion:\s+15\.', stdout(version))
+                and succeeded(sip) and b'System Integrity Protection status: enabled.' == stdout(sip).strip(),
+                'Could not establish macOS 15 and enabled System Integrity Protection')
+        reason = 'owned_scratch_unavailable'
+        scratch = args.scratch.resolve(strict=True)
+        require(os.environ.get('RUNNER_TEMP') and scratch == Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+                and not scratch.is_relative_to(output.parent) and not output.is_relative_to(scratch),
+                'Expected the hosted scratch directory outside results')
+        work = Path(tempfile.mkdtemp(prefix='m3-cryptex-', dir=scratch))
+        root = work / 'root'
+        payload = report['payload'] = root_case.publish_payload(root, inputs)
+        reason = 'host_node_control_failed'
+        command = run('host-node-version', [str(root / 'node'), '--version'])
+        require(version_observed(command, lock), 'The unchanged copied Node did not start on the host')
+        reason = 'installed_image_unproven'
+        image = installed_image(run, work, report)
+        mount = root / CRYPTEX.relative_to('/')
+        mount.mkdir(parents=True)
+        baseline_mount = root_case.stat_identity(mount)
+        reason = 'attachment_unproven'
+        require(mount.resolve(strict=True) == mount and mount.lstat().st_uid == privilege['uid']
+                and baseline_mount[0] == root.stat().st_dev and not any(mount.iterdir())
+                and image_entities(run, 'attachment-before', image) is None,
+                'Expected a fresh empty physical mount destination and an unattached owned image')
+        baseline_devices = devices()
+        report['cleanup'] = {'complete': False, 'reason': 'Attachment cleanup has not been observed'}
+        attach = None
+        try:
+            attach = run('attach', [HDIUTIL, 'attach', '-readonly', '-owners', 'on', '-nobrowse',
+                                    '-noautoopen', '-noautofsck', '-mountpoint', str(mount), '-plist', str(image)], 150)
+            report['mount'] = owned_mount(image_entities(run, 'attachment-after', image), mount,
+                                          baseline_devices, baseline_mount)
+            require(succeeded(attach), 'The read-only attachment did not complete')
+            attached = plistlib.loads(stdout(attach))['system-entities']
+            require(owned_mount(attached, mount, baseline_devices, baseline_mount) == report['mount'],
+                    'The attachment result does not identify the registered mount')
+            options = mount_options(run, 'mounted-filesystems', report['mount'])
+            require(options[0] == b'apfs' and b'read-only' in options and b'noowners' not in options,
+                    'The exact mounted filesystem did not prove read-only APFS with owners honored')
+            reason = 'mounted_runtime_unproven'
+            verify_runtime(mount, root, args.target, report)
+            reason = 'control_evidence_invalid'
+            controls(run, root, args.target, privilege, lock, report)
+            for name, reference in payload.items():
+                read_reference(root / name, reference)
+            report.update(status='observed', reason=None)
+        finally:
+            if attach is not None:
+                cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach)
+    except (ExpatError, KeyError, OSError, TypeError, ValueError) as error:
+        report['reason'] = {'code': reason, 'detail': str(error)}
+    finally:
+        if work is not None and report.get('cleanup', {}).get('complete', True):
+            try:
+                shutil.rmtree(work)
+            except OSError as error:
+                report['cleanup'] = {'complete': False, 'reason': str(error)}
+        if report.get('cleanup', {}).get('complete') is False:
+            report.update(status='not_run', reason={'code': 'cleanup_unconfirmed', 'prior': report['reason'],
+                                                    'detail': report['cleanup']['reason']}, retained_scratch=str(work))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--target', required=True)
+    parser.add_argument('--runner', required=True)
+    for name in ('lane', 'output', 'scratch'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    report = {'schema': 'qaplet-m3-darwin-cryptex-diagnostic.v1', 'target': args.target, 'runner': args.runner,
+              'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
+    try:
+        collect(args, output, report)
+    finally:
+        write_json(output / 'observations.json', report)
+    reason = report['reason']['code'] if report['reason'] else 'none'
+    loader = report.get('loader', {}).get('provenance', 'none')
+    print(f"Darwin Cryptex diagnostic {report['status']} reason={reason} loader={loader} "
+          f"node_version={report.get('root_node_version_observed', False)} "
+          f"root_identity={report.get('root_identity_observed', False)}")
+    return int(report.get('cleanup', {}).get('complete') is False)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

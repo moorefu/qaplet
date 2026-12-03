@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 import json
 import platform
 from pathlib import Path, PurePosixPath
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -472,6 +473,23 @@ class NativeCjsRootMetadata(unittest.TestCase):
         self.assertIn('--target ${{ matrix.target }}', step['run'])
         self.assertIn('--oracle-receipt out/m3-ci/oracle/acquisition.json', step['run'])
         self.assertNotIn('continue-on-error', step)
+
+    def test_cryptex_diagnostic_rejects_a_mismatched_runner_before_reading_or_staging_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            output = base / 'diagnostic'
+            diagnostic = ROOT / 'scripts/m3_darwin_cryptex_diagnostic.py'
+            result = subprocess.run([sys.executable, str(diagnostic), '--target', 'darwin-arm64',
+                                     '--runner', 'macos-15-intel', '--lane', str(base / 'absent-lane'),
+                                     '--output', str(output), '--scratch', str(base / 'absent-scratch')],
+                                    capture_output=True, timeout=10, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            evidence = json.loads((output / 'observations.json').read_bytes())
+            self.assertEqual(evidence['status'], 'not_run')
+            self.assertEqual(evidence['reason']['code'], 'unsupported_runner')
+            self.assertFalse(evidence['acceptance_evidence'])
+            self.assertEqual(evidence['commands'], {})
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ['diagnostic'])
 
     def test_darwin_system_paths_are_exact_and_receipt_only_cache_does_not_prove_custody(self):
         directory = PurePosixPath('/runner/11-root-metadata')
