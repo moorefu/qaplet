@@ -215,11 +215,11 @@ def mount_options(run, name, owned):
 
 
 def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach, deadline):
+    result = {}
     try:
         entries = image_entities(run, 'attachment-before-cleanup', image)
         if entries is None:
-            require((attach is None or (completed(attach) and attach['exit_code'] != 0))
-                    and mount.resolve(strict=True) == mount and root_case.stat_identity(mount) == baseline_mount
+            require(mount.resolve(strict=True) == mount and root_case.stat_identity(mount) == baseline_mount
                     and not any(mount.iterdir()) and not devices() - baseline_devices,
                     'Cannot prove the attachment is absent')
         else:
@@ -242,10 +242,18 @@ def cleanup(run, report, image, mount, baseline_devices, baseline_mount, attach,
                     and not set(owned['entries']) & devices()
                     and (not mount.exists() or root_case.stat_identity(mount) == baseline_mount),
                     'The newly attached image is still visible')
+        result['attachment_absent'] = True
+        require(attach is not None and type(attach.get('exit_code')) is int
+                and attach.get('supervisor_cleanup', {}).get('complete') is True,
+                'Attach process and group retirement are unconfirmed')
+        if entries is None:
+            require(completed(attach) and attach['exit_code'] != 0,
+                    'The attach receipt does not confirm the observed absence')
     except (ExpatError, KeyError, OSError, TypeError, ValueError) as error:
-        report['cleanup'] = {'complete': False, 'reason': str(error)}
+        result.update(complete=False, reason=str(error))
     else:
-        report['cleanup'] = {'complete': True}
+        result['complete'] = True
+    report['cleanup'] = result
 
 
 def runtime_member(path, volume, file):
@@ -450,7 +458,7 @@ def collect(args, output, report):
             try:
                 shutil.rmtree(work)
             except OSError as error:
-                report['cleanup'] = {'complete': False, 'reason': str(error)}
+                report.setdefault('cleanup', {}).update(complete=False, reason=str(error))
         if report.get('cleanup', {}).get('complete') is False:
             report.update(status='not_run', reason={'code': 'cleanup_unconfirmed', 'prior': report['reason'],
                                                     'detail': report['cleanup']['reason']}, retained_scratch=str(work))

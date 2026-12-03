@@ -494,8 +494,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertEqual(evidence['commands'], {})
             self.assertEqual(sorted(p.name for p in base.iterdir()), ['diagnostic'])
 
-    def test_cryptex_diagnostic_retires_only_a_proven_attachment_after_capture_failure(self):
-        for outcome in ('owned', 'absent', 'ambiguous'):
+    def test_cryptex_diagnostic_preserves_scratch_without_proven_attach_supervisor_cleanup(self):
+        for outcome in ('owned', 'absent', 'ambiguous', 'incomplete', 'unreaped'):
             with self.subTest(outcome=outcome):
                 self.check_cryptex_attachment_cleanup(outcome)
 
@@ -545,9 +545,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 if name == 'attach':
                     mount = Path(argv[argv.index('-mountpoint') + 1])
                     attached = outcome != 'absent'
-                    if outcome != 'deadline':
+                    if outcome == 'deadline':
+                        elapsed = 600
+                    elif outcome not in ('incomplete', 'unreaped'):
                         raise OSError('failed to hash the attach stdout log')
-                    elapsed = 600
                 if name == 'detach':
                     self.assertEqual(argv, [cryptex.HDIUTIL, 'detach', '/dev/disk9'])
                     attached = False
@@ -564,8 +565,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                                 f'/dev/disk9 on {mount} (apfs, read-only)\n'.encode()}.get(name, b'')
                 log = directory.with_suffix('.log')
                 log.write_bytes(data)
-                return {'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True},
-                        'exit_code': 0, 'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
+                return {'timed_out': False, 'supervisor_reason': None,
+                        'supervisor_cleanup': {'complete': not (name == 'attach' and outcome == 'incomplete')},
+                        'exit_code': None if name == 'attach' and outcome == 'unreaped' else 0,
+                        'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
 
             host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})
             with (patch.object(cryptex, 'os', host_os),
@@ -581,22 +584,21 @@ class NativeCjsRootMetadata(unittest.TestCase):
 
             self.assertIn('attachment-before-cleanup', calls)
             self.assertEqual(report['status'], 'not_run')
-            if outcome == 'ambiguous':
-                self.assertTrue(attached)
-                self.assertNotIn('detach', calls)
-                self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
-                self.assertTrue(image.exists())
-            else:
-                self.assertFalse(attached)
-                self.assertEqual('detach' in calls, outcome in ('owned', 'deadline'))
-                self.assertEqual(report['cleanup'], {'complete': True})
+            self.assertEqual(attached, outcome == 'ambiguous')
+            self.assertEqual('detach' in calls, outcome in ('owned', 'incomplete', 'unreaped', 'deadline'))
+            self.assertEqual(report['cleanup']['complete'], outcome == 'deadline')
+            self.assertEqual(report['cleanup'].get('attachment_absent'), None if outcome == 'ambiguous' else True)
+            if outcome == 'deadline':
                 self.assertEqual(report['reason']['code'], 'attachment_unproven')
                 self.assertFalse(image.exists())
-            if outcome == 'deadline':
                 self.assertLess(timeouts['attach'], 150)
                 self.assertNotIn('attachment-after', calls)
                 self.assertEqual(timeouts['detach'], 30)
                 self.assertIn('attachment-after-cleanup', calls)
+            else:
+                self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                self.assertEqual(Path(report['retained_scratch']), image.parent)
+                self.assertTrue(image.exists())
 
     def test_darwin_system_paths_are_exact_and_receipt_only_cache_does_not_prove_custody(self):
         directory = PurePosixPath('/runner/11-root-metadata')
