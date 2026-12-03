@@ -710,7 +710,9 @@ class NativeCjsRootMetadata(unittest.TestCase):
 
     def test_cryptex_live_apfs_preserves_native_result_and_requires_exact_cleanup(self):
         for outcome in ('mounted', 'already-mounted', 'wrong-source', 'snapshot', 'non-block', 'writable-stat',
-                        'ambiguous', 'unreaped', 'deadline', 'original-disappeared', 'nonempty-destination'):
+                        'ambiguous', 'unreaped', 'incomplete-group', 'deadline', 'preexisting-nested',
+                        'original-disappeared', 'original-lost-before-unmount', 'nonempty-destination',
+                        'busy-live-changed', 'busy-private-changed'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp).resolve()
                 scratch = base / 'scratch'
@@ -728,9 +730,16 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 mount = None
                 attached = False
                 original_present = True
+                private_changed = False
+                preexisting = None
                 elapsed = 0
 
-                def blocked_image(_run, _work, observations, _deadline):
+                def blocked_image(_run, work, observations, _deadline):
+                    nonlocal preexisting
+                    if outcome == 'preexisting-nested':
+                        preexisting = work / 'root' / 'System'
+                        preexisting.mkdir()
+                        (preexisting / 'sentinel').touch()
                     observations['image'] = {
                         'guards': {'physical_preboot': True, 'physical_boot_group': False},
                         'preboot_stat': {'uid': 0, 'mode': 0o755, 'kind': 'directory', 'device': 8},
@@ -748,8 +757,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     if path == Path(device):
                         kind = stat.S_IFREG if outcome == 'non-block' else stat.S_IFBLK
                         return SimpleNamespace(**(volume | {'st_mode': kind | 0o640, 'st_rdev': 9324}))
-                    if path == live or (path == mount and attached):
+                    if path == live:
                         return SimpleNamespace(**volume)
+                    if path == mount and attached:
+                        return SimpleNamespace(**(volume | {'st_ctime_ns': volume['st_ctime_ns'] + private_changed}))
                     info = original_lstat(path)
                     # Windows does not expose the fixture's POSIX directory permissions.
                     if os.name == 'nt' and path.is_relative_to(scratch) and stat.S_ISDIR(info.st_mode):
@@ -761,7 +772,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     return path if path == Path(device) else original_resolve(path, strict=strict)
 
                 def supervise(argv, directory, timeout, *_stdio, **_kwargs):
-                    nonlocal attached, mount, elapsed, original_present
+                    nonlocal attached, mount, elapsed, original_present, private_changed
                     name = directory.name
                     exit_code = 0
                     error = b''
@@ -786,11 +797,18 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     elif name == 'unmount-live-apfs':
                         self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)])
                         self.assertTrue(attached)
-                        attached = False
-                        if outcome == 'original-disappeared':
-                            original_present = False
-                        elif outcome == 'nonempty-destination':
-                            (mount / 'unexpected').touch()
+                        if outcome in ('busy-live-changed', 'busy-private-changed'):
+                            exit_code, error = 1, b'umount: Resource busy\n'
+                            original_present = outcome != 'busy-live-changed'
+                            private_changed = outcome == 'busy-private-changed'
+                        else:
+                            attached = False
+                            if outcome == 'original-disappeared':
+                                original_present = False
+                            elif outcome == 'nonempty-destination':
+                                (mount / 'unexpected').touch()
+                    elif name == 'unmount-live-apfs-retry':
+                        self.fail('A changed mount must never trigger a second privileged unmount')
                     elif name.startswith('live-apfs-'):
                         self.assertEqual(argv, ['/sbin/mount'])
                         options = 'apfs, local, read-only, nobrowse'
@@ -799,6 +817,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         mounts = [f'/dev/disk1 on {base} (apfs, local)']
                         if original_present:
                             mounts.append(f'{device} on {live} ({options})')
+                        if preexisting is not None:
+                            mounts.append(f'/dev/disk4s1 on {preexisting} ({options})')
                         if attached:
                             source = '/dev/disk8s1' if outcome == 'wrong-source' else device
                             mounts.append(f'{source} on {mount} ({options})')
@@ -808,10 +828,16 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     out, err = directory.with_suffix('.stdout'), directory.with_suffix('.stderr')
                     out.write_bytes(data)
                     err.write_bytes(error)
+                    retired = exit_code is not None and not (name == 'mount-live-apfs' and outcome == 'incomplete-group')
                     return {'argv': argv, 'timed_out': False, 'supervisor_reason': None,
-                            'supervisor_cleanup': {'complete': exit_code is not None}, 'exit_code': exit_code,
+                            'supervisor_cleanup': {'complete': retired}, 'exit_code': exit_code,
                             'stdout_log': str(out), 'stderr_log': str(err), 'timeout': timeout,
                             'logs': {'stderr': {'size_bytes': len(error)}}}
+
+                def finish_controls(*_args):
+                    nonlocal original_present
+                    if outcome == 'original-lost-before-unmount':
+                        original_present = False
 
                 host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)}, fsdecode=os.fsdecode,
                                           ST_RDONLY=1, statvfs=lambda _: SimpleNamespace(
@@ -821,8 +847,9 @@ class NativeCjsRootMetadata(unittest.TestCase):
                       patch.object(cryptex, 'prior_failure', return_value=({}, privilege, lock)),
                       patch.object(cryptex, 'installed_image', side_effect=blocked_image),
                       patch.object(cryptex, 'verify_runtime') as runtime,
-                      patch.object(cryptex, 'controls') as controls,
+                      patch.object(cryptex, 'controls', side_effect=finish_controls) as controls,
                       patch.object(cryptex.time, 'monotonic', side_effect=lambda: elapsed),
+                      patch.object(cryptex.time, 'sleep'),
                       patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                       patch.object(cryptex.node_oracle, 'require_native_host'),
                       patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise),
@@ -836,15 +863,23 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     self.assertNotIn('mount-live-apfs', commands)
                     self.assertEqual(list(scratch.iterdir()), [])
                     continue
+                if outcome == 'preexisting-nested':
+                    self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                    self.assertNotIn('mount-live-apfs', commands)
+                    self.assertNotIn('unmount-live-apfs', commands)
+                    self.assertEqual([path.name for path in preexisting.iterdir()], ['sentinel'])
+                    continue
                 self.assertIn('mount-live-apfs', commands, report['reason'])
-                played_controls = outcome in ('mounted', 'original-disappeared', 'nonempty-destination')
+                played_controls = outcome in ('mounted', 'original-disappeared', 'original-lost-before-unmount',
+                                              'nonempty-destination', 'busy-live-changed', 'busy-private-changed')
                 self.assertEqual(runtime.called, played_controls)
                 self.assertEqual(controls.called, played_controls)
                 self.assertEqual(report['status'], 'observed' if outcome == 'mounted' else 'not_run')
                 clean = outcome in ('mounted', 'already-mounted', 'deadline')
                 self.assertEqual(report['cleanup']['complete'], clean)
                 self.assertEqual('unmount-live-apfs' in commands, played_controls or outcome == 'deadline')
-                self.assertEqual(attached, outcome in ('ambiguous', 'wrong-source', 'unreaped'))
+                self.assertEqual(attached, outcome in ('ambiguous', 'wrong-source', 'unreaped', 'incomplete-group',
+                                                       'busy-live-changed', 'busy-private-changed'))
                 if clean:
                     self.assertEqual(list(scratch.iterdir()), [])
                     self.assertTrue(report['cleanup']['attachment_absent'])
@@ -858,6 +893,12 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     self.assertEqual(report['reason']['code'], 'live_apfs_mount_unproven')
                     self.assertEqual(receipt['exit_code'], 1)
                     self.assertEqual(Path(receipt['stderr_log']).read_bytes(), b'mount_apfs: Resource busy\n')
+                elif outcome in ('original-disappeared', 'original-lost-before-unmount'):
+                    self.assertTrue(report['cleanup']['attachment_absent'])
+                    self.assertFalse(report['cleanup']['original_live_unchanged'])
+                elif outcome in ('busy-live-changed', 'busy-private-changed'):
+                    self.assertIn('live-apfs-before-cleanup-retry', commands)
+                    self.assertNotIn('unmount-live-apfs-retry', commands)
                 elif outcome == 'deadline':
                     self.assertNotIn('live-apfs-after', commands)
                     self.assertEqual(commands['unmount-live-apfs']['timeout'], 30)

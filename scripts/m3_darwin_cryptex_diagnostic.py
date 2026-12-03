@@ -596,29 +596,50 @@ def apfs_mount_identity(row, parent_device):
 def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline):
     reason = 'live_apfs_source_unproven'
     detail = report['live_apfs'] = {}
+    mount = root / CRYPTEX.relative_to('/')
+
+    def workspace_mounts(rows):
+        return [row for row in rows if row[1].is_relative_to(work) or row[0] == str(mount)]
+
+    def empty_workspace_table(stage):
+        report['cleanup'] = {'complete': False, 'reason': 'An empty private mount namespace is unproven'}
+        rows = native_mount_rows(run, 'live-apfs-' + stage)
+        if workspace_mounts(rows):
+            message = 'An existing mount overlaps the private workspace'
+            report['cleanup']['reason'] = message
+            raise ValueError(message)
+        del report['cleanup']
+        return rows
+
     try:
+        empty_workspace_table('before-destination')
         live_path = live_cryptex_path()
-        work_info = work.lstat()
-        require(work.resolve(strict=True) == work and not work.is_relative_to(PREBOOT)
-                and stat.S_ISDIR(work_info.st_mode) and work_info.st_uid == privilege['uid']
-                and not work_info.st_mode & 0o077,
-                'Expected a physical private workspace for the live APFS diagnostic')
-        mount = root / CRYPTEX.relative_to('/')
-        mount.mkdir(mode=0o700, parents=True)
-        baseline = mount.lstat()
+        try:
+            work_info = work.lstat()
+            require(work.resolve(strict=True) == work and not work.is_relative_to(PREBOOT)
+                    and stat.S_ISDIR(work_info.st_mode) and work_info.st_uid == privilege['uid']
+                    and not work_info.st_mode & 0o077,
+                    'Expected a physical private workspace for the live APFS diagnostic')
 
-        def private_ancestry():
-            identities = []
-            for directory in reversed(mount.parents):
-                if directory.is_relative_to(work):
-                    info = directory.lstat()
-                    require(stat.S_ISDIR(info.st_mode) and info.st_dev == work_info.st_dev
-                            and info.st_uid == privilege['uid'] and not info.st_mode & 0o022,
-                            'Unprotected private APFS destination ancestry')
-                    identities.append((info.st_dev, info.st_ino, info.st_mode, info.st_uid))
-            return identities
+            def private_directory(directory):
+                info = directory.lstat()
+                require(stat.S_ISDIR(info.st_mode) and info.st_dev == work_info.st_dev
+                        and info.st_uid == privilege['uid'] and not info.st_mode & 0o022,
+                        'Unprotected private APFS destination ancestry')
+                return (info.st_dev, info.st_ino, info.st_mode, info.st_uid)
 
-        ancestors = private_ancestry()
+            def private_ancestry():
+                return [private_directory(path) for path in reversed(mount.parents) if path.is_relative_to(work)]
+
+            directory = root
+            for part in mount.relative_to(root).parts:
+                private_directory(directory)
+                directory /= part
+                directory.mkdir(mode=0o700)
+            baseline = mount.lstat()
+            ancestors = private_ancestry()
+        finally:
+            before = empty_workspace_table('before')
 
         def private_empty():
             return (private_ancestry() == ancestors
@@ -626,31 +647,41 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
                     and baseline.st_dev == work_info.st_dev and baseline.st_uid == privilege['uid']
                     and unchanged_stat(mount, baseline) and not any(mount.iterdir()))
 
-        def inspect(read, stage):
-            rows = native_mount_rows(read, 'live-apfs-' + stage)
-            scoped = [row for row in rows if row[1].is_relative_to(work) or row[0] == str(mount)]
-            if stage == 'before' and scoped:
-                report['cleanup'] = {'complete': False, 'reason': 'An existing mount overlaps the private workspace'}
+        def inspect(read, stage, *, rows=None, expected_live=None):
+            if rows is None:
+                rows = native_mount_rows(read, 'live-apfs-' + stage)
+            scoped = workspace_mounts(rows)
             require(private_ancestry() == ancestors and len(scoped) <= 1
                     and all(row[1] == mount and row[0] != str(mount) for row in scoped),
                     'Unexpected mount or ancestry inside the private workspace')
-            exact = [row for row in rows if row[1] == live_path]
-            require(live_cryptex_path() == live_path and len(exact) == 1,
-                    'The kernel did not identify one exact live OS Cryptex mount')
-            live = apfs_mount_identity(exact[0], live_path.parent.lstat().st_dev)
-            require(all(row[1] in (live_path, mount) for row in rows if row[0] == live['device']),
+
+            observation = detail[stage] = {}
+            current = None
+            try:
+                exact = [row for row in rows if row[1] == live_path]
+                require(live_cryptex_path() == live_path and len(exact) == 1,
+                        'The kernel did not identify one exact live OS Cryptex mount')
+                current = apfs_mount_identity(exact[0], live_path.parent.lstat().st_dev)
+            except (OSError, ValueError) as error:
+                if expected_live is None:
+                    raise
+                observation['live_error'] = str(error)
+            observation['live'] = current
+
+            reference = current if expected_live is None else expected_live
+            require(all(row[1] in (live_path, mount) for row in rows if row[0] == reference['device']),
                     'The live APFS device has an unexpected mount destination')
             owned = None
             if scoped:
-                require(scoped[0][0] == live['device'] and 'nobrowse' in scoped[0][2],
+                require(scoped[0][0] == reference['device'] and 'nobrowse' in scoped[0][2],
                         'The private mount does not identify the expected APFS device and options')
                 owned = apfs_mount_identity(scoped[0], baseline.st_dev)
-                require(owned['block_device'] == live['block_device'] and owned['stat'][1] == live['stat'][1],
+                require(owned['block_device'] == reference['block_device'] and owned['stat'][1] == reference['stat'][1],
                         'The private mount does not identify the same volume root as the live Cryptex')
-            detail[stage] = {'live': live, 'private': owned}
-            return live, owned
+            observation['private'] = owned
+            return current, owned
 
-        live, owned = inspect(run, 'before')
+        live, owned = inspect(run, 'before', rows=before)
         require(owned is None and private_empty(), 'Expected a fresh empty physical live APFS destination')
         detail['destination'] = {'path': str(mount), 'unmounted_stat': stat_snapshot(baseline)}
         reason = 'live_apfs_mount_unproven'
@@ -684,8 +715,8 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
 
             result = {}
             try:
-                current, owned = inspect(run_cleanup, 'before-cleanup')
-                require(current == live, 'The original live OS Cryptex mount changed before cleanup')
+                current, owned = inspect(run_cleanup, 'before-cleanup', expected_live=live)
+                result['original_live_unchanged'] = current == live
                 require(attach is not None and type(attach.get('exit_code')) is int
                         and attach.get('supervisor_cleanup', {}).get('complete') is True,
                         'Mount process and group retirement are unconfirmed')
@@ -693,20 +724,28 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
                     require(private_empty() and completed(attach) and attach['exit_code'] != 0,
                             'The mount receipt does not confirm the observed absence')
                 else:
-                    require(report.get('mount', owned) == owned, 'The private mount changed before cleanup')
+                    pinned = report.get('mount')
+                    # A previously proven private mount can be retired if the separate live view is lost.
+                    require((pinned is None and current == live) or pinned == owned,
+                            'The private mount identity is not proven for cleanup')
                     unmount = ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)]
                     detached = run_cleanup('unmount-live-apfs', unmount)
                     if (completed(detached) and detached['exit_code'] != 0
                             and b'Resource busy' in Path(detached['stderr_log']).read_bytes()):
                         remaining(cleanup_deadline, DETACH_RETRY_SECONDS)
                         time.sleep(DETACH_RETRY_SECONDS)
-                        require(inspect(run_cleanup, 'before-cleanup-retry') == (live, owned),
+                        retry = inspect(run_cleanup, 'before-cleanup-retry', expected_live=live)
+                        result['original_live_unchanged'] &= retry[0] == live
+                        require(result['original_live_unchanged'] and retry[1] == owned,
                                 'The live or private mount changed before normal unmount retry')
                         detached = run_cleanup('unmount-live-apfs-retry', unmount)
                     require(succeeded(detached), 'Normal unmount of the private APFS path did not complete')
-                require(inspect(run_cleanup, 'after-cleanup') == (live, None) and private_empty(),
-                        'The original live mount or restored empty private directory could not be proven')
-                result.update(complete=True, attachment_absent=True)
+                current, residue = inspect(run_cleanup, 'after-cleanup', expected_live=live)
+                result['original_live_unchanged'] &= current == live
+                require(residue is None and private_empty(), 'The restored empty private directory could not be proven')
+                result['attachment_absent'] = True
+                require(result['original_live_unchanged'], 'The original live OS Cryptex mount is unproven')
+                result['complete'] = True
             except (KeyError, OSError, TypeError, ValueError) as error:
                 result.update(complete=False, reason=str(error))
             report['cleanup'] = result
