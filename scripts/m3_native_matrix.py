@@ -679,6 +679,8 @@ def collect_oracle(args):
     product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
     executions, statuses = {}, {}
     index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
+    if args.target in m3_exit_finish.UNSETTLED_TARGETS and m3_exit_finish.SUITE in selected:
+        index_inputs["unsettled_acceptance_policy"] = identity(ROOT / m3_exit_finish.UNSETTLED_POLICY)
     for name in selected:
         suite = ROOT / name
         filename = name if name == m3_stream_oracle.SUITE else suite.parent.name + "-" + suite.stem
@@ -1473,6 +1475,15 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     elif suite_name in m3_exit_finish.NATIVE_SUITES:
         require(not historical, "Exit/finish suite requires the current supervisor")
         declared_cases = replay_exit_finish_suite(originals, report_record, receipt, target, frozen_files, suite_name)
+        if suite_name == m3_exit_finish.SUITE and "unsettled_acceptance_policy" in index:
+            source = m3_exit_finish.UNSETTLED_POLICY
+            policy = index["unsettled_acceptance_policy"]
+            checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
+            frozen = identity(originals.product_checkout / source)
+            require(recorded_path(policy["path"]) == checkout / source
+                    and same(policy, frozen) and same(policy, identity(ROOT / source)),
+                    "Custom unsettled acceptance policy differs from the frozen source")
+            originals.file(policy)
     elif suite_name == m3_stream_oracle.SUITE:
         require(not historical, "Stream contracts require the current supervisor")
         checkout = recorded_path(receipt["supervisor_inputs"][0]["path"]).parent.parent
@@ -1874,6 +1885,18 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if custom_unsettled or checkpoint_cli:
             require(all(row[key] == case[key] for key in ("api", "option", "contract")),
                     "CLI receipt differs from the fixed case contract")
+        if custom_unsettled:
+            locked_profile = read(node_oracle.LOCK)["profile"]
+            observed_profile = row["profile"]
+            require(target in m3_exit_finish.UNSETTLED_TARGETS and suite == ROOT / m3_exit_finish.SUITE
+                    and row["id"] == m3_exit_finish.UNSETTLED_CASE
+                    and type(row["contract"]["exit_code"]) is int
+                    and observed_profile == locked_profile
+                    and all(type(observed_profile[key]) is type(value) for key, value in locked_profile.items()),
+                    "Custom unsettled case requires the registered case, target and Oracle profile")
+            require(all(row[key] == [] for key in ("normalizations", "ranges", "allowed", "event_orders",
+                                                   "stream_orders", "stream_json")),
+                    "Custom unsettled case requires exact raw comparisons")
         if derived_fixture is not None:
             path = originals.path(derived_fixture["path"])
             frozen = None
@@ -1932,7 +1955,14 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
         if exit_finish or stream_contract or checkpoint_cli or suite in (ROOT / DIRECTORY_METADATA, ROOT / DIRECTORY_MUTATIONS,
                                     ROOT / PERFORMANCE, ROOT / EXCEPTION_EVENTS):
             for side in (left, right):
-                verify_differential_execution(side["command"])
+                if custom_unsettled:
+                    command = side["command"]
+                    verify_bounded_leader_exit(command, "Custom unsettled case")
+                    if target == "win-x64":
+                        require(command["supervisor_cleanup"]["job_process_ids_before_cleanup"] == [],
+                                "Custom unsettled case retained Windows Job members")
+                else:
+                    verify_differential_execution(side["command"])
         if strict_builtin:
             m3_builtin_capabilities.verify_missing_diagnostics(left, right)
         if suite == ROOT / TIMERS:
@@ -1976,8 +2006,11 @@ def replay_oracle_case(originals, row, case, suite, oracle, cli, suffix, target,
             result.update(status="expected_difference" if status == "expected_difference" else "fail",
                           comparison="mismatch", execution="fail")
             require(row.get("signed_application_code") == result.get("signed_application_code")
-                    and row.get("parity") is result.get("parity"),
-                    "Observed custom unsettled signed code differs")
+                    and (status != "expected_difference" or type(row["signed_application_code"]) is int)
+                    and row.get("parity") is result.get("parity")
+                    and row.get("comparison", "mismatch") == "mismatch"
+                    and row.get("execution", "fail") == "fail",
+                    "Reported custom unsettled comparison, execution, parity or signed code differs")
             result["raw"] = {role: {"exit_code": row[role]["command"]["exit_code"],
                                     "trace": row[role]["files"][case["files"][0]],
                                     **row[role]["command"]["logs"]}
@@ -2514,6 +2547,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
+    has_unsettled_policy = "unsettled_acceptance_policy" in index
+    require(not has_unsettled_policy or (target in m3_exit_finish.UNSETTLED_TARGETS
+            and m3_exit_finish.SUITE in index["suites"] and scope != HISTORICAL_CURRENT_CI_SCOPE),
+            "Custom unsettled acceptance policy is outside its registered Oracle selection")
     row["oracle"] = {"receipt": index_ref, "host": index["host"], "errors": {}, "extra_cases": {}}
     if scope:
         row["oracle"]["scope"] = scope
@@ -2582,7 +2619,14 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
                 "not_run" in statuses and statuses <= {"pass", "not_run"}):
             continue
         required["not_run"].remove(case_id)
-        if statuses == {"pass"}:
+        if has_unsettled_policy and case_id == m3_exit_finish.UNSETTLED_CASE and route == {
+                "suite": m3_exit_finish.SUITE, "cases": [case_id]}:
+            acceptance = m3_exit_finish.unsettled_acceptance(target, results[case_id])
+            if acceptance:
+                required.setdefault("accepted_differences", {})[case_id] = acceptance
+                row["oracle"]["unsettled_acceptance_policy"] = index["unsettled_acceptance_policy"]
+                continue
+        if statuses == {"pass"} and case_id != m3_exit_finish.UNSETTLED_CASE:
             required["pass"].append(case_id)
         else:
             required["nonpassing"][case_id] = results

@@ -1,4 +1,5 @@
 """The native matrix preserves every mandatory target and its open routes."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -1798,7 +1799,7 @@ class NativeDifferentialRouteContract(unittest.TestCase):
 
         return root, row, replay
 
-    def test_custom_unsettled_replay_preserves_the_exact_nonpassing_difference(self):
+    def prepare_unsettled_replay(self):
         from m3_exit_finish import SUITE, UNSETTLED_CASE, native_cases
 
         suite = ROOT / SUITE
@@ -1808,14 +1809,25 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         _, row, replay = self.prepare_raw_replay(suite, UNSETTLED_CASE, outputs, cases=cases,
                                                   fixture_root=ROOT / "tests/fixtures")
         row.update({key: case[key] for key in ("api", "option", "contract", "known_difference")})
-        row.update(status="expected_difference", differences=["stderr"], signed_application_code=-1, parity=False)
+        row.update(id=UNSETTLED_CASE, profile={"module-sync": True, "node-addons": False,
+                                               "unhandled-rejections": "throw"},
+                   status="expected_difference", differences=["stderr"], signed_application_code=-1, parity=False)
+        row.update(dict.fromkeys(("normalizations", "ranges", "allowed", "event_orders", "stream_orders", "stream_json"),
+                                 []))
         for role in ("oracle", "product"):
             command = row[role]["command"]
             command["exit_code"] = 4294967295
+            command["product_cleanup_claimed"] = False
+            command["leader_observation"] = {"running_at_seconds": 0.1, "exited_by_seconds": 0.2}
+            command["supervisor_cleanup"]["job_process_ids_before_cleanup"] = []
             if role == "product":
                 stderr = Path(command["stderr_log"])
                 stderr.write_bytes(b"qaplet: UNSETTLED_ENTRY\n")
                 command["logs"]["stderr"] = identity(stderr)
+        return row, replay
+
+    def test_custom_unsettled_replay_preserves_the_exact_nonpassing_difference(self):
+        row, replay = self.prepare_unsettled_replay()
         result = replay()
         self.assertEqual(result["status"], "expected_difference", result)
         self.assertEqual((result["comparison"], result["execution"], result["parity"]), ("mismatch", "fail", False))
@@ -1824,6 +1836,106 @@ class NativeDifferentialRouteContract(unittest.TestCase):
             self.assertEqual(raw["exit_code"], 4294967295)
             self.assertEqual(raw["stdout"], row[role]["command"]["logs"]["stdout"])
             self.assertEqual(raw["stderr"], row[role]["command"]["logs"]["stderr"])
+
+        for record, field, bad in (
+            (row["profile"], "node-addons", True),
+            (row["profile"], "node-addons", 0),
+            (row, "id", "20-unsettled-zero"),
+            (row, "platform", "darwin-x64"),
+            (row, "normalizations", ["stderr"]),
+            (row, "signed_application_code", -1.0),
+            (row, "parity", True),
+            (row["oracle"], "status", "not_run"),
+            (row["oracle"]["command"], "exit_code", 0),
+            (row["product"]["command"], "timed_out", True),
+            (row["product"]["command"], "product_cleanup_claimed", True),
+            (row["product"]["command"]["supervisor_cleanup"], "retained_processes_before_cleanup", 1),
+            (row["product"]["command"]["supervisor_cleanup"], "job_process_ids_before_cleanup", [103]),
+        ):
+            with self.subTest(field=field):
+                original = record[field]
+                record[field] = bad
+                self.assertEqual(replay()["status"], "invalid")
+                record[field] = original
+
+        for role, stream, raw in (("product", "stderr", b"qaplet: UNSETTLED_ENTRY\nextra\n"),
+                                  ("oracle", "stderr", b"unexpected\n"),
+                                  ("product", "stdout", b"unexpected\n")):
+            with self.subTest(role=role, stream=stream):
+                command = row[role]["command"]
+                log = Path(command[stream + "_log"])
+                original = log.read_bytes()
+                log.write_bytes(raw)
+                command["logs"][stream] = identity(log)
+                self.assertEqual(replay()["status"], "invalid")
+                log.write_bytes(original)
+                command["logs"][stream] = identity(log)
+        trace_record, = row["product"]["files"].values()
+        trace = Path(trace_record["path"])
+        trace.write_bytes(b"before:-1:-1\nexit:0:0\n")
+        row["product"]["files"][trace.name] = identity(trace)
+        self.assertEqual(replay()["status"], "invalid")
+
+    def test_matrix_scores_the_registered_difference_only_for_the_collecting_policy(self):
+        from m3_exit_finish import SUITE, UNSETTLED_CASE, UNSETTLED_DECLARATION, UNSETTLED_POLICY
+        from m3_native_matrix import CI_SUPPLY, MATRIX, WORKLOADS, catalog
+
+        row, replay = self.prepare_unsettled_replay()
+        proof = replay()
+        target = "win-x64"
+        root = Path(row["oracle"]["command"]["cwd"]).parent
+        source = "8b3c9960042c836d5b134b546e3bf9236546c74b"
+        supply, supplier, cli, acquisition, index, selection = (root / name for name in
+            ("handoff.json", "producer.json", "qaplet.com", "acquisition.json", "index.json", "selection.json"))
+        cli.touch()
+        archive = root / "archive.zip"
+        archive.touch()
+        write_json(acquisition, {})
+        write_json(supplier, {"status": "pass", "sdk_recipe": {
+            "git_commit": source, "sha256": "test-recipe", "files": [{**identity(MATRIX), "path": "compat/matrix.json"}],
+        }})
+        handoff = {"schema": CI_SUPPLY, "source": source, "status": "pass", "recipe": "test-recipe",
+                   "input_lock": identity(ROOT / "toolchains/qaplet.lock.json"), "archive": identity(archive),
+                   "supplier": identity(supplier), "primary_artifacts": [identity(cli)]}
+        write_json(supply, handoff)
+        index_doc = {"target": target, "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
+                     "execution_mode": "native", "kernel": "test", "page_size": 4096},
+                     "handoff": identity(supply), "cli": identity(cli), "loader": None,
+                     "acquisition": identity(acquisition), "suites": {SUITE: {}}}
+        inventory = catalog()
+        native = next(slot for slot in inventory["native"] if slot["target"] == target)
+        native["case_ids"] = [UNSETTLED_CASE, "20-hooks"]
+
+        def evaluate_sample(name, outcomes, target_status, accepted):
+            write_json(index, index_doc)
+            write_json(selection, {"schema": "qaplet-m3-native-selection.v1", "handoff": identity(supply),
+                                   "oracle_acquisition": identity(acquisition), "endurance_producer": identity(supplier),
+                                   "native": {target: {"oracle": identity(index), "workloads": dict.fromkeys(WORKLOADS)}}})
+            report = root / (name + ".json")
+            with (
+                patch("m3_native_matrix.catalog", return_value=deepcopy(inventory)),
+                patch("m3_native_matrix.oracle_suite", return_value=outcomes),
+                patch("m3_native_matrix.replay_workload", return_value={"status": "pass"}),
+            ):
+                evaluate(SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None))
+            result = next(item for item in json.loads(report.read_bytes())["native"] if item["target"] == target)
+            self.assertEqual(result["status"], target_status, result)
+            self.assertEqual(result["cases"].get("accepted_differences", {}), accepted)
+            self.assertNotIn(UNSETTLED_CASE, result["cases"]["pass"])
+            return result
+
+        ordinary = {"20-hooks": {"status": "pass"}}
+        paired = {**ordinary, UNSETTLED_CASE: proof}
+        historical = evaluate_sample("historical", paired, "incomplete", {})
+        self.assertEqual(historical["cases"]["nonpassing"][UNSETTLED_CASE], {UNSETTLED_CASE: proof})
+        index_doc["unsettled_acceptance_policy"] = identity(ROOT / UNSETTLED_POLICY)
+        accepted = {UNSETTLED_CASE: {"status": "accepted_difference", "declaration": UNSETTLED_DECLARATION}}
+        current = evaluate_sample("current", paired, "pass", accepted)
+        self.assertEqual(current["oracle"]["expected_differences"][UNSETTLED_CASE], proof)
+        self.assertEqual(current["cases"]["nonpassing"], {})
+        evaluate_sample("missing", ordinary, "incomplete", {})
+        evaluate_sample("misreported-match", {**ordinary, UNSETTLED_CASE: {"status": "pass"}}, "incomplete", {})
+        evaluate_sample("unexpected-neighbor", {**paired, "20-hooks": {"status": "fail"}}, "incomplete", accepted)
 
     def test_checkpoint_replay_requires_real_first_error_and_absent_owned_file(self):
         suite = ROOT / "tests/fixtures/node-checkpoints/oracle-suite.json"

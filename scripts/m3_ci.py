@@ -751,20 +751,17 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
                 and not case.get('c_route') and not case.get('native_route')}
-    # Oracle collection certifies custody of this declared diagnostic difference.
-    # The required compatibility case remains nonpassing in the matrix.
     unsettled = m3_exit_finish.UNSETTLED_CASE
-    differences = {}
-    if unsettled in expected:
-        observed = row['oracle'].get('expected_differences', {}).get(unsettled, {})
-        if (observed.get('status'), observed.get('comparison_status'), observed.get('comparison'),
-                observed.get('execution')) == ('expected_difference', 'expected_difference', 'mismatch', 'fail') \
-                and observed.get('parity') is False:
-            differences[unsettled] = {unsettled: observed}
+    observed = row['oracle'].get('expected_differences', {}).get(unsettled)
+    acceptance = m3_exit_finish.unsettled_acceptance(args.target, observed)
+    differences = {unsettled: acceptance} if acceptance else {}
+    policy = row['oracle'].get('unsettled_acceptance_policy')
     require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
-            not row['oracle']['errors'] and row['cases']['nonpassing'] == differences and
-            expected and set(row['cases']['pass']) == expected - {unsettled} and
-            (unsettled not in expected or unsettled in differences),
+            not row['oracle']['errors'] and not row['cases']['nonpassing'] and
+            row['cases'].get('accepted_differences', {}) == differences and
+            (observed is None or (acceptance and policy == identity(ROOT / m3_exit_finish.UNSETTLED_POLICY))) and
+            differences.keys() == expected & {unsettled} and
+            expected and set(row['cases']['pass']) == expected - differences.keys(),
             'Native Oracle original replay did not reproduce all selected public contracts')
     suites = row['oracle']['replayed_suites']
     require(set(suites) == selected and all(

@@ -365,12 +365,21 @@ def replay_target_matrix(output, supply, handoff, target, provider, native, pref
     errors.update({mode: item["reason"] for mode, item in row["workloads"].items()
                    if item["status"] == "invalid"})
     unsettled = matrix.m3_exit_finish.UNSETTLED_CASE
-    difference = row.get("oracle", {}).get("expected_differences", {}).get(unsettled)
-    if difference:
-        require((difference["status"], difference["comparison"], difference["execution"]) ==
-                ("expected_difference", "mismatch", "fail") and difference["parity"] is False and
-                unsettled in row["cases"]["nonpassing"] and unsettled not in row["cases"]["pass"],
-                "The unsettled diagnostic must retain nonpassing parity and failed execution")
+    oracle = row.get("oracle", {})
+    cases = row["cases"]
+    difference = oracle.get("expected_differences", {}).get(unsettled)
+    accepted = cases.get("accepted_differences", {})
+    if accepted or difference is not None:
+        acceptance = matrix.m3_exit_finish.unsettled_acceptance(target, difference)
+        require(acceptance and unsettled not in cases["pass"] and unsettled not in cases["not_run"],
+                "The unsettled diagnostic must retain mismatched parity and failed execution")
+        if accepted:
+            require(accepted == {unsettled: acceptance} and oracle.get("unsettled_acceptance_policy")
+                    and unsettled not in cases["nonpassing"],
+                    "The unsettled acceptance must agree with the registered raw difference")
+        else:
+            require(cases["nonpassing"].get(unsettled) == {unsettled: difference},
+                    "The historical unsettled observation must remain nonpassing")
     invalid = [case for case, outcome in row["cases"]["nonpassing"].items() if invalid_case(outcome)]
     if invalid:
         errors["invalid_cases"] = invalid

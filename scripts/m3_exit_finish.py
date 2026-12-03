@@ -18,6 +18,7 @@ UNSETTLED_FIXTURE = "node-finish/" + OBSERVED_DIFFERENCE
 UNSETTLED_SOURCE = f"{FIXTURE_ROOT}/{UNSETTLED_FIXTURE}"
 UNSETTLED_DECLARATION = "20-node-process-unsettled-custom-diagnostic"
 UNSETTLED_TARGETS = ("linux-x64", "win-x64")
+UNSETTLED_POLICY = "scripts/m3_exit_finish.py"
 DRIVERS = ("scripts/node_exit_acceptance.py", "scripts/node_finish_acceptance.py")
 LISTENER_CASES = ["19-exit-listeners", "19-listener-order", "19-listener-nested", "19-listener-code"]
 WARNING = {
@@ -54,7 +55,10 @@ def native_cases(template, target, *, include_unsettled=False):
         if case["id"] == UNSETTLED_CASE:
             declaration, = (entry for entry in node_oracle.load(node_oracle.ROOT / "compat/matrix.json")["entries"]
                             if entry["id"] == UNSETTLED_DECLARATION)
-            if (declaration["platforms"] != list(UNSETTLED_TARGETS) or
+            if (declaration["module"] != "node:process" or
+                    declaration["path"] != "exitCode.unsettledNonzeroDiagnostic" or
+                    declaration["profiles"] != ["qaplet-node-initial"] or
+                    declaration["platforms"] != list(UNSETTLED_TARGETS) or
                     declaration["cases"] != [UNSETTLED_CASE] or
                     (declaration["status"], declaration["execution"]) != ("partial", "fail")):
                 raise ValueError("Custom unsettled difference differs from the registered capability")
@@ -62,6 +66,24 @@ def native_cases(template, target, *, include_unsettled=False):
             case["known_difference"] = declaration["difference"]
         cases.append(case)
     return cases
+
+
+def unsettled_acceptance(target, result):
+    if (target in UNSETTLED_TARGETS and isinstance(result, dict)
+            and (result.get("status"), result.get("comparison_status"), result.get("comparison"),
+                 result.get("execution")) == ("expected_difference", "expected_difference", "mismatch", "fail")
+            and result.get("parity") is False and result.get("differences") == ["stderr"]
+            and type(result.get("signed_application_code")) is int and result["signed_application_code"] == -1):
+        raw = result.get("raw")
+        exit_code = 0xffffffff if target == "win-x64" else 0xff
+        if isinstance(raw, dict) and raw.keys() == {"oracle", "product"} and all(
+                isinstance(side, dict) and side.keys() == {"exit_code", "trace", "stdout", "stderr"}
+                and type(side["exit_code"]) is int and side["exit_code"] == exit_code
+                and all(isinstance(side[leaf], dict) and {"path", "sha256", "size_bytes"} <= side[leaf].keys()
+                        for leaf in ("trace", "stdout", "stderr"))
+                for side in raw.values()):
+            return {"status": "accepted_difference", "declaration": UNSETTLED_DECLARATION}
+    return None
 
 
 def resolved_suite(cases, checkout):
