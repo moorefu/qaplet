@@ -2,7 +2,6 @@
 """Guard native CommonJS root metadata coverage."""
 from contextlib import contextmanager, nullcontext
 import json
-import os
 import platform
 from pathlib import Path, PurePosixPath
 import plistlib
@@ -568,7 +567,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 return {'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True},
                         'exit_code': 0, 'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
 
-            with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+            host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})
+            with (patch.object(cryptex, 'os', host_os),
                   patch.object(cryptex.time, 'monotonic', side_effect=lambda: elapsed),
                   patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                   patch.object(cryptex.node_oracle, 'require_native_host'),
