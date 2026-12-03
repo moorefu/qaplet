@@ -669,7 +669,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                           patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                           patch.object(cryptex.node_oracle, 'require_native_host'),
                           patch.object(cryptex, 'prior_failure', return_value=({}, {}, {})),
-                          patch.object(cryptex, 'capture'),
+                          patch.object(cryptex, 'capture', return_value={
+                              'exit_code': 0, 'supervisor_cleanup': {'complete': True}}),
                           patch.object(cryptex, 'succeeded', return_value=True),
                           patch.object(cryptex, 'stdout', return_value=b'ProductVersion: 15.8.2\n'),
                           patch.object(cryptex, 'version_observed', return_value=True),
@@ -713,7 +714,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         'ambiguous', 'unreaped', 'incomplete-group', 'deadline', 'preexisting-nested',
                         'ambiguous-native-mount-row', 'original-disappeared', 'original-lost-before-unmount',
                         'nonempty-destination', 'busy-live-changed', 'busy-live-moved', 'busy-private-changed',
-                        'busy-unpinned-live-changed'):
+                        'busy-unpinned-live-changed', 'control-incomplete'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp).resolve()
                 scratch = base / 'scratch'
@@ -725,7 +726,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 owner = scratch.stat().st_uid
                 args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
                 privilege = {'uid': owner}
-                lock = {'version': 'v24.21.0'}
+                lock = {'version': 'v24.21.0', 'flags': []}
                 report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
                 device = '/dev/disk9s1'
                 mount = None
@@ -780,7 +781,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     data = b''
                     if name == 'os-build':
                         data = b'ProductVersion: 15.8.2\n'
-                    elif name == 'host-node-version':
+                    elif name in ('host-node-version', 'root-node-version'):
                         data = b'v24.21.0\n'
                     elif name == 'mount-live-apfs':
                         mount = Path(argv[-1])
@@ -840,16 +841,21 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     out, err = directory.with_suffix('.stdout'), directory.with_suffix('.stderr')
                     out.write_bytes(data)
                     err.write_bytes(error)
-                    retired = exit_code is not None and not (name == 'mount-live-apfs' and outcome == 'incomplete-group')
+                    retired = exit_code is not None and (name, outcome) not in (
+                        ('mount-live-apfs', 'incomplete-group'), ('root-probe', 'control-incomplete'))
                     return {'argv': argv, 'timed_out': False, 'supervisor_reason': None,
                             'supervisor_cleanup': {'complete': retired}, 'exit_code': exit_code,
                             'stdout_log': str(out), 'stderr_log': str(err), 'timeout': timeout,
                             'logs': {'stderr': {'size_bytes': len(error)}}}
 
-                def finish_controls(*_args):
+                real_controls = cryptex.controls
+
+                def finish_controls(*control_args):
                     nonlocal original_present
                     if outcome == 'original-lost-before-unmount':
                         original_present = False
+                    if outcome == 'control-incomplete':
+                        real_controls(*control_args)
 
                 host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)}, fsdecode=os.fsdecode,
                                           ST_RDONLY=1, statvfs=lambda _: SimpleNamespace(
@@ -860,6 +866,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
                       patch.object(cryptex, 'installed_image', side_effect=blocked_image),
                       patch.object(cryptex, 'verify_runtime') as runtime,
                       patch.object(cryptex, 'controls', side_effect=finish_controls) as controls,
+                      patch.object(root_metadata, 'chroot_prefix', return_value=['/usr/bin/sudo', 'chroot']),
                       patch.object(cryptex.time, 'monotonic', side_effect=lambda: elapsed),
                       patch.object(cryptex.time, 'sleep'),
                       patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
@@ -885,6 +892,16 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         self.assertEqual(report['reason']['prior']['detail'], 'Unrecognized native mount table entry')
                     continue
                 self.assertIn('mount-live-apfs', commands, report['reason'])
+                if outcome == 'control-incomplete':
+                    self.assertTrue(commands['mount-live-apfs']['supervisor_cleanup']['complete'])
+                    self.assertFalse(commands['root-probe']['supervisor_cleanup']['complete'])
+                    self.assertNotIn('unmount-live-apfs', commands)
+                    self.assertTrue(attached)
+                    self.assertEqual(report['status'], 'not_run')
+                    self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                    self.assertIn('root-probe', report['reason']['detail'])
+                    self.assertTrue(Path(report['retained_scratch']).is_dir())
+                    continue
                 played_controls = outcome in ('mounted', 'original-disappeared', 'original-lost-before-unmount',
                                               'nonempty-destination', 'busy-live-changed', 'busy-live-moved',
                                               'busy-private-changed')
@@ -936,6 +953,14 @@ class NativeCjsRootMetadata(unittest.TestCase):
     def test_cryptex_diagnostic_reserves_cleanup_when_work_exhausts_its_deadline(self):
         self.check_cryptex_attachment_cleanup('deadline')
 
+    def test_cryptex_diagnostic_preserves_scratch_without_proven_control_cleanup(self):
+        for outcome in ('host-node-incomplete', 'control-capture-failed'):
+            with self.subTest(outcome=outcome):
+                self.check_cryptex_attachment_cleanup(outcome)
+
+    def test_cryptex_diagnostic_removes_scratch_after_retired_host_control_failure(self):
+        self.check_cryptex_attachment_cleanup('host-node-retired-failure')
+
     def test_cryptex_diagnostic_runs_with_the_runner_sip_setting(self):
         for observed in (
             b'System Integrity Protection status: enabled.\n',
@@ -956,7 +981,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
             output.mkdir(parents=True)
             args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
             privilege = {'uid': scratch.stat().st_uid}
-            lock = {'version': 'v24.21.0'}
+            lock = {'version': 'v24.21.0', 'flags': []}
             report = {'status': 'not_run', 'reason': None, 'commands': {}}
             attached = False
             calls = []
@@ -992,28 +1017,38 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     attached = outcome != 'absent'
                     if outcome == 'deadline':
                         elapsed = 600
-                    elif outcome not in ('incomplete', 'unreaped'):
+                    elif outcome not in ('incomplete', 'unreaped', 'control-capture-failed'):
                         raise OSError('failed to hash the attach stdout log')
+                if name == 'root-probe' and outcome == 'control-capture-failed':
+                    raise OSError('failed to hash the root probe stdout log')
                 if name == 'detach':
                     self.assertEqual(argv, [cryptex.HDIUTIL, 'detach', '/dev/disk9'])
                     attached = False
-                if name.startswith('attachment-'):
+                if name == 'attach' or name.startswith('attachment-'):
                     entries = [{'dev-entry': '/dev/disk9',
                                 'mount-point': str(mount if outcome != 'ambiguous' else base / 'other')}]
-                    data = plistlib.dumps({'images': [{'image-path': str(image), 'system-entities': entries}]
-                                                        if attached else []})
+                    data = plistlib.dumps({'system-entities': entries} if name == 'attach' else {
+                        'images': [{'image-path': str(image), 'system-entities': entries}] if attached else []})
                 else:
                     data = {'os-build': b'ProductName:\t\tmacOS\nProductVersion:\t\t15.8.2\n'
                                         b'BuildVersion:\t\t24H232\n',
                             'sip-status': sip_stdout,
                             'host-node-version': b'v24.21.0\n',
+                            'root-node-version': b'v24.21.0\n',
+                            'mounted-filesystems': f'/dev/disk9 on {mount} (apfs, read-only)\n'.encode(),
                             'mounted-filesystems-before-detach':
                                 f'/dev/disk9 on {mount} (apfs, read-only)\n'.encode()}.get(name, b'')
                 log = directory.with_suffix('.log')
                 log.write_bytes(data)
+                exit_code = 0
+                if name == 'attach' and outcome == 'unreaped':
+                    exit_code = None
+                if name == 'host-node-version' and outcome == 'host-node-retired-failure':
+                    exit_code = -9
                 return {'argv': argv, 'timed_out': False, 'supervisor_reason': None,
-                        'supervisor_cleanup': {'complete': not (name == 'attach' and outcome == 'incomplete')},
-                        'exit_code': None if name == 'attach' and outcome == 'unreaped' else 0,
+                        'supervisor_cleanup': {'complete': (name, outcome) not in (
+                            ('attach', 'incomplete'), ('host-node-version', 'host-node-incomplete'))},
+                        'exit_code': exit_code,
                         'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
 
             host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})
@@ -1024,6 +1059,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                   patch.object(cryptex, 'prior_failure', return_value=({}, privilege, lock)),
                   patch.object(cryptex, 'installed_image', side_effect=installed),
                   patch.object(cryptex, 'devices', side_effect=device_names),
+                  patch.object(cryptex, 'verify_runtime'),
+                  patch.object(root_metadata, 'chroot_prefix', return_value=['/usr/bin/sudo', 'chroot']),
                   patch.object(root_metadata, 'stat_identity', side_effect=mount_stat),
                   patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise)):
                 cryptex.collect(args, output, report)
@@ -1031,6 +1068,26 @@ class NativeCjsRootMetadata(unittest.TestCase):
             sip = report['commands']['sip-status']
             self.assertEqual(sip['argv'], ['/usr/bin/csrutil', 'status'])
             self.assertEqual(Path(sip['stdout_log']).read_bytes(), sip_stdout)
+            if outcome == 'host-node-retired-failure':
+                self.assertNotIn('attach', calls)
+                self.assertEqual(report['reason']['code'], 'host_node_control_failed')
+                self.assertEqual(list(scratch.iterdir()), [])
+                return
+            if outcome in ('host-node-incomplete', 'control-capture-failed'):
+                name = 'host-node-version' if outcome == 'host-node-incomplete' else 'root-probe'
+                self.assertIn(name, calls)
+                self.assertNotIn('detach', calls)
+                self.assertEqual(report['status'], 'not_run')
+                self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                self.assertIn(name, report['reason']['detail'])
+                self.assertTrue(Path(report['retained_scratch']).is_dir())
+                if outcome == 'host-node-incomplete':
+                    self.assertNotIn('attach', calls)
+                else:
+                    self.assertTrue(report['commands']['attach']['supervisor_cleanup']['complete'])
+                    self.assertNotIn(name, report['commands'])
+                    self.assertTrue(attached)
+                return
             self.assertIn('attachment-before-cleanup', calls, report['reason'])
             self.assertEqual(report['status'], 'not_run')
             self.assertEqual(attached, outcome == 'ambiguous')

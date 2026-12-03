@@ -593,7 +593,8 @@ def apfs_mount_identity(row, parent_device):
             'block_device': {'kind': 'block', 'stat': stat_snapshot(disk), 'rdev': disk.st_rdev}}
 
 
-def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline):
+def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline,
+                       *, run_control, require_control_retirement):
     reason = 'live_apfs_source_unproven'
     detail = report['live_apfs'] = {}
     mount = root / CRYPTEX.relative_to('/')
@@ -704,7 +705,7 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
             require(inspect(run, 'after-runtime') == (live, owned),
                     'The live or private mount changed while verifying the runtime')
             reason = 'control_evidence_invalid'
-            controls(run, root, args.target, privilege, lock, report)
+            controls(run_control, root, args.target, privilege, lock, report)
             for name, reference in payload.items():
                 read_reference(root / name, reference, work_deadline)
             require(inspect(run, 'after-controls') == (live, owned),
@@ -718,6 +719,7 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
 
             result = {}
             try:
+                require_control_retirement()
                 current, owned = inspect(run_cleanup, 'before-cleanup', expected_live=live)
                 result['original_live_unchanged'] = current == live
                 require(attach is not None and type(attach.get('exit_code')) is int
@@ -760,6 +762,7 @@ def collect(args, output, report):
     work_deadline = time.monotonic() + WORK_SECONDS
     reason = 'unsupported_runner'
     work = None
+    control_retirement_error = None
     try:
         require(RUNNERS.get(args.target) == args.runner, 'Expected a matching Darwin target and macOS 15 runner')
         host = node_oracle.measured_host()
@@ -771,6 +774,20 @@ def collect(args, output, report):
 
         def run(name, argv, timeout=30, *, deadline=work_deadline):
             return capture(output, report, name, argv, min(timeout, remaining(deadline, COMMAND_RESERVE_SECONDS)))
+
+        def run_control(name, argv):
+            nonlocal control_retirement_error
+            # Capture may raise after launching a process that uses the private root.
+            control_retirement_error = f'{name} process and group retirement are unconfirmed'
+            command = run(name, argv)
+            receipt = command.get('supervisor_cleanup')
+            require(type(command.get('exit_code')) is int and isinstance(receipt, dict)
+                    and receipt.get('complete') is True, control_retirement_error)
+            control_retirement_error = None
+            return command
+
+        def require_control_retirement():
+            require(control_retirement_error is None, control_retirement_error)
 
         reason = 'host_version_unproven'
         version = run('os-build', ['/usr/bin/sw_vers'])
@@ -788,7 +805,7 @@ def collect(args, output, report):
         remaining(work_deadline)
         payload = report['payload'] = root_case.publish_payload(root, inputs)
         reason = 'host_node_control_failed'
-        command = run('host-node-version', [str(root / 'node'), '--version'])
+        command = run_control('host-node-version', [str(root / 'node'), '--version'])
         require(version_observed(command, lock), 'The unchanged copied Node did not start on the host')
         reason = 'installed_image_unproven'
         try:
@@ -796,7 +813,8 @@ def collect(args, output, report):
         except ValueError:
             if not live_apfs_eligible(report.get('image', {})):
                 raise
-            diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline)
+            diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline,
+                               run_control=run_control, require_control_retirement=require_control_retirement)
             return
         mount = root / CRYPTEX.relative_to('/')
         mount.mkdir(parents=True)
@@ -824,7 +842,7 @@ def collect(args, output, report):
             reason = 'mounted_runtime_unproven'
             verify_runtime(mount, root, args.target, report, work_deadline)
             reason = 'control_evidence_invalid'
-            controls(run, root, args.target, privilege, lock, report)
+            controls(run_control, root, args.target, privilege, lock, report)
             for name, reference in payload.items():
                 read_reference(root / name, reference, work_deadline)
             remaining(work_deadline)
@@ -837,10 +855,13 @@ def collect(args, output, report):
             def run_cleanup(name, argv, timeout=30):
                 return run(name, argv, timeout, deadline=cleanup_deadline)
 
-            cleanup(run_cleanup, report, image, mount, baseline_devices, baseline_mount, attach, cleanup_deadline)
+            if control_retirement_error is None:
+                cleanup(run_cleanup, report, image, mount, baseline_devices, baseline_mount, attach, cleanup_deadline)
     except (ExpatError, KeyError, OSError, TypeError, ValueError) as error:
         report['reason'] = {'code': reason, 'detail': str(error)}
     finally:
+        if control_retirement_error is not None:
+            report.setdefault('cleanup', {}).update(complete=False, reason=control_retirement_error)
         if work is not None and report.get('cleanup', {}).get('complete', True):
             try:
                 shutil.rmtree(work)
