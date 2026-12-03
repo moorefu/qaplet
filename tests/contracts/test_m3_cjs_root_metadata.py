@@ -2,12 +2,14 @@
 """Guard native CommonJS root metadata coverage."""
 from contextlib import contextmanager, nullcontext
 import json
+import os
 import platform
 from pathlib import Path, PurePosixPath
 import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -493,6 +495,112 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertFalse(evidence['acceptance_evidence'])
             self.assertEqual(evidence['commands'], {})
             self.assertEqual(sorted(p.name for p in base.iterdir()), ['diagnostic'])
+
+    @contextmanager
+    def cryptex_image_fixture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            preboot = base / 'Preboot'
+            group = '9F2FF5E7-4B69-475B-B295-183ED7AF3A36'
+            cryptex_dir = preboot / group / 'cryptex1'
+            current = cryptex_dir / 'installed'
+            current.mkdir(parents=True)
+            for directory in (preboot, preboot / group, cryptex_dir, current):
+                directory.chmod(0o755)
+            (cryptex_dir / 'current').symlink_to(current.name, target_is_directory=True)
+            source = current / 'installed.dmg'
+            source.write_bytes(b'full installed image')
+            source.chmod(0o644)
+            alias = current / 'os.dmg'
+            alias.symlink_to(source.name)
+            work = base / 'work'
+            work.mkdir(mode=0o700)
+            plist = base / 'boot-volume-group.plist'
+            plist.write_bytes(plistlib.dumps({'APFSVolumeGroupID': group}))
+            receipt = {'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True},
+                       'exit_code': 0, 'stdout_log': str(plist)}
+            report = {}
+
+            def select():
+                with patch.object(cryptex, 'PREBOOT', preboot):
+                    return cryptex.installed_image(lambda _name, _argv: receipt, work, report, time.monotonic() + 10)
+
+            yield SimpleNamespace(preboot=preboot, cryptex_dir=cryptex_dir, source=source, alias=alias,
+                                  select=select, work=work, report=report)
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
+    def test_cryptex_image_copies_an_installer_owned_leaf_alias_inside_the_boot_group(self):
+        with self.cryptex_image_fixture() as fixture:
+            image = fixture.select()
+            self.assertEqual(image, fixture.work / 'os.dmg')
+            self.assertEqual(image.read_bytes(), b'full installed image')
+            observed = fixture.report['image']
+            self.assertEqual(observed['selected'], str(fixture.cryptex_dir / 'current/os.dmg'))
+            self.assertEqual(observed['canonical'], str(fixture.source))
+            self.assertEqual((observed['selected_stat']['kind'], observed['selected_stat']['uid']), ('symlink', 0))
+            self.assertEqual((observed['source_stat']['kind'], observed['source_stat']['mode']), ('regular', 0o644))
+            self.assertTrue(observed['guards']['before_copy'])
+            self.assertTrue(observed['guards']['after_copy'])
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
+    def test_cryptex_image_refuses_an_unproven_leaf_before_copy(self):
+        for kind, failed_guard in (('outside', 'source_path_proven'), ('writable', 'source_protected_mode'),
+                                   ('symlink_chain', 'source_regular'), ('non_root_alias', 'selected_root_owned'),
+                                   ('non_root_source', 'source_root_owned'), ('directory_suffix', 'source_path_proven'),
+                                   ('workspace', 'private_workspace')):
+            with self.subTest(kind=kind), self.cryptex_image_fixture() as fixture:
+                if kind == 'outside':
+                    outside = fixture.preboot / 'outside.dmg'
+                    outside.write_bytes(b'another image on the same Preboot filesystem')
+                    outside.chmod(0o644)
+                    fixture.alias.unlink()
+                    fixture.alias.symlink_to(outside)
+                elif kind == 'writable':
+                    fixture.source.chmod(0o664)
+                elif kind == 'symlink_chain':
+                    target = fixture.source.with_name('target.dmg')
+                    fixture.source.rename(target)
+                    fixture.source.symlink_to(target.name)
+                elif kind == 'non_root_alias':
+                    os.chown(fixture.alias, 1, 0, follow_symlinks=False)
+                elif kind == 'non_root_source':
+                    os.chown(fixture.source, 1, 0)
+                elif kind == 'directory_suffix':
+                    fixture.alias.unlink()
+                    fixture.alias.symlink_to(fixture.source.name + '/')
+                else:
+                    fixture.work.chmod(0o775)
+
+                with self.assertRaisesRegex(ValueError, 'protected physical regular file|physical private workspace'):
+                    fixture.select()
+                self.assertFalse((fixture.work / 'os.dmg').exists())
+                self.assertIs(fixture.report['image']['guards'][failed_guard], False)
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
+    def test_cryptex_image_refuses_an_installed_identity_changed_during_copy(self):
+        for kind in ('alias', 'source'):
+            with self.subTest(kind=kind), self.cryptex_image_fixture() as fixture:
+                replacement = fixture.source.with_name('replacement.dmg')
+                replacement.write_bytes(b'another protected image')
+                replacement.chmod(0o644)
+                original = cryptex.bounded_identity
+
+                def copy_with_installer_change(path, deadline, **options):
+                    identity = original(path, deadline, **options)
+                    if options.get('copy_to') is not None:
+                        if kind == 'alias':
+                            fixture.alias.unlink()
+                            fixture.alias.symlink_to(replacement.name)
+                        else:
+                            replacement.replace(fixture.source)
+                    return identity
+
+                with patch.object(cryptex, 'bounded_identity', side_effect=copy_with_installer_change):
+                    with self.assertRaisesRegex(ValueError, 'changed around the private copy'):
+                        fixture.select()
+                observed = fixture.report['image']
+                self.assertIs(observed['guards']['before_copy'], True)
+                self.assertIs(observed['guards']['after_copy'], False)
 
     def test_cryptex_diagnostic_preserves_scratch_without_proven_attach_supervisor_cleanup(self):
         for outcome in ('owned', 'absent', 'ambiguous', 'incomplete', 'unreaped'):

@@ -51,19 +51,46 @@ def remaining(deadline, reserve=0):
     return seconds
 
 
-def bounded_identity(path, deadline, *, copy_to=None):
+def open_installed_image(path, flags):
+    parts = Path(path).relative_to(PREBOOT).parts
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(PREBOOT, directory_flags)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def bounded_identity(path, deadline, *, copy_to=None, expected=None):
     value = hashlib.sha256()
     destination = copy_to.open('xb') if copy_to is not None else nullcontext()
-    with destination as target, path.open('rb') as source:
+    opener = open_installed_image if expected is not None else None
+    size = 0
+    with destination as target, open(path, 'rb', opener=opener) as source:
+        if expected is not None:
+            require(stat_snapshot(os.fstat(source.fileno())) == stat_snapshot(expected),
+                    'The installed OS image changed before reading')
         while True:
             remaining(deadline)
             block = source.read(1 << 20)
             if not block:
                 break
+            size += len(block)
+            if expected is not None:
+                require(size <= expected.st_size, 'The installed OS image grew while reading')
             value.update(block)
             if target is not None:
                 target.write(block)
+        if expected is not None:
+            require(size == expected.st_size and stat_snapshot(os.fstat(source.fileno())) == stat_snapshot(expected),
+                    'The installed OS image changed while reading')
     remaining(deadline)
+    if expected is not None:
+        return {'path': str(path), 'size_bytes': size, 'sha256': value.hexdigest()}
     return {'path': str(path.resolve()), 'size_bytes': path.stat().st_size, 'sha256': value.hexdigest()}
 
 
@@ -75,10 +102,13 @@ def read_reference(path, reference, deadline):
     return actual
 
 
+def stat_snapshot(info):
+    fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+    return tuple(getattr(info, field) for field in fields) + (getattr(info, 'st_flags', None),)
+
+
 def unchanged_stat(path, original):
-    current = path.lstat()
-    fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_flags', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
-    return all(getattr(current, field) == getattr(original, field) for field in fields)
+    return stat_snapshot(path.lstat()) == stat_snapshot(original)
 
 
 def completed(command):
@@ -148,6 +178,94 @@ def native_plist(run, name, argv):
     return plistlib.loads(stdout(command))
 
 
+def protected_image_directory(info, device):
+    return (stat.S_ISDIR(info.st_mode) and info.st_dev == device
+            and info.st_uid == 0 and not info.st_mode & 0o022)
+
+
+def image_symlink_target(cryptex, alias, device, *, file=False):
+    link = os.readlink(alias)
+    if file and link.endswith(('/', '/.')):
+        return None
+    target = alias.parent / link
+    if not target.is_relative_to(cryptex):
+        return None
+    parts = target.relative_to(cryptex).parts
+    if not parts or parts[-1] == '..':
+        return None
+    directory = cryptex
+    for part in parts[:-1]:
+        if part == '..':
+            if directory == cryptex:
+                return None
+            directory = directory.parent
+        else:
+            directory /= part
+            if not protected_image_directory(directory.lstat(), device):
+                return None
+    return directory / parts[-1]
+
+
+def image_stat(info):
+    mode = info.st_mode
+    kind = {'-': 'regular', 'd': 'directory', 'l': 'symlink'}.get(stat.filemode(mode)[0], 'other')
+    return {'kind': kind, 'uid': info.st_uid, 'mode': stat.S_IMODE(mode), 'device': info.st_dev}
+
+
+def installed_source(cryptex, observed):
+    error = 'The current boot group OS image is not a protected physical regular file'
+    current = cryptex / 'current'
+    observed.update(selected=str(current / 'os.dmg'), canonical=None, guards={})
+    guards = observed['guards']
+
+    def guard(name, condition):
+        guards[name] = bool(condition)
+        require(condition, error)
+
+    preboot = PREBOOT.lstat()
+    device = preboot.st_dev
+    observed['preboot_stat'] = image_stat(preboot)
+    guard('physical_preboot', protected_image_directory(preboot, device) and PREBOOT.resolve(strict=True) == PREBOOT)
+    group_info = cryptex.parent.lstat()
+    observed['boot_group_stat'] = image_stat(group_info)
+    guard('physical_boot_group', protected_image_directory(group_info, device))
+    cryptex_info = cryptex.lstat()
+    observed['cryptex_stat'] = image_stat(cryptex_info)
+    guard('physical_cryptex', protected_image_directory(cryptex_info, device))
+    current_info = current.lstat()
+    observed['current_stat'] = image_stat(current_info)
+    guards['current_root_owned'] = current_info.st_uid == 0
+    guards['current_on_preboot'] = current_info.st_dev == device
+    guard('current_alias_proven', all(guards.values()))
+    directory = image_symlink_target(cryptex, current, device) if stat.S_ISLNK(current_info.st_mode) else current
+    guard('current_path_proven', directory is not None)
+    directory_info = directory.lstat()
+    observed['current_directory_stat'] = image_stat(directory_info)
+    guard('protected_current_directory', protected_image_directory(directory_info, device))
+
+    alias = directory / 'os.dmg'
+    alias_info = alias.lstat()
+    observed['selected_stat'] = image_stat(alias_info)
+    is_link = stat.S_ISLNK(alias_info.st_mode)
+    guards['selected_regular_or_symlink'] = is_link or stat.S_ISREG(alias_info.st_mode)
+    guards['selected_root_owned'] = alias_info.st_uid == 0
+    guards['selected_on_preboot'] = alias_info.st_dev == device
+    guard('selected_alias_proven', all(guards.values()))
+    source = image_symlink_target(cryptex, alias, device, file=True) if is_link else alias
+    guard('source_path_proven', source is not None)
+    info = source.lstat()
+    observed['source_stat'] = image_stat(info)
+    if not stat.S_ISLNK(info.st_mode):
+        observed['canonical'] = str(source)
+    guards['source_regular'] = stat.S_ISREG(info.st_mode)
+    guards['source_root_owned'] = info.st_uid == 0
+    guards['source_on_preboot'] = info.st_dev == device
+    guards['source_protected_mode'] = not info.st_mode & 0o022
+    guards['direct_source_identity'] = is_link or stat_snapshot(alias_info) == stat_snapshot(info)
+    require(all(guards.values()), error)
+    return source, info, (stat_snapshot(current_info), stat_snapshot(alias_info))
+
+
 def installed_image(run, work, report, deadline):
     data = native_plist(run, 'boot-volume-group', [DISKUTIL, 'info', '-plist', '/System/Volumes/Data'])
     group = data.get('APFSVolumeGroupID', '')
@@ -158,24 +276,33 @@ def installed_image(run, work, report, deadline):
                   if re.fullmatch(UUID, p.name) and p.name.casefold() == group.casefold()]
     require(len(candidates) == 1, 'Expected one direct Preboot directory for the boot volume group')
     cryptex, = candidates
-    current = cryptex / 'current'
-    candidate = current / 'os.dmg'
-    source = candidate.resolve(strict=True)
-    info = source.lstat()
-    require(cryptex.resolve(strict=True) == cryptex and current.lstat().st_uid == 0
-            and source.is_relative_to(cryptex) and candidate.lstat().st_ino == info.st_ino
-            and candidate.lstat().st_dev == info.st_dev and stat.S_ISREG(info.st_mode)
-            and info.st_uid == 0 and not info.st_mode & 0o022,
-            'The current boot group OS image is not a protected physical regular file')
-    require(0 < info.st_size <= IMAGE_LIMIT and shutil.disk_usage(work).free > info.st_size + (1 << 30),
-            'The current OS image exceeds the bounded workspace budget')
+    observed = report['image'] = {}
+    source, info, aliases = installed_source(cryptex, observed)
+    work_info = work.lstat()
+    guards = observed['guards']
+    guards['private_workspace'] = (work.resolve(strict=True) == work and not work.is_relative_to(PREBOOT)
+                                   and stat.S_ISDIR(work_info.st_mode) and work_info.st_uid == os.geteuid()
+                                   and not work_info.st_mode & 0o077)
+    require(guards['private_workspace'], 'Expected a physical private workspace for the OS image')
+    guards['workspace_budget'] = (0 < info.st_size <= IMAGE_LIMIT
+                                  and shutil.disk_usage(work).free > info.st_size + (1 << 30))
+    require(guards['workspace_budget'], 'The current OS image exceeds the bounded workspace budget')
     image = work / 'os.dmg'
-    # A private copy avoids reuse or detachment of the boot image. Only the
-    # complete disk image is copied, preserving its internal filesystem bytes.
-    original = bounded_identity(source, deadline, copy_to=image)
-    report['image'] = {'selected': str(candidate), 'original': original, 'owned': bounded_identity(image, deadline)}
-    require(unchanged_stat(source, info) and root_case.fingerprint(report['image']['original'])
-            == root_case.fingerprint(report['image']['owned']), 'The private OS image differs from the installed image')
+
+    def recheck(stage):
+        check = observed[stage] = {}
+        guards[stage] = False
+        now_source, now_info, now_aliases = installed_source(cryptex, check)
+        guards[stage] = now_source == source and now_aliases == aliases and stat_snapshot(now_info) == stat_snapshot(info)
+        require(guards[stage], 'The installed OS image or its alias changed around the private copy')
+
+    # Copy the complete image into scratch, preserving its internal filesystem bytes.
+    recheck('before_copy')
+    observed['original'] = bounded_identity(source, deadline, copy_to=image, expected=info)
+    observed['owned'] = bounded_identity(image, deadline)
+    recheck('after_copy')
+    guards['private_copy_identity'] = root_case.fingerprint(observed['original']) == root_case.fingerprint(observed['owned'])
+    require(guards['private_copy_identity'], 'The private OS image differs from the installed image')
     return image
 
 
