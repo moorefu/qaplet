@@ -391,12 +391,12 @@ def collect(args, output, report):
         def run(name, argv, timeout=30, *, deadline=work_deadline):
             return capture(output, report, name, argv, min(timeout, remaining(deadline, COMMAND_RESERVE_SECONDS)))
 
-        reason = 'host_protection_unproven'
+        reason = 'host_version_unproven'
         version = run('os-build', ['/usr/bin/sw_vers'])
-        sip = run('sip-status', ['/usr/bin/csrutil', 'status'])
-        require(succeeded(version) and re.search(rb'(?m)^ProductVersion:\s+15\.', stdout(version))
-                and succeeded(sip) and b'System Integrity Protection status: enabled.' == stdout(sip).strip(),
-                'Could not establish macOS 15 and enabled System Integrity Protection')
+        # Preserve the runner's SIP observation without making its configuration a prerequisite.
+        run('sip-status', ['/usr/bin/csrutil', 'status'])
+        require(succeeded(version) and re.search(rb'(?m)^ProductVersion:[ \t]+15(?:\.[0-9]+)+$', stdout(version)),
+                'Could not establish macOS 15 from the native sw_vers observation')
         reason = 'owned_scratch_unavailable'
         scratch = args.scratch.resolve(strict=True)
         require(os.environ.get('RUNNER_TEMP') and scratch == Path(os.environ['RUNNER_TEMP']).resolve(strict=True)

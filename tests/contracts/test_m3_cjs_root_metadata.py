@@ -502,7 +502,18 @@ class NativeCjsRootMetadata(unittest.TestCase):
     def test_cryptex_diagnostic_reserves_cleanup_when_work_exhausts_its_deadline(self):
         self.check_cryptex_attachment_cleanup('deadline')
 
-    def check_cryptex_attachment_cleanup(self, outcome):
+    def test_cryptex_diagnostic_runs_with_the_runner_sip_setting(self):
+        for observed in (
+            b'System Integrity Protection status: enabled.\n',
+            b'System Integrity Protection status: disabled.\n',
+            b'System Integrity Protection status: unknown (Custom Configuration).\n'
+            b'Configuration:\n\tFilesystem Protections: enabled\n',
+        ):
+            with self.subTest(observed=observed):
+                self.check_cryptex_attachment_cleanup('deadline', sip_stdout=observed)
+
+    def check_cryptex_attachment_cleanup(
+            self, outcome, *, sip_stdout=b'System Integrity Protection status: enabled.\n'):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             scratch = base / 'scratch'
@@ -558,14 +569,15 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     data = plistlib.dumps({'images': [{'image-path': str(image), 'system-entities': entries}]
                                                         if attached else []})
                 else:
-                    data = {'os-build': b'ProductVersion: 15.7.0\n',
-                            'sip-status': b'System Integrity Protection status: enabled.\n',
+                    data = {'os-build': b'ProductName:\t\tmacOS\nProductVersion:\t\t15.8.2\n'
+                                        b'BuildVersion:\t\t24H232\n',
+                            'sip-status': sip_stdout,
                             'host-node-version': b'v24.21.0\n',
                             'mounted-filesystems-before-detach':
                                 f'/dev/disk9 on {mount} (apfs, read-only)\n'.encode()}.get(name, b'')
                 log = directory.with_suffix('.log')
                 log.write_bytes(data)
-                return {'timed_out': False, 'supervisor_reason': None,
+                return {'argv': argv, 'timed_out': False, 'supervisor_reason': None,
                         'supervisor_cleanup': {'complete': not (name == 'attach' and outcome == 'incomplete')},
                         'exit_code': None if name == 'attach' and outcome == 'unreaped' else 0,
                         'stdout_log': str(log), 'logs': {'stderr': {'size_bytes': 0}}}
@@ -582,7 +594,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                   patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise)):
                 cryptex.collect(args, output, report)
 
-            self.assertIn('attachment-before-cleanup', calls)
+            sip = report['commands']['sip-status']
+            self.assertEqual(sip['argv'], ['/usr/bin/csrutil', 'status'])
+            self.assertEqual(Path(sip['stdout_log']).read_bytes(), sip_stdout)
+            self.assertIn('attachment-before-cleanup', calls, report['reason'])
             self.assertEqual(report['status'], 'not_run')
             self.assertEqual(attached, outcome == 'ambiguous')
             self.assertEqual('detach' in calls, outcome in ('owned', 'incomplete', 'unreaped', 'deadline'))
