@@ -448,7 +448,9 @@ class DarwinNativeExit(unittest.TestCase):
 
     def test_collect_only_runs_after_the_same_sigkill_and_keeps_scratch_when_retirement_is_unknown(self):
         blocked = ('other-prior-exit', 'other-live-failure', 'native-mount-present', 'native-mount-unproven')
-        rejected = ('observer-source-changed', 'apple-python-unavailable')
+        apple_rejected = ('apple-python-unavailable', 'apple-python-outside',
+                          'apple-python-writable-ancestor', 'apple-python-unsigned')
+        rejected = ('observer-source-changed', *apple_rejected)
         for outcome in (*blocked, *rejected, 'ownership-incomplete', 'observer-incomplete',
                         'malformed-reason', 'missing-identity', 'observed-unavailable', 'observed-kernel',
                         'observed-apple-python'):
@@ -459,7 +461,9 @@ class DarwinNativeExit(unittest.TestCase):
                 output.mkdir(parents=True)
                 python = base / 'python3.13'
                 python.touch()
-                apple_python = base / 'apple-python3'
+                fixed_apple_python = cryptex.APPLE_DEVELOPER_TOOLS / 'usr/bin/python3'
+                apple_python = cryptex.APPLE_DEVELOPER_TOOLS / 'Library/Frameworks/Python3.framework/Versions/3.9/bin/python3'
+                outside_python = base / 'apple-python3'
                 ci = {'commit': '4' * 40}
                 root = []
                 calls = []
@@ -497,11 +501,25 @@ class DarwinNativeExit(unittest.TestCase):
                         raise ValueError('The checked-in observer bytes differ')
                     return work / source.name
 
-                def stock(checks, _deadline):
-                    checks['protected_interpreter'] = outcome != 'apple-python-unavailable'
-                    if not checks['protected_interpreter']:
-                        raise ValueError('The Apple interpreter is unavailable')
+                resolve, lstat = Path.resolve, Path.lstat
+
+                def resolve_interpreter(path, *, strict=False):
+                    if path != fixed_apple_python:
+                        return resolve(path, strict=strict)
+                    self.assertTrue(strict)
+                    if outcome == 'apple-python-unavailable':
+                        raise FileNotFoundError('The fixed Apple developer Python is unavailable')
+                    if outcome == 'apple-python-outside':
+                        return outside_python
                     return apple_python
+
+                def codesign(argv, *, stdin, stdout, stderr, env, timeout):
+                    self.assertEqual(argv, ['/usr/bin/codesign', '--verify', '--strict', '-R=anchor apple',
+                                            str(apple_python)])
+                    self.assertEqual((stdin, stdout, stderr), (cryptex.subprocess.DEVNULL,) * 3)
+                    self.assertEqual(env, cryptex.OBSERVER_ENV)
+                    self.assertTrue(0 < timeout <= 5)
+                    return SimpleNamespace(returncode=int(outcome == 'apple-python-unsigned'))
 
                 def capture(_output, _report, name, argv, _timeout):
                     calls.append(name)
@@ -530,16 +548,20 @@ class DarwinNativeExit(unittest.TestCase):
                             'timed_out': not complete, 'supervisor_reason': None,
                             'supervisor_cleanup': {'complete': complete}}
 
-                lstat = Path.lstat
-
                 def trusted_sources(path):
                     if path == python:
-                        mode = 0o775 if outcome in ('observed-apple-python', 'apple-python-unavailable') else 0o755
+                        mode = 0o775 if outcome in (*apple_rejected, 'observed-apple-python') else 0o755
                         return SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=501)
+                    if path == apple_python:
+                        return SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+                    if path in apple_python.parents:
+                        writable = outcome == 'apple-python-writable-ancestor' and path == apple_python.parent
+                        return SimpleNamespace(st_mode=stat.S_IFDIR | (0o775 if writable else 0o755), st_uid=0)
                     return lstat(path)
 
                 with (patch.object(cryptex, 'os', SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})),
                       patch.object(cryptex, 'sys', SimpleNamespace(executable=str(python), version_info=(3, 13))),
+                      patch.object(Path, 'resolve', resolve_interpreter),
                       patch.object(Path, 'lstat', trusted_sources),
                       patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                       patch.object(cryptex.node_oracle, 'require_native_host'),
@@ -550,10 +572,11 @@ class DarwinNativeExit(unittest.TestCase):
                       patch.object(cryptex, 'live_apfs_eligible', return_value=True),
                       patch.object(cryptex, 'diagnose_live_apfs', side_effect=reject_live),
                       patch.object(cryptex, 'stage_native_exit_observer', side_effect=stage_observer),
-                      patch.object(cryptex, 'stock_observer_python', side_effect=stock),
+                      patch.object(cryptex.subprocess, 'run', side_effect=codesign) as run_apple,
                       patch.object(cryptex, 'stage_native_exit_runtime', side_effect=stage),
                       patch.object(cryptex, 'capture', side_effect=capture)):
                     cryptex.collect(args, output, report)
+                self.assertEqual(run_apple.call_count, int(outcome in ('apple-python-unsigned', 'observed-apple-python')))
                 self.assertIs(report['acceptance_evidence'], False)
                 self.assertEqual(report['status'], 'not_run')
                 if outcome in blocked:
@@ -566,15 +589,30 @@ class DarwinNativeExit(unittest.TestCase):
                     if outcome == 'observer-source-changed':
                         self.assertIs(report['native_exit']['checked_in_observer']['exact_bytes'], False)
                     else:
-                        self.assertIs(report['native_exit']['hosted_python']['safe_mode'], False)
-                        self.assertIs(report['native_exit']['apple_python']['protected_interpreter'], False)
+                        stock = report['native_exit']['apple_python']
+                        self.assertEqual(stock['fixed_developer_path'], str(fixed_apple_python))
+                        if outcome == 'apple-python-unavailable':
+                            self.assertNotIn('resolved_interpreter', stock)
+                        elif outcome == 'apple-python-outside':
+                            self.assertEqual(stock['resolved_interpreter'], str(outside_python))
+                            self.assertIs(stock['confined_to_developer_tools'], False)
+                        elif outcome == 'apple-python-writable-ancestor':
+                            self.assertIs(stock['protected_interpreter'], False)
+                        else:
+                            self.assertIs(stock['apple_signature'], False)
                 elif outcome.startswith('observed-'):
                     self.assertTrue(report['native_exit']['child']['silent_sigkill'])
                     self.assertIs(report['native_exit']['child']['same_silent_sigkill'], outcome == 'observed-kernel')
                     self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
                     if outcome == 'observed-apple-python':
                         self.assertIs(report['native_exit']['hosted_python']['safe_mode'], False)
-                        self.assertIs(report['native_exit']['apple_python']['protected_interpreter'], True)
+                        self.assertEqual(report['native_exit']['apple_python'], {
+                            'fixed_developer_path': str(fixed_apple_python),
+                            'resolved_interpreter': str(apple_python),
+                            'confined_to_developer_tools': True,
+                            'protected_interpreter': True,
+                            'apple_signature': True,
+                        })
                 else:
                     self.assertEqual(report['native_exit']['status'], 'not_run')
                     self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')

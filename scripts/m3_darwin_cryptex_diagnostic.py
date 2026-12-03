@@ -638,23 +638,13 @@ def protected_apple_path(path):
 
 
 def stock_observer_python(checks, deadline):
-    xcrun = Path('/usr/bin/xcrun')
-    checks['restricted_xcrun'] = (protected_apple_path(xcrun)
-                                   and bool(xcrun.lstat().st_flags & SF_RESTRICTED))
-    require(checks['restricted_xcrun'], 'Expected the protected Apple developer tool resolver')
-    # The sealed-system shim delegates to developer tools. Use a fixed Apple CLT search instead.
-    lookup = subprocess.run([str(xcrun), '--no-cache', '--find', 'python3'],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env={**OBSERVER_ENV, 'DEVELOPER_DIR': str(APPLE_DEVELOPER_TOOLS)},
-                            timeout=min(5, remaining(deadline)))
     expected = APPLE_DEVELOPER_TOOLS / 'usr/bin/python3'
-    checks['tool_lookup_succeeded'] = lookup.returncode == 0
-    require(checks['tool_lookup_succeeded'], 'Could not locate Python from the Apple Command Line Tools')
+    checks['fixed_developer_path'] = str(expected)
     python = expected.resolve(strict=True)
-    checks['fixed_developer_path'] = lookup.stdout in (os.fsencode(expected) + b'\n', os.fsencode(python) + b'\n')
-    require(checks['fixed_developer_path'], 'Expected the fixed Apple Command Line Tools Python path')
-    checks['protected_interpreter'] = (APPLE_DEVELOPER_TOOLS in python.parents
-                                       and protected_apple_path(python))
+    checks['resolved_interpreter'] = str(python)
+    checks['confined_to_developer_tools'] = APPLE_DEVELOPER_TOOLS in python.parents
+    require(checks['confined_to_developer_tools'], 'The Apple developer Python resolves outside Command Line Tools')
+    checks['protected_interpreter'] = protected_apple_path(python)
     require(checks['protected_interpreter'], 'Expected physical root-owned Apple developer Python')
     signed = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R=anchor apple', str(python)],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
