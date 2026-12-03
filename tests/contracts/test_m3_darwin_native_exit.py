@@ -32,6 +32,15 @@ CHILD = {'pid': 722, 'signal': 9, 'exit_code': None, 'observer_timeout': False,
 NODE = {'pid': 722, 'ppid': 721, 'node_name': True, 'uids': [501, 501, 501], 'gids': [20, 20, 20]}
 KERNEL = {'namespace': 2, 'code': 9, 'flags': 0, 'payload_size': 0}
 PRIVILEGE = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
+SIGNING = {'namespace': 3, 'code': 1, 'flags': 66, 'payload_size': 1072}
+SIGNING_BASIC = bytes.fromhex('03000000 0100000000000000 4200000000000000 30040000')
+# Synthetic byte layout for the 1,072-byte reason observed on both R62 hosts.
+SIGNING_KCDATA = (
+    bytes.fromhex('0009a253 00000000 8000000000000000'
+                  '02100000 00040000 8000000000000000')
+    + b'Signature validation failed\0'.ljust(1024, b'\0')
+    + bytes.fromhex('ed5891f1 00000000 0000000000000000')
+)
 
 
 class DarwinNativeExit(unittest.TestCase):
@@ -147,8 +156,18 @@ class DarwinNativeExit(unittest.TestCase):
             if flavor == 25:
                 self.assertEqual((pid, arg, size), (722, 0, 24))
                 events.append('exit reason')
-                buffer.raw = bytes.fromhex('03000000 0201000000000000 4000000000000000 30000000')
+                buffer.raw = SIGNING_BASIC
                 return 24
+            if flavor == 24:
+                self.assertEqual((pid, arg, size), (722, 0, 32))
+                self.assertEqual(buffer.raw[:24], bytes.fromhex(
+                    '00000000 0000000000000000 0000000000000000 30040000'))
+                payload_address = int.from_bytes(buffer.raw[24:], 'little')
+                self.assertGreater(payload_address, 0)
+                ctypes.memmove(payload_address, SIGNING_KCDATA, len(SIGNING_KCDATA))
+                buffer.raw = SIGNING_BASIC + buffer.raw[24:]
+                events.append('exit reason payload')
+                return 32
             self.assertEqual((pid, flavor, arg, size), (722, 13, 1, 64))
             events.append('child identity')
             buffer.raw = bytes.fromhex('d2020000 d1020000 d0020000 05000000 6e6f6465000000000000000000000000'
@@ -167,11 +186,69 @@ class DarwinNativeExit(unittest.TestCase):
                                WTERMSIG=lambda status: status, WIFEXITED=lambda status: status == 0)
         with patch.object(native_exit, 'os', host):
             observed = native_exit.observe(argv, {}, proc_pidinfo)
-        self.assertEqual(events, ['waitable', 'exit reason', 'child identity', 'reaped'])
+        self.assertEqual(events, ['waitable', 'exit reason', 'exit reason payload', 'child identity', 'reaped'])
         self.assertEqual(observed, {'pid': 722, 'signal': 9, 'exit_code': None, 'observer_timeout': False,
-                                    'reason': {'namespace': 3, 'code': 258, 'flags': 64, 'payload_size': 48},
+                                    'reason': dict(SIGNING, payload={'status': 'captured',
+                                                                     'kcdata_hex': SIGNING_KCDATA.hex()}),
                                     'identity': {'pid': 722, 'ppid': 721, 'node_name': True,
                                                  'uids': [501, 501, 501], 'gids': [20, 20, 20]}})
+
+    def test_full_exit_reason_lookup_failure_preserves_the_basic_reason_and_reaps(self):
+        attempts = {
+            'oversized': {'status': 'size-out-of-range'},
+            'unavailable': {'status': 'unavailable', 'returned_bytes': 0, 'errno': errno.EACCES},
+            'short': {'status': 'unavailable', 'returned_bytes': 31, 'errno': 0},
+            **{field: {'status': 'metadata-mismatch'}
+               for field in ('namespace', 'code', 'flags', 'payload_size', 'address')},
+        }
+        offsets = {'namespace': 0, 'code': 4, 'flags': 12, 'payload_size': 20, 'address': 24}
+        with tempfile.TemporaryDirectory() as temp:
+            stdout, stderr = Path(temp) / 'stdout.log', Path(temp) / 'stderr.log'
+            stderr.touch()
+            command = {'stdout_log': str(stdout), 'stderr_log': str(stderr), 'exit_code': 0,
+                       'timed_out': False, 'supervisor_reason': None, 'supervisor_cleanup': {'complete': True}}
+            for failure, status in attempts.items():
+                with self.subTest(failure=failure):
+                    basic = SIGNING_BASIC
+                    reason = dict(SIGNING, payload=status)
+                    if failure == 'oversized':
+                        basic = basic[:20] + bytes.fromhex('01140000')
+                        reason['payload_size'] = 5121
+                    reaped = Mock(return_value=(722, 9))
+                    host = SimpleNamespace(P_PID=1, WEXITED=4, WNOHANG=1, WNOWAIT=0x01000000,
+                                           posix_spawn=Mock(return_value=722), waitpid=reaped,
+                                           waitid=Mock(return_value=SimpleNamespace(si_pid=722, si_code=2,
+                                                                                   si_status=9)),
+                                           WIFSIGNALED=lambda status: status == 9, WTERMSIG=lambda status: status)
+
+                    def proc_pidinfo(pid, flavor, arg, buffer, size):
+                        self.assertEqual(pid, 722)
+                        reaped.assert_not_called()
+                        if flavor == 25:
+                            buffer.raw = basic
+                            return 24
+                        if flavor == 13:
+                            return 0
+                        self.assertEqual((flavor, arg, size), (24, 0, 32))
+                        self.assertNotEqual(failure, 'oversized')
+                        if failure == 'unavailable':
+                            ctypes.set_errno(errno.EACCES)
+                            return 0
+                        if failure == 'short':
+                            return 31
+                        record = bytearray(basic + buffer.raw[24:])
+                        record[offsets[failure]] ^= 1
+                        buffer.raw = bytes(record)
+                        return 32
+
+                    with patch.object(native_exit, 'os', host):
+                        observed = native_exit.observe(['/usr/sbin/chroot'], {}, proc_pidinfo)
+                    reaped.assert_called_once_with(722, 0)
+                    self.assertEqual(observed['reason'], reason)
+                    stdout.write_bytes(observer_receipt(dict(CHILD, **observed)))
+                    readback = cryptex.read_native_exit(command, PRIVILEGE)
+                    self.assertEqual(readback['reason'], reason)
+                    self.assertTrue(readback['silent_sigkill'])
 
     def test_refused_exit_reason_still_reaps_and_records_actual_signal(self):
         waitable = SimpleNamespace(si_pid=722, si_code=2, si_status=9)
@@ -277,6 +354,49 @@ class DarwinNativeExit(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'stream boundary'):
                 cryptex.read_native_exit(command, PRIVILEGE)
 
+    def test_observer_receipt_retains_bounded_kcdata_and_decodes_only_a_valid_description(self):
+        begin, item, end = SIGNING_KCDATA[:16], SIGNING_KCDATA[16:-16], SIGNING_KCDATA[-16:]
+        short = (bytes.fromhex('02100000 10000000 8500000000000000')
+                 + b'short text\0' + bytes(5))
+        max_payload_without_description = (begin + bytes.fromhex('3f100000 d0130000 8000000000000000')
+                                           + bytes(5072) + end)
+        cases = {
+            'r62-size': (SIGNING_KCDATA, 'parsed', 'Signature validation failed'),
+            'short-description': (begin + short + end, 'parsed', 'short text'),
+            'maximum-size-without-description': (max_payload_without_description, 'description-absent', None),
+            'bad-magic': (b'Z' + SIGNING_KCDATA[1:], 'malformed', None),
+            'bad-begin-flags': (begin[:8] + bytes(8) + item + end, 'malformed', None),
+            'bad-end': (begin + item + bytes(16), 'malformed', None),
+            'wrong-item-size': (begin + item[:4] + b'\xff' + item[5:] + end, 'malformed', None),
+            'duplicate-description': (begin + item + short + end, 'malformed', None),
+            'trailing-data': (SIGNING_KCDATA + bytes(16), 'malformed', None),
+            'truncated': (SIGNING_KCDATA[:-1], 'malformed', None),
+            'bad-padding': (begin + short[:-1] + b'X' + end, 'malformed', None),
+            'missing-nul': (begin + item[:16] + b'x' * 1024 + end, 'malformed', None),
+            'data-after-nul': (begin + item[:-1] + b'X' + end, 'malformed', None),
+            'invalid-utf8': (begin + item[:16] + b'\xff' + item[17:] + end, 'malformed', None),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            stdout, stderr = Path(temp) / 'stdout.log', Path(temp) / 'stderr.log'
+            stderr.touch()
+            command = {'stdout_log': str(stdout), 'stderr_log': str(stderr), 'exit_code': 0,
+                       'timed_out': False, 'supervisor_reason': None,
+                       'supervisor_cleanup': {'complete': True, 'group_sigkill_sent': False}}
+            for case, (raw, status, description) in cases.items():
+                with self.subTest(case=case):
+                    payload = {'status': 'captured', 'kcdata_hex': raw.hex()}
+                    reason = dict(SIGNING, payload_size=len(raw), payload=payload)
+                    receipt = observer_receipt(dict(CHILD, reason=reason, identity=NODE,
+                                                    dropped_node_image_observed=True))
+                    self.assertLess(len(receipt), cryptex.NATIVE_OBSERVER_LIMIT)
+                    stdout.write_bytes(receipt)
+                    observed = cryptex.read_native_exit(command, PRIVILEGE)
+                    expected = dict(payload, status=status)
+                    if description is not None:
+                        expected['user_description'] = description
+                    self.assertEqual(observed['reason'], dict(reason, payload=expected))
+                    self.assertTrue(cryptex.signature_rejection(command, observed, PRIVILEGE))
+
     def test_receipt_distinguishes_silent_kill_from_proven_dropped_node_and_timeout(self):
         variants = [
             (CHILD, True, False),
@@ -294,6 +414,12 @@ class DarwinNativeExit(unittest.TestCase):
             {key: value for key, value in CHILD.items() if key != 'reason'},
             dict(CHILD, reason=None),
             dict(CHILD, reason=dict(KERNEL, code=True)),
+            dict(CHILD, reason=dict(KERNEL, payload={'status': 'metadata-mismatch'})),
+            dict(CHILD, reason=dict(SIGNING, payload={'status': 'size-out-of-range'})),
+            dict(CHILD, reason=dict(SIGNING, payload={'status': 'captured', 'kcdata_hex': '00'})),
+            dict(CHILD, reason=dict(SIGNING, payload={'status': 'captured', 'kcdata_hex': 'zz' * 1072})),
+            dict(CHILD, reason=dict(SIGNING, payload={'status': 'captured', 'kcdata_hex': '00' * 1072,
+                                                    'user_description': 'unverified'})),
             dict(CHILD, reason={'returned_bytes': 24, 'errno': 0}),
             dict(CHILD, identity={'returned_bytes': 64, 'errno': 0}),
             dict(CHILD, identity=NODE, reason={'returned_bytes': -1, 'errno': 0}),

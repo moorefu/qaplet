@@ -16,8 +16,10 @@ CHROOT = '/usr/sbin/chroot'
 LIBPROC = '/usr/lib/libproc.dylib'
 LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
 RECORD = b'\nQAPLET_DARWIN_NATIVE_EXIT '
-# XNU proc_info.h layouts for the two bounded proc_pidinfo observations.
+# XNU-11417.140.69 bsd/sys/proc_info.h and bsd/sys/reason.h.
 BASIC_REASON = struct.Struct('<IQQI')
+FULL_REASON = struct.Struct('<IQQIQ')
+OS_REASON_BUFFER_MAX_SIZE = 5120
 SHORT_BSD_INFO = struct.Struct('<IIII16sIIIIIIII')
 WAIT_SECONDS = 12
 REAP_SECONDS = 3
@@ -83,6 +85,27 @@ def child_identity(proc_pidinfo, pid):
                 uids=[uid, ruid, svuid], gids=[gid, rgid, svgid])
 
 
+def child_reason_payload(proc_pidinfo, pid, basic):
+    # This runs only after WNOWAIT identifies our terminal child and before
+    # waitpid reaps it. Flavor 24 copies out through the caller's own pointer.
+    capacity = basic[3]
+    if capacity > OS_REASON_BUFFER_MAX_SIZE:
+        return {'status': 'size-out-of-range'}
+    if ctypes.sizeof(ctypes.c_void_p) != 8 or sys.byteorder != 'little':
+        return {'status': 'unsupported-abi'}
+    payload = ctypes.create_string_buffer(capacity)
+    address = ctypes.addressof(payload)
+    packed = FULL_REASON.pack(0, 0, 0, capacity, address)
+    header = ctypes.create_string_buffer(packed, FULL_REASON.size)
+    ctypes.set_errno(0)
+    size = proc_pidinfo(pid, 24, 0, header, len(header))
+    if size != FULL_REASON.size:
+        return {'status': 'unavailable', 'returned_bytes': size, 'errno': ctypes.get_errno()}
+    if FULL_REASON.unpack(header.raw) != (*basic, address):
+        return {'status': 'metadata-mismatch'}
+    return {'status': 'captured', 'kcdata_hex': payload.raw.hex()}
+
+
 def observe(argv, environment, proc_pidinfo):
     wait_child = child_waiter()
     default_signals = tuple(getattr(signal, name) for name in ('SIGPIPE', 'SIGXFSZ') if hasattr(signal, name))
@@ -122,8 +145,11 @@ def observe(argv, environment, proc_pidinfo):
             ctypes.set_errno(0)
             size = proc_pidinfo(pid, 25, 0, buf, len(buf))
             if size == BASIC_REASON.size:
-                namespace, code, flags, payload_size = BASIC_REASON.unpack(buf.raw)
+                basic = BASIC_REASON.unpack(buf.raw)
+                namespace, code, flags, payload_size = basic
                 reason = dict(namespace=namespace, code=code, flags=flags, payload_size=payload_size)
+                if payload_size:
+                    reason['payload'] = child_reason_payload(proc_pidinfo, pid, basic)
             else:
                 reason = dict(returned_bytes=size, errno=ctypes.get_errno())
             identity = child_identity(proc_pidinfo, pid)

@@ -10,6 +10,7 @@ import plistlib
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,16 @@ COMMAND_RESERVE_SECONDS = 11
 DETACH_RETRY_SECONDS = 125
 NATIVE_OBSERVER_PATH = 'scripts/m3_darwin_native_exit.py'
 NATIVE_OBSERVER_LIMIT = 32 << 10
+# Hex doubles the maximum XNU buffer. Keep the receipt below the capture limit.
+NATIVE_EXIT_RECEIPT_LIMIT = 1024 + 2 * native_exit.OS_REASON_BUFFER_MAX_SIZE
+# XNU-11417.140.69 osfmk/kern/kcdata.h and osfmk/kern/kern_cdata.c.
+KCDATA_ITEM = struct.Struct('<IIQ')
+KCDATA_BUFFER_BEGIN_OS_REASON = 0x53A20900
+KCDATA_TYPE_BUFFER_END = 0xF19158ED
+KCDATA_FLAGS_STRUCT_HAS_PADDING = 0x80
+KCDATA_FLAGS_STRUCT_PADDING_MASK = 0xF
+EXIT_REASON_USER_DESC = 0x1002
+EXIT_REASON_USER_DESC_MAX_LEN = 1024
 SIGNATURE_CONTROL_SECONDS = 10
 APPLE_DEVELOPER_TOOLS = Path('/Library/Developer/CommandLineTools')
 OBSERVER_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'LANG': 'C'}
@@ -704,6 +715,39 @@ def stage_native_exit_runtime(root, target, privilege, run_control, deadline, *,
     return {'files': len(sources), 'bytes': size}
 
 
+def exit_reason_description(raw):
+    # XNU emits a flat OS reason buffer, aligned to its 16-byte item headers.
+    header_size = KCDATA_ITEM.size
+    end = len(raw) - header_size
+    require(len(raw) >= 2 * header_size and len(raw) % header_size == 0
+            and KCDATA_ITEM.unpack_from(raw) == (KCDATA_BUFFER_BEGIN_OS_REASON, 0, KCDATA_FLAGS_STRUCT_HAS_PADDING)
+            and KCDATA_ITEM.unpack_from(raw, end) == (KCDATA_TYPE_BUFFER_END, 0, 0),
+            'Invalid OS reason kcdata framing')
+    offset = header_size
+    description = None
+    seen = set()
+    while offset < end:
+        kind, size, flags = KCDATA_ITEM.unpack_from(raw, offset)
+        offset += header_size
+        padding = flags & KCDATA_FLAGS_STRUCT_PADDING_MASK
+        require(0x1000 <= kind < 0x1040 and kind not in seen
+                and 0 < size <= end - offset and size % header_size == 0
+                and flags == (KCDATA_FLAGS_STRUCT_HAS_PADDING | padding),
+                'Invalid OS reason kcdata item')
+        seen.add(kind)
+        body_end = offset + size
+        data_end = body_end - padding
+        require(not any(raw[data_end:body_end]), 'Invalid OS reason kcdata padding')
+        if kind == EXIT_REASON_USER_DESC:
+            data = raw[offset:data_end]
+            text, nul, trailing = data.partition(b'\0')
+            require(0 < len(data) <= EXIT_REASON_USER_DESC_MAX_LEN and text and nul and not any(trailing),
+                    'Invalid OS reason kcdata description')
+            description = text.decode('utf-8')
+        offset = body_end
+    return description
+
+
 def read_native_exit(command, privilege):
     def integer(value, minimum, limit):
         return type(value) is int and minimum <= value < limit
@@ -712,13 +756,41 @@ def read_native_exit(command, privilege):
         return (isinstance(value, dict) and value.keys() == {'returned_bytes', 'errno'}
                 and integer(value['returned_bytes'], 0, size) and integer(value['errno'], 0, 1 << 31))
 
+    def read_payload(payload, payload_size):
+        invalid = 'The native exit receipt has an invalid reason payload'
+        require(isinstance(payload, dict) and payload_size > 0, invalid)
+        status = payload.get('status')
+        if payload_size > native_exit.OS_REASON_BUFFER_MAX_SIZE:
+            require(payload == {'status': 'size-out-of-range'}, invalid)
+        elif status in ('unsupported-abi', 'metadata-mismatch'):
+            require(payload.keys() == {'status'}, invalid)
+        elif status == 'unavailable':
+            require(payload.keys() == {'status', 'returned_bytes', 'errno'}
+                    and integer(payload['returned_bytes'], -(1 << 31), 1 << 31)
+                    and payload['returned_bytes'] != native_exit.FULL_REASON.size
+                    and integer(payload['errno'], 0, 1 << 31), invalid)
+        else:
+            require(status == 'captured' and payload.keys() == {'status', 'kcdata_hex'}, invalid)
+            encoded = payload['kcdata_hex']
+            require(isinstance(encoded, str) and len(encoded) == payload_size * 2
+                    and re.fullmatch(r'[0-9a-f]+', encoded), invalid)
+            try:
+                description = exit_reason_description(bytes.fromhex(encoded))
+            except ValueError:
+                payload['status'] = 'malformed'
+            else:
+                payload['status'] = 'description-absent' if description is None else 'parsed'
+                if description is not None:
+                    payload['user_description'] = description
+
     def credentials(values):
         return (isinstance(values, list) and len(values) == 3
                 and all(integer(value, 0, 1 << 32) for value in values))
 
     require(type(command['exit_code']) is int and succeeded(command), 'The native exit observer did not complete')
     child_stdout, marker, raw = stdout(command).rpartition(native_exit.RECORD)
-    require(marker and len(raw) <= 1024 and raw.endswith(b'\n'), 'The native exit receipt is missing or oversized')
+    require(marker and len(raw) <= NATIVE_EXIT_RECEIPT_LIMIT and raw.endswith(b'\n'),
+            'The native exit receipt is missing or oversized')
     observation = parse_evidence_json(raw)
     fields = {'pid', 'signal', 'exit_code', 'observer_timeout', 'reason', 'identity',
               'dropped_node_image_observed', 'stdout_bytes', 'stderr_bytes'}
@@ -739,10 +811,12 @@ def read_native_exit(command, privilege):
                 'The native exit receipt attributes an observer-induced timeout')
     else:
         widths = {'namespace': 32, 'code': 64, 'flags': 64, 'payload_size': 32}
-        kernel_reason = (isinstance(reason, dict) and reason.keys() == widths.keys()
+        kernel_reason = (isinstance(reason, dict) and reason.keys() - {'payload'} == widths.keys()
                          and all(integer(reason[key], 0, 1 << bits) for key, bits in widths.items()))
         require(kernel_reason or short_result(reason, native_exit.BASIC_REASON.size),
                 'The native exit receipt has an invalid reason')
+        if kernel_reason and 'payload' in reason:
+            read_payload(reason['payload'], reason['payload_size'])
         child_identity = (isinstance(identity, dict) and identity.keys() == {'pid', 'ppid', 'node_name', 'uids', 'gids'}
                           and type(identity['pid']) is int and identity['pid'] == pid
                           and integer(identity['ppid'], 1, 1 << 31) and identity['ppid'] != pid
