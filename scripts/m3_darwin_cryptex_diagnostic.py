@@ -183,27 +183,38 @@ def protected_image_directory(info, device):
             and info.st_uid == 0 and not info.st_mode & 0o022)
 
 
-def image_symlink_target(cryptex, alias, device, *, file=False):
+def image_symlink_target(cryptex, alias, device, observed, *, file=False):
     link = os.readlink(alias)
-    if file and link.endswith(('/', '/.')):
+    if file and (link in ('.', '..') or link.endswith(('/', '/.', '/..'))):
+        observed['rejected_path_class'] = 'regular_target_directory_suffix'
         return None
     target = alias.parent / link
     if not target.is_relative_to(cryptex):
+        observed['rejected_path_class'] = 'outside_cryptex'
         return None
     parts = target.relative_to(cryptex).parts
-    if not parts or parts[-1] == '..':
-        return None
     directory = cryptex
-    for part in parts[:-1]:
+    for index, part in enumerate(parts):
         if part == '..':
             if directory == cryptex:
+                observed['rejected_path_class'] = 'above_cryptex'
                 return None
             directory = directory.parent
         else:
             directory /= part
-            if not protected_image_directory(directory.lstat(), device):
+            if index == len(parts) - 1:
+                continue
+            try:
+                info = directory.lstat()
+            except OSError:
+                observed.update(rejected_path_class='component_unavailable', component=str(directory))
                 return None
-    return directory / parts[-1]
+            if not protected_image_directory(info, device):
+                observed.update(rejected_path_class='unprotected_component', component=str(directory),
+                                component_stat=image_stat(info))
+                return None
+    observed['contained_target'] = str(directory)
+    return directory
 
 
 def image_stat(info):
@@ -215,7 +226,8 @@ def image_stat(info):
 def installed_source(cryptex, observed):
     error = 'The current boot group OS image is not a protected physical regular file'
     current = cryptex / 'current'
-    observed.update(selected=str(current / 'os.dmg'), canonical=None, guards={})
+    selected = current / 'os.dmg'
+    observed.update(selected=str(selected), canonical=None, guards={})
     guards = observed['guards']
 
     def guard(name, condition):
@@ -237,7 +249,10 @@ def installed_source(cryptex, observed):
     guards['current_root_owned'] = current_info.st_uid == 0
     guards['current_on_preboot'] = current_info.st_dev == device
     guard('current_alias_proven', all(guards.values()))
-    directory = image_symlink_target(cryptex, current, device) if stat.S_ISLNK(current_info.st_mode) else current
+    directory = current
+    if stat.S_ISLNK(current_info.st_mode):
+        observed['current_link'] = {}
+        directory = image_symlink_target(cryptex, current, device, observed['current_link'])
     guard('current_path_proven', directory is not None)
     directory_info = directory.lstat()
     observed['current_directory_stat'] = image_stat(directory_info)
@@ -251,7 +266,10 @@ def installed_source(cryptex, observed):
     guards['selected_root_owned'] = alias_info.st_uid == 0
     guards['selected_on_preboot'] = alias_info.st_dev == device
     guard('selected_alias_proven', all(guards.values()))
-    source = image_symlink_target(cryptex, alias, device, file=True) if is_link else alias
+    source = alias
+    if is_link:
+        observed['selected_link'] = {}
+        source = image_symlink_target(cryptex, alias, device, observed['selected_link'], file=True)
     guard('source_path_proven', source is not None)
     info = source.lstat()
     observed['source_stat'] = image_stat(info)
@@ -263,6 +281,9 @@ def installed_source(cryptex, observed):
     guards['source_protected_mode'] = not info.st_mode & 0o022
     guards['direct_source_identity'] = is_link or stat_snapshot(alias_info) == stat_snapshot(info)
     require(all(guards.values()), error)
+    # Ask the filesystem about the exact selected spelling only after proving its path.
+    guards['selected_resolves_to_source'] = False
+    guard('selected_resolves_to_source', stat_snapshot(selected.stat()) == stat_snapshot(info))
     return source, info, (stat_snapshot(current_info), stat_snapshot(alias_info))
 
 

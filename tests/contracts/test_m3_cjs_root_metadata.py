@@ -543,6 +543,35 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertTrue(observed['guards']['after_copy'])
 
     @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
+    def test_cryptex_image_accepts_current_through_a_protected_directory_and_parent(self):
+        with self.cryptex_image_fixture() as fixture:
+            current = fixture.cryptex_dir / 'current'
+            (fixture.source.parent / 'subdir').mkdir(mode=0o755)
+            current.unlink()
+            current.symlink_to('installed/subdir/..', target_is_directory=True)
+
+            self.assertEqual(fixture.select().read_bytes(), b'full installed image')
+            self.assertEqual(fixture.report['image']['canonical'], str(fixture.source))
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
+    def test_cryptex_image_refuses_an_exact_alias_whose_followed_stat_differs(self):
+        with self.cryptex_image_fixture() as fixture:
+            replacement = fixture.source.with_name('replacement.dmg')
+            replacement.write_bytes(b'other image')
+            selected = fixture.cryptex_dir / 'current/os.dmg'
+            actual_stat = Path.stat
+
+            def stat_with_installer_change(path, *, follow_symlinks=True):
+                observed = replacement if path == selected and follow_symlinks else path
+                return actual_stat(observed, follow_symlinks=follow_symlinks)
+
+            with patch.object(Path, 'stat', stat_with_installer_change):
+                with self.assertRaisesRegex(ValueError, 'protected physical regular file'):
+                    fixture.select()
+            self.assertFalse((fixture.work / 'os.dmg').exists())
+            self.assertIs(fixture.report['image']['guards']['selected_resolves_to_source'], False)
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
     def test_cryptex_image_refuses_an_unproven_leaf_before_copy(self):
         for kind, failed_guard in (('outside', 'source_path_proven'), ('writable', 'source_protected_mode'),
                                    ('symlink_chain', 'source_regular'), ('non_root_alias', 'selected_root_owned'),
@@ -575,6 +604,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     fixture.select()
                 self.assertFalse((fixture.work / 'os.dmg').exists())
                 self.assertIs(fixture.report['image']['guards'][failed_guard], False)
+                if kind in ('outside', 'directory_suffix'):
+                    link = fixture.report['image']['selected_link']
+                    self.assertEqual(link, {'rejected_path_class': 'outside_cryptex' if kind == 'outside'
+                                            else 'regular_target_directory_suffix'})
 
     @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'requires a POSIX root fixture')
     def test_cryptex_image_refuses_an_installed_identity_changed_during_copy(self):
