@@ -451,7 +451,11 @@ class DarwinNativeExit(unittest.TestCase):
         apple_rejected = ('apple-python-unavailable', 'apple-python-outside',
                           'apple-python-writable-ancestor', 'apple-python-unsigned')
         rejected = ('observer-source-changed', *apple_rejected)
-        for outcome in (*blocked, *rejected, 'ownership-incomplete', 'observer-incomplete',
+        signature_cases = ('observed-signature-retry-killed', 'observed-signature-retry-version',
+                           'observed-signature-rejected', 'observed-host-version-rejected',
+                           'observed-signature-replaced-node', 'observed-signature-retry-unretired',
+                           'observed-signature-supervisor-signal', 'observed-signature-other-credentials')
+        for outcome in (*blocked, *rejected, *signature_cases, 'ownership-incomplete', 'observer-incomplete',
                         'malformed-reason', 'missing-identity', 'observed-unavailable', 'observed-kernel',
                         'observed-apple-python'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
@@ -465,6 +469,11 @@ class DarwinNativeExit(unittest.TestCase):
                 apple_python = cryptex.APPLE_DEVELOPER_TOOLS / 'Library/Frameworks/Python3.framework/Versions/3.9/bin/python3'
                 outside_python = base / 'apple-python3'
                 ci = {'commit': '4' * 40}
+                node = base / 'signed-node'
+                node.write_bytes(b'original signed Node')
+                entry, child_fixture = base / 'entry.cjs', base / 'cjs-root-child.cjs'
+                entry.write_bytes(b'// entry')
+                child_fixture.write_bytes(b'// child')
                 root = []
                 calls = []
                 report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
@@ -475,7 +484,8 @@ class DarwinNativeExit(unittest.TestCase):
                 def prior(_lane, _target, report, _deadline):
                     report['prior_root_node_version_sigkill'] = outcome != 'other-prior-exit'
                     report['prior_runtime_members'] = runtime
-                    return {}, privilege, {}
+                    return ({'node': node, 'entry.cjs': entry, 'cjs-root-child.cjs': child_fixture},
+                            privilege, {'version': 'v24.21.0', 'flags': ['--no-warnings']})
 
                 def reject_image(_run, work, report, _deadline):
                     root.append(work)
@@ -527,7 +537,29 @@ class DarwinNativeExit(unittest.TestCase):
                     data = b''
                     if name == 'os-build':
                         data = b'ProductVersion: 15.8.2\n'
-                    if name == 'native-exit-observer':
+                    executable = root[0] / 'native-exit-root' / 'node' if root else None
+                    failure = False
+                    signal_sent = outcome == 'observed-signature-supervisor-signal'
+                    if name == 'host-node-version':
+                        data = b'v24.21.0\n'
+                    if name == 'native-exit-node-signature':
+                        self.assertEqual(argv, ['/usr/bin/codesign', '--verify', '--strict', str(executable)])
+                        self.assertLessEqual(_timeout, 10)
+                        failure = outcome == 'observed-signature-rejected'
+                        if outcome == 'observed-signature-replaced-node':
+                            replacement = executable.with_name('replacement')
+                            replacement.write_bytes(executable.read_bytes())
+                            replacement.replace(executable)
+                    if name == 'native-exit-host-node-version':
+                        self.assertEqual(argv, [str(executable), '--version'])
+                        self.assertLessEqual(_timeout, 10)
+                        data = b'v24.21.0\n' if outcome != 'observed-host-version-rejected' else b'wrong\n'
+                    if name == 'native-exit-root-probe':
+                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/usr/sbin/chroot',
+                                                '-u', '501', '-g', '20', '-G', '20', str(executable.parent),
+                                                '/node', '--no-warnings', '-p', cryptex.root_case.PROBE])
+                        data = b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}\n'
+                    if name in ('native-exit-observer', 'native-exit-observer-retry'):
                         interpreter = apple_python if outcome == 'observed-apple-python' else python
                         helper = root[0] / 'm3_darwin_native_exit.py'
                         self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', str(interpreter), '-I', '-B', '-S', str(helper),
@@ -539,14 +571,32 @@ class DarwinNativeExit(unittest.TestCase):
                             del child['identity']
                         if outcome == 'observed-kernel':
                             child.update(reason=KERNEL, identity=NODE, dropped_node_image_observed=True)
-                        data = observer_receipt(child)
+                        if outcome in signature_cases:
+                            identity = {**NODE, 'node_name': False}
+                            if outcome == 'observed-signature-other-credentials':
+                                identity['uids'] = [0, 0, 0]
+                            child.update(reason={'namespace': 3, 'code': 1, 'flags': 66, 'payload_size': 1072},
+                                         identity=identity)
+                            if name == 'native-exit-observer-retry':
+                                child['pid'] = identity['pid'] = 723
+                                if outcome == 'observed-signature-retry-version':
+                                    data = b'v24.21.0\n'
+                                    child.update(signal=None, exit_code=0, stdout_bytes=len(data),
+                                                 reason=CHILD['reason'],
+                                                 identity={**NODE, 'pid': 723}, dropped_node_image_observed=True)
+                        data += observer_receipt(child)
                     logs['stdout'].write_bytes(data)
                     logs['stderr'].touch()
                     complete = not ((name == 'native-exit-cache-ownership' and outcome == 'ownership-incomplete')
-                                    or (name == 'native-exit-observer' and outcome == 'observer-incomplete'))
-                    return {'stdout_log': str(logs['stdout']), 'stderr_log': str(logs['stderr']), 'exit_code': 0,
-                            'timed_out': not complete, 'supervisor_reason': None,
-                            'supervisor_cleanup': {'complete': complete}}
+                                    or (name == 'native-exit-observer' and outcome == 'observer-incomplete')
+                                    or (name == 'native-exit-observer-retry'
+                                        and outcome == 'observed-signature-retry-unretired'))
+                    command = {'argv': argv, 'stdout_log': str(logs['stdout']), 'stderr_log': str(logs['stderr']),
+                               'exit_code': int(failure), 'timed_out': not complete, 'supervisor_reason': None,
+                               'logs': {stream: {'size_bytes': path.stat().st_size} for stream, path in logs.items()},
+                               'supervisor_cleanup': {'complete': complete, 'group_sigkill_sent': signal_sent}}
+                    _report['commands'][name] = command
+                    return command
 
                 def trusted_sources(path):
                     if path == python:
@@ -559,7 +609,7 @@ class DarwinNativeExit(unittest.TestCase):
                         return SimpleNamespace(st_mode=stat.S_IFDIR | (0o775 if writable else 0o755), st_uid=0)
                     return lstat(path)
 
-                with (patch.object(cryptex, 'os', SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})),
+                with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
                       patch.object(cryptex, 'sys', SimpleNamespace(executable=str(python), version_info=(3, 13))),
                       patch.object(Path, 'resolve', resolve_interpreter),
                       patch.object(Path, 'lstat', trusted_sources),
@@ -567,7 +617,6 @@ class DarwinNativeExit(unittest.TestCase):
                       patch.object(cryptex.node_oracle, 'require_native_host'),
                       patch.object(cryptex, 'ci_facts', return_value=ci),
                       patch.object(cryptex, 'prior_failure', side_effect=prior),
-                      patch.object(cryptex, 'version_observed', return_value=True),
                       patch.object(cryptex, 'installed_image', side_effect=reject_image),
                       patch.object(cryptex, 'live_apfs_eligible', return_value=True),
                       patch.object(cryptex, 'diagnose_live_apfs', side_effect=reject_live),
@@ -603,7 +652,47 @@ class DarwinNativeExit(unittest.TestCase):
                 elif outcome.startswith('observed-'):
                     self.assertTrue(report['native_exit']['child']['silent_sigkill'])
                     self.assertIs(report['native_exit']['child']['same_silent_sigkill'], outcome == 'observed-kernel')
-                    self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
+                    reason = ('cleanup_unconfirmed' if outcome == 'observed-signature-retry-unretired'
+                              else 'live_apfs_source_unproven')
+                    self.assertEqual(report['reason']['code'], reason)
+                    if outcome in signature_cases:
+                        controls = report['native_exit'].get('signature_controls')
+                        controlled = outcome not in ('observed-signature-supervisor-signal',
+                                                     'observed-signature-other-credentials')
+                        self.assertEqual(controls is not None, controlled)
+                        if controlled:
+                            checks = controls['node_identity']
+                            self.assertEqual(checks['before_cold'], checks['after_cold'])
+                            self.assertEqual(checks['before_cold']['sha256'], hashlib.sha256(node.read_bytes()).hexdigest())
+                            self.assertIn('native-exit-node-signature', calls)
+                            self.assertEqual('native-exit-host-node-version' in calls,
+                                             outcome not in ('observed-signature-rejected',
+                                                             'observed-signature-replaced-node'))
+                            retry = outcome.startswith('observed-signature-retry')
+                            self.assertEqual('native-exit-observer-retry' in calls, retry)
+                            if retry:
+                                ordered = ['native-exit-observer', 'native-exit-node-signature',
+                                           'native-exit-host-node-version', 'native-exit-observer-retry']
+                                self.assertEqual([name for name in calls if name in ordered], ordered)
+                                self.assertEqual(report['commands']['native-exit-observer']['argv'],
+                                                 report['commands']['native-exit-observer-retry']['argv'])
+                                self.assertEqual(checks['before_cold'], checks['after_host_version'])
+                            self.assertEqual('native-exit-root-probe' in calls,
+                                             outcome == 'observed-signature-retry-version')
+                            if outcome in ('observed-signature-retry-killed', 'observed-signature-retry-version'):
+                                self.assertEqual(checks['before_cold'], checks['after_retry'])
+                                self.assertEqual(controls['retry_child']['pid'], 723)
+                                self.assertIs(controls['retry_signature_rejection'],
+                                              outcome == 'observed-signature-retry-killed')
+                                self.assertEqual(controls['root_version_observed'],
+                                                 outcome == 'observed-signature-retry-version')
+                                self.assertEqual(controls.get('root_identity_observed'),
+                                                 True if outcome == 'observed-signature-retry-version' else None)
+                            elif outcome == 'observed-signature-replaced-node':
+                                self.assertIn('changed', controls['detail'])
+                                self.assertNotIn('host_version_observed', controls)
+                        else:
+                            self.assertNotIn('native-exit-node-signature', calls)
                     if outcome == 'observed-apple-python':
                         self.assertIs(report['native_exit']['hosted_python']['safe_mode'], False)
                         self.assertEqual(report['native_exit']['apple_python'], {
@@ -615,10 +704,11 @@ class DarwinNativeExit(unittest.TestCase):
                         })
                 else:
                     self.assertEqual(report['native_exit']['status'], 'not_run')
-                    self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                    self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed', report['native_exit'])
                     self.assertEqual(report['retained_scratch'], str(root[0]))
                 self.assertEqual(root[0].exists(),
                                  outcome in ('ownership-incomplete', 'observer-incomplete',
-                                             'malformed-reason', 'missing-identity'))
+                                             'malformed-reason', 'missing-identity',
+                                             'observed-signature-retry-unretired'))
                 self.assertEqual('native-exit-observer' in calls,
                                  outcome not in (*blocked, *rejected, 'ownership-incomplete'))

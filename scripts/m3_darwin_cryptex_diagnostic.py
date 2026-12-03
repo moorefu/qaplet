@@ -43,6 +43,7 @@ COMMAND_RESERVE_SECONDS = 11
 DETACH_RETRY_SECONDS = 125
 NATIVE_OBSERVER_PATH = 'scripts/m3_darwin_native_exit.py'
 NATIVE_OBSERVER_LIMIT = 32 << 10
+SIGNATURE_CONTROL_SECONDS = 10
 APPLE_DEVELOPER_TOOLS = Path('/Library/Developer/CommandLineTools')
 OBSERVER_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'LANG': 'C'}
 
@@ -73,15 +74,16 @@ def open_installed_image(path, flags):
         os.close(directory)
 
 
-def bounded_identity(path, deadline, *, copy_to=None, expected=None):
+def bounded_identity(path, deadline, *, copy_to=None, expected=None, opener=None):
     value = hashlib.sha256()
     destination = copy_to.open('xb') if copy_to is not None else nullcontext()
-    opener = open_installed_image if expected is not None else None
+    if expected is not None and opener is None:
+        opener = open_installed_image
     size = 0
     with destination as target, open(path, 'rb', opener=opener) as source:
         if expected is not None:
             require(stat_snapshot(os.fstat(source.fileno())) == stat_snapshot(expected),
-                    'The installed OS image changed before reading')
+                    f'The file changed before reading {path}')
         while True:
             remaining(deadline)
             block = source.read(1 << 20)
@@ -89,13 +91,13 @@ def bounded_identity(path, deadline, *, copy_to=None, expected=None):
                 break
             size += len(block)
             if expected is not None:
-                require(size <= expected.st_size, 'The installed OS image grew while reading')
+                require(size <= expected.st_size, f'The file grew while reading {path}')
             value.update(block)
             if target is not None:
                 target.write(block)
         if expected is not None:
             require(size == expected.st_size and stat_snapshot(os.fstat(source.fileno())) == stat_snapshot(expected),
-                    'The installed OS image changed while reading')
+                    f'The file changed while reading {path}')
     remaining(deadline)
     if expected is not None:
         return {'path': str(path), 'size_bytes': size, 'sha256': value.hexdigest()}
@@ -111,8 +113,11 @@ def read_reference(path, reference, deadline):
 
 
 def stat_snapshot(info):
-    fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
-    return tuple(getattr(info, field) for field in fields) + (getattr(info, 'st_flags', None),)
+    fields = ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_size', 'st_mtime_ns')
+    # On Windows, which runs the collector tests, lstat and fstat can report
+    # different st_ctime values even for the same file.
+    change_time = None if hasattr(info, 'st_file_attributes') else info.st_ctime_ns
+    return tuple(getattr(info, field) for field in fields) + (change_time, getattr(info, 'st_flags', None))
 
 
 def unchanged_stat(path, original):
@@ -759,6 +764,85 @@ def read_native_exit(command, privilege):
     return observation
 
 
+def native_exit_node_identity(path, reference, deadline):
+    root = path.parent
+    root_identity = root_case.stat_identity(root)
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and path.resolve(strict=True) == path,
+            'Expected the physical staged Node executable')
+
+    def open_node(name, flags):
+        return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+
+    identity = bounded_identity(path, deadline, expected=info, opener=open_node)
+    require(identity == reference and unchanged_stat(path, info) and root_case.stat_identity(root) == root_identity,
+            'The staged Node bytes, vnode or root changed while reading')
+    return dict(identity, root_device=root_identity[0], root_inode=root_identity[1],
+                device=info.st_dev, inode=info.st_ino, mode=info.st_mode, uid=info.st_uid,
+                gid=info.st_gid, mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns,
+                flags=getattr(info, 'st_flags', None))
+
+
+def signature_rejection(command, child, privilege):
+    # XNU: OS_REASON_CODESIGNING / CODESIGNING_EXIT_REASON_TASKGATED_INVALID_SIG.
+    # The exec can fail before the kernel records the new image name.
+    reason, identity = child['reason'] or {}, child['identity'] or {}
+    return (child['silent_sigkill'] and command['supervisor_cleanup'].get('group_sigkill_sent') is False
+            and (reason.get('namespace'), reason.get('code')) == (3, 1)
+            and identity.get('uids') == [privilege['uid']] * 3
+            and identity.get('gids') == [privilege['gid']] * 3)
+
+
+def native_exit_signature_controls(run_control, run_observer, root, target, privilege, lock,
+                                   staged, initial, report, deadline):
+    node = root / 'node'
+    identities = report['node_identity'] = {'before_cold': initial}
+
+    def check_node(phase):
+        identity = identities[phase] = native_exit_node_identity(node, staged['node'], deadline)
+        require(identity == initial, f'The staged Node vnode changed at {phase}')
+        remaining(deadline, COMMAND_RESERVE_SECONDS)
+
+    check_node('after_cold')
+    command = run_control('native-exit-node-signature',
+                          ['/usr/bin/codesign', '--verify', '--strict', str(node)], SIGNATURE_CONTROL_SECONDS)
+    check_node('after_codesign')
+    report['signature_verified'] = succeeded(command)
+    if not report['signature_verified']:
+        return
+
+    command = run_control('native-exit-host-node-version', [str(node), '--version'], SIGNATURE_CONTROL_SECONDS)
+    check_node('after_host_version')
+    report['host_version_observed'] = version_observed(command, lock)
+    if not report['host_version_observed']:
+        return
+
+    command, child = run_observer('native-exit-observer-retry')
+    report['retry_child'] = child
+    check_node('after_retry')
+    report['retry_signature_rejection'] = signature_rejection(command, child, privilege)
+    child_stdout, _, _ = stdout(command).rpartition(native_exit.RECORD)
+    report['root_version_observed'] = (
+        command['supervisor_cleanup'].get('group_sigkill_sent') is False
+        and not child['observer_timeout'] and child['exit_code'] == 0 and child['dropped_node_image_observed']
+        and child['stderr_bytes'] == 0 and child_stdout == lock['version'].encode() + b'\n')
+    if report['root_version_observed']:
+        for name, reference in staged.items():
+            if name != 'node':
+                read_reference(root / name, reference, deadline)
+        remaining(deadline, COMMAND_RESERVE_SECONDS)
+        probe = run_control('native-exit-root-probe', root_case.root_probe_argv(root, target, privilege, lock['flags']),
+                            SIGNATURE_CONTROL_SECONDS)
+        check_node('after_root_probe')
+        for name, reference in staged.items():
+            if name != 'node':
+                read_reference(root / name, reference, deadline)
+        report['root_identity_observed'] = (
+            succeeded(probe) and probe['supervisor_cleanup'].get('group_sigkill_sent') is False
+            and probe['logs']['stderr']['size_bytes'] == 0
+            and parse_evidence_json(stdout(probe)) == root_case.probe_result(privilege))
+
+
 def live_apfs_eligible(image):
     if image.get('guards') != {'physical_preboot': True, 'physical_boot_group': False}:
         return False
@@ -1013,11 +1097,11 @@ def collect(args, output, report):
         def run(name, argv, timeout=30, *, deadline=work_deadline):
             return capture(output, report, name, argv, min(timeout, remaining(deadline, COMMAND_RESERVE_SECONDS)))
 
-        def run_control(name, argv):
+        def run_control(name, argv, timeout=30):
             nonlocal control_retirement_error
             # Capture may raise after launching a process that uses the private root.
             control_retirement_error = f'{name} process and group retirement are unconfirmed'
-            command = run(name, argv)
+            command = run(name, argv, timeout)
             receipt = command.get('supervisor_cleanup')
             require(type(command.get('exit_code')) is int and isinstance(receipt, dict)
                     and receipt.get('complete') is True, control_retirement_error)
@@ -1078,13 +1162,29 @@ def collect(args, output, report):
                     observation['copied_runtime'] = stage_native_exit_runtime(
                         observer_root, args.target, privilege, run_control, work_deadline,
                         prior_members=report.get('prior_runtime_members', {}))
-                    remaining(work_deadline, native_exit.OUTER_SECONDS + COMMAND_RESERVE_SECONDS)
+                    initial = native_exit_node_identity(observer_root / 'node', staged['node'], work_deadline)
                     argv = ['/usr/bin/sudo', '-n', '--', str(python), '-I', '-B', '-S', str(helper),
                             str(scratch), str(observer_root), str(privilege['uid']), str(privilege['gid'])]
-                    control_retirement_error = 'Native exit observer and direct chroot retirement are unconfirmed'
-                    command = run('native-exit-observer', argv, native_exit.OUTER_SECONDS)
-                    observation.update(status='observed', child=read_native_exit(command, privilege))
-                    control_retirement_error = None
+
+                    def run_observer(name):
+                        nonlocal control_retirement_error
+                        remaining(work_deadline, native_exit.OUTER_SECONDS + COMMAND_RESERVE_SECONDS)
+                        control_retirement_error = f'{name} observer and direct chroot retirement are unconfirmed'
+                        command = run(name, argv, native_exit.OUTER_SECONDS)
+                        child = read_native_exit(command, privilege)
+                        control_retirement_error = None
+                        return command, child
+
+                    command, child = run_observer('native-exit-observer')
+                    observation.update(status='observed', child=child)
+                    if signature_rejection(command, child, privilege):
+                        signature = observation['signature_controls'] = {}
+                        try:
+                            native_exit_signature_controls(
+                                run_control, run_observer, observer_root, args.target, privilege, lock,
+                                staged, initial, signature, work_deadline)
+                        except (KeyError, OSError, RuntimeError, subprocess.TimeoutExpired, TypeError, ValueError) as error:
+                            signature['detail'] = str(error)
                 except (KeyError, OSError, RuntimeError, subprocess.TimeoutExpired, TypeError, ValueError) as error:
                     observation['detail'] = str(error)
             return
