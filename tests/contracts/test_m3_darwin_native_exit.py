@@ -415,6 +415,7 @@ class DarwinNativeExit(unittest.TestCase):
             dict(CHILD, reason=None),
             dict(CHILD, reason=dict(KERNEL, code=True)),
             dict(CHILD, reason=dict(KERNEL, payload={'status': 'metadata-mismatch'})),
+            dict(CHILD, reason=SIGNING),
             dict(CHILD, reason=dict(SIGNING, payload={'status': 'size-out-of-range'})),
             dict(CHILD, reason=dict(SIGNING, payload={'status': 'captured', 'kcdata_hex': '00'})),
             dict(CHILD, reason=dict(SIGNING, payload={'status': 'captured', 'kcdata_hex': 'zz' * 1072})),
@@ -701,7 +702,8 @@ class DarwinNativeExit(unittest.TestCase):
                             identity = {**NODE, 'node_name': False}
                             if outcome == 'observed-signature-other-credentials':
                                 identity['uids'] = [0, 0, 0]
-                            child.update(reason={'namespace': 3, 'code': 1, 'flags': 66, 'payload_size': 1072},
+                            payload = {'status': 'unavailable', 'returned_bytes': 0, 'errno': errno.EACCES}
+                            child.update(reason=dict(SIGNING, payload=payload),
                                          identity=identity)
                             if name == 'native-exit-observer-retry':
                                 child['pid'] = identity['pid'] = 723

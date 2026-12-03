@@ -815,8 +815,8 @@ def read_native_exit(command, privilege):
                          and all(integer(reason[key], 0, 1 << bits) for key, bits in widths.items()))
         require(kernel_reason or short_result(reason, native_exit.BASIC_REASON.size),
                 'The native exit receipt has an invalid reason')
-        if kernel_reason and 'payload' in reason:
-            read_payload(reason['payload'], reason['payload_size'])
+        if kernel_reason and (reason['payload_size'] > 0 or 'payload' in reason):
+            read_payload(reason.get('payload'), reason['payload_size'])
         child_identity = (isinstance(identity, dict) and identity.keys() == {'pid', 'ppid', 'node_name', 'uids', 'gids'}
                           and type(identity['pid']) is int and identity['pid'] == pid
                           and integer(identity['ppid'], 1, 1 << 31) and identity['ppid'] != pid
