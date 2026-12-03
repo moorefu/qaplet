@@ -4,10 +4,12 @@ import ctypes
 import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -33,6 +35,104 @@ PRIVILEGE = {'mode': 'sudo-drop', 'uid': 501, 'gid': 20}
 
 
 class DarwinNativeExit(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'O_NOFOLLOW'), 'requires POSIX file and directory permissions')
+    def test_native_exit_script_is_a_private_copy_of_the_exact_checked_in_file(self):
+        known = b'print("the checked-in observer")\n'
+        commit = '4' * 40
+        blob_id = hashlib.sha1(b'blob 33\0' + known).hexdigest()
+        for outcome in ('staged', 'different-bytes', 'symlink', 'existing-destination'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp).resolve()
+                checkout, work = base / 'checkout', base / 'm3-cryptex-test'
+                source = checkout / 'scripts' / 'm3_darwin_native_exit.py'
+                source.parent.mkdir(parents=True)
+                work.mkdir(mode=0o700)
+                if outcome == 'symlink':
+                    alternate = source.with_suffix('.other')
+                    alternate.write_bytes(known)
+                    source.symlink_to(alternate.name)
+                else:
+                    source.write_bytes(known if outcome != 'different-bytes' else b'A' * len(known))
+                    source.chmod(0o664)
+                destination = work / source.name
+                if outcome == 'existing-destination':
+                    destination.write_bytes(b'preserve me')
+                observed = {}
+
+                def git(repo, argv, _deadline):
+                    self.assertEqual(repo, checkout)
+                    return {('rev-parse', 'HEAD'): (commit + '\n').encode(),
+                            ('ls-tree', commit, '--', 'scripts/m3_darwin_native_exit.py'):
+                                f'100644 blob {blob_id}\tscripts/m3_darwin_native_exit.py\n'.encode(),
+                            ('cat-file', 'blob', blob_id): known}[tuple(argv)]
+
+                with patch.object(cryptex, 'observer_git', side_effect=git):
+                    args = (source, work, os.getuid(), commit, observed, time.monotonic() + 10)
+                    if outcome == 'staged':
+                        self.assertEqual(cryptex.stage_native_exit_observer(*args), destination)
+                    else:
+                        with self.assertRaises((OSError, ValueError)):
+                            cryptex.stage_native_exit_observer(*args)
+                if outcome == 'staged':
+                    self.assertEqual(destination.read_bytes(), known)
+                    self.assertEqual(stat.S_IMODE(destination.lstat().st_mode), 0o400)
+                    self.assertEqual(destination.lstat().st_uid, os.getuid())
+                    self.assertEqual(stat.S_IMODE(source.lstat().st_mode), 0o664)
+                elif outcome == 'existing-destination':
+                    self.assertEqual(destination.read_bytes(), b'preserve me')
+                else:
+                    self.assertFalse(destination.exists())
+
+    def test_stock_wait_preserves_the_terminal_event_for_the_exact_child(self):
+        def libc_waitid(kind, pid, buffer, flags):
+            self.assertEqual((kind, pid, flags), (1, 722, 0x25))
+            ctypes.memmove(buffer, bytes.fromhex('14000000 00000000 02000000 d2020000 f5010000 09000000')
+                           + bytes(80), 104)
+            return 0
+
+        waitid = Mock(side_effect=libc_waitid)
+        host = SimpleNamespace(posix_spawn=Mock(return_value=722), waitpid=Mock(return_value=(722, 9)),
+                               WIFSIGNALED=lambda status: status == 9, WTERMSIG=lambda status: status,
+                               uname=lambda: SimpleNamespace(machine='arm64'))
+        proc_pidinfo = Mock(return_value=0)
+        with (patch.object(native_exit, 'os', host), patch.object(native_exit.sys, 'platform', 'darwin'),
+              patch.object(native_exit.ctypes, 'CDLL', return_value=SimpleNamespace(waitid=waitid))):
+            observed = native_exit.observe(['/usr/sbin/chroot'], {}, proc_pidinfo)
+        self.assertEqual((observed['pid'], observed['signal'], observed['observer_timeout']), (722, 9, False))
+        self.assertEqual([call.args[:3] for call in proc_pidinfo.call_args_list], [(722, 25, 0), (722, 13, 1)])
+        host.waitpid.assert_called_once_with(722, 0)
+
+    def test_stock_wait_refuses_unsupported_abi_and_unrelated_events(self):
+        for outcome in ('unsupported-machine', 'invalid-pid', 'other-child', 'unexpected-code'):
+            with self.subTest(outcome=outcome):
+                def libc_waitid(kind, pid, buffer, flags):
+                    self.assertEqual((kind, pid, flags), (1, 722, 0x25))
+                    record = (20, 0, 19 if outcome == 'unexpected-code' else 2,
+                              723 if outcome == 'other-child' else 722, 501, 9)
+                    data = b''.join(value.to_bytes(4, 'little') for value in record) + bytes(80)
+                    ctypes.memmove(buffer, data, len(data))
+                    return 0
+
+                waitid = Mock(side_effect=libc_waitid)
+                host = SimpleNamespace(posix_spawn=Mock(return_value=0 if outcome == 'invalid-pid' else 722),
+                                       waitpid=Mock(), kill=Mock(), uname=lambda: SimpleNamespace(
+                                           machine='i386' if outcome == 'unsupported-machine' else 'x86_64'))
+                expected = {'unsupported-machine': 'Unsupported Darwin waitid ABI',
+                            'invalid-pid': 'Expected a positive Darwin child PID'}.get(
+                                outcome, 'Unexpected Darwin waitid event for the direct child')
+                proc_pidinfo = Mock()
+                with (patch.object(native_exit, 'os', host), patch.object(native_exit.sys, 'platform', 'darwin'),
+                      patch.object(native_exit.ctypes, 'CDLL', return_value=SimpleNamespace(waitid=waitid)),
+                      self.assertRaisesRegex(ValueError, expected)):
+                    native_exit.observe(['/usr/sbin/chroot'], {}, proc_pidinfo)
+                if outcome == 'unsupported-machine':
+                    host.posix_spawn.assert_not_called()
+                if outcome in ('unsupported-machine', 'invalid-pid'):
+                    waitid.assert_not_called()
+                host.waitpid.assert_not_called()
+                host.kill.assert_not_called()
+                proc_pidinfo.assert_not_called()
+
     def test_records_the_packed_reason_while_the_exact_child_is_still_waitable(self):
         argv = ['/usr/sbin/chroot', '-u', '501', '-g', '20', '-G', '20', '/owned/root', '/node', '--version']
         events = []
@@ -348,8 +448,10 @@ class DarwinNativeExit(unittest.TestCase):
 
     def test_collect_only_runs_after_the_same_sigkill_and_keeps_scratch_when_retirement_is_unknown(self):
         blocked = ('other-prior-exit', 'other-live-failure', 'native-mount-present', 'native-mount-unproven')
-        for outcome in (*blocked, 'ownership-incomplete', 'observer-incomplete',
-                        'malformed-reason', 'missing-identity', 'observed-unavailable', 'observed-kernel'):
+        rejected = ('observer-source-changed', 'apple-python-unavailable')
+        for outcome in (*blocked, *rejected, 'ownership-incomplete', 'observer-incomplete',
+                        'malformed-reason', 'missing-identity', 'observed-unavailable', 'observed-kernel',
+                        'observed-apple-python'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp).resolve()
                 scratch, output = base / 'tmp', base / 'results' / 'diagnostic'
@@ -357,7 +459,8 @@ class DarwinNativeExit(unittest.TestCase):
                 output.mkdir(parents=True)
                 python = base / 'python3.13'
                 python.touch()
-                helper = Path(native_exit.__file__).resolve()
+                apple_python = base / 'apple-python3'
+                ci = {'commit': '4' * 40}
                 root = []
                 calls = []
                 report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
@@ -386,6 +489,20 @@ class DarwinNativeExit(unittest.TestCase):
                     run_control('native-exit-cache-ownership', ['/usr/bin/sudo'])
                     return {'files': 2, 'bytes': 5}
 
+                def stage_observer(source, work, uid, commit, checks, _deadline):
+                    self.assertEqual((source, work, uid, commit),
+                                     (Path(native_exit.__file__).absolute(), root[0], 501, ci['commit']))
+                    checks['exact_bytes'] = outcome != 'observer-source-changed'
+                    if not checks['exact_bytes']:
+                        raise ValueError('The checked-in observer bytes differ')
+                    return work / source.name
+
+                def stock(checks, _deadline):
+                    checks['protected_interpreter'] = outcome != 'apple-python-unavailable'
+                    if not checks['protected_interpreter']:
+                        raise ValueError('The Apple interpreter is unavailable')
+                    return apple_python
+
                 def capture(_output, _report, name, argv, _timeout):
                     calls.append(name)
                     logs = {stream: output / (name + '.' + stream) for stream in ('stdout', 'stderr')}
@@ -393,7 +510,9 @@ class DarwinNativeExit(unittest.TestCase):
                     if name == 'os-build':
                         data = b'ProductVersion: 15.8.2\n'
                     if name == 'native-exit-observer':
-                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', str(python), '-I', '-B', '-S', str(helper),
+                        interpreter = apple_python if outcome == 'observed-apple-python' else python
+                        helper = root[0] / 'm3_darwin_native_exit.py'
+                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', str(interpreter), '-I', '-B', '-S', str(helper),
                                                 str(scratch), str(root[0] / 'native-exit-root'), '501', '20'])
                         child = CHILD.copy()
                         if outcome == 'malformed-reason':
@@ -414,8 +533,9 @@ class DarwinNativeExit(unittest.TestCase):
                 lstat = Path.lstat
 
                 def trusted_sources(path):
-                    if path in (helper, python):
-                        return SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=501)
+                    if path == python:
+                        mode = 0o775 if outcome in ('observed-apple-python', 'apple-python-unavailable') else 0o755
+                        return SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=501)
                     return lstat(path)
 
                 with (patch.object(cryptex, 'os', SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})),
@@ -423,11 +543,14 @@ class DarwinNativeExit(unittest.TestCase):
                       patch.object(Path, 'lstat', trusted_sources),
                       patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                       patch.object(cryptex.node_oracle, 'require_native_host'),
+                      patch.object(cryptex, 'ci_facts', return_value=ci),
                       patch.object(cryptex, 'prior_failure', side_effect=prior),
                       patch.object(cryptex, 'version_observed', return_value=True),
                       patch.object(cryptex, 'installed_image', side_effect=reject_image),
                       patch.object(cryptex, 'live_apfs_eligible', return_value=True),
                       patch.object(cryptex, 'diagnose_live_apfs', side_effect=reject_live),
+                      patch.object(cryptex, 'stage_native_exit_observer', side_effect=stage_observer),
+                      patch.object(cryptex, 'stock_observer_python', side_effect=stock),
                       patch.object(cryptex, 'stage_native_exit_runtime', side_effect=stage),
                       patch.object(cryptex, 'capture', side_effect=capture)):
                     cryptex.collect(args, output, report)
@@ -436,10 +559,22 @@ class DarwinNativeExit(unittest.TestCase):
                 if outcome in blocked:
                     self.assertNotIn('native_exit', report)
                     self.assertNotIn('native-exit-cache-ownership', calls)
+                elif outcome in rejected:
+                    self.assertEqual(report['native_exit']['status'], 'not_run')
+                    self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
+                    self.assertNotIn('native-exit-cache-ownership', calls)
+                    if outcome == 'observer-source-changed':
+                        self.assertIs(report['native_exit']['checked_in_observer']['exact_bytes'], False)
+                    else:
+                        self.assertIs(report['native_exit']['hosted_python']['safe_mode'], False)
+                        self.assertIs(report['native_exit']['apple_python']['protected_interpreter'], False)
                 elif outcome.startswith('observed-'):
                     self.assertTrue(report['native_exit']['child']['silent_sigkill'])
                     self.assertIs(report['native_exit']['child']['same_silent_sigkill'], outcome == 'observed-kernel')
                     self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
+                    if outcome == 'observed-apple-python':
+                        self.assertIs(report['native_exit']['hosted_python']['safe_mode'], False)
+                        self.assertIs(report['native_exit']['apple_python']['protected_interpreter'], True)
                 else:
                     self.assertEqual(report['native_exit']['status'], 'not_run')
                     self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
@@ -448,4 +583,4 @@ class DarwinNativeExit(unittest.TestCase):
                                  outcome in ('ownership-incomplete', 'observer-incomplete',
                                              'malformed-reason', 'missing-identity'))
                 self.assertEqual('native-exit-observer' in calls,
-                                 outcome not in (*blocked, 'ownership-incomplete'))
+                                 outcome not in (*blocked, *rejected, 'ownership-incomplete'))

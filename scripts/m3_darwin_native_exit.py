@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Observe the one stock chroot child of the hosted Darwin diagnostic."""
 import ctypes
+import errno
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import time
 
 CHROOT = '/usr/sbin/chroot'
 LIBPROC = '/usr/lib/libproc.dylib'
+LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
 RECORD = b'\nQAPLET_DARWIN_NATIVE_EXIT '
 # XNU proc_info.h layouts for the two bounded proc_pidinfo observations.
 BASIC_REASON = struct.Struct('<IQQI')
@@ -20,6 +22,54 @@ SHORT_BSD_INFO = struct.Struct('<IIII16sIIIIIIII')
 WAIT_SECONDS = 12
 REAP_SECONDS = 3
 OUTER_SECONDS = 30
+CLD_EXITED, CLD_KILLED, CLD_DUMPED, CLD_STOPPED = 1, 2, 3, 5
+TERMINAL_EVENTS = (CLD_EXITED, CLD_KILLED, CLD_DUMPED)
+
+
+class DarwinSiginfo(ctypes.Structure):
+    # XNU-11417.140.69 bsd/sys/signal.h, Darwin LP64 siginfo_t.
+    _fields_ = [('si_signo', ctypes.c_int), ('si_errno', ctypes.c_int), ('si_code', ctypes.c_int),
+                ('si_pid', ctypes.c_int), ('si_uid', ctypes.c_uint), ('si_status', ctypes.c_int),
+                ('si_addr', ctypes.c_void_p), ('si_value', ctypes.c_void_p), ('si_band', ctypes.c_int64),
+                ('reserved', ctypes.c_uint64 * 7)]
+
+
+def child_waiter():
+    if hasattr(os, 'waitid'):
+        def wait_child(pid, *, stopped=False):
+            options = os.WSTOPPED if stopped else os.WEXITED | os.WNOWAIT
+            return os.waitid(os.P_PID, pid, os.WNOHANG | options)
+
+        return wait_child
+
+    if (sys.platform != 'darwin' or os.uname().machine not in ('arm64', 'x86_64')
+            or sys.byteorder != 'little' or ctypes.sizeof(DarwinSiginfo) != 104
+            or (DarwinSiginfo.si_code.offset, DarwinSiginfo.si_pid.offset, DarwinSiginfo.si_status.offset)
+            != (8, 12, 20)):
+        raise ValueError('Unsupported Darwin waitid ABI')
+    waitid = ctypes.CDLL(LIBSYSTEM, use_errno=True).waitid
+    waitid.argtypes = (ctypes.c_int, ctypes.c_uint, ctypes.POINTER(DarwinSiginfo), ctypes.c_int)
+    waitid.restype = ctypes.c_int
+
+    def wait_child(pid, *, stopped=False):
+        if type(pid) is not int or not 0 < pid <= 0x7fffffff:
+            raise ValueError('Expected a positive Darwin child PID')
+        # XNU bsd/sys/wait.h: P_PID, WNOHANG, WSTOPPED, WEXITED, WNOWAIT.
+        options = 0x09 if stopped else 0x25
+        event = DarwinSiginfo()
+        ctypes.set_errno(0)
+        if waitid(1, pid, ctypes.byref(event), options) != 0:
+            error = ctypes.get_errno()
+            if error == errno.EINTR:
+                return None
+            raise OSError(error, os.strerror(error))
+        if not event.si_pid:
+            return None
+        if event.si_pid != pid or event.si_signo != 20 or event.si_code not in (*TERMINAL_EVENTS, CLD_STOPPED):
+            raise ValueError('Unexpected Darwin waitid event for the direct child')
+        return event
+
+    return wait_child
 
 
 def child_identity(proc_pidinfo, pid):
@@ -34,20 +84,23 @@ def child_identity(proc_pidinfo, pid):
 
 
 def observe(argv, environment, proc_pidinfo):
+    wait_child = child_waiter()
     default_signals = tuple(getattr(signal, name) for name in ('SIGPIPE', 'SIGXFSZ') if hasattr(signal, name))
     pid = os.posix_spawn(argv[0], argv, environment, setsigdef=default_signals)
+    if type(pid) is not int or not 0 < pid <= 0x7fffffff:
+        raise ValueError('Expected a positive Darwin child PID')
     deadline = time.monotonic() + WAIT_SECONDS
     timed_out = False
     while True:
-        event = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        event = wait_child(pid)
         if event is not None:
             if event.si_pid != pid:
                 raise ValueError('waitid did not identify the direct child')
-            if event.si_code in (os.CLD_EXITED, os.CLD_KILLED, os.CLD_DUMPED):
+            if event.si_code in TERMINAL_EVENTS:
                 break
             # Darwin can report a stop even when the wait requests exit events.
-            if event.si_code == os.CLD_STOPPED:
-                os.waitid(os.P_PID, pid, os.WSTOPPED | os.WNOHANG)
+            if event.si_code == CLD_STOPPED:
+                wait_child(pid, stopped=True)
         if time.monotonic() >= deadline:
             if timed_out:
                 raise TimeoutError('The native exit observer could not reap its child')
@@ -78,12 +131,12 @@ def observe(argv, environment, proc_pidinfo):
         reaped_pid, status = os.waitpid(pid, 0)
     if reaped_pid == pid and os.WIFSIGNALED(status):
         observed_signal = os.WTERMSIG(status)
-        if event.si_code in (os.CLD_KILLED, os.CLD_DUMPED) and event.si_status == observed_signal:
+        if event.si_code in (CLD_KILLED, CLD_DUMPED) and event.si_status == observed_signal:
             return dict(pid=pid, signal=observed_signal, exit_code=None, observer_timeout=timed_out,
                         reason=reason, identity=identity)
     elif reaped_pid == pid and os.WIFEXITED(status):
         code = os.WEXITSTATUS(status)
-        if event.si_code == os.CLD_EXITED and event.si_status == code:
+        if event.si_code == CLD_EXITED and event.si_status == code:
             return dict(pid=pid, signal=None, exit_code=code, observer_timeout=timed_out,
                         reason=reason, identity=identity)
     raise ValueError('waitid and waitpid disagree on the direct child')
@@ -93,7 +146,7 @@ def main():
     scratch_arg, root_arg, uid_arg, gid_arg = sys.argv[1:]
     scratch, root = Path(scratch_arg), Path(root_arg)
     uid, gid = int(uid_arg), int(gid_arg)
-    if (sys.platform != 'darwin' or sys.version_info[:2] != (3, 13)
+    if (sys.platform != 'darwin' or sys.version_info.major != 3 or sys.version_info.minor < 9
             or os.getuid() != 0 or os.geteuid() != 0 or uid <= 0 or gid < 0
             or (uid_arg, gid_arg) != (os.environ.get('SUDO_UID'), os.environ.get('SUDO_GID'))):
         raise ValueError('Expected the hosted runner under noninteractive sudo')
@@ -106,6 +159,13 @@ def main():
             raise ValueError('Expected private runner ownership for the native exit root')
     if root.parent.lstat().st_mode & 0o077:
         raise ValueError('Expected an exclusive scratch directory')
+    script = root.parent / 'm3_darwin_native_exit.py'
+    if Path(__file__) != script or script.resolve(strict=True) != script:
+        raise ValueError('Expected the physical staged native exit observer')
+    staged = script.lstat()
+    if (not stat.S_ISREG(staged.st_mode) or staged.st_uid != uid or staged.st_nlink != 1
+            or stat.S_IMODE(staged.st_mode) != 0o400):
+        raise ValueError('Expected a private runner-owned native exit observer')
     child = (root / 'node').lstat()
     if not stat.S_ISREG(child.st_mode) or child.st_uid != uid or child.st_mode & 0o6022 or not child.st_mode & 0o100:
         raise ValueError('Expected the staged runner-owned Node executable')

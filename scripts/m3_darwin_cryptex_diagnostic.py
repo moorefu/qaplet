@@ -10,6 +10,7 @@ import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -40,6 +41,10 @@ CLEANUP_SECONDS = 7 * 60
 # Allow for the supervisor's final process-group scans and leader wait.
 COMMAND_RESERVE_SECONDS = 11
 DETACH_RETRY_SECONDS = 125
+NATIVE_OBSERVER_PATH = 'scripts/m3_darwin_native_exit.py'
+NATIVE_OBSERVER_LIMIT = 32 << 10
+APPLE_DEVELOPER_TOOLS = Path('/Library/Developer/CommandLineTools')
+OBSERVER_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'LANG': 'C'}
 
 
 def require(condition, message):
@@ -181,8 +186,7 @@ def prior_failure(lane, target, report, deadline):
 
 
 def capture(output, report, name, argv, timeout=30):
-    command = node_oracle.supervised(argv, output / name, timeout, {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',
-                                                                  'LANG': 'C'},
+    command = node_oracle.supervised(argv, output / name, timeout, OBSERVER_ENV,
                                      256 << 10, 'regular-files', cwd=output)
     report['commands'][name] = command
     return command
@@ -537,6 +541,127 @@ def controls(run, root, target, privilege, lock, report):
 def version_observed(command, lock):
     return (succeeded(command) and command['logs']['stderr']['size_bytes'] == 0
             and stdout(command) == lock['version'].encode() + b'\n')
+
+
+def observer_git(repo, argv, deadline):
+    git = subprocess.run(['/usr/bin/git', '--no-replace-objects', '-C', str(repo), *argv],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         env={**OBSERVER_ENV, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
+                              'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''},
+                         timeout=min(5, remaining(deadline)))
+    require(git.returncode == 0, 'Could not read the pinned local Git observer')
+    return git.stdout
+
+
+def stage_native_exit_observer(source, work, uid, commit, checks, deadline):
+    checks['physical'] = source.is_absolute() and source.resolve(strict=True) == source
+    require(checks['physical'], 'Expected a physical checked-in native observer path')
+    original = source.lstat()
+    checks['regular'] = stat.S_ISREG(original.st_mode)
+    checks['bounded_size'] = 0 < original.st_size <= NATIVE_OBSERVER_LIMIT
+    checks['checkout_expected_owner'] = original.st_uid in (0, uid)
+    checks['checkout_non_group_world_writable'] = not original.st_mode & 0o022
+    require(checks['regular'] and checks['bounded_size'], 'Expected a bounded checked-in observer file')
+
+    def open_source(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    with open(source, 'rb', opener=open_source) as stream:
+        require(stat_snapshot(os.fstat(stream.fileno())) == stat_snapshot(original),
+                'The native observer source changed before reading')
+        body = stream.read(NATIVE_OBSERVER_LIMIT + 1)
+        require(len(body) == original.st_size
+                and stat_snapshot(os.fstat(stream.fileno())) == stat_snapshot(original)
+                and unchanged_stat(source, original), 'The native observer source changed while reading')
+
+    require(isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}', commit),
+            'Expected the exact hosted Git commit for the native observer')
+    repo = source.parents[1]
+    checks['pinned_head'] = observer_git(repo, ['rev-parse', 'HEAD'], deadline) == commit.encode() + b'\n'
+    require(checks['pinned_head'], 'The native observer checkout differs from the hosted Git commit')
+    entry = observer_git(repo, ['ls-tree', commit, '--', NATIVE_OBSERVER_PATH], deadline)
+    blob = re.fullmatch(rb'100(?:644|755) blob ([0-9a-f]{40})\t' + re.escape(NATIVE_OBSERVER_PATH.encode())
+                        + rb'\n', entry)
+    checks['tracked_regular'] = blob is not None
+    require(checks['tracked_regular'], 'Expected a regular tracked native observer at the hosted Git commit')
+    checks['exact_bytes'] = body == observer_git(repo, ['cat-file', 'blob', blob[1].decode('ascii')], deadline)
+    require(checks['exact_bytes'], 'The checked-in native observer bytes differ from the hosted Git commit')
+
+    directory = work.lstat()
+    require(work.resolve(strict=True) == work and stat.S_ISDIR(directory.st_mode)
+            and directory.st_uid == uid and stat.S_IMODE(directory.st_mode) == 0o700,
+            'Expected a private physical native observer scratch directory')
+    destination = work / source.name
+
+    def open_copy(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW, 0o400)
+
+    with open(destination, 'xb', opener=open_copy) as stream:
+        stream.write(body)
+        stream.flush()
+        info = os.fstat(stream.fileno())
+        checks['private_copy'] = (destination.resolve(strict=True) == destination
+                                  and unchanged_stat(destination, info) and stat.S_ISREG(info.st_mode)
+                                  and info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o400
+                                  and info.st_nlink == 1 and info.st_size == len(body))
+        require(checks['private_copy'], 'Could not verify the private native observer copy')
+    checks['sha256'] = hashlib.sha256(body).hexdigest()
+    return destination
+
+
+def hosted_observer_python(uid, checks):
+    checks['python_3_13'] = sys.version_info[:2] == (3, 13)
+    candidate = Path(sys.executable)
+    try:
+        python = candidate.resolve(strict=True)
+        info = python.lstat()
+    except (OSError, RuntimeError):
+        checks['resolved_absolute'] = False
+        return None
+    checks['resolved_absolute'] = candidate.is_absolute()
+    checks['regular'] = stat.S_ISREG(info.st_mode)
+    checks['expected_owner'] = info.st_uid in (0, uid)
+    checks['safe_mode'] = not info.st_mode & 0o6022 and bool(info.st_mode & 0o100)
+    return python if all(checks.values()) else None
+
+
+def protected_apple_path(path):
+    for member in (path, *path.parents):
+        info = member.lstat()
+        file = member == path
+        if (info.st_uid != 0 or info.st_mode & 0o022
+                or (file and (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o6000
+                              or not info.st_mode & 0o100))
+                or (not file and not stat.S_ISDIR(info.st_mode))):
+            return False
+    return True
+
+
+def stock_observer_python(checks, deadline):
+    xcrun = Path('/usr/bin/xcrun')
+    checks['restricted_xcrun'] = (protected_apple_path(xcrun)
+                                   and bool(xcrun.lstat().st_flags & SF_RESTRICTED))
+    require(checks['restricted_xcrun'], 'Expected the protected Apple developer tool resolver')
+    # The sealed-system shim delegates to developer tools. Use a fixed Apple CLT search instead.
+    lookup = subprocess.run([str(xcrun), '--no-cache', '--find', 'python3'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            env={**OBSERVER_ENV, 'DEVELOPER_DIR': str(APPLE_DEVELOPER_TOOLS)},
+                            timeout=min(5, remaining(deadline)))
+    expected = APPLE_DEVELOPER_TOOLS / 'usr/bin/python3'
+    checks['tool_lookup_succeeded'] = lookup.returncode == 0
+    require(checks['tool_lookup_succeeded'], 'Could not locate Python from the Apple Command Line Tools')
+    python = expected.resolve(strict=True)
+    checks['fixed_developer_path'] = lookup.stdout in (os.fsencode(expected) + b'\n', os.fsencode(python) + b'\n')
+    require(checks['fixed_developer_path'], 'Expected the fixed Apple Command Line Tools Python path')
+    checks['protected_interpreter'] = (APPLE_DEVELOPER_TOOLS in python.parents
+                                       and protected_apple_path(python))
+    require(checks['protected_interpreter'], 'Expected physical root-owned Apple developer Python')
+    signed = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R=anchor apple', str(python)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env=OBSERVER_ENV, timeout=min(5, remaining(deadline)))
+    checks['apple_signature'] = signed.returncode == 0
+    require(checks['apple_signature'], 'The protected developer Python lacks a valid Apple signature')
+    return python
 
 
 def stage_native_exit_runtime(root, target, privilege, run_control, deadline, *, prior_members):
@@ -945,12 +1070,15 @@ def collect(args, output, report):
                 observation = report['native_exit'] = {'status': 'not_run'}
                 try:
                     require_control_retirement()
-                    python = Path(sys.executable).resolve(strict=True)
-                    helper = Path(__file__).resolve(strict=True).with_name('m3_darwin_native_exit.py')
-                    require(sys.version_info[:2] == (3, 13) and helper.resolve(strict=True) == helper
-                            and all(stat.S_ISREG(info.st_mode) and info.st_uid in (0, privilege['uid'])
-                                    and not info.st_mode & 0o022 for info in (python.lstat(), helper.lstat())),
-                            'Expected the hosted Python 3.13 and the physical checked-in observer')
+                    hosted = observation['hosted_python'] = {}
+                    source = observation['checked_in_observer'] = {}
+                    python = hosted_observer_python(privilege['uid'], hosted)
+                    helper = stage_native_exit_observer(
+                        Path(__file__).absolute().with_name(Path(NATIVE_OBSERVER_PATH).name),
+                        work, privilege['uid'], report['ci']['commit'], source, work_deadline)
+                    if python is None:
+                        stock = observation['apple_python'] = {}
+                        python = stock_observer_python(stock, work_deadline)
                     observer_root = work / 'native-exit-root'
                     remaining(work_deadline)
                     staged = root_case.publish_payload(observer_root, inputs)
@@ -967,7 +1095,7 @@ def collect(args, output, report):
                     command = run('native-exit-observer', argv, native_exit.OUTER_SECONDS)
                     observation.update(status='observed', child=read_native_exit(command, privilege))
                     control_retirement_error = None
-                except (KeyError, OSError, TypeError, ValueError) as error:
+                except (KeyError, OSError, RuntimeError, subprocess.TimeoutExpired, TypeError, ValueError) as error:
                     observation['detail'] = str(error)
             return
         mount = root / CRYPTEX.relative_to('/')
