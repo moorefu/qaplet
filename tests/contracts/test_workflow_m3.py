@@ -610,10 +610,23 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertTrue(all('continue-on-error' not in step for step in steps))
             other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
             if name == 'native':
-                control, = other
+                control, diagnostic = other
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
                 self.assertIn("matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64'", control['if'])
+                lane, = [step for step in steps if '--lane cjs-root-metadata ' in step.get('run', '')]
+                primary, = [step for step in steps
+                            if step.get('with', {}).get('name', '').startswith('m3-native-${{')]
+                self.assertEqual(lane['id'], 'cjs-root-metadata')
+                self.assertLess(steps.index(lane), steps.index(diagnostic))
+                self.assertLess(steps.index(diagnostic), steps.index(primary))
+                self.assertEqual(diagnostic['if'], "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' "
+                                 "&& (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}")
+                self.assertEqual(diagnostic['run'], 'python scripts/m3_darwin_cryptex_diagnostic.py '
+                                 '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                 '--lane out/m3-ci/results/cjs-root-metadata '
+                                 '--output out/m3-ci/results/darwin-cryptex-diagnostic --scratch "$RUNNER_TEMP"')
+                self.assertIn('out/m3-ci/results/\n', primary['with']['path'])
             else:
                 self.assertEqual(other, [])
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['workload']['default'], 'native')

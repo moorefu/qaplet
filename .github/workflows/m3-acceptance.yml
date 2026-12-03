@@ -551,9 +551,16 @@
           "run": "python scripts/m3_ci.py run --lane module-format-os --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/module-format-os --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
         },
         {
+          "id": "cjs-root-metadata",
           "name": "Run CommonJS metadata at separate owned native roots",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane cjs-root-metadata --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-root-metadata --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Diagnose the Darwin owned-root bootstrap failure",
+          "if": "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' && (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}",
+          "timeout-minutes": 12,
+          "run": "python scripts/m3_darwin_cryptex_diagnostic.py --target ${{ matrix.target }} --runner ${{ matrix.runner }} --lane out/m3-ci/results/cjs-root-metadata --output out/m3-ci/results/darwin-cryptex-diagnostic --scratch \"$RUNNER_TEMP\""
         },
         {
           "id": "download-npm",
