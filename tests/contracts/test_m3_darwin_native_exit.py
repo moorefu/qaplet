@@ -180,6 +180,7 @@ class DarwinNativeExit(unittest.TestCase):
     def test_receipt_distinguishes_silent_kill_from_proven_dropped_node_and_timeout(self):
         variants = [
             (CHILD, True, False),
+            (dict(CHILD, identity=dict(NODE, node_name=False)), True, False),
             (dict(CHILD, reason={'returned_bytes': 23, 'errno': 0},
                   identity={'returned_bytes': 63, 'errno': 0}), True, False),
             (dict(CHILD, identity=NODE, dropped_node_image_observed=True), True, True),
@@ -199,6 +200,9 @@ class DarwinNativeExit(unittest.TestCase):
             dict(CHILD, dropped_node_image_observed=True),
             dict(CHILD, identity=dict(NODE, uids=[501, 501, 0]), dropped_node_image_observed=True),
             dict(CHILD, identity=dict(NODE, node_name='node')),
+            dict(CHILD, identity=dict(NODE, pid=723)),
+            dict(CHILD, identity=dict(NODE, ppid=0)),
+            dict(CHILD, identity=dict(NODE, ppid=NODE['pid'])),
             dict(CHILD, dropped_node_image_observed=0),
             dict(CHILD, observer_timeout=True),
             dict(CHILD, observer_timeout=True, reason=None, identity=None, dropped_node_image_observed=True),

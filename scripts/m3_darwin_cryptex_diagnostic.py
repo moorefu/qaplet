@@ -624,13 +624,13 @@ def read_native_exit(command, privilege):
         require(kernel_reason or short_result(reason, native_exit.BASIC_REASON.size),
                 'The native exit receipt has an invalid reason')
         child_identity = (isinstance(identity, dict) and identity.keys() == {'pid', 'ppid', 'node_name', 'uids', 'gids'}
-                          and integer(identity['pid'], 0, 1 << 31) and integer(identity['ppid'], 0, 1 << 31)
+                          and type(identity['pid']) is int and identity['pid'] == pid
+                          and integer(identity['ppid'], 1, 1 << 31) and identity['ppid'] != pid
                           and type(identity['node_name']) is bool
                           and credentials(identity['uids']) and credentials(identity['gids']))
         require(child_identity or short_result(identity, native_exit.SHORT_BSD_INFO.size),
                 'The native exit receipt has an invalid child identity')
-        require(not dropped or (child_identity and identity['pid'] == pid
-                                and 0 < identity['ppid'] != pid and identity['node_name']
+        require(not dropped or (child_identity and identity['node_name']
                                 and identity['uids'] == [privilege['uid']] * 3
                                 and identity['gids'] == [privilege['gid']] * 3),
                 'The native exit receipt does not support the dropped Node image observation')
