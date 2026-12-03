@@ -559,11 +559,11 @@ def native_mount_rows(run, name):
     require(succeeded(command), 'The native mount table did not complete')
     rows = []
     for line in stdout(command).splitlines():
-        source, on, mounted = line.partition(b' on ')
-        target, suffix, options = mounted.rpartition(b' (')
+        fields, suffix, options = line.rpartition(b' (')
+        source, on, target = fields.partition(b' on ')
         spelling = os.fsdecode(target)
         path = Path(spelling)
-        require(on and suffix and options.endswith(b')') and path.is_absolute()
+        require(on and b' on ' not in target and suffix and options.endswith(b')') and path.is_absolute()
                 and str(path) == spelling and '..' not in path.parts,
                 'Unrecognized native mount table entry')
         rows.append((os.fsdecode(source), path, os.fsdecode(options[:-1]).split(', ')))
@@ -669,8 +669,11 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
             observation['live'] = current
 
             reference = current if expected_live is None else expected_live
-            require(all(row[1] in (live_path, mount) for row in rows if row[0] == reference['device']),
-                    'The live APFS device has an unexpected mount destination')
+            if any(row[0] == reference['device'] and row[1] not in (live_path, mount) for row in rows):
+                message = 'The live APFS device has an unexpected mount destination'
+                require(expected_live is not None and report.get('mount') is not None, message)
+                observation['live_error'] = message
+                current = None
             owned = None
             if scoped:
                 require(scoped[0][0] == reference['device'] and 'nobrowse' in scoped[0][2],
@@ -736,7 +739,7 @@ def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, 
                         time.sleep(DETACH_RETRY_SECONDS)
                         retry = inspect(run_cleanup, 'before-cleanup-retry', expected_live=live)
                         result['original_live_unchanged'] &= retry[0] == live
-                        require(result['original_live_unchanged'] and retry[1] == owned,
+                        require(retry[1] == owned and (pinned == owned or result['original_live_unchanged']),
                                 'The live or private mount changed before normal unmount retry')
                         detached = run_cleanup('unmount-live-apfs-retry', unmount)
                     require(succeeded(detached), 'Normal unmount of the private APFS path did not complete')

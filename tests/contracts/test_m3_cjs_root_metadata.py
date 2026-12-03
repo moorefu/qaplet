@@ -711,8 +711,9 @@ class NativeCjsRootMetadata(unittest.TestCase):
     def test_cryptex_live_apfs_preserves_native_result_and_requires_exact_cleanup(self):
         for outcome in ('mounted', 'already-mounted', 'wrong-source', 'snapshot', 'non-block', 'writable-stat',
                         'ambiguous', 'unreaped', 'incomplete-group', 'deadline', 'preexisting-nested',
-                        'original-disappeared', 'original-lost-before-unmount', 'nonempty-destination',
-                        'busy-live-changed', 'busy-private-changed'):
+                        'ambiguous-native-mount-row', 'original-disappeared', 'original-lost-before-unmount',
+                        'nonempty-destination', 'busy-live-changed', 'busy-live-moved', 'busy-private-changed',
+                        'busy-unpinned-live-changed'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp).resolve()
                 scratch = base / 'scratch'
@@ -736,7 +737,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
 
                 def blocked_image(_run, work, observations, _deadline):
                     nonlocal preexisting
-                    if outcome == 'preexisting-nested':
+                    if outcome in ('preexisting-nested', 'ambiguous-native-mount-row'):
                         preexisting = work / 'root' / 'System'
                         preexisting.mkdir()
                         (preexisting / 'sentinel').touch()
@@ -790,6 +791,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         attached = outcome != 'already-mounted'
                         if outcome == 'already-mounted':
                             exit_code, error = 1, b'mount_apfs: Resource busy\n'
+                        elif outcome == 'busy-unpinned-live-changed':
+                            exit_code = 1
                         elif outcome == 'unreaped':
                             exit_code = None
                         elif outcome == 'deadline':
@@ -797,9 +800,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     elif name == 'unmount-live-apfs':
                         self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)])
                         self.assertTrue(attached)
-                        if outcome in ('busy-live-changed', 'busy-private-changed'):
+                        if outcome in ('busy-live-changed', 'busy-live-moved', 'busy-private-changed',
+                                       'busy-unpinned-live-changed'):
                             exit_code, error = 1, b'umount: Resource busy\n'
-                            original_present = outcome != 'busy-live-changed'
+                            original_present = outcome == 'busy-private-changed'
                             private_changed = outcome == 'busy-private-changed'
                         else:
                             attached = False
@@ -808,7 +812,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                             elif outcome == 'nonempty-destination':
                                 (mount / 'unexpected').touch()
                     elif name == 'unmount-live-apfs-retry':
-                        self.fail('A changed mount must never trigger a second privileged unmount')
+                        self.assertIn(outcome, ('busy-live-changed', 'busy-live-moved'))
+                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)])
+                        self.assertTrue(attached)
+                        attached = False
                     elif name.startswith('live-apfs-'):
                         self.assertEqual(argv, ['/sbin/mount'])
                         options = 'apfs, local, read-only, nobrowse'
@@ -817,8 +824,13 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         mounts = [f'/dev/disk1 on {base} (apfs, local)']
                         if original_present:
                             mounts.append(f'{device} on {live} ({options})')
+                        elif outcome == 'busy-live-moved':
+                            mounts.append(f'{device} on {live.with_name("moved")} ({options})')
                         if preexisting is not None:
-                            mounts.append(f'/dev/disk4s1 on {preexisting} ({options})')
+                            source = '/dev/disk4s1'
+                            if outcome == 'ambiguous-native-mount-row':
+                                source = f'{base / "source"} on {base / "suffix"}'
+                            mounts.append(f'{source} on {preexisting} ({options})')
                         if attached:
                             source = '/dev/disk8s1' if outcome == 'wrong-source' else device
                             mounts.append(f'{source} on {mount} ({options})')
@@ -863,23 +875,28 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     self.assertNotIn('mount-live-apfs', commands)
                     self.assertEqual(list(scratch.iterdir()), [])
                     continue
-                if outcome == 'preexisting-nested':
+                if outcome in ('preexisting-nested', 'ambiguous-native-mount-row'):
                     self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
-                    self.assertNotIn('mount-live-apfs', commands)
-                    self.assertNotIn('unmount-live-apfs', commands)
+                    self.assertIn('live-apfs-before-destination', commands)
+                    self.assertNotIn('live-apfs-before', commands)
+                    self.assertFalse(any(command['argv'][0] == '/usr/bin/sudo' for command in commands.values()))
                     self.assertEqual([path.name for path in preexisting.iterdir()], ['sentinel'])
+                    if outcome == 'ambiguous-native-mount-row':
+                        self.assertEqual(report['reason']['prior']['detail'], 'Unrecognized native mount table entry')
                     continue
                 self.assertIn('mount-live-apfs', commands, report['reason'])
                 played_controls = outcome in ('mounted', 'original-disappeared', 'original-lost-before-unmount',
-                                              'nonempty-destination', 'busy-live-changed', 'busy-private-changed')
+                                              'nonempty-destination', 'busy-live-changed', 'busy-live-moved',
+                                              'busy-private-changed')
                 self.assertEqual(runtime.called, played_controls)
                 self.assertEqual(controls.called, played_controls)
                 self.assertEqual(report['status'], 'observed' if outcome == 'mounted' else 'not_run')
                 clean = outcome in ('mounted', 'already-mounted', 'deadline')
                 self.assertEqual(report['cleanup']['complete'], clean)
-                self.assertEqual('unmount-live-apfs' in commands, played_controls or outcome == 'deadline')
+                self.assertEqual('unmount-live-apfs' in commands,
+                                 played_controls or outcome in ('deadline', 'busy-unpinned-live-changed'))
                 self.assertEqual(attached, outcome in ('ambiguous', 'wrong-source', 'unreaped', 'incomplete-group',
-                                                       'busy-live-changed', 'busy-private-changed'))
+                                                       'busy-private-changed', 'busy-unpinned-live-changed'))
                 if clean:
                     self.assertEqual(list(scratch.iterdir()), [])
                     self.assertTrue(report['cleanup']['attachment_absent'])
@@ -896,9 +913,17 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 elif outcome in ('original-disappeared', 'original-lost-before-unmount'):
                     self.assertTrue(report['cleanup']['attachment_absent'])
                     self.assertFalse(report['cleanup']['original_live_unchanged'])
-                elif outcome in ('busy-live-changed', 'busy-private-changed'):
+                elif outcome in ('busy-live-changed', 'busy-live-moved'):
+                    self.assertIn('live-apfs-before-cleanup-retry', commands)
+                    self.assertIn('unmount-live-apfs-retry', commands)
+                    self.assertTrue(report['cleanup']['attachment_absent'])
+                    self.assertFalse(report['cleanup']['original_live_unchanged'])
+                elif outcome in ('busy-private-changed', 'busy-unpinned-live-changed'):
                     self.assertIn('live-apfs-before-cleanup-retry', commands)
                     self.assertNotIn('unmount-live-apfs-retry', commands)
+                    if outcome == 'busy-unpinned-live-changed':
+                        self.assertNotIn('mount', report)
+                        self.assertFalse(report['cleanup']['original_live_unchanged'])
                 elif outcome == 'deadline':
                     self.assertNotIn('live-apfs-after', commands)
                     self.assertEqual(commands['unmount-live-apfs']['timeout'], 30)
