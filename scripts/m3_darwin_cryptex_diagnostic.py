@@ -559,12 +559,12 @@ def version_observed(command, lock):
             and stdout(command) == lock['version'].encode() + b'\n')
 
 
-def observer_git(repo, argv, deadline):
+def observer_git(repo, argv, deadline, *, timeout=5):
     git = subprocess.run(['/usr/bin/git', '--no-replace-objects', '-C', str(repo), *argv],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          env={**OBSERVER_ENV, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
                               'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''},
-                         timeout=min(5, remaining(deadline)))
+                         timeout=min(timeout, remaining(deadline)))
     require(git.returncode == 0, 'Could not read the pinned local Git observer')
     return git.stdout
 
@@ -593,7 +593,7 @@ def stage_native_exit_observer(source, work, uid, commit, checks, deadline):
     require(isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}', commit),
             'Expected the exact hosted Git commit for the native observer')
     repo = source.parents[1]
-    checks['pinned_head'] = observer_git(repo, ['rev-parse', 'HEAD'], deadline) == commit.encode() + b'\n'
+    checks['pinned_head'] = observer_git(repo, ['rev-parse', 'HEAD'], deadline, timeout=20) == commit.encode() + b'\n'
     require(checks['pinned_head'], 'The native observer checkout differs from the hosted Git commit')
     entry = observer_git(repo, ['ls-tree', commit, '--', NATIVE_OBSERVER_PATH], deadline)
     blob = re.fullmatch(rb'100(?:644|755) blob ([0-9a-f]{40})\t' + re.escape(NATIVE_OBSERVER_PATH.encode())

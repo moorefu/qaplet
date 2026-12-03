@@ -68,15 +68,18 @@ class DarwinNativeExit(unittest.TestCase):
                     destination.write_bytes(b'preserve me')
                 observed = {}
 
-                def git(repo, argv, _deadline):
-                    self.assertEqual(repo, checkout)
-                    return {('rev-parse', 'HEAD'): (commit + '\n').encode(),
-                            ('ls-tree', commit, '--', 'scripts/m3_darwin_native_exit.py'):
-                                f'100644 blob {blob_id}\tscripts/m3_darwin_native_exit.py\n'.encode(),
-                            ('cat-file', 'blob', blob_id): known}[tuple(argv)]
+                def git(argv, *, timeout, **_kwargs):
+                    self.assertEqual(argv[:4], ['/usr/bin/git', '--no-replace-objects', '-C', str(checkout)])
+                    head = argv[4:] == ['rev-parse', 'HEAD']
+                    self.assertEqual(timeout, 20 if head else 5)
+                    output = {('rev-parse', 'HEAD'): (commit + '\n').encode(),
+                              ('ls-tree', commit, '--', 'scripts/m3_darwin_native_exit.py'):
+                                  f'100644 blob {blob_id}\tscripts/m3_darwin_native_exit.py\n'.encode(),
+                              ('cat-file', 'blob', blob_id): known}[tuple(argv[4:])]
+                    return SimpleNamespace(returncode=0, stdout=output)
 
-                with patch.object(cryptex, 'observer_git', side_effect=git):
-                    args = (source, work, os.getuid(), commit, observed, time.monotonic() + 10)
+                with patch.object(cryptex.subprocess, 'run', side_effect=git):
+                    args = (source, work, os.getuid(), commit, observed, time.monotonic() + 30)
                     if outcome == 'staged':
                         self.assertEqual(cryptex.stage_native_exit_observer(*args), destination)
                     else:
