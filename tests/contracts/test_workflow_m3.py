@@ -15,16 +15,8 @@ NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}-${{ github.sha }}-${{ github.run
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
+from ci_tiers import NATIVE
 from m3_native_matrix import PROMISE_HOOKS, evaluate
-
-
-M3_NATIVE_RUNNERS = {
-    ('Linux', 'x86_64'): 'ubuntu-24.04',
-    ('Windows', 'x86_64'): 'windows-2022',
-    ('Darwin', 'x86_64'): 'macos-26-intel',
-    ('Darwin', 'aarch64'): 'macos-26',
-    ('Linux', 'aarch64'): 'ubuntu-24.04-arm',
-}
 
 
 class M3WorkflowContract(unittest.TestCase):
@@ -65,7 +57,7 @@ class M3WorkflowContract(unittest.TestCase):
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
         self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         set(M3_NATIVE_RUNNERS.values()))
+                         {row['runner'] for row in NATIVE})
         run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
         oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
         self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
@@ -141,7 +133,7 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
         native = jobs['native']
         targets = native['strategy']['matrix']['include']
-        self.assertEqual({row['runner'] for row in targets}, set(M3_NATIVE_RUNNERS.values()))
+        self.assertEqual({row['runner'] for row in targets}, {row['runner'] for row in NATIVE})
         run, = [step for step in native['steps'] if '--lane path-url-c ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'],
@@ -221,7 +213,7 @@ class M3WorkflowContract(unittest.TestCase):
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
         self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         set(M3_NATIVE_RUNNERS.values()))
+                         {row['runner'] for row in NATIVE})
         run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'], f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
@@ -234,7 +226,7 @@ class M3WorkflowContract(unittest.TestCase):
         native = jobs['native']
         self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
         self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         set(M3_NATIVE_RUNNERS.values()))
+                         {row['runner'] for row in NATIVE})
         steps = supply['steps']
         seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
         upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
@@ -610,7 +602,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(len(matrix), len(targets))
         self.assertEqual(set(targets), set(m3_ci.TARGETS))
         self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items()},
-                         M3_NATIVE_RUNNERS)
+                         {(row['os'], row['arch']): row['runner'] for row in NATIVE})
         for name in ('native', 'extended-endurance'):
             steps = jobs[name]['steps']
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
