@@ -10,11 +10,13 @@ import plistlib
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import time
 from xml.parsers.expat import ExpatError
 
 import m3_cjs_root_metadata as root_case
+import m3_darwin_native_exit as native_exit
 import node_oracle
 from startup import ci_facts
 from workflow_support import parse_evidence_json, write_json
@@ -150,6 +152,14 @@ def prior_failure(lane, target, report, deadline):
             and command['exit_code'] == -9 and completed(command)
             and all(command['logs'][stream]['size_bytes'] == 0 for stream in ('stdout', 'stderr')),
             'The original root probe did not record an unsupervised SIGKILL before either fixture command')
+    version = observed['commands'].get('root-node-version', {})
+    report['prior_root_node_version_sigkill'] = (
+        version.get('argv') == [*root_case.chroot_prefix(target, privilege), str(oracle), '/node', '--version']
+        and version.get('exit_code') == -9 and version.get('timed_out') is False
+        and 'supervisor_reason' in version and version['supervisor_reason'] is None
+        and version.get('supervisor_cleanup', {}).get('complete') is True
+        and version['supervisor_cleanup'].get('group_sigkill_sent') is False
+        and all(version.get('logs', {}).get(stream, {}).get('size_bytes') == 0 for stream in ('stdout', 'stderr')))
     inputs = root_case.root_payload('oracle', target, None, [], oracle / 'node')
     retained = {name: read_reference(oracle / name, observed['sides']['oracle']['after'][name], deadline)
                 for name in inputs}
@@ -524,6 +534,66 @@ def version_observed(command, lock):
             and stdout(command) == lock['version'].encode() + b'\n')
 
 
+def stage_native_exit_runtime(root, target, privilege, run_control, deadline):
+    cache, members = root_case.darwin_cache(target)
+    sources = {DYLD: Path(root_case.DYLD).resolve(strict=True)}
+    sources.update({CACHE + '/' + path.name: path for path in members})
+    snapshots = {name: source.lstat() for name, source in sources.items()}
+    size = sum(info.st_size for info in snapshots.values())
+    require(0 < size <= root_case.DARWIN_CACHE_LIMIT and len(sources) <= 64
+            and shutil.disk_usage(root).free > size + (1 << 28),
+            'The native exit runtime exceeds the bounded scratch budget')
+    require(str(sources[DYLD]) in root_case.DARWIN_DYLD_SOURCES
+            and all(source.parent == cache and source.resolve(strict=True) == source for source in members)
+            and all(stat.S_ISREG(info.st_mode) and info.st_uid == 0 for info in snapshots.values()),
+            'The native exit runtime source differs from the live system files')
+    cache_modes = {}
+    for name, source in sources.items():
+        destination = root / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        original = bounded_identity(source, deadline, copy_to=destination)
+        destination.chmod(0o755)
+        copied = bounded_identity(destination, deadline)
+        require(unchanged_stat(source, snapshots[name])
+                and root_case.fingerprint(original) == root_case.fingerprint(copied),
+                'The native exit runtime copy differs from its source')
+        if name != DYLD:
+            info = destination.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == privilege['uid'] and info.st_nlink == 1,
+                    'Expected an owned native exit cache copy')
+            cache_modes[name] = (info.st_dev, info.st_ino, info.st_mode, info.st_flags, info.st_size)
+
+    remaining(deadline, COMMAND_RESERVE_SECONDS)
+    ownership = run_control('native-exit-cache-ownership', root_case.darwin_owner_argv(root, cache_modes))
+    require(succeeded(ownership) and all(ownership['logs'][stream]['size_bytes'] == 0
+                                         for stream in ('stdout', 'stderr')),
+            'Native exit cache ownership did not complete silently')
+    for name, before in cache_modes.items():
+        info = (root / name).lstat()
+        require(info.st_uid == 0 and (info.st_dev, info.st_ino, info.st_mode, info.st_flags, info.st_size) == before,
+                'The native exit cache copy changed during ownership setup')
+    return {'files': len(sources), 'bytes': size}
+
+
+def read_native_exit(command):
+    require(succeeded(command), 'The native exit observer did not complete')
+    child_stdout, marker, raw = stdout(command).rpartition(native_exit.RECORD)
+    require(marker and len(raw) <= 1024 and raw.endswith(b'\n'), 'The native exit receipt is missing or oversized')
+    observation = parse_evidence_json(raw)
+    require(type(observation['pid']) is int and observation['pid'] > 0
+            and type(observation['observer_timeout']) is bool
+            and ((type(observation['signal']) is int and observation['exit_code'] is None)
+                 or (observation['signal'] is None and type(observation['exit_code']) is int)),
+            'The native exit receipt does not identify a reaped child')
+    require(type(observation['stdout_bytes']) is int and len(child_stdout) == observation['stdout_bytes']
+            and type(observation['stderr_bytes']) is int
+            and Path(command['stderr_log']).stat().st_size == observation['stderr_bytes'],
+            'The native exit receipt does not match the captured stream boundary')
+    observation['same_silent_sigkill'] = (not observation['observer_timeout'] and observation['signal'] == 9
+                                          and not observation['stdout_bytes'] and not observation['stderr_bytes'])
+    return observation
+
+
 def live_apfs_eligible(image):
     if image.get('guards') != {'physical_preboot': True, 'physical_boot_group': False}:
         return False
@@ -815,6 +885,35 @@ def collect(args, output, report):
                 raise
             diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline,
                                run_control=run_control, require_control_retirement=require_control_retirement)
+            if (report['reason'] and report['reason']['code'] == 'live_apfs_source_unproven'
+                    and report.get('cleanup', {}).get('complete', True)
+                    and report.get('prior_root_node_version_sigkill')):
+                observation = report['native_exit'] = {'status': 'not_run'}
+                try:
+                    require_control_retirement()
+                    python = Path(sys.executable).resolve(strict=True)
+                    helper = Path(__file__).resolve(strict=True).with_name('m3_darwin_native_exit.py')
+                    require(sys.version_info[:2] == (3, 13) and helper.resolve(strict=True) == helper
+                            and all(stat.S_ISREG(info.st_mode) and info.st_uid in (0, privilege['uid'])
+                                    and not info.st_mode & 0o022 for info in (python.lstat(), helper.lstat())),
+                            'Expected the hosted Python 3.13 and the physical checked-in observer')
+                    observer_root = work / 'native-exit-root'
+                    remaining(work_deadline)
+                    staged = root_case.publish_payload(observer_root, inputs)
+                    require({name: root_case.fingerprint(ref) for name, ref in staged.items()}
+                            == {name: root_case.fingerprint(ref) for name, ref in payload.items()},
+                            'The native exit payload differs from the host control')
+                    observation['copied_runtime'] = stage_native_exit_runtime(observer_root, args.target, privilege,
+                                                                               run_control, work_deadline)
+                    remaining(work_deadline, native_exit.OUTER_SECONDS + COMMAND_RESERVE_SECONDS)
+                    argv = ['/usr/bin/sudo', '-n', '--', str(python), '-I', '-B', '-S', str(helper),
+                            str(scratch), str(observer_root), str(privilege['uid']), str(privilege['gid'])]
+                    control_retirement_error = 'Native exit observer and direct chroot retirement are unconfirmed'
+                    command = run('native-exit-observer', argv, native_exit.OUTER_SECONDS)
+                    observation.update(status='observed', child=read_native_exit(command))
+                    control_retirement_error = None
+                except (KeyError, OSError, TypeError, ValueError) as error:
+                    observation['detail'] = str(error)
             return
         mount = root / CRYPTEX.relative_to('/')
         mount.mkdir(parents=True)
