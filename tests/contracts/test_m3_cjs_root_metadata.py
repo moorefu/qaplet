@@ -664,7 +664,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         }
                         raise ValueError('The current boot group OS image is not a protected physical regular file')
 
-                    with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+                    host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)})
+                    with (patch.object(cryptex, 'os', host_os),
                           patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                           patch.object(cryptex.node_oracle, 'require_native_host'),
                           patch.object(cryptex, 'prior_failure', return_value=({}, {}, {})),
@@ -812,7 +813,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                             'stdout_log': str(out), 'stderr_log': str(err), 'timeout': timeout,
                             'logs': {'stderr': {'size_bytes': len(error)}}}
 
-                with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+                host_os = SimpleNamespace(environ={'RUNNER_TEMP': str(scratch)}, fsdecode=os.fsdecode,
+                                          ST_RDONLY=1, statvfs=lambda _: SimpleNamespace(
+                                              f_flag=int(outcome != 'writable-stat')))
+                with (patch.object(cryptex, 'os', host_os),
                       patch.object(cryptex, 'live_cryptex_path', return_value=live),
                       patch.object(cryptex, 'prior_failure', return_value=({}, privilege, lock)),
                       patch.object(cryptex, 'installed_image', side_effect=blocked_image),
@@ -822,9 +826,6 @@ class NativeCjsRootMetadata(unittest.TestCase):
                       patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
                       patch.object(cryptex.node_oracle, 'require_native_host'),
                       patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise),
-                      patch.object(os, 'ST_RDONLY', 1, create=True),
-                      patch.object(os, 'statvfs', return_value=SimpleNamespace(f_flag=int(outcome != 'writable-stat')),
-                                   create=True),
                       patch.object(Path, 'lstat', native_stat),
                       patch.object(Path, 'resolve', native_resolve)):
                     cryptex.collect(args, output, report)
