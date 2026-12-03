@@ -6,6 +6,7 @@ import os
 import platform
 from pathlib import Path, PurePosixPath
 import plistlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -634,6 +635,231 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 observed = fixture.report['image']
                 self.assertIs(observed['guards']['before_copy'], True)
                 self.assertIs(observed['guards']['after_copy'], False)
+
+    def test_cryptex_diagnostic_only_tries_live_apfs_for_the_initial_boot_group_guard(self):
+        for owner, mode, kind, device, failed_guard, expected in (
+            (0, 0o777, 'directory', 8, 'physical_boot_group', True),
+            (501, 0o755, 'directory', 8, 'physical_boot_group', True),
+            (0, 0o755, 'directory', 8, 'physical_boot_group', False),
+            (0, 0o777, 'symlink', 8, 'physical_boot_group', False),
+            (0, 0o777, 'directory', 9, 'physical_boot_group', False),
+            (0, 0o777, 'directory', 8, 'source_protected_mode', False),
+            (0, 0o777, 'directory', 8, 'physical_preboot', False),
+        ):
+            with self.subTest(owner=owner, mode=oct(mode), kind=kind, device=device, failed_guard=failed_guard):
+                with tempfile.TemporaryDirectory() as temp:
+                    base = Path(temp).resolve()
+                    scratch = base / 'scratch'
+                    scratch.mkdir()
+                    output = base / 'results' / 'diagnostic'
+                    output.mkdir(parents=True)
+                    args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
+                    report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
+
+                    def rejected_image(_run, _work, observations, _deadline):
+                        observations['image'] = {
+                            'guards': {'physical_preboot': True, failed_guard: False},
+                            'preboot_stat': {'uid': 0, 'mode': 0o755, 'kind': 'directory', 'device': 8},
+                            'boot_group_stat': {'uid': owner, 'mode': mode, 'kind': kind, 'device': device},
+                        }
+                        raise ValueError('The current boot group OS image is not a protected physical regular file')
+
+                    with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+                          patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
+                          patch.object(cryptex.node_oracle, 'require_native_host'),
+                          patch.object(cryptex, 'prior_failure', return_value=({}, {}, {})),
+                          patch.object(cryptex, 'capture'),
+                          patch.object(cryptex, 'succeeded', return_value=True),
+                          patch.object(cryptex, 'stdout', return_value=b'ProductVersion: 15.8.2\n'),
+                          patch.object(cryptex, 'version_observed', return_value=True),
+                          patch.object(cryptex, 'installed_image', side_effect=rejected_image),
+                          patch.object(cryptex, 'diagnose_live_apfs') as live):
+                        cryptex.collect(args, output, report)
+                    self.assertEqual(live.called, expected)
+
+    def test_cryptex_live_os_alias_only_accepts_an_exact_known_physical_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            alias = base / 'Preboot' / 'Cryptexes' / 'OS'
+            known = base / 'Cryptexes' / 'OS'
+            rejected = base / 'other' / 'OS'
+            allowed = {alias, known, *alias.parents, *known.parents}
+            for link, chained, accepted in (
+                (str(known), False, True),
+                (os.path.relpath(known, alias.parent), False, True),
+                (str(rejected), False, False),
+                (str(known.parent / '..' / known.parent.name / known.name), False, False),
+                (str(known), True, False),
+            ):
+                with self.subTest(link=link, chained=chained):
+                    def native_stat(path):
+                        self.assertIn(path, allowed)
+                        mode = stat.S_IFLNK if path == alias or (chained and path == known) else stat.S_IFDIR
+                        return SimpleNamespace(st_mode=mode | 0o755, st_uid=0, st_dev=1)
+
+                    with (patch.object(cryptex, 'CRYPTEX', alias),
+                          patch.object(root_metadata, 'CRYPTEX_PREFIXES', (str(alias), str(known))),
+                          patch.object(Path, 'lstat', native_stat),
+                          patch.object(os, 'readlink', return_value=link)):
+                        if accepted:
+                            self.assertEqual(cryptex.live_cryptex_path(), known)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'exact system path|chained live OS Cryptex alias'):
+                                cryptex.live_cryptex_path()
+
+    def test_cryptex_live_apfs_preserves_native_result_and_requires_exact_cleanup(self):
+        for outcome in ('mounted', 'already-mounted', 'wrong-source', 'snapshot', 'non-block', 'writable-stat',
+                        'ambiguous', 'unreaped', 'deadline', 'original-disappeared', 'nonempty-destination'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp).resolve()
+                scratch = base / 'scratch'
+                output = base / 'results' / 'diagnostic'
+                live = base / 'native' / 'OS'
+                scratch.mkdir()
+                output.mkdir(parents=True)
+                live.mkdir(parents=True)
+                owner = scratch.stat().st_uid
+                args = SimpleNamespace(target='darwin-arm64', runner='macos-15', scratch=scratch, lane=base / 'lane')
+                privilege = {'uid': owner}
+                lock = {'version': 'v24.21.0'}
+                report = {'status': 'not_run', 'reason': None, 'acceptance_evidence': False, 'commands': {}}
+                device = '/dev/disk9s1'
+                mount = None
+                attached = False
+                original_present = True
+                elapsed = 0
+
+                def blocked_image(_run, _work, observations, _deadline):
+                    observations['image'] = {
+                        'guards': {'physical_preboot': True, 'physical_boot_group': False},
+                        'preboot_stat': {'uid': 0, 'mode': 0o755, 'kind': 'directory', 'device': 8},
+                        'boot_group_stat': {'uid': 0, 'mode': 0o777, 'kind': 'directory', 'device': 8},
+                    }
+                    raise ValueError('The current boot group OS image is not a protected physical regular file')
+
+                original_lstat, original_resolve = Path.lstat, Path.resolve
+                live_info = original_lstat(live)
+                fields = ('st_ino', 'st_mode', 'st_uid', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+                volume = dict(zip(fields, (84, stat.S_IFDIR | 0o755, 0, 128, 34567, 45678), strict=True))
+                volume['st_dev'] = live_info.st_dev + 1
+
+                def native_stat(path):
+                    if path == Path(device):
+                        kind = stat.S_IFREG if outcome == 'non-block' else stat.S_IFBLK
+                        return SimpleNamespace(**(volume | {'st_mode': kind | 0o640, 'st_rdev': 9324}))
+                    if path == live or (path == mount and attached):
+                        return SimpleNamespace(**volume)
+                    info = original_lstat(path)
+                    # Windows does not expose the fixture's POSIX directory permissions.
+                    if os.name == 'nt' and path.is_relative_to(scratch) and stat.S_ISDIR(info.st_mode):
+                        return SimpleNamespace(**({field: getattr(info, field) for field in fields}
+                                                 | {'st_dev': info.st_dev, 'st_mode': stat.S_IFDIR | 0o700}))
+                    return info
+
+                def native_resolve(path, *, strict=False):
+                    return path if path == Path(device) else original_resolve(path, strict=strict)
+
+                def supervise(argv, directory, timeout, *_stdio, **_kwargs):
+                    nonlocal attached, mount, elapsed, original_present
+                    name = directory.name
+                    exit_code = 0
+                    error = b''
+                    data = b''
+                    if name == 'os-build':
+                        data = b'ProductVersion: 15.8.2\n'
+                    elif name == 'host-node-version':
+                        data = b'v24.21.0\n'
+                    elif name == 'mount-live-apfs':
+                        mount = Path(argv[-1])
+                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/sbin/mount_apfs', '-o',
+                                                'rdonly,nobrowse,nofollow', '/dev/disk9s1', str(mount)])
+                        self.assertTrue(mount.is_relative_to(scratch))
+                        self.assertFalse(any(mount.iterdir()))
+                        attached = outcome != 'already-mounted'
+                        if outcome == 'already-mounted':
+                            exit_code, error = 1, b'mount_apfs: Resource busy\n'
+                        elif outcome == 'unreaped':
+                            exit_code = None
+                        elif outcome == 'deadline':
+                            elapsed = cryptex.WORK_SECONDS
+                    elif name == 'unmount-live-apfs':
+                        self.assertEqual(argv, ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)])
+                        self.assertTrue(attached)
+                        attached = False
+                        if outcome == 'original-disappeared':
+                            original_present = False
+                        elif outcome == 'nonempty-destination':
+                            (mount / 'unexpected').touch()
+                    elif name.startswith('live-apfs-'):
+                        self.assertEqual(argv, ['/sbin/mount'])
+                        options = 'apfs, local, read-only, nobrowse'
+                        if outcome == 'snapshot':
+                            options += ', snapshot'
+                        mounts = [f'/dev/disk1 on {base} (apfs, local)']
+                        if original_present:
+                            mounts.append(f'{device} on {live} ({options})')
+                        if attached:
+                            source = '/dev/disk8s1' if outcome == 'wrong-source' else device
+                            mounts.append(f'{source} on {mount} ({options})')
+                            if outcome == 'ambiguous':
+                                mounts.append(f'{device} on {mount} ({options})')
+                        data = ('\n'.join(mounts) + '\n').encode()
+                    out, err = directory.with_suffix('.stdout'), directory.with_suffix('.stderr')
+                    out.write_bytes(data)
+                    err.write_bytes(error)
+                    return {'argv': argv, 'timed_out': False, 'supervisor_reason': None,
+                            'supervisor_cleanup': {'complete': exit_code is not None}, 'exit_code': exit_code,
+                            'stdout_log': str(out), 'stderr_log': str(err), 'timeout': timeout,
+                            'logs': {'stderr': {'size_bytes': len(error)}}}
+
+                with (patch.dict(os.environ, {'RUNNER_TEMP': str(scratch)}),
+                      patch.object(cryptex, 'live_cryptex_path', return_value=live),
+                      patch.object(cryptex, 'prior_failure', return_value=({}, privilege, lock)),
+                      patch.object(cryptex, 'installed_image', side_effect=blocked_image),
+                      patch.object(cryptex, 'verify_runtime') as runtime,
+                      patch.object(cryptex, 'controls') as controls,
+                      patch.object(cryptex.time, 'monotonic', side_effect=lambda: elapsed),
+                      patch.object(cryptex.node_oracle, 'measured_host', return_value={}),
+                      patch.object(cryptex.node_oracle, 'require_native_host'),
+                      patch.object(cryptex.node_oracle, 'supervised', side_effect=supervise),
+                      patch.object(os, 'ST_RDONLY', 1, create=True),
+                      patch.object(os, 'statvfs', return_value=SimpleNamespace(f_flag=int(outcome != 'writable-stat')),
+                                   create=True),
+                      patch.object(Path, 'lstat', native_stat),
+                      patch.object(Path, 'resolve', native_resolve)):
+                    cryptex.collect(args, output, report)
+                self.assertFalse(report['acceptance_evidence'])
+                commands = report['commands']
+                if outcome in ('snapshot', 'non-block', 'writable-stat'):
+                    self.assertEqual(report['reason']['code'], 'live_apfs_source_unproven')
+                    self.assertNotIn('mount-live-apfs', commands)
+                    self.assertEqual(list(scratch.iterdir()), [])
+                    continue
+                self.assertIn('mount-live-apfs', commands, report['reason'])
+                played_controls = outcome in ('mounted', 'original-disappeared', 'nonempty-destination')
+                self.assertEqual(runtime.called, played_controls)
+                self.assertEqual(controls.called, played_controls)
+                self.assertEqual(report['status'], 'observed' if outcome == 'mounted' else 'not_run')
+                clean = outcome in ('mounted', 'already-mounted', 'deadline')
+                self.assertEqual(report['cleanup']['complete'], clean)
+                self.assertEqual('unmount-live-apfs' in commands, played_controls or outcome == 'deadline')
+                self.assertEqual(attached, outcome in ('ambiguous', 'wrong-source', 'unreaped'))
+                if clean:
+                    self.assertEqual(list(scratch.iterdir()), [])
+                    self.assertTrue(report['cleanup']['attachment_absent'])
+                    self.assertIsNone(report['live_apfs']['after-cleanup']['private'])
+                    self.assertEqual(report['live_apfs']['before']['live'], report['live_apfs']['after-cleanup']['live'])
+                else:
+                    self.assertEqual(report['reason']['code'], 'cleanup_unconfirmed')
+                    self.assertEqual(Path(report['retained_scratch']).parent, scratch)
+                if outcome == 'already-mounted':
+                    receipt = commands['mount-live-apfs']
+                    self.assertEqual(report['reason']['code'], 'live_apfs_mount_unproven')
+                    self.assertEqual(receipt['exit_code'], 1)
+                    self.assertEqual(Path(receipt['stderr_log']).read_bytes(), b'mount_apfs: Resource busy\n')
+                elif outcome == 'deadline':
+                    self.assertNotIn('live-apfs-after', commands)
+                    self.assertEqual(commands['unmount-live-apfs']['timeout'], 30)
 
     def test_cryptex_diagnostic_preserves_scratch_without_proven_attach_supervisor_cleanup(self):
         for outcome in ('owned', 'absent', 'ambiguous', 'incomplete', 'unreaped'):

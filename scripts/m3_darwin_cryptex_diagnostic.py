@@ -28,6 +28,7 @@ DYLD = root_case.DYLD.lstrip('/')
 SF_RESTRICTED = 0x80000
 HDIUTIL = '/usr/bin/hdiutil'
 DISKUTIL = '/usr/sbin/diskutil'
+MOUNT_APFS = '/sbin/mount_apfs'
 DEVICE = r'/dev/disk[0-9]+(?:s[0-9]+)*'
 UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 IMAGE_LIMIT = 8 << 30
@@ -523,6 +524,196 @@ def version_observed(command, lock):
             and stdout(command) == lock['version'].encode() + b'\n')
 
 
+def live_apfs_eligible(image):
+    if image.get('guards') != {'physical_preboot': True, 'physical_boot_group': False}:
+        return False
+    group = image['boot_group_stat']
+    return (group['kind'] == 'directory' and group['device'] == image['preboot_stat']['device']
+            and (group['uid'] != 0 or bool(group['mode'] & 0o022)))
+
+
+def live_cryptex_path():
+    def protected_parents(path):
+        for directory in reversed(path.parents):
+            info = directory.lstat()
+            require(protected_image_directory(info, info.st_dev), 'Unprotected live OS Cryptex ancestry')
+
+    protected_parents(CRYPTEX)
+    info = CRYPTEX.lstat()
+    if not stat.S_ISLNK(info.st_mode):
+        return CRYPTEX
+    require(info.st_uid == 0, 'The live OS Cryptex alias lacks UID 0')
+    link = os.readlink(CRYPTEX)
+    known = [Path(path) for path in root_case.CRYPTEX_PREFIXES if Path(path) != CRYPTEX]
+    matches = [path for path in known if link in (str(path), os.path.relpath(path, CRYPTEX.parent))]
+    require(len(matches) == 1, 'The live OS Cryptex alias did not name an exact system path')
+    live, = matches
+    protected_parents(live)
+    require(not stat.S_ISLNK(live.lstat().st_mode), 'Unexpected chained live OS Cryptex alias')
+    return live
+
+
+def native_mount_rows(run, name):
+    # Darwin mount without operands reports the kernel's mounted filesystem list.
+    command = run(name, ['/sbin/mount'])
+    require(succeeded(command), 'The native mount table did not complete')
+    rows = []
+    for line in stdout(command).splitlines():
+        source, on, mounted = line.partition(b' on ')
+        target, suffix, options = mounted.rpartition(b' (')
+        spelling = os.fsdecode(target)
+        path = Path(spelling)
+        require(on and suffix and options.endswith(b')') and path.is_absolute()
+                and str(path) == spelling and '..' not in path.parts,
+                'Unrecognized native mount table entry')
+        rows.append((os.fsdecode(source), path, os.fsdecode(options[:-1]).split(', ')))
+    require(rows, 'The native mount table was empty')
+    return rows
+
+
+def apfs_mount_identity(row, parent_device):
+    source, path, options = row
+    require(options[0] == 'apfs' and 'read-only' in options
+            and not {'noowners', 'snapshot', 'union', 'fskit'}.intersection(options)
+            and not any(option.startswith('mounted by ') for option in options)
+            and re.fullmatch(DEVICE, source), 'Expected a root-mounted read-only APFS volume and native device')
+    device = Path(source)
+    disk = device.lstat()
+    require(stat.S_ISBLK(disk.st_mode) and disk.st_uid == 0 and disk.st_rdev > 0
+            and not disk.st_mode & 0o022 and device.resolve(strict=True) == device,
+            'The live APFS source is not a physical root-owned block device')
+    info = path.lstat()
+    require(protected_image_directory(info, info.st_dev) and info.st_dev != parent_device
+            and path.resolve(strict=True) == path, 'The exact mount root is not a physical root-owned volume')
+    vfs_flags = os.statvfs(path).f_flag
+    require(vfs_flags & os.ST_RDONLY and unchanged_stat(path, info) and unchanged_stat(device, disk),
+            'The physical APFS mount is writable or changed during observation')
+    return {'path': str(path), 'device': source, 'options': options, 'mount_uid': 0,
+            'stat': stat_snapshot(info), 'statvfs_flags': vfs_flags,
+            'block_device': {'kind': 'block', 'stat': stat_snapshot(disk), 'rdev': disk.st_rdev}}
+
+
+def diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline):
+    reason = 'live_apfs_source_unproven'
+    detail = report['live_apfs'] = {}
+    try:
+        live_path = live_cryptex_path()
+        work_info = work.lstat()
+        require(work.resolve(strict=True) == work and not work.is_relative_to(PREBOOT)
+                and stat.S_ISDIR(work_info.st_mode) and work_info.st_uid == privilege['uid']
+                and not work_info.st_mode & 0o077,
+                'Expected a physical private workspace for the live APFS diagnostic')
+        mount = root / CRYPTEX.relative_to('/')
+        mount.mkdir(mode=0o700, parents=True)
+        baseline = mount.lstat()
+
+        def private_ancestry():
+            identities = []
+            for directory in reversed(mount.parents):
+                if directory.is_relative_to(work):
+                    info = directory.lstat()
+                    require(stat.S_ISDIR(info.st_mode) and info.st_dev == work_info.st_dev
+                            and info.st_uid == privilege['uid'] and not info.st_mode & 0o022,
+                            'Unprotected private APFS destination ancestry')
+                    identities.append((info.st_dev, info.st_ino, info.st_mode, info.st_uid))
+            return identities
+
+        ancestors = private_ancestry()
+
+        def private_empty():
+            return (private_ancestry() == ancestors
+                    and mount.resolve(strict=True) == mount and stat.S_ISDIR(baseline.st_mode)
+                    and baseline.st_dev == work_info.st_dev and baseline.st_uid == privilege['uid']
+                    and unchanged_stat(mount, baseline) and not any(mount.iterdir()))
+
+        def inspect(read, stage):
+            rows = native_mount_rows(read, 'live-apfs-' + stage)
+            scoped = [row for row in rows if row[1].is_relative_to(work) or row[0] == str(mount)]
+            if stage == 'before' and scoped:
+                report['cleanup'] = {'complete': False, 'reason': 'An existing mount overlaps the private workspace'}
+            require(private_ancestry() == ancestors and len(scoped) <= 1
+                    and all(row[1] == mount and row[0] != str(mount) for row in scoped),
+                    'Unexpected mount or ancestry inside the private workspace')
+            exact = [row for row in rows if row[1] == live_path]
+            require(live_cryptex_path() == live_path and len(exact) == 1,
+                    'The kernel did not identify one exact live OS Cryptex mount')
+            live = apfs_mount_identity(exact[0], live_path.parent.lstat().st_dev)
+            require(all(row[1] in (live_path, mount) for row in rows if row[0] == live['device']),
+                    'The live APFS device has an unexpected mount destination')
+            owned = None
+            if scoped:
+                require(scoped[0][0] == live['device'] and 'nobrowse' in scoped[0][2],
+                        'The private mount does not identify the expected APFS device and options')
+                owned = apfs_mount_identity(scoped[0], baseline.st_dev)
+                require(owned['block_device'] == live['block_device'] and owned['stat'][1] == live['stat'][1],
+                        'The private mount does not identify the same volume root as the live Cryptex')
+            detail[stage] = {'live': live, 'private': owned}
+            return live, owned
+
+        live, owned = inspect(run, 'before')
+        require(owned is None and private_empty(), 'Expected a fresh empty physical live APFS destination')
+        detail['destination'] = {'path': str(mount), 'unmounted_stat': stat_snapshot(baseline)}
+        reason = 'live_apfs_mount_unproven'
+        report['cleanup'] = {'complete': False, 'reason': 'Live APFS cleanup has not been observed'}
+        attach = None
+        try:
+            argv = ['/usr/bin/sudo', '-n', '--', MOUNT_APFS, '-o', 'rdonly,nobrowse,nofollow',
+                    live['device'], str(mount)]
+            attach = run('mount-live-apfs', argv, 150)
+            current, owned = inspect(run, 'after')
+            require(current == live, 'The original live OS Cryptex mount changed')
+            require(succeeded(attach), 'The native read-only APFS mount did not complete')
+            require(owned is not None, 'The private read-only APFS mount is absent')
+            report['mount'] = owned
+            reason = 'mounted_runtime_unproven'
+            verify_runtime(mount, root, args.target, report, work_deadline)
+            require(inspect(run, 'after-runtime') == (live, owned),
+                    'The live or private mount changed while verifying the runtime')
+            reason = 'control_evidence_invalid'
+            controls(run, root, args.target, privilege, lock, report)
+            for name, reference in payload.items():
+                read_reference(root / name, reference, work_deadline)
+            require(inspect(run, 'after-controls') == (live, owned),
+                    'The live or private mount changed while running the controls')
+            report.update(status='observed', reason=None)
+        finally:
+            cleanup_deadline = min(time.monotonic(), work_deadline) + CLEANUP_SECONDS
+
+            def run_cleanup(name, argv, timeout=30):
+                return run(name, argv, timeout, deadline=cleanup_deadline)
+
+            result = {}
+            try:
+                current, owned = inspect(run_cleanup, 'before-cleanup')
+                require(current == live, 'The original live OS Cryptex mount changed before cleanup')
+                require(attach is not None and type(attach.get('exit_code')) is int
+                        and attach.get('supervisor_cleanup', {}).get('complete') is True,
+                        'Mount process and group retirement are unconfirmed')
+                if owned is None:
+                    require(private_empty() and completed(attach) and attach['exit_code'] != 0,
+                            'The mount receipt does not confirm the observed absence')
+                else:
+                    require(report.get('mount', owned) == owned, 'The private mount changed before cleanup')
+                    unmount = ['/usr/bin/sudo', '-n', '--', '/sbin/umount', str(mount)]
+                    detached = run_cleanup('unmount-live-apfs', unmount)
+                    if (completed(detached) and detached['exit_code'] != 0
+                            and b'Resource busy' in Path(detached['stderr_log']).read_bytes()):
+                        remaining(cleanup_deadline, DETACH_RETRY_SECONDS)
+                        time.sleep(DETACH_RETRY_SECONDS)
+                        require(inspect(run_cleanup, 'before-cleanup-retry') == (live, owned),
+                                'The live or private mount changed before normal unmount retry')
+                        detached = run_cleanup('unmount-live-apfs-retry', unmount)
+                    require(succeeded(detached), 'Normal unmount of the private APFS path did not complete')
+                require(inspect(run_cleanup, 'after-cleanup') == (live, None) and private_empty(),
+                        'The original live mount or restored empty private directory could not be proven')
+                result.update(complete=True, attachment_absent=True)
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                result.update(complete=False, reason=str(error))
+            report['cleanup'] = result
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        report['reason'] = {'code': reason, 'detail': str(error)}
+
+
 def collect(args, output, report):
     work_deadline = time.monotonic() + WORK_SECONDS
     reason = 'unsupported_runner'
@@ -558,7 +749,13 @@ def collect(args, output, report):
         command = run('host-node-version', [str(root / 'node'), '--version'])
         require(version_observed(command, lock), 'The unchanged copied Node did not start on the host')
         reason = 'installed_image_unproven'
-        image = installed_image(run, work, report, work_deadline)
+        try:
+            image = installed_image(run, work, report, work_deadline)
+        except ValueError:
+            if not live_apfs_eligible(report.get('image', {})):
+                raise
+            diagnose_live_apfs(run, args, work, root, payload, privilege, lock, report, work_deadline)
+            return
         mount = root / CRYPTEX.relative_to('/')
         mount.mkdir(parents=True)
         baseline_mount = root_case.stat_identity(mount)
