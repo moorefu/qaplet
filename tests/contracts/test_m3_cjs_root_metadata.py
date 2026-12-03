@@ -47,7 +47,8 @@ class RootReplayFixture:
         file.write_bytes(data)
         return {**identity(file), 'path': str(path)}
 
-    def capture(self, name, argv, second, *, code=0, stdout=b'', stderr=b'', reason=None, control=True):
+    def capture(self, name, argv, second, *, code=0, stdout=b'', stderr=b'', reason=None, control=True,
+                timeout=root_metadata.TIMEOUT):
         cwd = self.directory / name
         native_cwd = root_metadata.native_name(cwd, self.target)
         raw = self.directory / (name + '-capture')
@@ -57,7 +58,7 @@ class RootReplayFixture:
                    'supervisor_reason': reason, 'timed_out': reason == 'timeout',
                    'started_at': f'2026-12-02T07:11:{second:02}+00:00',
                    'finished_at': f'2026-12-02T07:11:{second + 1:02}+00:00',
-                   'timeout_seconds': root_metadata.TIMEOUT, 'max_output_bytes': root_metadata.LIMIT,
+                   'timeout_seconds': timeout, 'max_output_bytes': root_metadata.LIMIT,
                    'logs': logs, 'stdout_log': logs['stdout']['path'], 'stderr_log': logs['stderr']['path'],
                    'stdin': self.write(raw / 'stdin.bin', b''), 'product_cleanup_claimed': False,
                    'leader_observation': {'running_at_seconds': 0.1, 'exited_by_seconds': 0.2},
@@ -142,16 +143,59 @@ class RootReplayFixture:
                 ('root-node-host-warmup', [str(owned / 'node'), '--version'], 11, 0, b'v24.21.0\n'),
                 ('root-probe-retry', argv, 13, 0, retry_stdout),
             ])
-            self.record['status'] = 'pass'
-            del detail['failure']
-            for member in detail['runtime'].values():
-                member['after'] = member['before']
-            for side, second in (('product', 15), ('oracle', 17)):
-                args = root_metadata.root_command(side, self.target, self.directory / side, [], privilege=privilege)
-                self.record['sides'][side]['command'] = self.capture(side, args, second, control=False)
+            self.darwin_assertions(privilege)
         for name, args, second, code, stdout in observations:
             self.record['commands'][name] = self.capture(name, args, second, code=code, stdout=stdout)
             detail['warm_node'][name] = dict(node)
+
+    def darwin_assertions(self, privilege):
+        self.record['status'] = 'pass'
+        del self.record['details']['failure']
+        for member in self.record['details']['runtime'].values():
+            member['after'] = member['before']
+        for side, second in (('product', 15), ('oracle', 17)):
+            args = root_metadata.root_command(side, self.target, self.directory / side, [], privilege=privilege)
+            self.record['sides'][side]['command'] = self.capture(side, args, second, control=False)
+
+    def darwin_cold_setup(self, stdout=b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}'):
+        privilege = self.darwin_setup()
+        argv = root_metadata.root_probe_argv(self.directory / 'oracle', self.target, privilege, [])
+        self.record['commands']['root-probe'] = self.capture('root-probe', argv, 7, stdout=stdout)
+        self.darwin_assertions(privilege)
+
+    def darwin_large_runtime(self):
+        detail, controls = self.record['details'], self.record['commands']
+        dyld = '/usr/lib/dyld'
+        cache = '/System/Library/dyld/dyld_shared_cache_arm64e'
+        ref = detail['retained_runtime'].pop(cache)
+        raw = self.local / PurePosixPath(ref['path']).relative_to(self.root)
+        raw.unlink()
+        for parent in raw.parents:
+            if parent.name == 'system-runtime':
+                break
+            parent.rmdir()
+        row = detail['runtime'][cache]
+        identities = [row['source'], *row['before'].values()]
+        for item in identities:
+            item.update(size_bytes=2713174016, sha256='b' * 64)
+        small = detail['runtime'][dyld]['source']
+        controls['system-runtime-source-hashes'] = self.capture(
+            'system-runtime-source-hashes', ['/usr/bin/shasum', '-a', '256', dyld], 1,
+            stdout=f"{small['sha256']}  {dyld}\n".encode())
+        return cache, row, detail['cache_ownership'][cache]['after']
+
+    def darwin_native_hashes(self, cache, row, inode):
+        detail, controls = self.record['details'], self.record['commands']
+        detail['native_runtime_copies'] = {}
+        for phase, second, paths in (
+                ('before', 5, [cache, row['before']['product']['path']]),
+                ('after', 19, [row['after']['product']['path']])):
+            name = 'system-runtime-native-' + phase
+            detail['native_runtime_copies'][phase] = {
+                cache: {'product': dict(inode), 'oracle': dict(inode)}}
+            controls[name] = self.capture(name, ['/usr/bin/shasum', '-a', '256', *paths], second,
+                                          stdout=''.join(f"{'b' * 64}  {path}\n" for path in paths).encode(),
+                                          timeout=120)
 
 
 class NativeCjsRootMetadata(unittest.TestCase):
@@ -216,6 +260,108 @@ class NativeCjsRootMetadata(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'command or working directory differs'):
                 case.replay()
 
+    def test_darwin_warm_node_samples_require_exact_integer_identity(self):
+        for name, key, cast in (
+                ('before', 'size_bytes', float), ('root-probe', 'device', bool),
+                ('root-node-signature', 'inode', float), ('root-node-host-warmup', 'size_bytes', float),
+                ('root-probe-retry', 'inode', float)):
+            with self.subTest(name=name, key=key), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                case.darwin_warm_setup()
+                sample = case.record['details']['warm_node'][name]
+                sample[key] = cast(sample[key])
+                with self.assertRaisesRegex(ValueError, 'Node identity differs'):
+                    case.replay()
+
+    def test_darwin_probe_requires_integer_uid_on_cold_and_warm_success(self):
+        output = b'{"cwd":"/","uid":501.0,"paths":["/entry.cjs","/cjs-root-child.cjs"]}'
+        for warm in (False, True):
+            with self.subTest(warm=warm), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                if warm:
+                    case.darwin_warm_setup(retry_stdout=output)
+                else:
+                    case.darwin_cold_setup(output)
+                with self.assertRaisesRegex(ValueError, 'probe differs|successful Darwin warm retry'):
+                    case.replay()
+
+    def test_darwin_cold_success_rejects_declared_diagnostic_without_originals(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_cold_setup()
+            self.assertEqual(case.replay()['status'], 'pass')
+            controls = case.record['commands']
+            controls['host-node-version'] = controls['root-probe']
+            with self.assertRaisesRegex(ValueError, 'Unexpected Darwin controls'):
+                case.replay()
+
+    def test_darwin_large_runtime_requires_native_source_and_staged_hashes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_cold_setup()
+            cache, row, inode = case.darwin_large_runtime()
+            old = case.replay()
+            self.assertEqual(old['status'], 'fail')
+            self.assertEqual(old['provisioning']['missing'], [cache])
+
+            case.darwin_native_hashes(cache, row, inode)
+            replayed = case.replay()
+            self.assertEqual(replayed['status'], 'pass')
+            self.assertEqual(replayed['provisioning']['missing'], [])
+            self.assertEqual(set(replayed['provisioning']['native_hashes']), {'before', 'after'})
+
+    def test_darwin_native_hashes_bind_both_phases_to_the_same_staged_file(self):
+        for mutation, error in (
+                ('source omitted', 'bootstrap hashes differ: before'),
+                ('different stage', 'command or supervision bounds differ'),
+                ('after reordered', 'after hashes require both owned-root assertions'),
+                ('aliased inode type', 'copy identity differs'),
+                ('removed after', 'require both Darwin native bootstrap hash phases')):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                case.darwin_cold_setup()
+                cache, row, inode = case.darwin_large_runtime()
+                case.darwin_native_hashes(cache, row, inode)
+                controls = case.record['commands']
+                before, after = (controls['system-runtime-native-' + phase] for phase in ('before', 'after'))
+                if mutation == 'source omitted':
+                    controls['system-runtime-native-before'] = case.capture(
+                        'system-runtime-native-before', before['argv'], 5, timeout=120,
+                        stdout=f"{'b' * 64}  {before['argv'][-1]}\n".encode())
+                if mutation == 'different stage':
+                    before['argv'][-1] = row['before']['oracle']['path']
+                if mutation == 'after reordered':
+                    after['started_at'] = '2026-12-02T07:11:16+00:00'
+                if mutation == 'aliased inode type':
+                    copies = case.record['details']['native_runtime_copies']
+                    copies['after'][cache]['oracle']['inode'] = float(inode['inode'])
+                if mutation == 'removed after':
+                    del controls['system-runtime-native-after']
+                    del case.record['details']['native_runtime_copies']['after']
+                    local = case.local / root_metadata.CASE
+                    (local / 'system-runtime-native-after' / root_metadata.CONTROL_MARKER).unlink()
+                    raw = local / 'system-runtime-native-after-capture'
+                    for path in raw.iterdir():
+                        path.unlink()
+                    raw.rmdir()
+                with self.assertRaisesRegex(ValueError, error):
+                    case.replay()
+
+    def test_darwin_native_hash_failure_replays_as_nonpassing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_cold_setup()
+            cache, row, inode = case.darwin_large_runtime()
+            case.darwin_native_hashes(cache, row, inode)
+            name = 'system-runtime-native-after'
+            controls = case.record['commands']
+            controls[name] = case.capture(name, controls[name]['argv'], 19, timeout=120, code=1, stderr=b'file read failed')
+            case.record.update(status='fail')
+            case.record['details']['failure'] = 'native bootstrap after hash failed'
+            replayed = case.replay()
+            self.assertEqual(replayed['status'], 'fail')
+            self.assertEqual(set(replayed['native_hashes']), {'before'})
+
     def test_darwin_warm_control_timeout_cannot_authorize_assertions(self):
         with tempfile.TemporaryDirectory() as temporary:
             case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
@@ -228,6 +374,13 @@ class NativeCjsRootMetadata(unittest.TestCase):
             logs = cleanup['darwin_group']['before']['logs']
             logs['stdout'] = case.write(PurePosixPath(logs['stdout']['path']), b'200 200 S\n300 300 S\n')
             self.assertEqual(case.replay()['status'], 'not_run')
+
+            retired = cleanup['darwin_group']['after']['logs']
+            retired_path = PurePosixPath(retired['stdout']['path'])
+            retired['stdout'] = case.write(retired_path, b'200 200 S\n300 300 Z\n301 300 S\n')
+            with self.assertRaisesRegex(ValueError, 'raw observation differs'):
+                case.replay()
+            retired['stdout'] = case.write(retired_path, b'200 200 S\n300 300 Z\n')
 
             case.record['status'] = 'fail'
             argv = root_metadata.root_command('product', case.target, case.directory / 'product', [],
