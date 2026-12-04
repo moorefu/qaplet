@@ -163,6 +163,8 @@ def prior_failure(lane, target, report, deadline):
     path = case / 'root-observations.json'
     report['root_observations'] = read_reference(path, receipt['root_observations'], deadline)
     observed = parse_evidence_json(path.read_bytes())
+    require('unretired_root_command' not in observed['details'],
+            'The prior owned-root process group lacks verified retirement')
     command = observed['commands']['root-probe']
     privilege = {'mode': 'sudo-drop', 'uid': os.getuid(), 'gid': os.getgid()}
     lock = node_oracle.load(node_oracle.LOCK)

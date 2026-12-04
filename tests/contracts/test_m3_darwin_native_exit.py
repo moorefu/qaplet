@@ -517,6 +517,19 @@ class DarwinNativeExit(unittest.TestCase):
             self.assertIs(report['prior_root_node_version_sigkill'], True)
             self.assertEqual(report['prior_runtime_members'], expected)
 
+            observed = json.loads(receipt.read_bytes())
+            observed['details']['unretired_root_command'] = str(case / 'root-probe-retry')
+            receipt.write_text(json.dumps(observed), encoding='utf-8')
+            lane_report = lane / 'lane.json'
+            lane_data = json.loads(lane_report.read_bytes())
+            lane_data['root_observations'] = cryptex.bounded_identity(receipt, deadline)
+            lane_report.write_text(json.dumps(lane_data), encoding='utf-8')
+            with (patch.object(cryptex.root_case, 'verify_staged_oracle_host'),
+                  patch.object(cryptex.root_case, 'root_payload') as payload):
+                with self.assertRaisesRegex(ValueError, 'lacks verified retirement'):
+                    cryptex.prior_failure(lane, target, {'ci': job, 'runner': runner}, deadline)
+                payload.assert_not_called()
+
     def test_runtime_staging_requires_the_prior_members_and_bytes(self):
         dyld_name = cryptex.root_case.DYLD
         cache_name = cryptex.root_case.CACHE_DIRECTORY + '/dyld_shared_cache_arm64e'

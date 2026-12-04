@@ -273,10 +273,21 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     (root_metadata.DARWIN_RETRY, probe['argv'], 13, -9, b'')):
                 controls[name] = case.capture(name, argv, second, code=code, stdout=stdout)
                 detail['warm_node'][name] = dict(detail['warm_node']['before'])
-            argv = dict(root_metadata.darwin_diagnostic_argv(probe, root, case.target, detail['privilege']))
+            retry = controls[root_metadata.DARWIN_RETRY]
+            retry['pid'] = 301
+            group = retry['supervisor_cleanup']['darwin_group']
+            for phase in ('before', 'after'):
+                logs = group[phase]['logs']
+                logs['stdout'] = case.write(PurePosixPath(logs['stdout']['path']), b'200 200 S\n301 301 Z\n')
+            argv = dict(root_metadata.darwin_diagnostic_argv(probe, root, case.target, detail['privilege'], retry))
             controls['root-node-version'] = case.capture('root-node-version', argv['root-node-version'], 15, code=-9)
             controls['host-node-version'] = case.capture('host-node-version', argv['host-node-version'], 17,
                                                          stdout=b'v24.21.0\n')
+            query = argv['root-probe-system-log']
+            self.assertEqual(query[query.index('--end') + 1], '2026-12-02 07:11:16+0000')
+            self.assertIn('[300(node)]', query[-1])
+            self.assertIn('[301(node)]', query[-1])
+            controls['root-probe-system-log'] = case.capture('root-probe-system-log', query, 19)
             result = case.replay()
             self.assertEqual(result['status'], 'not_run')
             self.assertEqual(result['diagnostics']['root-node-version']['exit_code'], -9)
@@ -284,6 +295,43 @@ class NativeCjsRootMetadata(unittest.TestCase):
             controls['root-node-version']['started_at'] = controls[root_metadata.DARWIN_RETRY]['started_at']
             with self.assertRaisesRegex(ValueError, 'Darwin root diagnostics execution order differs'):
                 case.replay()
+
+    def test_darwin_unretired_command_replays_raw_observation_and_blocks_later_commands(self):
+        for name in ('root-probe', root_metadata.DARWIN_SIGNATURE, root_metadata.DARWIN_OWNER):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+                if name == root_metadata.DARWIN_SIGNATURE:
+                    case.darwin_warm_setup(signature_code=1)
+                else:
+                    privilege = case.darwin_setup()
+                    if name == 'root-probe':
+                        args = root_metadata.root_probe_argv(case.directory / 'oracle', case.target, privilege, [])
+                        case.record['commands'][name] = case.capture(name, args, 7)
+                controls, detail = case.record['commands'], case.record['details']
+                detail['unretired_root_command'] = str(case.directory / name)
+                capture = controls[name]
+                capture['exit_code'] = 0
+                capture['supervisor_reason'] = 'descendant_observation_unavailable'
+                cleanup = capture['supervisor_cleanup']
+                cleanup['darwin_group']['after']['exit_code'] = None
+                cleanup.update(complete=None, live_group_members_after=None)
+                if name == root_metadata.DARWIN_SIGNATURE:
+                    del detail['warm_node'][name]
+                if name == root_metadata.DARWIN_OWNER:
+                    for member in detail['cache_ownership'].values():
+                        del member['after']
+                self.assertEqual(case.replay()['status'], 'not_run')
+
+                cleanup.update(complete=True, live_group_members_after=0)
+                with self.assertRaisesRegex(ValueError, 'claims completed retirement'):
+                    case.replay()
+                cleanup.update(complete=None, live_group_members_after=None)
+                if name == 'root-probe':
+                    args = dict(root_metadata.darwin_diagnostic_argv(
+                        capture, case.directory / 'oracle', case.target, detail['privilege']))
+                    controls['root-node-version'] = case.capture('root-node-version', args['root-node-version'], 11)
+                    with self.assertRaisesRegex(ValueError, 'after an unretired process'):
+                        case.replay()
 
     def test_darwin_warm_node_samples_require_exact_integer_identity(self):
         for name, key, cast in (

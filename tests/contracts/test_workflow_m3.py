@@ -557,8 +557,10 @@ class M3WorkflowContract(unittest.TestCase):
         root = 'out/m3-ci/results'
         lanes = ('package-cache-files', 'module-format-os', 'cjs-root-metadata')
         oracle_roots = [f'{root}/{lane}/oracle/' for lane in lanes]
+        owned_roots = f'{root}/cjs-root-metadata/11-root-metadata/*'
         native_paths = [root + '/', '.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/',
-                        *(f'!{path}**' for path in oracle_roots)]
+                        *(f'!{path}**' for path in oracle_roots),
+                        f'!{owned_roots}/System/Library/dyld/**', f'!{owned_roots}/usr/lib/dyld']
         for upload, artifact, paths, missing in (
             (oracle, 'm3-native-oracle', oracle_roots, 'warn'),
             (native, 'm3-native', native_paths, 'error'),
